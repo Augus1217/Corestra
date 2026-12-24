@@ -1,0 +1,145 @@
+package dev.nquangit.corestra.scenario;
+
+import burp.api.montoya.persistence.PersistedObject;
+import burp.api.montoya.persistence.Persistence;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.lang.reflect.Proxy;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ScenarioCoreTest {
+    @TempDir Path temp;
+
+    @Test void validatesMissingArgumentsAndUnknownTemplates() {
+        var scenario = new Scenario("scenario", 1, "sample", "Sample", "",
+                List.of(new Scenario.Fn("transfer", List.of("amount"), List.of("value"), "")), List.of(),
+                List.of(Scenario.Block.call("transfer", Scenario.Who.ME, Map.of())),
+                List.of(Scenario.Rule.change("transfer", "value", Scenario.Compare.AT_MOST, "{{x}}", Scenario.When.ALWAYS)));
+        var problems = ScenarioPlanner.problems(scenario);
+        assertTrue(problems.stream().anyMatch(p -> p.contains("amount")));
+        assertTrue(problems.stream().anyMatch(p -> p.contains("x")));
+    }
+
+    @Test void expandsRangesAndRoundingEdges() {
+        assertEquals(List.of("1", "1.25", "1.5"), ScenarioPlanner.values("1..1.5 step .25", Map.of()));
+        assertEquals(List.of("1000", "253", "378", "505", "630", "757", "882"),
+                ScenarioPlanner.values("1000, rounding(100, 25200, 0.01)", Map.of()));
+        assertEquals(List.of(""), ScenarioPlanner.values("\"\"", Map.of()));
+    }
+
+    @Test void parsesHumanNumbers() {
+        assertEquals(new BigDecimal("1234.56"), ScenarioRunner.number("USD 1,234.56"));
+        assertEquals(new BigDecimal("1234.56"), ScenarioRunner.number("EUR 1,234.56"));
+        assertEquals(new BigDecimal("1E+3"), ScenarioRunner.number(" 1e3 "));
+        assertNull(ScenarioRunner.number("abc"));
+    }
+
+    @Test void movesNestedBlocksAndRejectsMovingIntoItself() {
+        var a = Scenario.Block.call("a", null, Map.of());
+        var b = Scenario.Block.call("b", null, Map.of());
+        var c = Scenario.Block.call("c", null, Map.of());
+        var container = Scenario.Block.repeat("2", List.of(a, b));
+        var moved = BlockTree.move(List.of(container, a), List.of(0, 1), List.of(0, 0));
+        assertNotNull(moved);
+        assertEquals("b", BlockTree.get(moved.blocks(), List.of(0, 0)).call());
+        assertNull(BlockTree.move(List.of(container), List.of(0), List.of(0, 1)));
+
+        assertEquals(List.of(b, c, a), BlockTree.move(List.of(a, b, c), List.of(0), List.of(3)).blocks());
+        assertEquals(List.of(c, a, b), BlockTree.move(List.of(a, b, c), List.of(2), List.of(0)).blocks());
+        var nestedTarget = BlockTree.move(List.of(a, Scenario.Block.repeat("2", List.of(b, c))),
+                List.of(0), List.of(1, 1));
+        assertNotNull(nestedTarget);
+        assertEquals(List.of(b, a, c), nestedTarget.blocks().getFirst().blocks());
+        assertEquals(List.of(0, 1), nestedTarget.path());
+    }
+
+    @Test void estimatesOneHundredThousandCasesWithoutBuildingThem() {
+        var value = new Scenario.Fn("value", List.of(), List.of("value"), "");
+        var scenario = new Scenario("scenario", 1, "large", "Large", "", List.of(value), List.of(),
+                List.of(Scenario.Block.vary("outer", "1..1000", List.of(
+                        Scenario.Block.vary("inner", "1..100", List.of(Scenario.Block.call("value", null, Map.of())))))),
+                List.of(Scenario.Rule.change("value", "value", Scenario.Compare.AT_MOST, "0", Scenario.When.ALWAYS)));
+        var planner = new ScenarioPlanner(ignored -> java.util.Optional.empty(), ignored -> java.util.Optional.empty());
+        assertTimeout(Duration.ofMillis(200), () -> assertEquals(100_000, planner.estimate(scenario, ScenarioSetup.empty()).cases()));
+    }
+
+    @Test void folderIsStrictAndDetectsExternalChanges() throws Exception {
+        var scenario = validScenario();
+        String yaml = ScenarioFolder.write(scenario);
+        assertEquals(scenario, ScenarioFolder.read(yaml));
+        assertThrows(Exception.class, () -> ScenarioFolder.read(yaml + "unknown: value\n"));
+        assertThrows(Exception.class, () -> ScenarioFolder.read("corestra: scenario\nversion: 1\nid: a\nname: &n A\nabout: *n\nrules: []\n"));
+
+        var folder = new ScenarioFolder(temp);
+        var entry = folder.save(null, scenario, false);
+        assertTrue(Files.isRegularFile(entry.path()));
+        try (var files = Files.list(temp)) {
+            assertTrue(files.noneMatch(path -> path.getFileName().toString().startsWith(".corestra-scenario-")));
+        }
+        assertThrows(Exception.class, () -> ScenarioFolder.read("corestra: scenario\ncorestra: scenario\nversion: 1\nid: a\nname: A\nrules: []\n"));
+        Path broken = temp.resolve("broken.yaml");
+        Files.writeString(broken, "corestra: scenario\nversion: 1\nunknown: true\n");
+        assertTrue(folder.list().stream().anyMatch(found -> broken.equals(found.path()) && !found.problem().isBlank()));
+        Files.writeString(entry.path(), yaml + "# changed\n");
+        assertThrows(ScenarioFolder.Changed.class, () -> folder.save(entry, scenario, false));
+        assertEquals("Mine", folder.save(entry, scenario.withIdentity("sample", "Mine"), true).scenario().name());
+        assertEquals("Mine", ScenarioFolder.read(Files.readString(entry.path())).name());
+    }
+
+    @Test void halfFilledBlocksSurviveAFileRoundTrip() throws Exception {
+        var scenario = validScenario().withRun(List.of(Scenario.Block.vary("", "", List.of()), Scenario.Block.repeat("", List.of())));
+        var read = ScenarioFolder.read(ScenarioFolder.write(scenario));
+        assertEquals(scenario, read);
+        assertFalse(ScenarioPlanner.problems(read).isEmpty());
+        assertThrows(java.io.IOException.class, () -> ScenarioFolder.read(ScenarioFolder.write(scenario).replace("vary:", "call: x\n  vary:")));
+    }
+
+    @Test void projectStoreRoundTripsAndDeletingFunctionUnbindsSetups() {
+        Map<String, String> data = new HashMap<>(); Persistence persistence = persistence(data);
+        var store = new StoredScenarioProject(persistence);
+        store.saveFunction(new ProjectFunction("fn", "Function", "flow", Map.of(), Map.of()));
+        store.saveSetup("scenario", ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("fn", Map.of()))));
+        var loaded = new StoredScenarioProject(persistence);
+        assertEquals("Function", loaded.function("fn").orElseThrow().name());
+        loaded.deleteFunction("fn");
+        assertTrue(new StoredScenarioProject(persistence).setup("scenario").functions().isEmpty());
+    }
+
+    @Test void projectStoreQuarantinesUnreadableJson() {
+        Map<String, String> data = new HashMap<>(); data.put(StoredScenarioProject.STORAGE_KEY, "{");
+        new StoredScenarioProject(persistence(data));
+        assertNull(data.get(StoredScenarioProject.STORAGE_KEY));
+        assertEquals("{", data.get(StoredScenarioProject.STORAGE_KEY + ".quarantine"));
+    }
+
+    private static Scenario validScenario() {
+        return new Scenario("scenario", 1, "sample", "Sample", "",
+                List.of(new Scenario.Fn("value", List.of(), List.of("value"), "")), List.of(),
+                List.of(Scenario.Block.call("value", Scenario.Who.ME, Map.of())),
+                List.of(Scenario.Rule.change("value", "value", Scenario.Compare.AT_MOST, "0", Scenario.When.ALWAYS)));
+    }
+
+    private static Persistence persistence(Map<String, String> values) {
+        PersistedObject data = (PersistedObject) Proxy.newProxyInstance(PersistedObject.class.getClassLoader(), new Class<?>[]{PersistedObject.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getString" -> values.get((String) args[0]);
+                    case "setString" -> { values.put((String) args[0], (String) args[1]); yield null; }
+                    case "deleteString" -> { values.remove((String) args[0]); yield null; }
+                    case "stringKeys" -> new HashSet<>(values.keySet());
+                    case "toString" -> "scenario data";
+                    default -> null;
+                });
+        return (Persistence) Proxy.newProxyInstance(Persistence.class.getClassLoader(), new Class<?>[]{Persistence.class},
+                (proxy, method, args) -> method.getName().equals("extensionData") ? data : null);
+    }
+}

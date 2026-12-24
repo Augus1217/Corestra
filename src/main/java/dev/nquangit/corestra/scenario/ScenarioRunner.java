@@ -1,21 +1,412 @@
 package dev.nquangit.corestra.scenario;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.nquangit.corestra.flow.*;
+import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
+import dev.nquangit.corestra.flow.rule.ExtractRule;
+import dev.nquangit.corestra.flow.rule.InjectRule;
+import dev.nquangit.corestra.http.json.JsonPathSelector;
+import dev.nquangit.corestra.http.transform.JsonCast;
+
+import java.math.BigDecimal;
+import java.util.*;
 import java.util.function.Consumer;
 
 /** Runs a scenario on the calling thread; interrupt that thread to stop. Never touches Swing. */
 public final class ScenarioRunner {
+    private static final int TEXT_LIMIT = 256 * 1024;
+    private static final long TEXT_BUDGET = 32L * 1024 * 1024;
+    private static final ObjectMapper JSON = new ObjectMapper();
     private final ScenarioPlanner planner;
     private final FlowCaller caller;
 
     public ScenarioRunner(ScenarioPlanner planner, FlowCaller caller) { this.planner = planner; this.caller = caller; }
-
     public enum End { DONE, STOPPED, REQUEST_LIMIT, FAILED }
-    /** @param note why the run ended early, else blank */
     public record Summary(End end, int cases, int requests, String note) { }
-    /** Live counts, sent after every flow call. */
     public record Progress(int cases, int requests, String running) { }
 
     public Summary run(Scenario scenario, ScenarioSetup setup, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
-        throw new UnsupportedOperationException();
+        Objects.requireNonNull(results); Objects.requireNonNull(progress);
+        setup = setup == null ? ScenarioSetup.empty() : setup;
+        var estimate = planner.estimate(scenario, setup);
+        if (!estimate.problems().isEmpty()) return new Summary(End.FAILED, 0, 0, estimate.problems().getFirst());
+        RunState run = new RunState(scenario, setup, results, progress);
+        try {
+            List<Vary> varies = varies(scenario.run());
+            Iterable<Map<String, String>> combinations = combinations(varies, ScenarioPlanner.inputValues(scenario, setup));
+            Scenario.Block mutate = ScenarioPlanner.flatten(scenario.run()).stream().filter(b -> b.kind() == Scenario.Block.Kind.MUTATE).findFirst().orElse(null);
+            List<Mutation> mutations = mutate == null ? List.of() : mutations(mutate, setup);
+            if (mutate != null) {
+                Iterator<Map<String, String>> firstCase = combinations.iterator();
+                Map<String, String> first = firstCase.hasNext() ? firstCase.next() : ScenarioPlanner.inputValues(scenario, setup);
+                CaseOutcome normal = executeCase(run, first, null, "Normal run", "", true);
+                run.emit(normal.result);
+                if (normal.unchangedFailure != null) return new Summary(End.FAILED, run.cases, run.requests, normal.unchangedFailure);
+                run.normal = normal.measures;
+            }
+            for (Map<String, String> values : combinations) {
+                List<Mutation> cases = mutate == null ? Collections.singletonList(null) : mutations;
+                for (Mutation mutation : cases) {
+                    if (run.cases >= ScenarioPlanner.MAX_CASES)
+                        return new Summary(End.FAILED, run.cases, run.requests, "A scenario may contain at most 5000 cases");
+                    try {
+                        String label = caseLabel(values, varies, mutation);
+                        run.emit(executeCase(run, values, mutation, label, mutation == null ? "" : mutation.cell, false).result);
+                        run.runtimeFailures = 0;
+                    } catch (RequestLimit limit) { return new Summary(End.REQUEST_LIMIT, run.cases, run.requests, "Request limit reached"); }
+                    catch (Stopped stopped) { Thread.currentThread().interrupt(); return stopped(run); }
+                    catch (RuntimeException failed) {
+                        if (Thread.currentThread().isInterrupted()) return stopped(run);
+                        run.runtimeFailures++;
+                        run.emit(new ScenarioResult(run.cases + 1, caseLabel(values, varies, mutation), mutation == null ? "" : mutation.cell,
+                                ScenarioResult.Verdict.NO_ANSWER, List.of(shortMessage(failed)), List.of(), List.of()));
+                        if (run.runtimeFailures >= 3) return new Summary(End.FAILED, run.cases, run.requests, "Three cases failed unexpectedly in a row");
+                    }
+                }
+            }
+            return new Summary(End.DONE, run.cases, run.requests, "");
+        } catch (RequestLimit limit) { return new Summary(End.REQUEST_LIMIT, run.cases, run.requests, "Request limit reached"); }
+        catch (Stopped stopped) { Thread.currentThread().interrupt(); return stopped(run); }
+        catch (RuntimeException failed) { return Thread.currentThread().isInterrupted() ? stopped(run) : new Summary(End.FAILED, run.cases, run.requests, shortMessage(failed)); }
+    }
+
+    static BigDecimal number(String raw) {
+        if (raw == null) return null;
+        String text = raw.strip().replaceAll("(?i)[a-df-z]", "").replaceAll("[^0-9eE+\\-.,]", "");
+        text = text.replaceAll("(?<!\\d)[eE]|[eE](?![+-]?\\d)", "");
+        if (text.indexOf(',') >= 0 && text.indexOf('.') >= 0 || text.matches("[+-]?[0-9]{1,3}(,[0-9]{3})+([eE][+-]?[0-9]+)?")) text = text.replace(",", "");
+        try { return text.isBlank() ? null : new BigDecimal(text); } catch (NumberFormatException invalid) { return null; }
+    }
+
+    private CaseOutcome executeCase(RunState run, Map<String, String> varying, Mutation mutation, String label, String cell, boolean normal) {
+        checkStopped();
+        Map<String, String> context = new LinkedHashMap<>(ScenarioPlanner.inputValues(run.scenario, run.setup)); context.putAll(varying);
+        CaseState state = new CaseState(run, context, mutation, label);
+        if (mutation != null && mutation.change == Scenario.Change.BORROW) prepareBorrow(state);
+        Readings before = run.after != null && run.after.atRequests == run.requests && run.after.success ? run.after : readValues(state);
+        executeBlocks(run.scenario.run(), state);
+        if (run.setup.waitMillis() > 0) try { Thread.sleep(run.setup.waitMillis()); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); throw new Stopped(); }
+        Readings after = readValues(state); run.after = after;
+        List<String> reasons = new ArrayList<>(state.problems); List<ScenarioResult.Value> shown = new ArrayList<>();
+        Map<Integer, BigDecimal> measures = new HashMap<>(); ScenarioResult.Verdict verdict = ScenarioResult.Verdict.OK;
+        for (int i = 0; i < run.scenario.rules().size(); i++) {
+            Scenario.Rule rule = run.scenario.rules().get(i);
+            if (rule.refuse() != null) {
+                if (!normal && rule.refuse() == Scenario.Who.OTHER) for (StepSent sent : state.blockSent)
+                    if (sent.who == Scenario.Who.OTHER && sent.record.responseStatusCode() >= 200 && sent.record.responseStatusCode() <= 299) {
+                        verdict = higher(verdict, ScenarioResult.Verdict.CHECK);
+                        reasons.add("other got " + sent.record.responseStatusCode() + " on " + sent.label + "; compare the response");
+                    }
+                continue;
+            }
+            BigDecimal from = sum(rule, before, state.context, reasons), to = sum(rule, after, state.context, reasons);
+            String valueLabel = valueLabel(rule); shown.add(new ScenarioResult.Value(valueLabel, text(before, rule), text(after, rule)));
+            if (from == null || to == null) { verdict = higher(verdict, ScenarioResult.Verdict.NO_ANSWER); continue; }
+            BigDecimal measured = rule.measure() == Scenario.Measure.END ? to : to.subtract(from); measures.put(i, measured);
+            if (normal || !applies(rule.when(), state.lastStatus)) continue;
+            BigDecimal limit;
+            if (rule.againstNormal()) limit = run.normal.get(i);
+            else try { limit = number(ScenarioPlanner.render(rule.than(), state.context)); }
+            catch (IllegalArgumentException missing) { reasons.add(missing.getMessage()); verdict = higher(verdict, ScenarioResult.Verdict.NO_ANSWER); continue; }
+            if (limit == null) { reasons.add("Rule limit is not a number"); verdict = higher(verdict, ScenarioResult.Verdict.NO_ANSWER); }
+            else if (!rule.must().holds(measured, limit)) {
+                verdict = ScenarioResult.Verdict.PROVEN;
+                reasons.add(valueLabel + " changed by " + signed(measured) + " (" + (rule.againstNormal() ? "normal run: " : "limit: " + rule.must().words + " ") + plain(limit) + ")");
+            }
+        }
+        if (!state.problems.isEmpty()) verdict = higher(verdict, ScenarioResult.Verdict.NO_ANSWER);
+        String unchanged = null;
+        if (normal) {
+            verdict = reasons.isEmpty() ? ScenarioResult.Verdict.OK : ScenarioResult.Verdict.NO_ANSWER;
+            StepSent broken = state.blockSent.stream().filter(s -> s.record.renderedRequest().isBlank() || s.record.responseStatusCode() >= 400 || !s.record.success()).findFirst().orElse(null);
+            ExpectedStep missing = state.blockExpected.stream().filter(expected -> state.blockSent.stream()
+                    .noneMatch(sent -> sent.record.stepId().equals(expected.id))).findFirst().orElse(null);
+            if (broken != null) {
+                unchanged = "The unchanged flow does not work yet: step " + broken.label + (broken.record.responseStatusCode() > 0 ? " answered " + broken.record.responseStatusCode() : " was not sent");
+                reasons.add(unchanged);
+            } else if (missing != null) {
+                unchanged = "The unchanged flow does not work yet: step " + missing.label + " was not sent";
+                reasons.add(unchanged);
+            } else if (!state.problems.isEmpty()) {
+                Scenario.Block changed = ScenarioPlanner.flatten(run.scenario.run()).stream()
+                        .filter(block -> block.kind() == Scenario.Block.Kind.MUTATE).findFirst().orElse(null);
+                unchanged = "The unchanged flow does not work yet: step " + (changed == null ? "request" : changed.mutate()) + " was not sent";
+                reasons.add(unchanged);
+            }
+        }
+        var sent = run.memory.keep(state.sent, verdict != ScenarioResult.Verdict.OK);
+        return new CaseOutcome(new ScenarioResult(run.cases + 1, label, cell, verdict, List.copyOf(new LinkedHashSet<>(reasons)), shown, sent), measures, unchanged);
+    }
+
+    private Readings readValues(CaseState state) {
+        Map<ValueKey, String> values = new LinkedHashMap<>(); boolean success = true; Set<ValueCall> calls = new LinkedHashSet<>();
+        for (Scenario.Rule rule : state.run.scenario.rules()) if (rule.refuse() == null) for (Scenario.Term term : rule.value()) {
+            Map<String, String> args = new LinkedHashMap<>();
+            try { for (var e : rule.with().entrySet()) args.put(e.getKey(), ScenarioPlanner.render(e.getValue(), state.context)); }
+            catch (IllegalArgumentException missing) { state.problems.add(missing.getMessage()); success = false; }
+            calls.add(new ValueCall(term.call(), Map.copyOf(args), rule.of() == null ? Scenario.Who.ME : rule.of()));
+        }
+        for (ValueCall read : calls) {
+            CallResult called = callFunction(state, read.function, read.args, read.who, null, false);
+            if (!called.problem.isBlank()) { state.problems.add(called.problem); success = false; }
+            Scenario.Fn fn = state.run.scenario.function(read.function);
+            for (String result : fn.returns()) {
+                String value = called.outputs.get(result);
+                if (value == null) { state.problems.add(read.function + "." + result + " could not be read"); success = false; }
+                else values.put(new ValueKey(read.function, read.args, read.who, result), value);
+            }
+        }
+        return new Readings(values, state.run.requests, success);
+    }
+
+    private void executeBlocks(List<Scenario.Block> blocks, CaseState state) {
+        for (Scenario.Block block : blocks) {
+            if (state.stop) return;
+            checkStopped();
+            switch (block.kind()) {
+                case CALL -> executeCall(block, state, null);
+                case MUTATE -> executeCall(block, state, state.mutation);
+                case REPEAT -> {
+                    int count;
+                    try { count = new BigDecimal(ScenarioPlanner.render(block.repeat(), state.context)).intValueExact(); }
+                    catch (ArithmeticException bad) { state.problems.add("Repeat must be a whole number"); return; }
+                    catch (IllegalArgumentException missing) { state.problems.add(missing.getMessage()); return; }
+                    if (count < 1 || count > 200) { state.problems.add("Repeat must be between 1 and 200"); return; }
+                    for (int i = 0; i < count; i++) executeBlocks(block.blocks(), state);
+                }
+                case VARY -> executeBlocks(block.blocks(), state);
+            }
+            if (state.stop) return;
+        }
+    }
+
+    private void prepareBorrow(CaseState state) {
+        Scenario.Block block = ScenarioPlanner.flatten(state.run.scenario.run()).stream()
+                .filter(candidate -> candidate.kind() == Scenario.Block.Kind.MUTATE).findFirst().orElseThrow();
+        Map<String, String> args = new LinkedHashMap<>();
+        try { for (var entry : block.with().entrySet()) args.put(entry.getKey(), ScenarioPlanner.render(entry.getValue(), state.context)); }
+        catch (IllegalArgumentException missing) { state.problems.add(missing.getMessage()); state.stop = true; return; }
+        Scenario.Fn fn = state.run.scenario.function(block.mutate()); ScenarioSetup.Passed passed = state.run.setup.functions().get(block.mutate());
+        ProjectFunction project = planner.projectFunction(passed.functionId()).orElseThrow();
+        Prepared prepared = prepare(planner.flow(project.flowId()).orElseThrow(), fn, project, passed, args);
+        int at = index(prepared.flow, state.mutation.stepId);
+        FlowCaller.Called prefix = invoke(state, range(prepared.flow, 0, at), block.as() == null ? Scenario.Who.ME : block.as(), prepared.variables, true);
+        if (!prefix.problem().isBlank()) { state.problems.add(prefix.problem()); state.stop = true; return; }
+        Set<String> names = prepared.flow.steps().get(at).extractRules().stream().filter(ExtractRule::enabled)
+                .map(ExtractRule::targetVariableName).collect(java.util.stream.Collectors.toSet());
+        Map<String, String> borrowed = new LinkedHashMap<>(prepared.variables);
+        prefix.variables().forEach((key, value) -> { if (names.contains(key)) borrowed.put(key, value); });
+        state.borrowed = Map.copyOf(borrowed);
+    }
+
+    private void executeCall(Scenario.Block block, CaseState state, Mutation mutation) {
+        Map<String, String> args = new LinkedHashMap<>();
+        try { for (var e : block.with().entrySet()) args.put(e.getKey(), ScenarioPlanner.render(e.getValue(), state.context)); }
+        catch (IllegalArgumentException missing) { state.problems.add(missing.getMessage()); state.stop = true; return; }
+        CallResult called = callFunction(state, block.function(), args, block.as() == null ? Scenario.Who.ME : block.as(), mutation, true);
+        if (!called.problem.isBlank()) { state.problems.add(called.problem); state.stop = true; }
+        called.outputs.forEach((name, value) -> state.context.put(block.function() + "." + name, value));
+    }
+
+    private CallResult callFunction(CaseState state, String functionName, Map<String, String> args, Scenario.Who who, Mutation mutation, boolean blocks) {
+        Scenario.Fn fn = state.run.scenario.function(functionName); ScenarioSetup.Passed passed = state.run.setup.functions().get(functionName);
+        ProjectFunction project = planner.projectFunction(passed.functionId()).orElseThrow(); FlowDefinition source = planner.flow(project.flowId()).orElseThrow();
+        Prepared prepared = prepare(source, fn, project, passed, args); String problem = ""; Map<String, String> finalVariables;
+        if (mutation != null && mutation.change == Scenario.Change.OTHER_PERSON) {
+            int target = index(prepared.flow, mutation.stepId); Map<String, String> variables = prepared.variables; finalVariables = variables;
+            for (int part = 0; part < 3; part++) {
+                int from = part == 0 ? 0 : part == 1 ? target : target + 1, to = part == 0 ? target - 1 : part == 1 ? target : prepared.flow.steps().size() - 1;
+                if (from > to) continue;
+                var called = invoke(state, range(prepared.flow, from, to), part == 1 ? Scenario.Who.OTHER : who, variables, blocks);
+                variables = called.variables(); finalVariables = variables; if (!called.problem().isBlank()) { problem = called.problem(); break; }
+            }
+        } else if (mutation != null && mutation.change == Scenario.Change.BORROW) {
+            Map<String, String> variables = state.borrowed == null ? prepared.variables : state.borrowed;
+            var second = invoke(state, mutate(prepared.flow, mutation), who, variables, blocks); finalVariables = second.variables(); problem = second.problem();
+        } else {
+            var called = invoke(state, mutation == null ? prepared.flow : mutate(prepared.flow, mutation), who, prepared.variables, blocks);
+            finalVariables = called.variables(); problem = called.problem();
+        }
+        Map<String, String> outputs = new LinkedHashMap<>();
+        for (String result : fn.returns()) { ProjectFunction.Slot slot = project.returns().get(passed.name(result)); String key = slot.isVariable() ? slot.selector() : "__out_" + result; if (finalVariables.containsKey(key)) outputs.put(result, finalVariables.get(key)); }
+        return new CallResult(outputs, problem);
+    }
+
+    private FlowCaller.Called invoke(CaseState state, FlowDefinition flow, Scenario.Who who, Map<String, String> variables, boolean blocks) {
+        checkStopped(); int steps = (int) flow.steps().stream().filter(FlowStep::enabled).count();
+        if (state.run.requests + steps > state.run.setup.maxRequests()) throw new RequestLimit();
+        if (blocks) {
+            int position = 0;
+            for (FlowStep step : flow.steps()) if (step.enabled())
+                state.blockExpected.add(new ExpectedStep(step.id(), ++position + " " + step.name()));
+        }
+        var called = caller.call(flow, who == Scenario.Who.OTHER ? state.run.setup.other() : state.run.setup.me(), variables);
+        if (Thread.currentThread().isInterrupted() || called.records().stream().anyMatch(r -> r.failureType().name().equals("CANCELLED"))) throw new Stopped();
+        state.run.requests += called.records().size();
+        for (StepExecutionRecord record : called.records()) {
+            FlowStep step = flow.steps().stream().filter(s -> s.id().equals(record.stepId())).findFirst().orElse(null);
+            String label = step == null ? "request" : (flow.steps().indexOf(step) + 1) + " " + step.name();
+            state.sent.add(new ScenarioResult.Sent(label, who == Scenario.Who.OTHER ? "other" : "me", record.responseStatusCode(), cut(record.renderedRequest()), cut(record.receivedResponse()), record.errorMessage(), false, origin(record, step)));
+            if (blocks) { state.blockSent.add(new StepSent(record, who, label)); state.lastStatus = record.responseStatusCode(); }
+        }
+        state.run.progress.accept(new Progress(state.run.cases, state.run.requests, state.label)); return called;
+    }
+
+    private static String origin(StepExecutionRecord record, FlowStep step) {
+        if (record.target() != null) return record.target().split(" · ", 2)[0];
+        return step == null ? "" : EngineFlowCaller.origin(step.requestTemplate());
+    }
+
+    private Prepared prepare(FlowDefinition source, Scenario.Fn fn, ProjectFunction project, ScenarioSetup.Passed passed, Map<String, String> args) {
+        FlowDefinition flow = FlowStepEffective.materialize(source);
+        // Steps that are off are left out: a swap or a repeat must hit the next step that is really sent.
+        List<FlowStep> steps = new ArrayList<>(flow.steps().stream().filter(FlowStep::enabled).toList()); Map<String, String> variables = new LinkedHashMap<>();
+        for (String param : fn.params()) {
+            String value = args.get(param); ProjectFunction.Slot slot = project.params().get(passed.name(param));
+            if (slot.isVariable()) variables.put(slot.selector(), value);
+            else {
+                int at = index(steps, slot.stepId()); FlowStep step = steps.get(at); InjectRule.Target target = InjectRule.Target.valueOf(slot.kind()); List<InjectRule> rules = new ArrayList<>(step.injectRules());
+                rules.removeIf(rule -> rule.enabled() && same(rule, target, slot.selector()));
+                rules.add(new InjectRule(UUID.randomUUID().toString(), "Scenario " + param, true, target, slot.selector(), InjectRule.ValueSourceType.VARIABLE, "__arg_" + param, "", InjectRule.WriteStrategy.OVERWRITE, jsonTransforms(step, target, slot.selector(), value)));
+                variables.put("__arg_" + param, value); steps.set(at, step.withInjectRules(rules));
+            }
+        }
+        for (String result : fn.returns()) {
+            ProjectFunction.Slot slot = project.returns().get(passed.name(result)); if (slot.isVariable()) continue;
+            int at = index(steps, slot.stepId()); FlowStep step = steps.get(at); List<ExtractRule> rules = new ArrayList<>(step.extractRules());
+            rules.add(new ExtractRule(UUID.randomUUID().toString(), "Scenario " + result, true, ExtractRule.SourceSide.RESPONSE, ExtractRule.ExtractorType.valueOf(slot.kind()), slot.selector(), "__out_" + result, List.of()));
+            steps.set(at, step.withExtractRules(rules));
+        }
+        return new Prepared(copy(flow, steps), Map.copyOf(variables));
+    }
+
+    private static List<String> jsonTransforms(FlowStep step, InjectRule.Target target, String selector, String value) {
+        if (target != InjectRule.Target.REQUEST_JSON_PATH) return List.of();
+        try { List<JsonNode> found = JsonPathSelector.select(JSON.readTree(step.requestTemplate().body()), selector); if (!found.isEmpty() && found.getFirst().isNumber() && JsonCast.valid("number", value)) return List.of("number"); }
+        catch (Exception ignored) { }
+        return Set.of("null", "true", "false").contains(value) ? List.of("json") : List.of();
+    }
+
+    private static FlowDefinition mutate(FlowDefinition flow, Mutation mutation) {
+        List<FlowStep> steps = new ArrayList<>(flow.steps()); int at = index(steps, mutation.stepId);
+        switch (mutation.change) {
+            case SKIP, BORROW -> steps.set(at, steps.get(at).withEnabled(false));
+            case REPEAT -> steps.add(at + 1, copyId(steps.get(at), steps.get(at).id() + "-scenario-" + UUID.randomUUID()));
+            case AGAIN_LATER -> steps.add(mutation.later + 1, copyId(steps.get(at), steps.get(at).id() + "-scenario-" + UUID.randomUUID()));
+            case SWAP -> Collections.swap(steps, at, at + 1); case OTHER_PERSON -> { }
+        }
+        return copy(flow, steps);
+    }
+
+    private List<Mutation> mutations(Scenario.Block block, ScenarioSetup setup) {
+        List<Mutation> result = new ArrayList<>(); var passed = setup.functions().get(block.mutate()); var project = planner.projectFunction(passed.functionId()).orElseThrow();
+        FlowDefinition flow = FlowStepEffective.materialize(planner.flow(project.flowId()).orElseThrow()); List<FlowStep> enabled = flow.steps().stream().filter(FlowStep::enabled).toList();
+        for (var cell : planner.cells(block.mutate(), setup)) if (cell.on() && block.changes().contains(cell.change())) {
+            int at = index(enabled, cell.stepId());
+            switch (cell.change()) {
+                case SKIP -> result.add(new Mutation(cell.change(), cell.stepId(), -1, "Skip " + cell.stepLabel(), cell.key()));
+                case REPEAT -> result.add(new Mutation(cell.change(), cell.stepId(), -1, "Repeat " + cell.stepLabel(), cell.key()));
+                case SWAP -> result.add(new Mutation(cell.change(), cell.stepId(), -1, "Swap " + cell.stepLabel() + " and " + (at + 2) + " " + enabled.get(at + 1).name(), cell.key()));
+                case BORROW -> result.add(new Mutation(cell.change(), cell.stepId(), -1, "Skip " + cell.stepLabel() + ", borrow " + enabled.get(at).extractRules().stream().filter(ExtractRule::enabled).map(ExtractRule::targetVariableName).distinct().collect(java.util.stream.Collectors.joining(", ")), cell.key()));
+                case OTHER_PERSON -> result.add(new Mutation(cell.change(), cell.stepId(), -1, cell.stepLabel() + " as other person", cell.key()));
+                case AGAIN_LATER -> { for (int later = at + 1; later < enabled.size(); later++) result.add(new Mutation(cell.change(), cell.stepId(), later, cell.stepLabel() + (later == enabled.size() - 1 ? " again at the end" : " again after " + (later + 1) + " " + enabled.get(later).name()), cell.key())); }
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private static List<Vary> varies(List<Scenario.Block> blocks) { List<Vary> out = new ArrayList<>(); for (var block : blocks) { if (block.kind() == Scenario.Block.Kind.VARY) out.add(new Vary(block.vary(), block.values())); out.addAll(varies(block.blocks())); } return out; }
+    private static Iterable<Map<String, String>> combinations(List<Vary> varies, Map<String, String> base) {
+        return () -> new Iterator<>() {
+            private final Map<String, String> current = new LinkedHashMap<>(base);
+            private final List<List<String>> choices = new ArrayList<>();
+            private final int[] indexes = new int[varies.size()];
+            private int depth;
+            private Map<String, String> next;
+            { advance(); }
+            @Override public boolean hasNext() { return next != null; }
+            @Override public Map<String, String> next() {
+                if (next == null) throw new NoSuchElementException();
+                Map<String, String> result = next; advance(); return result;
+            }
+            private void advance() {
+                next = null;
+                while (depth >= 0) {
+                    if (depth == varies.size()) { next = Map.copyOf(current); depth--; return; }
+                    if (choices.size() == depth) {
+                        choices.add(ScenarioPlanner.values(varies.get(depth).values, current));
+                        indexes[depth] = 0;
+                    }
+                    List<String> values = choices.get(depth);
+                    if (indexes[depth] < values.size()) {
+                        current.put(varies.get(depth).name, values.get(indexes[depth]++));
+                        depth++;
+                        while (choices.size() > depth) choices.removeLast();
+                    } else {
+                        choices.removeLast(); current.remove(varies.get(depth).name); depth--;
+                    }
+                }
+            }
+        };
+    }
+    private static String caseLabel(Map<String, String> values, List<Vary> varies, Mutation mutation) { List<String> parts = new ArrayList<>(); Set<String> names = new LinkedHashSet<>(); for (Vary vary : varies) if (names.add(vary.name)) parts.add(vary.name + " = " + values.get(vary.name)); if (mutation != null) parts.add(mutation.label); return parts.isEmpty() ? "Whole scenario" : String.join(", ", parts); }
+
+    private static BigDecimal sum(Scenario.Rule rule, Readings readings, Map<String, String> context, List<String> reasons) {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (Scenario.Term term : rule.value()) {
+            Map<String, String> args = new LinkedHashMap<>(); try { for (var e : rule.with().entrySet()) args.put(e.getKey(), ScenarioPlanner.render(e.getValue(), context)); } catch (IllegalArgumentException missing) { reasons.add(missing.getMessage()); return null; }
+            String raw = readings.values.get(new ValueKey(term.call(), Map.copyOf(args), rule.of() == null ? Scenario.Who.ME : rule.of(), term.get())); if (raw == null) return null;
+            BigDecimal value = number(raw); if (value == null) { reasons.add(term.call() + "." + term.get() + " is not a number: '" + shorten(raw) + "'"); return null; }
+            BigDecimal times; try { times = term.times().isBlank() ? BigDecimal.ONE : number(ScenarioPlanner.render(term.times(), context)); } catch (IllegalArgumentException missing) { reasons.add(missing.getMessage()); return null; }
+            if (times == null) { reasons.add("Term times is not a number"); return null; } sum = sum.add(value.multiply(times));
+        }
+        return sum;
+    }
+
+    private static String text(Readings readings, Scenario.Rule rule) { List<String> values = new ArrayList<>(); for (var term : rule.value()) readings.values.entrySet().stream().filter(e -> e.getKey().function.equals(term.call()) && e.getKey().result.equals(term.get())).findFirst().ifPresent(e -> values.add(e.getValue())); return String.join(" + ", values); }
+    private static String valueLabel(Scenario.Rule rule) { var first = rule.value().getFirst(); return first.call() + "." + first.get() + " of " + ((rule.of() == null || rule.of() == Scenario.Who.ME) ? "me" : "other"); }
+    private static boolean applies(Scenario.When when, int status) { return when == Scenario.When.ALWAYS || when == Scenario.When.ACCEPTED && status > 0 && status < 400 || when == Scenario.When.REFUSED && status >= 400; }
+    private static ScenarioResult.Verdict higher(ScenarioResult.Verdict a, ScenarioResult.Verdict b) { return rank(b) > rank(a) ? b : a; }
+    private static int rank(ScenarioResult.Verdict v) { return switch (v) { case OK -> 0; case NO_ANSWER -> 1; case CHECK -> 2; case PROVEN -> 3; }; }
+    private static String signed(BigDecimal value) { return value.signum() > 0 ? "+" + plain(value) : plain(value); }
+    private static String plain(BigDecimal value) { value = value.stripTrailingZeros(); return value.scale() < 0 ? value.setScale(0).toPlainString() : value.toPlainString(); }
+    private static String shorten(String value) { value = value.replaceAll("\\s+", " ").strip(); return value.length() <= 60 ? value : value.substring(0, 59) + "…"; }
+    private static String shortMessage(Throwable failed) { return shorten(Objects.requireNonNullElse(failed.getMessage(), failed.getClass().getSimpleName())); }
+    private static String cut(String value) { value = Objects.requireNonNullElse(value, ""); return value.length() <= TEXT_LIMIT ? value : value.substring(0, TEXT_LIMIT) + "… cut"; }
+    private static void checkStopped() { if (Thread.currentThread().isInterrupted()) throw new Stopped(); }
+    private static Summary stopped(RunState run) { return new Summary(End.STOPPED, run.cases, run.requests, "Stopped"); }
+    private static boolean same(InjectRule rule, InjectRule.Target target, String selector) { return rule.target() == target && (target == InjectRule.Target.REQUEST_HEADER ? rule.targetSelector().equalsIgnoreCase(selector) : rule.targetSelector().equals(selector)); }
+    private static int index(FlowDefinition flow, String id) { return index(flow.steps(), id); }
+    private static int index(List<FlowStep> steps, String id) { for (int i = 0; i < steps.size(); i++) if (steps.get(i).id().equals(id)) return i; throw new IllegalArgumentException("Step is missing"); }
+    private static FlowDefinition copy(FlowDefinition flow, List<FlowStep> steps) { return new FlowDefinition(flow.id(), flow.name(), flow.description(), true, steps, flow.rules(), AggregationPlan.disabled(), FlowTriggerConfig.none()); }
+    private static FlowDefinition range(FlowDefinition flow, int first, int last) { List<FlowStep> steps = new ArrayList<>(); for (int i = 0; i < flow.steps().size(); i++) steps.add(flow.steps().get(i).withEnabled(i >= first && i <= last && flow.steps().get(i).enabled())); return copy(flow, steps); }
+    private static FlowStep copyId(FlowStep s, String id) { return new FlowStep(id, s.name(), s.enabled(), s.notes(), s.requestTemplate(), s.extractRules(), s.injectRules(), s.preconditions(), s.errorStrategy(), s.lastResponseRaw(), s.triggerRule(), s.includeInAggregation(), s.conditionActionRules(), s.sendModeOverride(), s.manualInjectRulesEnabled(), s.targetRule(), s.organizerLog()); }
+
+    private record Vary(String name, String values) { }
+    private record Mutation(Scenario.Change change, String stepId, int later, String label, String cell) { }
+    private record Prepared(FlowDefinition flow, Map<String, String> variables) { }
+    private record CallResult(Map<String, String> outputs, String problem) { }
+    private record ValueCall(String function, Map<String, String> args, Scenario.Who who) { }
+    private record ValueKey(String function, Map<String, String> args, Scenario.Who who, String result) { }
+    private record Readings(Map<ValueKey, String> values, int atRequests, boolean success) { }
+    private record StepSent(StepExecutionRecord record, Scenario.Who who, String label) { }
+    private record ExpectedStep(String id, String label) { }
+    private record CaseOutcome(ScenarioResult result, Map<Integer, BigDecimal> measures, String unchangedFailure) { }
+    private static final class RequestLimit extends RuntimeException { }
+    private static final class Stopped extends RuntimeException { }
+    private static final class CaseState {
+        final RunState run; final Map<String, String> context; final Mutation mutation; final String label; final List<String> problems = new ArrayList<>(); final List<ScenarioResult.Sent> sent = new ArrayList<>(); final List<StepSent> blockSent = new ArrayList<>(); final List<ExpectedStep> blockExpected = new ArrayList<>(); Map<String, String> borrowed; int lastStatus; boolean stop;
+        CaseState(RunState run, Map<String, String> context, Mutation mutation, String label) { this.run = run; this.context = context; this.mutation = mutation; this.label = label; }
+    }
+    private static final class RunState {
+        final Scenario scenario; final ScenarioSetup setup; final Consumer<ScenarioResult> results; final Consumer<Progress> progress; final Memory memory = new Memory(); int cases; int requests; int runtimeFailures; Map<Integer, BigDecimal> normal = Map.of(); Readings after;
+        RunState(Scenario scenario, ScenarioSetup setup, Consumer<ScenarioResult> results, Consumer<Progress> progress) { this.scenario = scenario; this.setup = setup; this.results = results; this.progress = progress; }
+        void emit(ScenarioResult result) { results.accept(result); cases++; }
+    }
+    private static final class Memory {
+        long ok, hits;
+        List<ScenarioResult.Sent> keep(List<ScenarioResult.Sent> input, boolean hit) { List<ScenarioResult.Sent> out = new ArrayList<>(input.size()); long used = hit ? hits : ok; for (int i = 0; i < input.size(); i++) { var sent = input.get(i); boolean edge = i < 20 || i >= input.size() - 20; long size = sent.request().length() + sent.response().length(); if (!edge || used + size > TEXT_BUDGET) out.add(new ScenarioResult.Sent(sent.step(), sent.who(), sent.status(), "", "", sent.problem(), true, sent.origin())); else { out.add(sent); used += size; } } if (hit) hits = used; else ok = used; return List.copyOf(out); }
     }
 }

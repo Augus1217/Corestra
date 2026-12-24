@@ -20,6 +20,6 @@ public record ScenarioResult(int number, String label, String cell, Verdict verd
 
     public record Value(String label, String before, String after) { }
 
-    /** One request; texts are blank when dropped to save memory ({@code dropped}) or when it was not sent ({@code problem}). */
-    public record Sent(String step, String who, int status, String request, String response, String problem, boolean dropped) { }
+    /** One request to {@code origin} (scheme://host:port); texts are blank when dropped to save memory ({@code dropped}) or when it was not sent ({@code problem}). */
+    public record Sent(String step, String who, int status, String request, String response, String problem, boolean dropped, String origin) { }
 }

@@ -1,0 +1,40 @@
+corestra: scenario
+version: 1
+id: basic.currency-rounding
+name: Currency rounding
+about: Probe conversion edges for rounding that creates value across repeated transfers.
+functions:
+  - name: transfer
+    params: [amount]
+  - name: balance
+    returns: [sent, received]
+inputs:
+  - name: rate
+    value: '25200'
+    about: Source units for one destination unit.
+  - name: unit
+    value: '0.01'
+    about: Smallest destination currency unit.
+  - name: smallest
+    value: '1000'
+    about: Smallest source amount worth testing.
+run:
+  - vary: amount
+    values: 'rounding({{smallest}}, {{rate}}, {{unit}})'
+    do:
+      - repeat: '10'
+        do:
+          - call: transfer
+            with:
+              amount: '{{amount}}'
+rules:
+  - value:
+      - call: balance
+        get: sent
+      - call: balance
+        get: received
+        times: '{{rate}}'
+    measure: change
+    must: at-most
+    than: '0'
+    when: always

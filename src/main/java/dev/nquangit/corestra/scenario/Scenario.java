@@ -72,11 +72,13 @@ public record Scenario(String corestra, int version, String id, String name, Str
      */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     @JsonPropertyOrder({"call", "mutate", "repeat", "vary", "values", "as", "with", "changes", "do"})
-    public record Block(String call, String mutate, String repeat, String vary, String values, Who as, Map<String, String> with,
+    public record Block(@JsonInclude(JsonInclude.Include.NON_NULL) String call, @JsonInclude(JsonInclude.Include.NON_NULL) String mutate,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) String repeat, @JsonInclude(JsonInclude.Include.NON_NULL) String vary,
+                        String values, Who as, Map<String, String> with,
                         List<Change> changes, @JsonProperty("do") List<Block> blocks) {
         public enum Kind { CALL, MUTATE, REPEAT, VARY }
 
-        public Block { with = map(with); changes = list(changes); blocks = list(blocks); }
+        public Block { values = vary == null ? values : text(values); with = map(with); changes = list(changes); blocks = list(blocks); }
 
         public static Block call(String fn, Who as, Map<String, String> with) { return new Block(fn, null, null, null, null, as, with, null, null); }
         public static Block mutate(String fn, List<Change> changes) { return new Block(null, fn, null, null, null, Who.ME, null, changes, null); }

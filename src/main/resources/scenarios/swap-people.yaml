@@ -1,0 +1,13 @@
+corestra: scenario
+version: 1
+id: basic.swap-people
+name: Swap people
+about: Send each eligible object request as another person and check whether it is refused.
+functions:
+  - name: action
+    about: The flow whose object requests should stay private.
+run:
+  - mutate: action
+    changes: [other-person]
+rules:
+  - refuse: other

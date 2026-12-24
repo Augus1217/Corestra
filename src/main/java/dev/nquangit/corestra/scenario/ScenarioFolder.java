@@ -1,13 +1,46 @@
 package dev.nquangit.corestra.scenario;
 
+import com.fasterxml.jackson.core.JsonLocation;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
+
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.Path;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Pattern;
 
 /** Reads and writes scenario files ({@code *.yaml}); the file on disk is the only copy. Blocking: call off the EDT. */
 public final class ScenarioFolder {
+    private static final long MAX_BYTES = 256L * 1024;
+    private static final List<String> BUNDLED = List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "currency-rounding.yaml");
+    private static final ObjectMapper YAML = new ObjectMapper(YAMLFactory.builder()
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .disable(YAMLGenerator.Feature.WRITE_DOC_START_MARKER)
+            .enable(YAMLGenerator.Feature.MINIMIZE_QUOTES)
+            .build())
+            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private final Path root;
-    public ScenarioFolder(Path root) { this.root = root; }
+    private final Map<Path, Cached> cache = new HashMap<>();
+    public ScenarioFolder(Path root) { this.root = Objects.requireNonNull(root).toAbsolutePath().normalize(); }
 
     /** @param problem blank, or why the file cannot be used (scenario is then null); path null = bundled template */
     public record Entry(Path path, String group, Scenario scenario, String problem, long stamp) {
@@ -15,13 +48,175 @@ public final class ScenarioFolder {
     }
 
     /** Bundled templates, then every file under the folder by group (sub-folder) and name; broken files are listed too. */
-    public List<Entry> list() { throw new UnsupportedOperationException(); }
+    public List<Entry> list() {
+        List<Entry> entries = new ArrayList<>();
+        for (String name : BUNDLED) {
+            try (InputStream in = ScenarioFolder.class.getResourceAsStream("/scenarios/" + name)) {
+                if (in == null) { entries.add(new Entry(null, "Basic templates", null, "Bundled scenario is missing", 0)); continue; }
+                String yaml = new String(readLimited(in), StandardCharsets.UTF_8);
+                entries.add(new Entry(null, "Basic templates", read(yaml), "", hash(yaml.getBytes(StandardCharsets.UTF_8))));
+            } catch (Exception failed) { entries.add(new Entry(null, "Basic templates", null, oneLine(failed), 0)); }
+        }
+        if (Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            try (var paths = Files.walk(root, 3)) {
+                paths.filter(path -> !path.equals(root)).filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+                        .filter(path -> !Files.isSymbolicLink(path)).filter(ScenarioFolder::yaml)
+                        .filter(path -> root.relativize(path.toAbsolutePath().normalize()).getNameCount() <= 3)
+                        .filter(path -> !hidden(root.relativize(path))).sorted().forEach(path -> entries.add(fileEntry(path)));
+            } catch (IOException failed) {
+                entries.add(new Entry(root, "", null, oneLine(failed), 0));
+            }
+        }
+        Map<String, Integer> ids = new LinkedHashMap<>();
+        for (int i = 0; i < entries.size(); i++) {
+            Entry entry = entries.get(i);
+            if (entry.scenario() == null) continue;
+            Integer first = ids.putIfAbsent(entry.scenario().id(), i);
+            if (first != null) entries.set(i, new Entry(entry.path(), entry.group(), entry.scenario(),
+                    "Duplicate scenario id " + entry.scenario().id(), entry.stamp()));
+        }
+        entries.sort(Comparator.comparing(Entry::bundled).reversed().thenComparing(Entry::group)
+                .thenComparing(entry -> entry.scenario() == null ? "~" + String.valueOf(entry.path()) : entry.scenario().name(), String.CASE_INSENSITIVE_ORDER));
+        return List.copyOf(entries);
+    }
     /** Writes atomically. {@code previous} null = new file named after the scenario; throws {@link Changed} when the file is not the one read. */
-    public Entry save(Entry previous, Scenario scenario, boolean overwrite) throws IOException { throw new UnsupportedOperationException(); }
-    public void delete(Entry entry) throws IOException { throw new UnsupportedOperationException(); }
-    public static Scenario read(String yaml) throws IOException { throw new UnsupportedOperationException(); }
-    public static String write(Scenario scenario) throws IOException { throw new UnsupportedOperationException(); }
+    public Entry save(Entry previous, Scenario scenario, boolean overwrite) throws IOException {
+        Objects.requireNonNull(scenario, "scenario");
+        Files.createDirectories(root);
+        Path target;
+        if (previous != null) {
+            if (previous.bundled()) throw new IOException("Bundled templates cannot be overwritten");
+            target = inside(previous.path());
+            if (Files.isSymbolicLink(target)) throw new IOException("Symbolic links are not scenario files");
+            if (!overwrite && (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || stamp(target) != previous.stamp())) throw new Changed("The scenario changed on disk");
+        } else {
+            String base = slug(scenario.name()); if (base.isBlank()) base = slug(scenario.id()); if (base.isBlank()) base = "scenario";
+            target = root.resolve(base + ".yaml");
+            for (int suffix = 2; Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !overwrite; suffix++)
+                target = root.resolve(base + "-" + suffix + ".yaml");
+            target = inside(target);
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !overwrite) throw new IOException("Scenario file already exists");
+        }
+        Files.createDirectories(target.getParent());
+        String output = write(scenario);
+        Path temp = Files.createTempFile(target.getParent(), ".corestra-scenario-", ".tmp");
+        try {
+            Files.writeString(temp, output, StandardCharsets.UTF_8);
+            try { Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+            catch (AtomicMoveNotSupportedException unsupported) { Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING); }
+        } finally { Files.deleteIfExists(temp); }
+        cache.remove(target);
+        return fileEntry(target);
+    }
+
+    public void delete(Entry entry) throws IOException {
+        if (entry == null || entry.bundled()) throw new IOException("Bundled templates cannot be deleted");
+        Path path = inside(entry.path());
+        if (Files.isSymbolicLink(path)) throw new IOException("Symbolic links are not scenario files");
+        Files.deleteIfExists(path); cache.remove(path);
+    }
+
+    public static Scenario read(String yaml) throws IOException {
+        if (yaml == null) throw new IOException("Line 1: Empty scenario");
+        byte[] bytes = yaml.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_BYTES) throw new IOException("Line 1: Scenario files may not exceed 256 KB");
+        int aliasLine = anchorLine(yaml);
+        if (aliasLine > 0) throw new IOException("Line " + aliasLine + ": YAML anchors and aliases are not allowed");
+        try {
+            Scenario scenario = YAML.readValue(yaml, Scenario.class);
+            if (scenario == null) throw new IOException("Line 1: Empty scenario");
+            if (!Scenario.KIND.equals(scenario.corestra())) throw new IOException("Line 1: This is not a Corestra scenario");
+            if (scenario.version() > Scenario.VERSION) throw new IOException("Line 1: This scenario was made by a newer Corestra");
+            if (scenario.version() != Scenario.VERSION) throw new IOException("Line 1: Unsupported scenario version");
+            for (Scenario.Block block : ScenarioPlanner.flatten(scenario.run())) if (block.kind() == null)
+                throw new IOException("Line 1: Every block needs exactly one of call, mutate, repeat or vary");
+            return scenario;
+        } catch (JsonProcessingException failed) { throw parseError(failed); }
+        catch (IllegalArgumentException failed) { throw new IOException("Line 1: " + oneLine(failed), failed); }
+    }
+
+    public static String write(Scenario scenario) throws IOException {
+        String yaml = YAML.writeValueAsString(Objects.requireNonNull(scenario));
+        if (yaml.startsWith("---")) yaml = yaml.substring(yaml.indexOf('\n') + 1);
+        return yaml.endsWith("\n") ? yaml : yaml + "\n";
+    }
 
     /** The file changed on disk since it was read. */
     public static final class Changed extends IOException { public Changed(String message) { super(message); } }
+
+    private Entry fileEntry(Path path) {
+        try {
+            Path absolute = inside(path); long modified = Files.getLastModifiedTime(absolute, LinkOption.NOFOLLOW_LINKS).toMillis();
+            long size = Files.size(absolute); Cached old = cache.get(absolute);
+            if (old != null && old.modified == modified && old.size == size) return old.entry;
+            if (size > MAX_BYTES) return broken(absolute, "Line 1: Scenario files may not exceed 256 KB", modified, size);
+            byte[] bytes = Files.readAllBytes(absolute); long stamp = hash(bytes);
+            String group = group(absolute);
+            Entry entry;
+            try { entry = new Entry(absolute, group, read(new String(bytes, StandardCharsets.UTF_8)), "", stamp); }
+            catch (Exception failed) { entry = new Entry(absolute, group, null, oneLine(failed), stamp); }
+            cache.put(absolute, new Cached(modified, size, entry)); return entry;
+        } catch (Exception failed) { return new Entry(path, "", null, oneLine(failed), 0); }
+    }
+
+    private Entry broken(Path path, String problem, long modified, long size) {
+        Entry entry = new Entry(path, group(path), null, problem, modified ^ size); cache.put(path, new Cached(modified, size, entry)); return entry;
+    }
+
+    private String group(Path path) {
+        Path relative = root.relativize(path); return relative.getNameCount() <= 1 ? "" : relative.getName(0).toString();
+    }
+
+    private Path inside(Path path) throws IOException {
+        Path absolute = path.toAbsolutePath().normalize();
+        if (!absolute.startsWith(root)) throw new IOException("Scenario file is outside the folder");
+        Path realRoot = Files.exists(root, LinkOption.NOFOLLOW_LINKS) ? root.toRealPath() : root;
+        Path existing = Files.exists(absolute, LinkOption.NOFOLLOW_LINKS) ? absolute : absolute.getParent();
+        if (existing != null && Files.exists(existing, LinkOption.NOFOLLOW_LINKS)
+                && !existing.toRealPath().startsWith(realRoot)) throw new IOException("Scenario file is outside the folder");
+        return absolute;
+    }
+
+    private long stamp(Path path) throws IOException {
+        if (Files.size(path) > MAX_BYTES) return Files.getLastModifiedTime(path).toMillis() ^ Files.size(path);
+        return hash(Files.readAllBytes(path));
+    }
+
+    private static boolean yaml(Path path) { String name = path.getFileName().toString().toLowerCase(Locale.ROOT); return name.endsWith(".yaml") || name.endsWith(".yml"); }
+    private static boolean hidden(Path relative) { for (Path part : relative) if (part.toString().startsWith(".")) return true; return false; }
+    private static String slug(String value) {
+        String text = Normalizer.normalize(Objects.requireNonNullElse(value, "").replace('đ', 'd').replace('Đ', 'D'), Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("(^-|-$)", "");
+        return text.length() > 80 ? text.substring(0, 80).replaceAll("-$", "") : text;
+    }
+
+    private static int anchorLine(String yaml) {
+        String[] lines = yaml.split("\\R", -1);
+        Pattern token = Pattern.compile("(^|[\\s:\\[,])([&*])[A-Za-z0-9_-]+(?=($|[\\s,}\\]]))|^\\s*<<\\s*:");
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i]; boolean single = false, dbl = false; StringBuilder visible = new StringBuilder();
+            for (int p = 0; p < line.length(); p++) { char c = line.charAt(p);
+                if (c == '#' && !single && !dbl) break;
+                if (c == '\'' && !dbl) single = !single; else if (c == '"' && !single && (p == 0 || line.charAt(p - 1) != '\\')) dbl = !dbl;
+                visible.append(single || dbl ? ' ' : c);
+            }
+            if (token.matcher(visible).find()) return i + 1;
+        }
+        return 0;
+    }
+
+    private static byte[] readLimited(InputStream in) throws IOException {
+        byte[] bytes = in.readNBytes((int) MAX_BYTES + 1); if (bytes.length > MAX_BYTES) throw new IOException("Scenario files may not exceed 256 KB"); return bytes;
+    }
+    private static IOException parseError(JsonProcessingException failed) {
+        JsonLocation at = failed.getLocation(); int line = at == null || at.getLineNr() < 1 ? 1 : at.getLineNr();
+        return new IOException("Line " + line + ": " + oneLine(failed), failed);
+    }
+    private static String oneLine(Throwable failed) {
+        String message = Objects.requireNonNullElse(failed.getMessage(), failed.getClass().getSimpleName());
+        int newline = message.indexOf('\n'); if (newline >= 0) message = message.substring(0, newline);
+        return message.replace(" at [Source: UNKNOWN; byte offset: #UNKNOWN]", "").strip();
+    }
+    private static long hash(byte[] bytes) { long hash = 0xcbf29ce484222325L; for (byte b : bytes) { hash ^= b & 0xff; hash *= 0x100000001b3L; } return hash; }
+    private record Cached(long modified, long size, Entry entry) { }
 }

@@ -1,0 +1,22 @@
+corestra: scenario
+version: 1
+id: basic.break-the-flow
+name: Break the flow
+about: Change one request at a time to find steps the server trusts too much.
+functions:
+  - name: action
+    about: The multi-step action to test.
+  - name: worth
+    returns: [value]
+    about: Reads the value affected by the action.
+run:
+  - mutate: action
+    changes: [skip, repeat, again-later, swap, borrow]
+rules:
+  - value:
+      - call: worth
+        get: value
+    measure: change
+    must: at-most
+    than: normal
+    when: accepted
