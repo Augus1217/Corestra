@@ -1,10 +1,10 @@
 package dev.nquangit.corestra.ui.scenario;
 
 import dev.nquangit.corestra.flow.FlowDefinition;
-import dev.nquangit.corestra.flow.FlowGroups;
 import dev.nquangit.corestra.scenario.FunctionSlots;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.Scenario;
+import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.ui.component.FormDialogs;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.StyledButton;
@@ -37,17 +37,18 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Edits a project function and connects its named parameters/results to a Flowise flow. */
+/** Edits a project function and connects its named parameters/results to a flow. */
 final class FunctionDialog {
     private FunctionDialog() { }
 
     static Optional<ProjectFunction> show(Component parent, ProjectFunction current, Scenario.Fn required,
-                                          List<FlowDefinition> flows) {
+                                          ScenarioFlows source) {
+        List<FlowDefinition> flows = source.all();
         if (flows.isEmpty()) {
-            MessageDialogs.showMessageDialog(parent, "Create a Flowise flow first.", "Function", javax.swing.JOptionPane.INFORMATION_MESSAGE);
+            MessageDialogs.showMessageDialog(parent, "Create a flow in Flowise or Manual Testing first.", "Function", javax.swing.JOptionPane.INFORMATION_MESSAGE);
             return Optional.empty();
         }
-        Editor editor = new Editor(current, required, flows);
+        Editor editor = new Editor(current, required, flows, source);
         while (FormDialogs.showForm(parent, editor.panel, current == null ? "New function from a flow" : "Edit function",
                 "scenario.projectFunction")) {
             String problem = editor.problem();
@@ -71,14 +72,16 @@ final class FunctionDialog {
         final List<Row> returns = new ArrayList<>();
         final ProjectFunction current;
         final List<FlowDefinition> flows;
+        final ScenarioFlows source;
         SwingWorker<Choices, Void> worker;
         String suggestedName = "";
-        Choices choices = new Choices(List.of(), List.of());
+        Choices choices = new Choices(List.of(), List.of(), List.of());
 
-        Editor(ProjectFunction current, Scenario.Fn required, List<FlowDefinition> flows) {
+        Editor(ProjectFunction current, Scenario.Fn required, List<FlowDefinition> flows, ScenarioFlows source) {
+            this.source = source;
             this.current = current;
             this.flows = List.copyOf(flows);
-            List<String> labels = UniqueLabels.of(flows.stream().map(FlowGroups::displayName).toList());
+            List<String> labels = UniqueLabels.of(flows.stream().map(source::label).toList());
             FlowItem[] items = new FlowItem[flows.size()];
             for (int i = 0; i < flows.size(); i++) items[i] = new FlowItem(flows.get(i), labels.get(i));
             flow = new JComboBox<>(items);
@@ -136,19 +139,22 @@ final class FunctionDialog {
             if (current == null && name.getText().equals(suggestedName)) name.setText(suggestedName = selected.name());
             worker = new SwingWorker<>() {
                 @Override protected Choices doInBackground() {
-                    return new Choices(FunctionSlots.params(selected), FunctionSlots.returns(selected));
+                    boolean manual = source.manual(selected.id());
+                    return new Choices(FunctionSlots.params(selected, manual), FunctionSlots.returns(selected), FunctionSlots.needs(selected, manual));
                 }
 
                 @Override protected void done() {
                     if (isCancelled()) return;
                     try {
                         choices = get();
-                        problem.setText(" ");
+                        rebuildRows();
+                        return;
                     } catch (Exception exception) {
-                        choices = new Choices(List.of(), List.of());
+                        choices = new Choices(List.of(), List.of(), List.of());
+                        rebuildRows();
+                        problem.setForeground(UiPalette.Tone.BAD.foreground());
                         problem.setText("Could not read this flow.");
                     }
-                    rebuildRows();
                 }
             };
             worker.execute();
@@ -163,6 +169,17 @@ final class FunctionDialog {
             slots.revalidate();
             slots.repaint();
             setRowsEnabled(true);
+            showNeeds();
+        }
+
+        /** Names the variables nothing fills in: the flow could not be sent, and it is better known now than at the first run. */
+        void showNeeds() {
+            if (flow.getSelectedItem() == null) return;
+            List<String> open = new ArrayList<>(choices.needs);
+            for (Row row : params) if (row.choice() != null && row.choice().slot().isVariable()) open.remove(row.choice().slot().selector());
+            problem.setForeground(UiPalette.Tone.WARN.foreground());
+            problem.setText(open.isEmpty() ? " " : "The flow also needs " + String.join(", ", open) + ". Add a parameter, or set a default in its Flow settings.");
+            problem.setToolTipText(open.isEmpty() ? null : Tooltips.text(problem.getText()));
         }
 
         void addRow(List<Row> rows, boolean parameter) {
@@ -252,13 +269,16 @@ final class FunctionDialog {
                 FunctionSlots.Choice best = stored == null ? FunctionSlots.best(options, name)
                         : options.stream().filter(choice -> choice.slot().equals(stored)).findFirst().orElse(null);
                 combo.setSelectedItem(best);
-                preview = new JLabel(best == null ? "Not connected" : best.preview());
+                preview = new JLabel(best != null ? best.preview() : !options.isEmpty() ? "Not connected"
+                        : owner == returns ? "Nothing to choose from: the flow has no saved response and extracts no variable. Run it once, or add an extract rule."
+                        : "Nothing to choose from: the flow has no field or variable to fill in.");
                 preview.setForeground(best == null ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
                 preview.setToolTipText(Tooltips.text(preview.getText()));
                 combo.addActionListener(event -> {
                     FunctionSlots.Choice choice = choice();
                     preview.setText(choice == null ? "Not connected" : choice.preview());
                     preview.setForeground(choice == null ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
+                    showNeeds();
                 });
                 GridBagConstraints left = new GridBagConstraints();
                 left.gridx = 0; left.gridy = 0; left.gridheight = 2; left.anchor = GridBagConstraints.NORTHWEST;
@@ -287,7 +307,7 @@ final class FunctionDialog {
         }
     }
 
-    private record Choices(List<FunctionSlots.Choice> params, List<FunctionSlots.Choice> returns) { }
+    private record Choices(List<FunctionSlots.Choice> params, List<FunctionSlots.Choice> returns, List<String> needs) { }
     private record FlowItem(FlowDefinition flow, String label) { @Override public String toString() { return label; } }
 
     private static final class ChoiceRenderer extends javax.swing.DefaultListCellRenderer {

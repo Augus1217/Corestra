@@ -1,9 +1,8 @@
 package dev.nquangit.corestra.ui.scenario;
 
 import burp.api.montoya.MontoyaApi;
-import dev.nquangit.corestra.flow.FlowDefinition;
-import dev.nquangit.corestra.flow.FlowGroups;
 import dev.nquangit.corestra.scenario.ProjectFunction;
+import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.scenario.ScenarioProject;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
 import dev.nquangit.corestra.ui.component.EmptyHint;
@@ -45,7 +44,7 @@ import java.util.stream.Collectors;
 final class FunctionsView extends JPanel {
     private final ScenarioProject project;
     private final ScenarioRunner runner;
-    private final Supplier<List<FlowDefinition>> flows;
+    private final ScenarioFlows flows;
     private final Supplier<List<ScenariosPanel.Person>> people;
     private final Function<String, List<String>> usedBy;
     private final BooleanSupplier busy;
@@ -64,7 +63,7 @@ final class FunctionsView extends JPanel {
     private Thread trying;
 
     /** @param usedBy names of the scenarios that use a function; @param busy a scenario is running */
-    FunctionsView(ScenarioProject project, ScenarioRunner runner, Supplier<List<FlowDefinition>> flows, Supplier<List<ScenariosPanel.Person>> people,
+    FunctionsView(ScenarioProject project, ScenarioRunner runner, ScenarioFlows flows, Supplier<List<ScenariosPanel.Person>> people,
                   Function<String, List<String>> usedBy, BooleanSupplier busy, Runnable changed, MontoyaApi api) {
         super(new BorderLayout());
         this.project = project;
@@ -128,11 +127,11 @@ final class FunctionsView extends JPanel {
         return row < 0 || row >= model.rows.size() ? null : model.rows.get(row);
     }
 
-    private void create() { FunctionDialog.show(this, null, null, flows.get()).ifPresent(this::save); }
+    private void create() { FunctionDialog.show(this, null, null, flows).ifPresent(this::save); }
 
     private void edit() {
         ProjectFunction function = selected();
-        if (function != null) FunctionDialog.show(this, function, null, flows.get()).ifPresent(this::save);
+        if (function != null) FunctionDialog.show(this, function, null, flows).ifPresent(this::save);
     }
 
     private void save(ProjectFunction function) {
@@ -232,7 +231,7 @@ final class FunctionsView extends JPanel {
 
         void set(List<ProjectFunction> functions) {
             Map<String, String> names = new HashMap<>();
-            flows.get().forEach(flow -> names.put(flow.id(), FlowGroups.displayName(flow)));
+            flows.all().forEach(flow -> names.put(flow.id(), flows.label(flow)));
             flowNames = names;
             users = functions.stream().map(function -> String.join(", ", usedBy.apply(function.id()))).toList();
             rows = List.copyOf(functions);

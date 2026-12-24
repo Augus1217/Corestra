@@ -155,6 +155,16 @@ class ScenarioCoreTest {
         assertTrue(new StoredScenarioProject(persistence).setup("scenario").functions().isEmpty());
     }
 
+    @Test void aSetupSavedBeforeResetExistedStillLoads() {
+        Map<String, String> data = new HashMap<>(); Persistence persistence = persistence(data);
+        new StoredScenarioProject(persistence).saveSetup("s", ScenarioSetup.empty().withBefore("clear"));
+        assertEquals("clear", new StoredScenarioProject(persistence).setup("s").before());
+        data.replaceAll((key, json) -> json.replaceAll(",?\\s*\"before\"\\s*:\\s*\"clear\"", ""));
+        assertFalse(data.get(StoredScenarioProject.STORAGE_KEY).contains("before"));
+        assertEquals("", new StoredScenarioProject(persistence).setup("s").before());
+        assertNull(data.get(StoredScenarioProject.STORAGE_KEY + ".quarantine"));
+    }
+
     @Test void projectStoreQuarantinesUnreadableJson() {
         Map<String, String> data = new HashMap<>(); data.put(StoredScenarioProject.STORAGE_KEY, "{");
         new StoredScenarioProject(persistence(data));

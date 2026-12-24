@@ -14,9 +14,10 @@ import java.util.Map;
  * @param skippedCells {@code CHANGE:stepId} pairs of Mutate blocks switched off in this project
  * @param maxRequests  a run stops at this many requests
  * @param waitMillis   wait before values are read after a case
+ * @param before       project function that puts things back before every case (no parameters); blank = none
  */
 public record ScenarioSetup(Map<String, Passed> functions, Map<String, String> inputs, String me, String other,
-                            List<String> skippedCells, int maxRequests, int waitMillis) {
+                            List<String> skippedCells, int maxRequests, int waitMillis, String before) {
     public static final int DEFAULT_MAX_REQUESTS = 500;
 
     public ScenarioSetup {
@@ -26,6 +27,7 @@ public record ScenarioSetup(Map<String, Passed> functions, Map<String, String> i
         skippedCells = skippedCells == null ? List.of() : List.copyOf(skippedCells);
         maxRequests = maxRequests <= 0 ? DEFAULT_MAX_REQUESTS : Math.min(maxRequests, 20_000);
         waitMillis = Math.clamp(waitMillis, 0, 60_000);
+        before = before == null ? "" : before;
     }
 
     /** {@code names}: scenario parameter/result name → name in the project function, only where they differ. */
@@ -34,10 +36,11 @@ public record ScenarioSetup(Map<String, Passed> functions, Map<String, String> i
         public String name(String scenarioName) { return names.getOrDefault(scenarioName, scenarioName); }
     }
 
-    public static ScenarioSetup empty() { return new ScenarioSetup(null, null, "", "", null, 0, 0); }
-    public ScenarioSetup withFunctions(Map<String, Passed> value) { return new ScenarioSetup(value, inputs, me, other, skippedCells, maxRequests, waitMillis); }
-    public ScenarioSetup withInputs(Map<String, String> value) { return new ScenarioSetup(functions, value, me, other, skippedCells, maxRequests, waitMillis); }
-    public ScenarioSetup withPeople(String me, String other) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis); }
-    public ScenarioSetup withSkippedCells(List<String> value) { return new ScenarioSetup(functions, inputs, me, other, value, maxRequests, waitMillis); }
-    public ScenarioSetup withLimits(int maxRequests, int waitMillis) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis); }
+    public static ScenarioSetup empty() { return new ScenarioSetup(null, null, "", "", null, 0, 0, ""); }
+    public ScenarioSetup withFunctions(Map<String, Passed> value) { return new ScenarioSetup(value, inputs, me, other, skippedCells, maxRequests, waitMillis, before); }
+    public ScenarioSetup withInputs(Map<String, String> value) { return new ScenarioSetup(functions, value, me, other, skippedCells, maxRequests, waitMillis, before); }
+    public ScenarioSetup withPeople(String me, String other) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before); }
+    public ScenarioSetup withSkippedCells(List<String> value) { return new ScenarioSetup(functions, inputs, me, other, value, maxRequests, waitMillis, before); }
+    public ScenarioSetup withBefore(String functionId) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, functionId); }
+    public ScenarioSetup withLimits(int maxRequests, int waitMillis) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before); }
 }

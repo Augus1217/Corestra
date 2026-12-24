@@ -17,7 +17,11 @@ public record ScenarioResult(int number, String label, String cell, Verdict verd
     public ScenarioResult { reasons = List.copyOf(reasons); values = List.copyOf(values); sent = List.copyOf(sent); }
 
     /** PROVEN = a value broke a rule; CHECK = a person was not refused, look at the response; NO_ANSWER = could not run or read. */
-    public enum Verdict { PROVEN, CHECK, NO_ANSWER, OK }
+    public enum Verdict {
+        PROVEN("Proven"), CHECK("Check"), NO_ANSWER("No verdict"), OK("OK");
+        public final String words;
+        Verdict(String words) { this.words = words; }
+    }
 
     public record Value(String label, String before, String after) { }
 

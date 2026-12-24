@@ -59,11 +59,10 @@ public final class StoredScenarioProject implements ScenarioProject {
     @Override public synchronized void deleteFunction(String id) {
         load();
         if (functions.remove(id) == null) return;
-        setups.replaceAll((scenario, setup) -> new ScenarioSetup(
+        setups.replaceAll((scenario, setup) -> setup.withFunctions(
                 setup.functions().entrySet().stream().filter(entry -> !entry.getValue().functionId().equals(id))
                         .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue,
-                                (left, right) -> left, LinkedHashMap::new)),
-                setup.inputs(), setup.me(), setup.other(), setup.skippedCells(), setup.maxRequests(), setup.waitMillis()));
+                                (left, right) -> left, LinkedHashMap::new)))); // "before each case" stays, so the page can say it is gone
         save();
     }
 

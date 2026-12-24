@@ -7,9 +7,11 @@ import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.scenario.BlockTree;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.Scenario;
+import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.scenario.ScenarioFolder;
 import dev.nquangit.corestra.scenario.ScenarioPlanner;
 import dev.nquangit.corestra.scenario.ScenarioProject;
+import dev.nquangit.corestra.scenario.ScenarioReport;
 import dev.nquangit.corestra.scenario.ScenarioResult;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
 import dev.nquangit.corestra.scenario.ScenarioSetup;
@@ -90,7 +92,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private final ScenarioProject project;
     private final ScenarioPlanner planner;
     private final ScenarioRunner runner;
-    private final Supplier<List<FlowDefinition>> flows;
+    private final ScenarioFlows flows;
     private final Supplier<List<Person>> people;
     private final Supplier<Path> folderPath;
     private final Consumer<Path> setFolder;
@@ -114,6 +116,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private final StyledButton run = StyledButton.primary("▶ Test");
     private final JComboBox<Person> me = new JComboBox<>();
     private final JComboBox<Person> other = new JComboBox<>();
+    private final JComboBox<Person> before = new JComboBox<>();
     private final JLabel otherLabel = new JLabel("and the other person");
     private final JTextField maxRequests = new JTextField(5);
     private final JTextField waitMillis = new JTextField(5);
@@ -167,7 +170,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
      * Creates the Scenarios workspace. Folder and engine work is kept off Swing's event-dispatch thread.
      */
     public ScenariosPanel(ScenarioProject project, ScenarioPlanner planner, ScenarioRunner runner,
-                          Supplier<List<FlowDefinition>> flows, Supplier<List<Person>> people,
+                          ScenarioFlows flows, Supplier<List<Person>> people,
                           Supplier<Path> folder, Consumer<Path> setFolder, MontoyaApi api) {
         super(new BorderLayout());
         this.project = Objects.requireNonNull(project);
@@ -182,13 +185,13 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         setupSave.setRepeats(false);
         drain.setRepeats(true);
         drain.start();
-        results = new ResultsView(api, this::runAgain);
+        results = new ResultsView(api, this::runAgain, this::saveReport);
         plan = new ScenarioCanvas(() -> scenario, selected -> { if (selected != null) openEditor(selected); }, null);
         forms = new ScenarioForms(editor, () -> scenario, formActions());
         canvas = new ScenarioCanvas(() -> scenario, this::select, canvasActions());
         editor.add(canvas, BorderLayout.CENTER);
         editor.setFocusable(true);
-        functionsView = new FunctionsView(project, runner, this::safeFlows, people, this::usedBy, () -> running, this::projectChanged, api);
+        functionsView = new FunctionsView(project, runner, flows, people, this::usedBy, () -> running, this::projectChanged, api);
         inputRow = row("Inputs", inputFields);
         libraryActions = RowActions.on(library.list)
                 .add("New scenario", this::newScenario)
@@ -264,6 +267,11 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         redo.addActionListener(event -> redo());
         me.addActionListener(event -> peopleChanged());
         other.addActionListener(event -> peopleChanged());
+        before.addActionListener(event -> {
+            if (!fillingPeople && !running && before.getSelectedItem() instanceof Person chosen) changeSetup(setup.withBefore(chosen.id()));
+        });
+        before.setToolTipText("A function that puts things back, such as emptying the cart, so that one case does not change the next. "
+                + "Only functions without parameters are listed. It runs as the first person under Run as.");
         title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 2f));
         about.setForeground(UiPalette.muted());
         saved.setForeground(UiPalette.muted());
@@ -292,9 +300,12 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         limits.add(waitMillis);
         limits.add(new JLabel("ms before values are read again"));
         for (JTextField field : List.of(maxRequests, waitMillis)) onCommit(field, this::limitsChanged);
+        JPanel reset = wrap();
+        reset.add(before);
+        reset.add(new JLabel("runs before each case, to put things back"));
         JPanel setupRows = new JPanel();
         setupRows.setLayout(new javax.swing.BoxLayout(setupRows, javax.swing.BoxLayout.Y_AXIS));
-        for (JComponent line : List.of(row("Functions", functionChips), row("Run as", people), inputRow, row("Limits", limits))) setupRows.add(line);
+        for (JComponent line : List.of(row("Functions", functionChips), row("Run as", people), inputRow, row("Reset", reset), row("Limits", limits))) setupRows.add(line);
         setupRows.setBorder(BorderFactory.createCompoundBorder(new ThemeBorder(1, 0, 1, 0, UiPalette::line), BorderFactory.createEmptyBorder(4, 6, 4, 6)));
 
         JPanel last = new JPanel(new BorderLayout(10, 0));
@@ -497,11 +508,23 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         inputRow.setVisible(!scenario.inputs().isEmpty());
         maxRequests.setText(String.valueOf(setup.maxRequests()));
         waitMillis.setText(String.valueOf(setup.waitMillis()));
-        setupControls.addAll(List.of(maxRequests, waitMillis, me, other));
+        setupControls.addAll(List.of(maxRequests, waitMillis, me, other, before));
+        fillBefore(projectFunctions);
         boolean two = ScenarioPlanner.usesOther(scenario);
         otherLabel.setVisible(two);
         other.setVisible(two);
         setupControls.forEach(component -> component.setEnabled(!running));
+    }
+
+    private void fillBefore(Map<String, ProjectFunction> functions) {
+        fillingPeople = true;
+        before.removeAllItems();
+        before.addItem(new Person("", "Nothing"));
+        List<ProjectFunction> usable = functions.values().stream().filter(function -> function.params().isEmpty() || function.id().equals(setup.before())).toList();
+        List<String> labels = UniqueLabels.of(usable.stream().map(ProjectFunction::name).toList());
+        for (int i = 0; i < usable.size(); i++) before.addItem(new Person(usable.get(i).id(), labels.get(i)));
+        selectPerson(before, setup.before(), "Deleted function");
+        fillingPeople = false;
     }
 
     private void inputChanged(Scenario.Input input, String text) {
@@ -558,8 +581,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         for (ScenarioFolder.Entry candidate : entries) {
             Scenario value = candidate.scenario();
             if (value == null) continue;
-            Map<String, ScenarioSetup.Passed> passed = (value.id().equals(scenario.id()) ? setup : project.setup(value.id())).functions();
-            if (value.functions().stream().map(fn -> passed.get(fn.name())).anyMatch(p -> p != null && functionId.equals(p.functionId()))) names.add(value.name());
+            ScenarioSetup used = value.id().equals(scenario.id()) ? setup : project.setup(value.id());
+            Map<String, ScenarioSetup.Passed> passed = used.functions();
+            if (used.before().equals(functionId) || value.functions().stream().map(fn -> passed.get(fn.name())).anyMatch(p -> p != null && functionId.equals(p.functionId()))) names.add(value.name());
         }
         return names;
     }
@@ -574,13 +598,13 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             options.add(new ChooserPopup.Option(label, signature(candidate), candidate == current, false,
                     () -> pick(required, candidate)).inGroup("Project functions"));
         }
-        options.add(new ChooserPopup.Option("New function from a flow…", "Connect a Flowise flow", false, true,
-                () -> FunctionDialog.show(this, null, required, safeFlows()).ifPresent(function -> {
+        options.add(new ChooserPopup.Option("New function from a flow…", "Connect a flow of Flowise or Manual Testing", false, true,
+                () -> FunctionDialog.show(this, null, required, flows).ifPresent(function -> {
                     project.saveFunction(function);
                     bind(required, function);
                 })).inGroup("Actions"));
         if (current != null) options.add(new ChooserPopup.Option("Edit…", current.name(), false, true,
-                () -> FunctionDialog.show(this, current, required, safeFlows()).ifPresent(function -> {
+                () -> FunctionDialog.show(this, current, required, flows).ifPresent(function -> {
                     project.saveFunction(function);
                     bind(required, function);
                 })).inGroup("Actions"));
@@ -590,7 +614,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
 
     private List<FlowDefinition> safeFlows() {
-        try { return List.copyOf(flows.get()); } catch (RuntimeException failure) { ioError("Could not read the flows", failure); return List.of(); }
+        try { return flows.all(); } catch (RuntimeException failure) { ioError("Could not read the flows", failure); return List.of(); }
     }
 
     static String signature(ProjectFunction function) {
@@ -601,7 +625,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     /** A function with too few parameters or results is completed first; what it already has stays for the other scenarios. */
     private void pick(Scenario.Fn required, ProjectFunction function) {
         if (function.params().size() >= required.params().size() && function.returns().size() >= required.returns().size()) bind(required, function);
-        else FunctionDialog.show(this, function, required, safeFlows()).ifPresent(completed -> {
+        else FunctionDialog.show(this, function, required, flows).ifPresent(completed -> {
             project.saveFunction(completed);
             bind(required, completed);
         });
@@ -685,17 +709,17 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         other.removeAllItems();
         choices(people, "As captured").forEach(me::addItem);
         choices(people, "Not chosen").forEach(other::addItem);
-        selectPerson(me, setup.me());
-        selectPerson(other, setup.other());
+        selectPerson(me, setup.me(), GONE);
+        selectPerson(other, setup.other(), GONE);
         fillingPeople = false;
     }
 
-    private static void selectPerson(JComboBox<Person> combo, String id) {
+    private static void selectPerson(JComboBox<Person> combo, String id, String gone) {
         for (int i = 0; i < combo.getItemCount(); i++) if (combo.getItemAt(i).id().equals(id)) {
             combo.setSelectedIndex(i);
             return;
         }
-        combo.addItem(new Person(id, GONE)); // never shown as "As captured": that is not who would be sent
+        combo.addItem(new Person(id, gone)); // never shown as "As captured": that is not who would be sent
         combo.setSelectedIndex(combo.getItemCount() - 1);
     }
 
@@ -1129,6 +1153,26 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                 SwingUtilities.invokeLater(() -> Toast.success(this, "Scenario exported"));
             } catch (IOException | RuntimeException failure) {
                 SwingUtilities.invokeLater(() -> ioError("Could not export scenario", failure));
+            }
+        });
+    }
+
+    private void saveReport() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new java.io.File(fileName(scenario.name()) + "-results.md"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        java.io.File file = chooser.getSelectedFile();
+        if (file.exists() && MessageDialogs.showConfirmDialog(this, "Replace “" + file.getName() + "”?", "Save report",
+                javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
+        String name = scenario.name(), about = scenario.about();
+        List<ScenarioResult> rows = results.rows();
+        ScenarioRunner.Summary summary = results.summary();
+        background.execute(() -> {
+            try {
+                Files.writeString(file.toPath(), ScenarioReport.run(name, about, summary, rows));
+                SwingUtilities.invokeLater(() -> Toast.success(this, "Report saved to " + file.getName()));
+            } catch (IOException | RuntimeException failure) {
+                SwingUtilities.invokeLater(() -> ioError("Could not save the report", failure));
             }
         });
     }

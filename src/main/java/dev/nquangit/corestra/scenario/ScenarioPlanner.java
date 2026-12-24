@@ -32,9 +32,23 @@ public final class ScenarioPlanner {
     private final Function<String, Optional<ProjectFunction>> functions;
     private final Function<String, Optional<FlowDefinition>> flows;
 
+    private final java.util.function.Predicate<String> manual;
+
     public ScenarioPlanner(Function<String, Optional<ProjectFunction>> functions, Function<String, Optional<FlowDefinition>> flows) {
-        this.functions = functions; this.flows = flows;
+        this(functions, flows, id -> false);
     }
+    /** @param manual whether the flow with this id comes from Manual Testing: its requests hold {@code {{variables}}} */
+    public ScenarioPlanner(Function<String, Optional<ProjectFunction>> functions, Function<String, Optional<FlowDefinition>> flows, java.util.function.Predicate<String> manual) {
+        this.functions = functions; this.flows = flows; this.manual = manual;
+    }
+
+    /** Variables of the flow that neither it nor the given parameters fill in; empty when conditions may skip the step that needs one. */
+    private List<String> unfilled(FlowDefinition flow, java.util.stream.Stream<ProjectFunction.Slot> given) {
+        if (FlowStepEffective.materialize(flow).steps().stream().anyMatch(step -> !step.preconditions().isEmpty() || !step.conditionActionRules().isEmpty())) return List.of();
+        Set<String> filled = given.filter(slot -> slot != null && slot.isVariable()).map(ProjectFunction.Slot::selector).collect(java.util.stream.Collectors.toSet());
+        return FunctionSlots.needs(flow, manual.test(flow.id())).stream().filter(name -> !filled.contains(name)).toList();
+    }
+    private static String unfilled(List<String> names) { return "the flow needs " + String.join(", ", names) + ", and nothing gives it a value; set a default in its Flow settings"; }
 
     /** Problems of the scenario file itself, without any project; empty = valid. */
     public static List<String> problems(Scenario scenario) {
@@ -116,6 +130,16 @@ public final class ScenarioPlanner {
                 : orderCases > 0 ? saturatingMultiply(combinations, orderCases * (baseRequests + reads) + orderRequests)
                 : saturatingMultiply(combinations, baseRequests + reads);
         if (cases > MAX_CASES) out.add("Scenario makes more than 5000 cases");
+        if (!setup.before().isBlank()) {
+            ProjectFunction before = functions.apply(setup.before()).orElse(null);
+            FlowDefinition flow = before == null ? null : flows.apply(before.flowId()).orElse(null);
+            if (before == null) out.add("The function to run before each case was deleted; choose another, or Nothing");
+            else if (!before.params().isEmpty()) out.add("Before each case: " + before.name() + " has parameters, so it cannot run there");
+            else if (flow == null) out.add("Before each case: the flow of " + before.name() + " is missing");
+            else if (!flow.enabled() || flow.steps().stream().noneMatch(FlowStep::enabled)) out.add("Before each case: the flow of " + before.name() + " is off");
+            else if (!unfilled(flow, java.util.stream.Stream.empty()).isEmpty()) out.add("Before each case: " + unfilled(unfilled(flow, java.util.stream.Stream.empty())));
+            else requests += saturatingMultiply(cases + 1, flow.steps().stream().filter(FlowStep::enabled).count());
+        }
 
         for (Scenario.Fn fn : scenario.functions()) {
             ScenarioSetup.Passed passed = setup.functions().get(fn.name());
@@ -133,6 +157,8 @@ public final class ScenarioPlanner {
             for (String result : fn.returns()) if (!project.returns().containsKey(passed.name(result)))
                 out.add(fn.name() + ": " + result + " is not connected to the flow");
             Set<String> on = flow.steps().stream().filter(FlowStep::enabled).map(FlowStep::id).collect(java.util.stream.Collectors.toSet());
+            List<String> unfilled = unfilled(flow, fn.params().stream().map(param -> project.params().get(passed.name(param))));
+            if (!unfilled.isEmpty()) out.add(fn.name() + ": " + unfilled(unfilled));
             fn.params().forEach(param -> slotProblem(fn, param, project.params().get(passed.name(param)), on, out));
             fn.returns().forEach(result -> slotProblem(fn, result, project.returns().get(passed.name(result)), on, out));
         }
@@ -513,8 +539,7 @@ public final class ScenarioPlanner {
 
     private static boolean usesAny(FlowStep step, Set<String> variables) {
         if (step.injectRules().stream().filter(r -> r.enabled()).flatMap(r -> r.referencedVariableKeys().stream()).anyMatch(variables::contains)) return true;
-        String request = step.requestTemplate().pathAndQuery() + "\n" + String.join("\n", step.requestTemplate().headerLines()) + "\n" + step.requestTemplate().body();
-        return variables.stream().anyMatch(v -> request.contains("{{" + v + "}}"));
+        return dev.nquangit.corestra.flow.ManualRequestTemplate.variableKeys(step.requestTemplate()).stream().anyMatch(variables::contains);
     }
 
     static List<Scenario.Block> flatten(List<Scenario.Block> blocks) {

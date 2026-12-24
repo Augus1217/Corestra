@@ -1,6 +1,12 @@
 package dev.nquangit.corestra.ui.scenario;
 
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.http.HttpService;
+import burp.api.montoya.http.message.requests.HttpRequest;
+import burp.api.montoya.http.message.responses.HttpResponse;
+import dev.nquangit.corestra.diagnostics.CorestraLog;
+import dev.nquangit.corestra.flow.execution.OrganizerLog;
+import dev.nquangit.corestra.scenario.ScenarioReport;
 import dev.nquangit.corestra.scenario.ScenarioResult;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
 import dev.nquangit.corestra.ui.component.EmptyHint;
@@ -8,6 +14,8 @@ import dev.nquangit.corestra.ui.component.MenuGroup;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.SegmentedControl;
 import dev.nquangit.corestra.ui.component.StatusPill;
+import dev.nquangit.corestra.ui.component.StyledButton;
+import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.UiPalette;
 import dev.nquangit.corestra.ui.component.WrappedText;
 
@@ -65,10 +73,13 @@ final class ResultsView extends JPanel {
     private final JLabel plannedTitle = new JLabel();
     private final DefaultListModel<String> planned = new DefaultListModel<>();
     private final Consumer<String> again;
+    private final javax.swing.JButton save = StyledButton.ghost("Save report…");
 
-    /** @param again runs the case with this label once more */
-    ResultsView(MontoyaApi api, Consumer<String> again) {
+    /** @param again runs the case with this label once more; @param saveReport writes the rows on screen to a file */
+    ResultsView(MontoyaApi api, Consumer<String> again, Runnable saveReport) {
         super(new BorderLayout());
+        save.setToolTipText("Every case, and the requests of all but the OK ones, as a Markdown file. Results are lost when Burp closes.");
+        save.addActionListener(event -> saveReport.run());
         this.again = again;
         sent = new SentView(api, () -> selected() == null ? scenarioName : selected().label());
         card.add(empty(), EMPTY);
@@ -90,6 +101,7 @@ final class ResultsView extends JPanel {
         selectedNumber = null;
         userPicked = false;
         summary = null;
+        save.setEnabled(false);
         warn(List.of());
         refreshRows(false);
         showDetail();
@@ -116,6 +128,7 @@ final class ResultsView extends JPanel {
 
     void finish(ScenarioRunner.Summary summary) {
         this.summary = summary;
+        save.setEnabled(!all.isEmpty());
         List<String> lines = new ArrayList<>(summary.warnings());
         if (summary.end() == ScenarioRunner.End.FAILED) lines.addFirst((summary.note().startsWith("Nothing was tested") ? "" : "Not finished: ") + summary.note());
         if (summary.end() == ScenarioRunner.End.REQUEST_LIMIT) lines.addFirst("Not finished: the request limit was reached, so the cases after #" + all.stream().mapToInt(ScenarioResult::number).max().orElse(0) + " were not tested. Raise “Stop after” to run them all.");
@@ -177,6 +190,34 @@ final class ResultsView extends JPanel {
         if (row != null) again.accept(label(row));
     }
 
+    /** Copies the requests of the selected case that were answered and kept; off this thread, Burp stores each one. */
+    private void addToOrganizer() {
+        ScenarioResult row = selected();
+        if (row == null) return;
+        String title = "[Corestra Scenarios] " + scenarioName + " · #" + row.number() + " " + row.label() + " · " + row.verdict().words;
+        List<ScenarioResult.Sent> kept = row.sent().stream().filter(one -> !one.request().isBlank() && !one.response().isBlank() && !one.origin().isBlank()).toList();
+        if (kept.isEmpty()) { Toast.warn(table, "This case has no answered request to add"); return; }
+        new javax.swing.SwingWorker<Integer, Void>() {
+            @Override protected Integer doInBackground() {
+                int copied = 0;
+                for (ScenarioResult.Sent one : kept) if (OrganizerLog.copy(HttpRequest.httpRequest(HttpService.httpService(one.origin()), one.request()),
+                        HttpResponse.httpResponse(one.response()), title + "\n" + one.step() + " as " + one.who() + (row.reasons().isEmpty() ? "" : "\n" + String.join("\n", row.reasons())))) copied++;
+                return copied;
+            }
+            @Override protected void done() {
+                try {
+                    int copied = get(), left = row.sent().size() - copied;
+                    if (copied == 0) Toast.warn(table, "Burp Organizer is not available");
+                    else Toast.success(table, "Added " + copied + " of " + row.sent().size() + " to Organizer (Inbox)" + (left > 0 ? "; the others had no answer or were not kept" : ""));
+                } catch (Exception failed) {
+                    String why = String.valueOf(failed.getCause() == null ? failed.getMessage() : failed.getCause().getMessage());
+                    Toast.error(table, "Could not add to Organizer: " + why);
+                    CorestraLog.report(CorestraLog.Area.SCENARIOS, scenarioName, "Could not add to Organizer: " + why);
+                }
+            }
+        }.execute();
+    }
+
     static final String AGAIN = "Again: ";
     private static String label(ScenarioResult row) { return row.label().startsWith(AGAIN) ? row.label().substring(AGAIN.length()) : row.label(); }
 
@@ -185,8 +226,12 @@ final class ResultsView extends JPanel {
         filter.addChangeListener(ignored -> {
             refreshRows(false);
         });
-        JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
-        filters.add(filter);
+        JPanel left0 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3)), right0 = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 3));
+        left0.add(filter);
+        right0.add(save);
+        JPanel filters = new JPanel(new BorderLayout());
+        filters.add(left0, BorderLayout.WEST);
+        filters.add(right0, BorderLayout.EAST);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setAutoCreateRowSorter(false);
         table.setRowHeight(table.getFontMetrics(table.getFont()).getHeight() + 8);
@@ -210,7 +255,9 @@ final class ResultsView extends JPanel {
         RowActions.on(table)
                 .item("Run this case again", this::runAgain).group(MenuGroup.RUN)
                 .item("Send to Repeater", sent::sendToRepeater).group(MenuGroup.RUN)
+                .item("Add to Organizer", this::addToOrganizer).group(MenuGroup.RUN)
                 .copy("Copy summary", row -> summary(model.row(row)))
+                .copyValue("Copy as report (Markdown)", row -> model.row(row) == null ? "" : ScenarioReport.result(model.row(row)))
                 .install();
         JPanel left = new JPanel(new BorderLayout());
         left.add(filters, BorderLayout.NORTH);
@@ -321,7 +368,7 @@ final class ResultsView extends JPanel {
     }
 
     static String verdict(ScenarioResult.Verdict verdict) {
-        return switch (verdict) { case PROVEN -> "Proven"; case CHECK -> "Check"; case NO_ANSWER -> "No verdict"; case OK -> "OK"; };
+        return verdict.words;
     }
 
     static UiPalette.Tone tone(ScenarioResult.Verdict verdict) {

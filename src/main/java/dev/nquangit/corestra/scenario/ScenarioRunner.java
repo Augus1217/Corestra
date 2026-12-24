@@ -127,6 +127,11 @@ public final class ScenarioRunner {
         // A read that needs a value of a case (e.g. an id under test) can only be made inside that case.
         if (rules.isEmpty() || rules.stream().flatMap(rule -> rule.with().values().stream()).anyMatch(text -> !renders(text, inputs))) return null;
         CaseState state = run.current = new CaseState(run, inputs, new Variant("", "", null, List.of()), "Read values first");
+        String notReset = putBack(state);
+        if (notReset != null) {
+            run.emitUnfinished(notReset);
+            return "Nothing was tested. " + notReset;
+        }
         Readings first = readValues(state);
         for (Scenario.Rule rule : rules) for (Scenario.Term term : rule.value()) {
             String raw = value(first, rule, term, inputs);
@@ -139,6 +144,19 @@ public final class ScenarioRunner {
         run.after = first;
         run.steady = moved(run, "before anything was tested", "Changes in the results may not come from the cases.");
         return null;
+    }
+
+    /** Runs the function chosen under Before each case; null = done or none chosen, else what went wrong. */
+    private String putBack(CaseState state) {
+        ScenarioSetup setup = state.run.setup;
+        if (setup.before().isBlank()) return null;
+        ProjectFunction function = planner.projectFunction(setup.before()).orElseThrow();
+        Prepared prepared = prepare(planner.flow(function.flowId()).orElseThrow(), new Scenario.Fn(function.name(), List.of(), List.of(), ""),
+                function, new ScenarioSetup.Passed(function.id(), Map.of()), Map.of());
+        var called = invoke(state, prepared.flow, Scenario.Who.ME, prepared.variables, false, " · before the case");
+        int status = called.records().isEmpty() ? 0 : called.records().getLast().responseStatusCode();
+        if (called.problem().isBlank() && status > 0 && status < 400) return null;
+        return "Before each case, " + function.name() + " did not work: " + (!called.problem().isBlank() ? called.problem() : status == 0 ? "the server did not answer" : "it was refused with " + status);
     }
 
     /** The values once more after the last case: a late change would have been blamed on the next case, or on none. */
@@ -205,6 +223,9 @@ public final class ScenarioRunner {
         checkStopped();
         Map<String, String> context = new LinkedHashMap<>(ScenarioPlanner.inputValues(run.scenario, run.setup)); context.putAll(varying);
         CaseState state = run.current = new CaseState(run, context, variant, label);
+        String notReset = putBack(state);
+        if (notReset != null) return new CaseOutcome(new ScenarioResult(run.cases + 1, label, variant.cell, ScenarioResult.Verdict.NO_ANSWER,
+                List.of(notReset + ". The case itself was not sent."), List.of(), run.memory.keep(state.sent, true), 0), Map.of(), normal ? notReset : null, true);
         if (variant.mutation != null && variant.mutation.change == Scenario.Change.BORROW) prepareBorrow(state);
         Readings before = run.after != null && run.after.atRequests == run.requests && run.after.success ? run.after : readValues(state);
         executeBlocks(run.scenario.run(), state);
@@ -562,7 +583,7 @@ public final class ScenarioRunner {
         state.run.progress.accept(new Progress(state.run.cases, state.run.requests, state.label));
         // "[SESSION_BINDING] " and the like are codes for the log, not for people.
         return new FlowCaller.Called(called.records(), called.variables(), called.problem().replaceAll("\\[[A-Z_]+]\\s*", "").replace("failed: Request failed: ", "failed: ").replace("No response received from Montoya HTTP send", "the server did not answer")
-                .replaceAll("Step '(.*?)' failed: Required injection failed: missing variables: ([^;]*)(;.*)?", "Step '$1' could not be sent: it needs $2, which no step before it gave"));
+                .replaceAll("Step '(.*?)' failed: Required injection failed: (?:missing variables|Missing manual variable): ([^;]*)(;.*)?", "Step '$1' could not be sent: it needs $2, which no step before it gave"));
     }
 
     private static String origin(StepExecutionRecord record, FlowStep step) {

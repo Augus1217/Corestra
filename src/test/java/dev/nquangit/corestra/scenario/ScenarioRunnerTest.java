@@ -4,6 +4,7 @@ import dev.nquangit.corestra.flow.*;
 import dev.nquangit.corestra.flow.execution.ExecutionFailureType;
 import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
+import dev.nquangit.corestra.flow.rule.InjectRule;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStream;
@@ -82,7 +83,7 @@ class ScenarioRunnerTest {
         var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id))), caller);
         runner.settleMillis = 0;
         ScenarioSetup setup = new ScenarioSetup(Map.of("action", new ScenarioSetup.Passed("action", Map.of()), "balance", new ScenarioSetup.Passed("balance", Map.of())),
-                Map.of(), "", "", List.of(), maxRequests, 0);
+                Map.of(), "", "", List.of(), maxRequests, 0, "");
         return runner.run(scenario, setup, only, results::add, ignored -> { });
     }
 
@@ -234,7 +235,7 @@ class ScenarioRunnerTest {
         var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)),
                 id -> Optional.ofNullable(flows.get(id))), caller);
         ScenarioSetup setup = new ScenarioSetup(Map.of("action", new ScenarioSetup.Passed("action", Map.of()),
-                "balance", new ScenarioSetup.Passed("balance", Map.of())), Map.of(), "", "", List.of(), 4, 0);
+                "balance", new ScenarioSetup.Passed("balance", Map.of())), Map.of(), "", "", List.of(), 4, 0, "");
 
         assertEquals(ScenarioRunner.End.REQUEST_LIMIT,
                 runner.run(raceScenario("3"), setup, ignored -> fail("partial case must be dropped"), ignored -> { }).end());
@@ -490,7 +491,7 @@ class ScenarioRunnerTest {
                 "balance", new ProjectFunction("balance", "Balance", balance.id(), Map.of(), Map.of("balance", ProjectFunction.Slot.variable("balance"))));
         Map<String, FlowDefinition> flows = Map.of(transfer.id(), transfer, balance.id(), balance);
         var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id))), new Shop());
-        var setup = new ScenarioSetup(Map.of("transfer", new ScenarioSetup.Passed("transfer", Map.of()), "balance", new ScenarioSetup.Passed("balance", Map.of())), Map.of(), "", "", List.of(), 1, 0);
+        var setup = new ScenarioSetup(Map.of("transfer", new ScenarioSetup.Passed("transfer", Map.of()), "balance", new ScenarioSetup.Passed("balance", Map.of())), Map.of(), "", "", List.of(), 1, 0, "");
         assertEquals(ScenarioRunner.End.REQUEST_LIMIT, runner.run(scenario, setup, ignored -> fail("partial case must be dropped"), ignored -> { }).end());
     }
 
@@ -538,6 +539,92 @@ class ScenarioRunnerTest {
         ScenarioRunner.Summary summary = unsentRunner.run(scenario, setup, ignored -> { }, ignored -> { });
         assertEquals(ScenarioRunner.End.FAILED, summary.end());
         assertTrue(summary.note().contains("was not sent"));
+    }
+
+    /** A shop where every action after the first gains 5, until "clear" is called; {@code clearStatus} is its answer. */
+    private static ScenarioRunner.Summary runLeftover(boolean reset, int clearStatus, List<ScenarioResult> results) {
+        FlowDefinition action = flow("action", "Action"), balance = flow("balance", "Balance"), clear = flow("clear", "Clear");
+        Map<String, FlowDefinition> flows = Map.of(action.id(), action, balance.id(), balance, clear.id(), clear);
+        Map<String, ProjectFunction> functions = new HashMap<>();
+        flows.values().forEach(flow -> functions.put(flow.name(), new ProjectFunction(flow.name(), flow.name(), flow.id(), Map.of(),
+                flow.name().equals("balance") ? Map.of("balance", ProjectFunction.Slot.variable("balance")) : Map.of())));
+        int[] shop = {0, 0};
+        FlowCaller caller = (flow, profile, variables) -> {
+            if (flow.name().equals("action") && shop[1]++ > 0) shop[0] += 5;
+            if (flow.name().equals("clear") && clearStatus < 400) shop[1] = 0;
+            Map<String, String> out = new HashMap<>(variables);
+            if (flow.name().equals("balance")) out.put("balance", "" + shop[0]);
+            return new FlowCaller.Called(List.of(record(flow.steps().getFirst(), flow.name().equals("clear") ? clearStatus : 200, true, ExecutionFailureType.NONE)), out, "");
+        };
+        var planner = new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id)));
+        var runner = new ScenarioRunner(planner, caller);
+        runner.settleMillis = 0;
+        Scenario scenario = counted(Scenario.When.ALWAYS).withRun(List.of(Scenario.Block.vary("n", "a, b", List.of(Scenario.Block.call("action", null, Map.of())))));
+        ScenarioSetup setup = ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("action", Map.of()), "balance", new ScenarioSetup.Passed("balance", Map.of())));
+        if (reset) {
+            long without = planner.estimate(scenario, setup).requests();
+            setup = setup.withBefore("clear");
+            assertEquals(without + 3, planner.estimate(scenario, setup).requests());
+        }
+        return runner.run(scenario, setup, results::add, ignored -> { });
+    }
+
+    @Test void aFunctionBeforeEachCaseKeepsOneCaseFromChangingTheNext() {
+        List<ScenarioResult> without = new ArrayList<>(), with = new ArrayList<>();
+        runLeftover(false, 200, without);
+        assertEquals(ScenarioResult.Verdict.PROVEN, without.get(1).verdict(), "what the first case left behind is blamed on the second");
+        assertEquals(ScenarioRunner.End.DONE, runLeftover(true, 200, with).end());
+        assertEquals(List.of(ScenarioResult.Verdict.OK, ScenarioResult.Verdict.OK), with.stream().map(ScenarioResult::verdict).toList());
+        assertEquals("1 Clear · before the case", with.get(1).sent().getFirst().step());
+    }
+
+    @Test void nothingIsTestedWhenTheFunctionBeforeEachCaseIsRefused() {
+        List<ScenarioResult> results = new ArrayList<>();
+        var summary = runLeftover(true, 403, results);
+        assertEquals("Nothing was tested. Before each case, clear did not work: it was refused with 403", summary.note());
+        assertEquals(1, summary.requests());
+    }
+
+    @Test void aDeletedFunctionBeforeEachCaseIsNamedNotIgnored() {
+        var planner = new ScenarioPlanner(id -> Optional.empty(), id -> Optional.empty());
+        assertTrue(planner.estimate(simpleScenario(false), ScenarioSetup.empty().withBefore("gone")).problems().contains("The function to run before each case was deleted; choose another, or Nothing"));
+    }
+
+    @Test void theReportKeepsTheEvidenceAndSurvivesOddTexts() {
+        var sent = new ScenarioResult.Sent("1 Pay", "me", 200, "POST /pay HTTP/1.1\r\n\r\na=1", "HTTP/1.1 200 OK\r\n\r\n```\n# not a heading", "", false, "https://example.test:443");
+        var bad = new ScenarioResult(2, "Repeat a|b", "", ScenarioResult.Verdict.PROVEN, List.of("balance changed by +5"), List.of(new ScenarioResult.Value("balance", "1", "6")), List.of(sent), 0);
+        var ok = new ScenarioResult(1, "Normal run", "", ScenarioResult.Verdict.OK, List.of("fine"), List.of(), List.of(), 0);
+        String report = ScenarioReport.run("Pay", "", new ScenarioRunner.Summary(ScenarioRunner.End.REQUEST_LIMIT, 2, 9, "", List.of("Odd")), List.of(ok, bad));
+        assertTrue(report.contains("Stopped at the request limit, before the end: 2 cases, 9 requests.") && report.contains("**Warning:** Odd"), report);
+        assertTrue(report.contains("| 2 | Repeat a\\|b | Proven | balance changed by +5 |") && report.contains("| 1 | Normal run | OK | fine |"), report);
+        assertTrue(report.contains("````http\nHTTP/1.1 200 OK") && report.contains("https://example.test:443"), report);
+        assertFalse(report.contains("## #1 "), "an OK case needs no evidence");
+        var blind = new ScenarioResult(3, "Skip", "", ScenarioResult.Verdict.NO_ANSWER, List.of(), List.of(), List.of(), 0);
+        String sorted = ScenarioReport.run("Pay", "", new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 2, 9, "", List.of()), List.of(blind, bad));
+        assertTrue(sorted.indexOf("## #2 ") < sorted.indexOf("## #3 "), "proven first");
+    }
+
+    @Test void aManualFlowOffersTheVariablesWrittenInItsRequests() {
+        FlowStep read = step("order", "Order", "POST", "{\"id\":\"{{orderId|number}}\",\"token\":\"{{token}}\"}").withManualInjectRulesEnabled(false)
+                .withInjectRules(List.of(new InjectRule("r", "Own", true, InjectRule.Target.REQUEST_HEADER, "X-Own", InjectRule.ValueSourceType.STATIC, "", "1", InjectRule.WriteStrategy.OVERWRITE, List.of())));
+        FlowStep first = step("login", "Login", "POST", "").withExtractRules(List.of(new ExtractRule("t", "Token", true, ExtractRule.SourceSide.RESPONSE, ExtractRule.ExtractorType.HEADER, "X-Token", "token", List.of())));
+        FlowDefinition manual = new FlowDefinition("m", "Pay", "", true, List.of(first, read), null, null, null), flowise = flow("a", "A");
+        ScenarioFlows flows = new ScenarioFlows(() -> List.of(flowise), () -> List.of(manual), List::of);
+        FlowDefinition used = flows.resolve("m").orElseThrow();
+        assertEquals(List.of("orderId"), FunctionSlots.needs(used, flows.manual("m")));
+        assertEquals("Variable orderId", FunctionSlots.params(used, true).getFirst().label());
+        assertEquals(List.of(), FunctionSlots.needs(used, false), "Flowise sends {{orderId}} as it is, so it is no variable there");
+        assertTrue(used.steps().get(1).manualInjectRulesEnabled() && used.steps().get(1).injectRules().isEmpty(), "switched-off rules stay out, a scenario's own values go in");
+        assertFalse(flows.manual(flowise.id()));
+        assertEquals("Manual Testing · Pay", flows.label(used));
+
+        var function = new ProjectFunction("f", "Pay", "m", Map.of("order", ProjectFunction.Slot.variable("orderId")), Map.of());
+        var planner = new ScenarioPlanner(id -> Optional.of(function), flows::resolve, flows::manual);
+        Scenario call = simpleScenario(false).withFunctions(List.of(new Scenario.Fn("action", List.of(), List.of(), "")));
+        ScenarioSetup setup = ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("f", Map.of())));
+        String missing = "action: the flow needs orderId, and nothing gives it a value; set a default in its Flow settings";
+        assertTrue(planner.estimate(call, setup).problems().contains(missing), "known before the run, not after it");
+        assertFalse(planner.estimate(call.withFunctions(List.of(new Scenario.Fn("action", List.of("order"), List.of(), ""))), setup).problems().contains(missing));
     }
 
     private static Scenario simpleScenario(boolean mutate) {

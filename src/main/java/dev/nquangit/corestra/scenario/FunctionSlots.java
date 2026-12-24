@@ -28,11 +28,25 @@ public final class FunctionSlots {
     /** @param label e.g. "Step 2 Pay · JSON amount" or "Variable amount"; preview = current value */
     public record Choice(ProjectFunction.Slot slot, String label, String preview, String name) { }
 
+    /** Variables the flow reads that none of its steps or defaults gives; {@code manual} = also those written in its requests. */
+    public static List<String> needs(FlowDefinition source, boolean manual) {
+        Set<String> missing = new LinkedHashSet<>(FlowInputValidator.missingExternalVariables(source, java.util.Map.of(), ""));
+        if (manual) {
+            FlowDefinition flow = FlowStepEffective.materialize(source);
+            Set<String> given = new java.util.HashSet<>(FlowStepEffective.withDefaults(flow, java.util.Map.of()).keySet());
+            for (FlowStep step : flow.steps()) if (step.enabled()) {
+                dev.nquangit.corestra.flow.ManualRequestTemplate.variableKeys(step.requestTemplate()).stream().filter(key -> !given.contains(key)).forEach(missing::add);
+                step.extractRules().stream().filter(ExtractRule::enabled).map(ExtractRule::targetVariableName).forEach(given::add);
+            }
+        }
+        return List.copyOf(missing);
+    }
+
     /** Flow variables the flow reads, then query, form, JSON, path-independent header fields of each request. */
-    public static List<Choice> params(FlowDefinition flow) {
-        flow = FlowStepEffective.materialize(flow);
+    public static List<Choice> params(FlowDefinition source, boolean manual) {
+        FlowDefinition flow = FlowStepEffective.materialize(source);
         List<Choice> out = new ArrayList<>(); Set<String> seen = new LinkedHashSet<>();
-        for (String variable : FlowInputValidator.missingExternalVariables(flow, java.util.Map.of(), ""))
+        for (String variable : needs(flow, manual))
             add(out, seen, new Choice(ProjectFunction.Slot.variable(variable), "Variable " + variable,
                     flow.rules().defaultVariables().getOrDefault(variable, ""), variable));
         flow.rules().defaultVariables().forEach((variable, value) -> add(out, seen,

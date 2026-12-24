@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.scenario;
 
 import dev.nquangit.corestra.flow.FlowDefinition;
+import dev.nquangit.corestra.flow.ManualRequestTemplate;
 import dev.nquangit.corestra.flow.execution.ExecutionContext;
 import dev.nquangit.corestra.flow.execution.FlowEngine;
 import dev.nquangit.corestra.flow.execution.FlowInputValidator;
@@ -14,13 +15,17 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 
 /** Production scenario caller backed by the Flowise engine and Manual Testing session boundary. */
 public final class EngineFlowCaller implements FlowCaller {
     private final FlowEngine engine;
     private final ManualSessionHttpClient transport;
+    private final Predicate<String> manual;
 
-    public EngineFlowCaller(FlowEngine engine, ManualSessionHttpClient transport) {
+    /** @param manual whether the flow with this id comes from Manual Testing, so {@code {{name}}} in its requests is filled in */
+    public EngineFlowCaller(FlowEngine engine, ManualSessionHttpClient transport, Predicate<String> manual) {
+        this.manual = Objects.requireNonNull(manual);
         this.engine = Objects.requireNonNull(engine); this.transport = Objects.requireNonNull(transport);
     }
 
@@ -35,7 +40,8 @@ public final class EngineFlowCaller implements FlowCaller {
         List<String> origins = flow.steps().stream().map(step -> origin(step.requestTemplate())).filter(origin -> !origin.isEmpty()).distinct().toList();
         var options = new ManualRunOptions(mode, profile, "REPEATER", origins, !profile.isBlank()); // blank = as captured
         String runId = UUID.randomUUID().toString();
-        var context = ExecutionContext.start(runId, flow.id(), Map.of(FlowInputValidator.REQUIRE_INPUTS, "true"), System.currentTimeMillis());
+        var context = ExecutionContext.start(runId, flow.id(), Map.of(FlowInputValidator.REQUIRE_INPUTS, "true",
+                ManualRequestTemplate.ENABLED, String.valueOf(manual.test(flow.id()))), System.currentTimeMillis());
         for (var entry : Objects.requireNonNullElse(variables, Map.<String, String>of()).entrySet()) context = context.withVariable(entry.getKey(), entry.getValue());
         try (var ignored = transport.begin(runId, options, Map.of(), new AtomicBoolean(false))) {
             var result = engine.execute(flow, context);

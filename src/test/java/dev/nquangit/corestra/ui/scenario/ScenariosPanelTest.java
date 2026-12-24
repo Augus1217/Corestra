@@ -3,6 +3,7 @@ package dev.nquangit.corestra.ui.scenario;
 import dev.nquangit.corestra.scenario.FlowCaller;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.Scenario;
+import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.scenario.ScenarioPlanner;
 import dev.nquangit.corestra.scenario.ScenarioProject;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
@@ -21,6 +22,8 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class ScenariosPanelTest {
     @TempDir Path folder;
@@ -32,7 +35,7 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(() -> {
             ScenariosPanel panel = new ScenariosPanel(new MemoryProject(), planner,
                     new ScenarioRunner(planner, (flow, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "")),
-                    List::of, List::of, () -> folder, ignored -> { }, null);
+                    new ScenarioFlows(List::of, List::of, List::of), List::of, () -> folder, ignored -> { }, null);
             panel.openForTest(Scenario.create("s", "Smoke"));
             panel.addBlock(Scenario.Block.vary("value", "1, 2", List.of()), List.of(0));
             JTextField name = field(panel.editorForTest(), "Value name");
@@ -58,7 +61,7 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(() -> {
             ScenariosPanel panel = new ScenariosPanel(project, planner,
                     new ScenarioRunner(planner, (flow, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "")),
-                    List::of, List::of, () -> folder, ignored -> { }, null);
+                    new ScenarioFlows(List::of, List::of, List::of), List::of, () -> folder, ignored -> { }, null);
             panel.openForTest(Scenario.create("s", "Smoke"));
             find(panel, JTextField.class, field -> "500".equals(field.getText())).setText("9000");
             panel.flushThen(flushed::countDown);
@@ -76,7 +79,7 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(() -> {
             ScenariosPanel panel = new ScenariosPanel(new MemoryProject(), planner,
                     new ScenarioRunner(planner, (flow, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "")),
-                    List::of, List::of, () -> folder, ignored -> { }, null);
+                    new ScenarioFlows(List::of, List::of, List::of), List::of, () -> folder, ignored -> { }, null);
             panel.openForTest(Scenario.create("s", "Smoke"));
             panel.addBlock(Scenario.Block.repeat("2", List.of()), List.of(0));
             javax.swing.JComboBox<?> times = find(panel.editorForTest(), javax.swing.JComboBox.class, box -> true);
@@ -87,6 +90,26 @@ class ScenariosPanelTest {
         Scenario.Block repeat = ref.get().scenarioForTest().run().getFirst();
         assertEquals("7", repeat.repeat());
         assertEquals(true, repeat.together());
+        ref.get().close();
+    }
+
+    @Test
+    void aDeletedSessionOrResetFunctionIsShownAsDeletedAndHoldsTheTestBack() throws Exception {
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.empty(), id -> Optional.empty());
+        MemoryProject project = new MemoryProject();
+        project.saveSetup("s", new ScenarioSetup(Map.of(), Map.of(), "gone", "", List.of(), 500, 0, "deleted"));
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> {
+            ScenariosPanel panel = new ScenariosPanel(project, planner,
+                    new ScenarioRunner(planner, (flow, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "")),
+                    new ScenarioFlows(List::of, List::of, List::of), List::of, () -> folder, ignored -> { }, null);
+            panel.openForTest(Scenario.create("s", "Smoke"));
+            ref.set(panel);
+        });
+        for (String shown : List.of("Deleted session", "Deleted function"))
+            assertNotNull(find(ref.get(), javax.swing.JComboBox.class, box -> box.getSelectedItem() != null && shown.equals(box.getSelectedItem().toString())), shown);
+        assertFalse(find(ref.get(), javax.swing.AbstractButton.class, button -> button.getText() != null && button.getText().endsWith("Test")).isEnabled());
+        assertEquals("deleted", project.setup("s").before(), "opening the page changes nothing");
         ref.get().close();
     }
 
@@ -119,7 +142,7 @@ class ScenariosPanelTest {
         AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
 
         SwingUtilities.invokeAndWait(() -> {
-            ScenariosPanel panel = new ScenariosPanel(project, planner, runner, List::of, List::of,
+            ScenariosPanel panel = new ScenariosPanel(project, planner, runner, new ScenarioFlows(List::of, List::of, List::of), List::of,
                     () -> folder, ignored -> { }, null);
             panel.openForTest(Scenario.create("s", "Smoke"));
             panel.addBlock(Scenario.Block.repeat("2", List.of()), List.of(0));
