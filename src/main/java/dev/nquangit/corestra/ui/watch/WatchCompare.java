@@ -123,10 +123,10 @@ public final class WatchCompare {
      * @return state
      */
     public static State state(WatchResultHistory.Entry entry) {
-        if (entry.kind() == WatchResultHistory.Kind.BASELINE) return State.BASELINE;
         WatchSnapshot after = entry.result().after();
         WatchSnapshot sent = entry.kind() == WatchResultHistory.Kind.PASSIVE ? entry.result().before() : null;
         if (after == null || unread(after) || sent != null && unread(sent)) return State.FAILED;
+        if (entry.kind() == WatchResultHistory.Kind.BASELINE) return State.BASELINE;
         if (entry.result().rows().stream().anyMatch(WatchResult.Row::changed)) return State.CHANGED;
         WatchSnapshot before = entry.result().before();
         if (before != null && (bodyChanged(before, after) || after.actors().stream().anyMatch(actor -> {
@@ -136,9 +136,9 @@ public final class WatchCompare {
         return State.SAME;
     }
 
-    /** Nothing could be read: no answer or an error status, for the watch or for one of its accounts. */
+    /** Nothing could be read, for the watch or for one of its accounts. */
     private static boolean unread(WatchSnapshot snapshot) {
-        return snapshot.failed() && (snapshot.probeBody().isEmpty() || snapshot.probeStatusCode() >= 400)
+        return snapshot.unread()
                 || snapshot.actors().stream().anyMatch(actor -> unread(actor.snapshot()));
     }
 
