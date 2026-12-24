@@ -192,4 +192,24 @@ class ScenarioCoreTest {
         return (Persistence) Proxy.newProxyInstance(Persistence.class.getClassLoader(), new Class<?>[]{Persistence.class},
                 (proxy, method, args) -> method.getName().equals("extensionData") ? data : null);
     }
+
+    @Test
+    void movingToAGroupKeepsTheFileAndNeverOverwrites(@TempDir Path root) throws Exception {
+        ScenarioFolder folder = new ScenarioFolder(root);
+        var first = folder.move(folder.save(null, Scenario.create("a", "Pay"), false), " Money ");
+        var second = folder.move(folder.save(null, Scenario.create("b", "Pay"), false), "Money");
+        assertEquals("Money", first.group());
+        assertEquals(root.resolve("Money/pay.yaml").toAbsolutePath().normalize(), first.path());
+        assertEquals("pay-2.yaml", second.path().getFileName().toString());
+        assertEquals("a", ScenarioFolder.read(Files.readString(first.path())).id());
+        assertEquals("Paid", folder.save(first, first.scenario().withIdentity("a", "Paid"), false).scenario().name(), "a moved scenario can be saved");
+        assertThrows(ScenarioFolder.Changed.class, () -> folder.move(first, ""), "not the file that was read any more");
+        assertEquals("", folder.move(second, "").group());
+        assertFalse(Files.exists(second.path()));
+        for (String bad : List.of("", " ", "..", "a/b", "a\\b", "x:y", "nul", "Com1.txt", "end.", "my scenarios")) {
+            assertFalse(ScenarioFolder.groupProblem(bad).isEmpty(), bad);
+            if (!bad.isBlank()) assertThrows(java.io.IOException.class, () -> folder.move(first, bad), bad);
+        }
+        for (String good : List.of("Money", "Chuyển tiền", "v2.1 (new)")) assertEquals("", ScenarioFolder.groupProblem(good));
+    }
 }

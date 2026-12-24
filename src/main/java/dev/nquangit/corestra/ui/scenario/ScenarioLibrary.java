@@ -37,6 +37,9 @@ final class ScenarioLibrary {
     private final DefaultListModel<ScenarioFolder.Entry> model = new DefaultListModel<>();
     final JList<ScenarioFolder.Entry> list = new JList<>(model) {
         @Override public boolean getScrollableTracksViewportWidth() { return true; } // long names are clipped, not scrolled
+        @Override public String getToolTipText(java.awt.event.MouseEvent event) { // a hint would cover the menu or picker opened over the row
+            return javax.swing.MenuSelectionManager.defaultManager().getSelectedPath().length > 0 ? null : super.getToolTipText(event);
+        }
         @Override public void setFixedCellHeight(int height) { super.setFixedCellHeight(-1); } // group headings make rows differ in height
     };
     private final Map<String, Outcome> outcomes = new HashMap<>();

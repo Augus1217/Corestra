@@ -199,6 +199,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                 .edit("Edit", () -> onSelected(() -> openEditor(null)))
                 .add("Duplicate", () -> onSelected(() -> duplicate(false))).hiddenWhen(() -> library.selected() == null)
                 .item("Rename…", () -> onSelected(this::rename)).hiddenWhen(this::templateSelected)
+                .item("Move to group…", () -> onSelected(this::chooseGroup)).hiddenWhen(this::templateSelected)
                 .item("Export file…", () -> onSelected(this::exportFile)).group(MenuGroup.CLIPBOARD)
                 .add("Scenario folder…", this::chooseFolder).group(MenuGroup.EDIT)
                 .add("Reload from disk", () -> flushThen(() -> reloadFromDisk(scenario.id()))).group(MenuGroup.EDIT)
@@ -1125,6 +1126,55 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         edit(scenario.withIdentity(scenario.id(), name.strip()), "name", false);
     }
 
+    /** Groups are the sub-folders of the scenario folder. */
+    private void chooseGroup() {
+        String current = entry == null ? "" : entry.group();
+        List<ChooserPopup.Option> options = new ArrayList<>();
+        options.add(new ChooserPopup.Option("My scenarios", "No group", current.isBlank(), false, () -> moveToGroup("")));
+        for (String group : groups()) options.add(new ChooserPopup.Option(group, "", group.equals(current), false, () -> moveToGroup(group)));
+        options.add(new ChooserPopup.Option("New group…", "Becomes a folder in the scenario folder", false, true, this::newGroup));
+        ChooserPopup.show(library.list, "Move to group", scenario.name(), options);
+    }
+
+    private List<String> groups() {
+        return entries.stream().filter(candidate -> !candidate.bundled()).map(ScenarioFolder.Entry::group)
+                .filter(group -> !group.isBlank()).distinct().toList();
+    }
+
+    private void newGroup() {
+        String name = "";
+        String problem = "";
+        do {
+            name = MessageDialogs.showInputDialog(this, problem.isEmpty() ? "Group name" : problem + ".\nGroup name", name);
+            if (name == null) return;
+            problem = ScenarioFolder.groupProblem(name);
+        } while (!problem.isEmpty());
+        String typed = name.strip();
+        moveToGroup(groups().stream().filter(typed::equalsIgnoreCase).findFirst().orElse(typed));
+    }
+
+    void moveToGroup(String group) {
+        if (running || bundled()) return;
+        flushThen(() -> {
+            ScenarioFolder.Entry target = entry;
+            ScenarioFolder source = folder;
+            if (target == null || target.group().equals(group)) return;
+            background.execute(() -> {
+                try {
+                    ScenarioFolder.Entry moved = source.move(target, group);
+                    SwingUtilities.invokeLater(() -> {
+                        if (closed || source != folder) return;
+                        if (entry == target) entry = moved; // edits typed meanwhile stay and are saved to the new place
+                        replaceEntry(moved);
+                        Toast.success(this, "Moved to " + ScenarioLibrary.group(moved));
+                    });
+                } catch (IOException | RuntimeException failure) {
+                    SwingUtilities.invokeLater(() -> ioError("Could not move “" + target.scenario().name() + "”", failure));
+                }
+            });
+        });
+    }
+
     private void deleteScenario() {
         if (entry == null || entry.bundled()) return;
         if (MessageDialogs.showConfirmDialog(this, "Delete “" + scenario.name() + "” from the scenario folder?",
@@ -1362,6 +1412,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         for (int i = 0; i < next.size(); i++) if (next.get(i).scenario() != null
                 && next.get(i).scenario().id().equals(saved.scenario().id())) { at = i; break; }
         if (at < 0) next.add(saved); else next.set(at, saved);
+        next.sort(ScenarioFolder.ORDER); // a new or renamed scenario goes to its place, so no group shows up twice
         entries = List.copyOf(next);
         library.show(entries, entry);
     }

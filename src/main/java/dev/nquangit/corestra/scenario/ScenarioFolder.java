@@ -39,6 +39,9 @@ public final class ScenarioFolder {
             .build())
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    /** Bundled templates first, then by group and name; files that cannot be read come last in their group. */
+    public static final Comparator<Entry> ORDER = Comparator.comparing(Entry::bundled).reversed().thenComparing(Entry::group, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(entry -> entry.scenario() == null ? "~" + entry.path() : entry.scenario().name(), String.CASE_INSENSITIVE_ORDER);
     private final Path root;
     private final Map<Path, Cached> cache = new HashMap<>();
     public ScenarioFolder(Path root) { this.root = Objects.requireNonNull(root).toAbsolutePath().normalize(); }
@@ -76,8 +79,7 @@ public final class ScenarioFolder {
             if (first != null) entries.set(i, new Entry(entry.path(), entry.group(), entry.scenario(),
                     "Duplicate scenario id " + entry.scenario().id(), entry.stamp()));
         }
-        entries.sort(Comparator.comparing(Entry::bundled).reversed().thenComparing(Entry::group)
-                .thenComparing(entry -> entry.scenario() == null ? "~" + String.valueOf(entry.path()) : entry.scenario().name(), String.CASE_INSENSITIVE_ORDER));
+        entries.sort(ORDER);
         return List.copyOf(entries);
     }
     /** Writes atomically. {@code previous} null = new file named after the scenario; throws {@link Changed} when the file is not the one read. */
@@ -108,6 +110,40 @@ public final class ScenarioFolder {
         } finally { Files.deleteIfExists(temp); }
         cache.remove(target);
         return fileEntry(target);
+    }
+
+    /** Blank, or why {@code group} cannot be a group: it becomes a folder name, also on Windows. */
+    public static String groupProblem(String group) {
+        String name = group == null ? "" : group.strip();
+        if (name.isEmpty()) return "Type a name";
+        if (name.length() > 60) return "Use at most 60 characters";
+        if (name.equalsIgnoreCase("My scenarios") || name.equalsIgnoreCase("Basic templates")) return "“" + name + "” is already used by the list itself";
+        if (name.startsWith(".") || name.endsWith(".")) return "A group name cannot start or end with a dot";
+        if (Pattern.compile("[<>:\"/\\\\|?*\\p{Cntrl}]").matcher(name).find()) return "A group name cannot contain < > : \" / \\ | ? *";
+        if (name.matches("(?i)(con|prn|aux|nul|com\\d|lpt\\d)(\\..*)?")) return "Windows does not allow a folder called “" + name + "”";
+        return "";
+    }
+
+    /** Moves the file into the sub-folder {@code group} (blank = none); never overwrites, and throws {@link Changed} when it is not the file read. */
+    public Entry move(Entry entry, String group) throws IOException {
+        if (entry == null || entry.bundled()) throw new IOException("Bundled templates cannot be moved");
+        String name = group == null ? "" : group.strip();
+        if (!name.isEmpty() && !groupProblem(name).isEmpty()) throw new IOException(groupProblem(name));
+        Path source = inside(entry.path());
+        if (Files.isSymbolicLink(source)) throw new IOException("Symbolic links are not scenario files");
+        if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS) || stamp(source) != entry.stamp()) throw new Changed("The scenario changed on disk");
+        Path target = name.isEmpty() ? root : root.resolve(name);
+        if (group(source).equalsIgnoreCase(name)) return entry;
+        inside(target.resolve("x"));
+        Files.createDirectories(target);
+        String file = source.getFileName().toString();
+        int dot = file.lastIndexOf('.');
+        Path moved = target.resolve(file);
+        for (int suffix = 2; Files.exists(moved, LinkOption.NOFOLLOW_LINKS); suffix++)
+            moved = target.resolve(file.substring(0, dot) + "-" + suffix + file.substring(dot));
+        Files.move(source, inside(moved));
+        cache.remove(source);
+        return fileEntry(moved);
     }
 
     public void delete(Entry entry) throws IOException {
