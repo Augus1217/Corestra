@@ -1,10 +1,13 @@
 package dev.nquangit.corestra.scenario;
 
+import burp.api.montoya.http.message.requests.HttpRequest;
+import burp.api.montoya.http.message.responses.HttpResponse;
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.flow.ManualRequestTemplate;
 import dev.nquangit.corestra.flow.execution.ExecutionContext;
 import dev.nquangit.corestra.flow.execution.FlowEngine;
 import dev.nquangit.corestra.flow.execution.FlowInputValidator;
+import dev.nquangit.corestra.integration.HttpClient;
 import dev.nquangit.corestra.manual.ManualRequestCodec;
 import dev.nquangit.corestra.manual.ManualRunOptions;
 import dev.nquangit.corestra.manual.ManualSessionHttpClient;
@@ -15,6 +18,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.function.Predicate;
 
 /** Production scenario caller backed by the Flowise engine and Manual Testing session boundary. */
@@ -27,6 +32,16 @@ public final class EngineFlowCaller implements FlowCaller {
     public EngineFlowCaller(FlowEngine engine, ManualSessionHttpClient transport, Predicate<String> manual) {
         this.manual = Objects.requireNonNull(manual);
         this.engine = Objects.requireNonNull(engine); this.transport = Objects.requireNonNull(transport);
+    }
+
+    /**
+     * The transport to put under the session boundary, so that calls “at the same time” leave as one batch.
+     *
+     * @param obstacle why this many requests cannot be sent as one batch right now; blank = they can
+     * @param sendAll  sends all requests together; answers in the same order, null where none came
+     */
+    public static HttpClient together(HttpClient delegate, IntFunction<String> obstacle, Function<List<HttpRequest>, List<HttpResponse>> sendAll) {
+        return new AtOnce.Client(delegate, obstacle, sendAll);
     }
 
     /** scheme://host:port, or blank when the host is not a plain one (filled in by a target rule at send time). */

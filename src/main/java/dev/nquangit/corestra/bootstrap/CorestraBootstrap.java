@@ -327,8 +327,9 @@ public final class CorestraBootstrap {
                         dev.nquangit.corestra.access.race.RaceRunConfig.MAX_CONCURRENCY));
         registry.registerCloseable(raceRunner);
         // Same-host races go out as one parallel batch (single packet on HTTP/2), marked as Corestra traffic.
-        raceRunner.useBatchSender(new dev.nquangit.corestra.access.race.MontoyaRaceBatchSender(
-                api::http, trafficOrigin, () -> settingsRepo.load().sendMode()));
+        var batchSender = new dev.nquangit.corestra.access.race.MontoyaRaceBatchSender(
+                api::http, trafficOrigin, () -> settingsRepo.load().sendMode());
+        raceRunner.useBatchSender(batchSender);
         raceRunner.useThrottle(() -> hostThrottle.limits().maxConcurrent());
         AccessUiController accessUiController = new AccessUiController(
                 accessRepository,
@@ -472,7 +473,13 @@ public final class CorestraBootstrap {
 
         // Scenarios: Flowise and Manual Testing flows used as functions. Own engine and transport, so runs never touch Manual Testing's state.
         var scenarioTransport = new dev.nquangit.corestra.manual.ManualSessionHttpClient(
-                new dev.nquangit.corestra.integration.ThrottledHttpClient(routingHttpClient, hostThrottle, true), sessionManager,
+                dev.nquangit.corestra.scenario.EngineFlowCaller.together(
+                        new dev.nquangit.corestra.integration.ThrottledHttpClient(routingHttpClient, hostThrottle, true),
+                        calls -> {
+                            int most = hostThrottle.limits().maxConcurrent();
+                            return most > 0 && most < calls ? "the project's request throttle allows " + most + " at a time per host"
+                                    : batchSender.unavailableReason().orElse("");
+                        }, batchSender::sendAll), sessionManager,
                 new SessionSelectionService(sessionManager, () -> settingsRepo.load().sessionSelection(), prompts), injectionService);
         var scenarioFlows = new dev.nquangit.corestra.scenario.ScenarioFlows(controller::flows, manualController::flows,
                 () -> settingsRepo.load().manualFlowGroups());

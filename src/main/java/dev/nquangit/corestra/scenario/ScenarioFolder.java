@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
@@ -82,6 +83,27 @@ public final class ScenarioFolder {
         entries.sort(ORDER);
         return List.copyOf(entries);
     }
+    /** Saves a new scenario in {@code group} (blank = none), under a file name nothing else uses. */
+    public Entry create(Scenario scenario, String group) throws IOException {
+        Entry saved = save(null, scenario, false);
+        return group.isBlank() ? saved : move(saved, group);
+    }
+
+    /** Renames the sub-folder {@code group} and so moves everything in it; refuses a name another folder with files already has. */
+    public void renameGroup(String group, String name) throws IOException {
+        String next = name.strip();
+        if (!groupProblem(next).isEmpty()) throw new IOException(groupProblem(next));
+        if (group.isBlank() || group.equals(next)) return;
+        Path from = inside(root.resolve(group)), to = inside(root.resolve(next));
+        if (!Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) throw new Changed("The group's folder is no longer there");
+        if (Files.exists(to, LinkOption.NOFOLLOW_LINKS) && !Files.isSameFile(from, to)) {
+            try { Files.delete(to); } // a group emptied earlier leaves its folder behind, unseen in the list
+            catch (DirectoryNotEmptyException used) { throw new IOException("The scenario folder already has a folder “" + next + "” with files in it"); }
+        }
+        if (!from.toFile().renameTo(to.toFile())) throw new IOException("The folder could not be renamed; a program may have a file in it open"); // unlike Files.move, also changes only upper/lower case
+        cache.clear();
+    }
+
     /** Writes atomically. {@code previous} null = new file named after the scenario; throws {@link Changed} when the file is not the one read. */
     public Entry save(Entry previous, Scenario scenario, boolean overwrite) throws IOException {
         Objects.requireNonNull(scenario, "scenario");
@@ -150,6 +172,7 @@ public final class ScenarioFolder {
         if (entry == null || entry.bundled()) throw new IOException("Bundled templates cannot be deleted");
         Path path = inside(entry.path());
         if (Files.isSymbolicLink(path)) throw new IOException("Symbolic links are not scenario files");
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("This is a folder, not a scenario file");
         Files.deleteIfExists(path); cache.remove(path);
     }
 
@@ -247,7 +270,10 @@ public final class ScenarioFolder {
     }
     private static IOException parseError(JsonProcessingException failed) {
         JsonLocation at = failed.getLocation(); int line = at == null || at.getLineNr() < 1 ? 1 : at.getLineNr();
-        return new IOException("Line " + line + ": " + oneLine(failed), failed);
+        String why = failed instanceof com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException unknown
+                ? "Unknown field “" + unknown.getPropertyName() + "”; it can be " + unknown.getKnownPropertyIds().stream().map(String::valueOf).sorted().collect(java.util.stream.Collectors.joining(", "))
+                : oneLine(failed);
+        return new IOException("Line " + line + ": " + why, failed);
     }
     private static String oneLine(Throwable failed) {
         String message = Objects.requireNonNullElse(failed.getMessage(), failed.getClass().getSimpleName());

@@ -1,14 +1,20 @@
 package dev.nquangit.corestra.ui.scenario;
 
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.core.BurpSuiteEdition;
 import burp.api.montoya.http.HttpService;
+import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.http.message.responses.HttpResponse;
+import burp.api.montoya.scanner.audit.issues.AuditIssue;
+import burp.api.montoya.scanner.audit.issues.AuditIssueConfidence;
+import burp.api.montoya.scanner.audit.issues.AuditIssueSeverity;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.execution.OrganizerLog;
 import dev.nquangit.corestra.scenario.ScenarioReport;
 import dev.nquangit.corestra.scenario.ScenarioResult;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
+import dev.nquangit.corestra.ui.component.BurpIssueForm;
 import dev.nquangit.corestra.ui.component.EmptyHint;
 import dev.nquangit.corestra.ui.component.MenuGroup;
 import dev.nquangit.corestra.ui.component.RowActions;
@@ -65,6 +71,7 @@ final class ResultsView extends JPanel {
     private boolean refreshing;
     private ScenarioRunner.Summary summary;
     private String scenarioName = "Scenario";
+    private String scenarioAbout = "";
 
     /** Below this width the evidence goes under the table. */
     private static final int STACK_BELOW = 900;
@@ -73,11 +80,13 @@ final class ResultsView extends JPanel {
     private final JLabel plannedTitle = new JLabel();
     private final DefaultListModel<String> planned = new DefaultListModel<>();
     private final Consumer<String> again;
+    private final MontoyaApi api;
     private final javax.swing.JButton save = StyledButton.ghost("Save report…");
 
     /** @param again runs the case with this label once more; @param saveReport writes the rows on screen to a file */
     ResultsView(MontoyaApi api, Consumer<String> again, Runnable saveReport) {
         super(new BorderLayout());
+        this.api = api;
         save.setToolTipText("Every case, and the requests of all but the OK ones, as a Markdown file. Results are lost when Burp closes.");
         save.addActionListener(event -> saveReport.run());
         this.again = again;
@@ -90,9 +99,10 @@ final class ResultsView extends JPanel {
 
     List<ScenarioResult> rows() { return List.copyOf(all); }
 
-    void begin(String scenarioName) {
+    void begin(String scenarioName, String about) {
         clear();
         this.scenarioName = scenarioName;
+        scenarioAbout = about;
         cards.show(card, RESULTS);
     }
 
@@ -120,8 +130,8 @@ final class ResultsView extends JPanel {
     ScenarioRunner.Summary summary() { return summary; }
 
     /** Shows the rows of an earlier run again. */
-    void restore(String scenarioName, List<ScenarioResult> rows, ScenarioRunner.Summary summary) {
-        begin(scenarioName);
+    void restore(String scenarioName, String about, List<ScenarioResult> rows, ScenarioRunner.Summary summary) {
+        begin(scenarioName, about);
         add(rows);
         finish(summary);
     }
@@ -190,6 +200,55 @@ final class ResultsView extends JPanel {
         if (row != null) again.accept(label(row));
     }
 
+    /** Most requests put into one Burp issue, the deciding ones first; the detail lists all of them. */
+    private static final int ISSUE_REQUESTS = 40;
+
+    /** Asks for name, severity and confidence, then adds one issue to Burp's site map. Never automatic. */
+    private void createIssue() {
+        ScenarioResult row = selected();
+        if (row == null || api == null) return;
+        if (api.burpSuite().version().edition() == BurpSuiteEdition.COMMUNITY_EDITION) {
+            Toast.info(table, "Burp Community has no issue list; use “Copy as report (Markdown)” instead");
+            return;
+        }
+        List<ScenarioResult.Sent> kept = issueRequests(row);
+        if (kept.isEmpty()) { Toast.warn(table, "The requests of this case were not kept, so there is nothing to attach; run the case again"); return; }
+        boolean proven = row.verdict() == ScenarioResult.Verdict.PROVEN;
+        BurpIssueForm asked = BurpIssueForm.ask(table, new BurpIssueForm("Business logic: " + scenarioName + (all.size() == 1 ? "" : " (" + label(row) + ")"),
+                AuditIssueSeverity.MEDIUM, proven ? AuditIssueConfidence.FIRM : AuditIssueConfidence.TENTATIVE)).orElse(null);
+        if (asked == null) return;
+        String detail = ScenarioReport.issueDetail(scenarioName, scenarioAbout, row), scenario = scenarioName;
+        new javax.swing.SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() {
+                List<HttpRequestResponse> messages = new ArrayList<>();
+                for (ScenarioResult.Sent one : kept) messages.add(HttpRequestResponse.httpRequestResponse(
+                        HttpRequest.httpRequest(HttpService.httpService(one.origin()), one.request()),
+                        one.response().isBlank() ? null : HttpResponse.httpResponse(one.response())));
+                api.siteMap().add(AuditIssue.auditIssue(asked.name(), detail, "", messages.getFirst().request().url(),
+                        asked.severity(), asked.confidence(), null, null, asked.severity(), messages));
+                return null;
+            }
+            @Override protected void done() {
+                try {
+                    get();
+                    Toast.success(table, "Burp issue created (Target > Site map)" + (kept.size() < row.sent().size() ? " with " + kept.size() + " of " + row.sent().size() + " requests" : ""));
+                    CorestraLog.info(CorestraLog.Area.SCENARIOS, scenario, "Created Burp issue \"" + asked.name() + "\"", "");
+                } catch (Exception failed) {
+                    String why = String.valueOf(failed.getCause() == null ? failed.getMessage() : failed.getCause().getMessage());
+                    Toast.error(table, "Burp did not accept the issue: " + why);
+                    CorestraLog.report(CorestraLog.Area.SCENARIOS, scenario, "Burp did not accept the issue: " + why);
+                }
+            }
+        }.execute();
+    }
+
+    /** What an issue shows: from the deciding request on, then the ones before it. */
+    static List<ScenarioResult.Sent> issueRequests(ScenarioResult row) {
+        int focus = Math.clamp(row.focus(), 0, row.sent().size());
+        return java.util.stream.Stream.concat(row.sent().stream().skip(focus), row.sent().stream().limit(focus))
+                .filter(one -> !one.request().isBlank() && !one.origin().isBlank()).limit(ISSUE_REQUESTS).toList();
+    }
+
     /** Copies the requests of the selected case that were answered and kept; off this thread, Burp stores each one. */
     private void addToOrganizer() {
         ScenarioResult row = selected();
@@ -256,6 +315,8 @@ final class ResultsView extends JPanel {
                 .item("Run this case again", this::runAgain).group(MenuGroup.RUN)
                 .item("Send to Repeater", sent::sendToRepeater).group(MenuGroup.RUN)
                 .item("Add to Organizer", this::addToOrganizer).group(MenuGroup.RUN)
+                .item("Create Burp issue…", this::createIssue).group(MenuGroup.RUN).hiddenWhen(() -> selected() == null
+                        || selected().verdict() != ScenarioResult.Verdict.PROVEN && selected().verdict() != ScenarioResult.Verdict.CHECK)
                 .copy("Copy summary", row -> summary(model.row(row)))
                 .copyValue("Copy as report (Markdown)", row -> model.row(row) == null ? "" : ScenarioReport.result(model.row(row)))
                 .install();

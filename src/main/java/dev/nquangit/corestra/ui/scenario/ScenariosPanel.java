@@ -196,14 +196,15 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         libraryActions = RowActions.on(library.list)
                 .add("New scenario", this::newScenario)
                 .add("Import file…", this::importFile)
-                .edit("Edit", () -> onSelected(() -> openEditor(null)))
-                .add("Duplicate", () -> onSelected(() -> duplicate(false))).hiddenWhen(() -> library.selected() == null)
-                .item("Rename…", () -> onSelected(this::rename)).hiddenWhen(this::templateSelected)
-                .item("Move to group…", () -> onSelected(this::chooseGroup)).hiddenWhen(this::templateSelected)
-                .item("Export file…", () -> onSelected(this::exportFile)).group(MenuGroup.CLIPBOARD)
+                .edit("Edit", () -> onSelected(() -> openEditor(null))).hiddenWhen(this::brokenSelected)
+                .add("Duplicate", () -> onSelected(() -> duplicate(false))).hiddenWhen(() -> library.selected() == null || brokenSelected())
+                .item("Rename…", () -> onSelected(this::rename)).hiddenWhen(() -> templateSelected() || brokenSelected())
+                .item("Move to group…", () -> onSelected(this::chooseGroup)).hiddenWhen(() -> templateSelected() || brokenSelected())
+                .item("Rename group…", () -> onSelected(this::renameGroup)).hiddenWhen(() -> templateSelected() || brokenSelected() || library.selected().group().isBlank())
+                .item("Export file…", () -> onSelected(this::exportFile)).group(MenuGroup.CLIPBOARD).hiddenWhen(this::brokenSelected)
                 .add("Scenario folder…", this::chooseFolder).group(MenuGroup.EDIT)
                 .add("Reload from disk", () -> flushThen(() -> reloadFromDisk(scenario.id()))).group(MenuGroup.EDIT)
-                .remove("Delete…", () -> { if (!templateSelected()) onSelected(this::deleteScenario); }).hiddenWhen(this::templateSelected)
+                .remove("Delete…", () -> { if (brokenSelected()) deleteFile(library.selected()); else if (!templateSelected()) onSelected(() -> deleteFile(entry)); }).hiddenWhen(this::templateSelected)
                 .install();
         JPanel side = new JPanel(new BorderLayout());
         side.add(libraryActions.headerBar("Scenarios"), BorderLayout.NORTH);
@@ -350,6 +351,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
 
     private boolean templateSelected() { return library.selected() == null || library.selected().bundled(); }
+
+    /** A file that cannot be read: it can only be deleted here, or repaired outside and reloaded. */
+    private boolean brokenSelected() { return library.selected() != null && library.selected().scenario() == null; }
 
     /** A right-click selects a row while the previous scenario is still being saved: wait for it, then act on the row. */
     private void onSelected(Runnable action) {
@@ -969,7 +973,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         run.setDanger(true);
         if (only == null) {
             kept.remove(snapshot.id());
-            results.begin(snapshot.name());
+            results.begin(snapshot.name(), snapshot.about());
             matrix.results(List.of());
         }
         view.setSelected(View.RESULTS);
@@ -1108,15 +1112,25 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         Scenario copy = scenario.withIdentity(UUID.randomUUID().toString(), scenario.name() + " (copy)");
         flushThen(() -> {
             ScenarioSetup same = setup; // the copy keeps its functions, people and inputs
-            open(null, copy);
-            changeSetup(same);
-            refreshPeople();
-            rebuildSetup();
-            refreshPlan();
-            dirty = true;
-            autosave.restart();
-            updateActions();
-            if (thenEdit) openEditor(null);
+            String group = bundled() || entry == null ? "" : entry.group();
+            ScenarioFolder source = folder;
+            background.execute(() -> {
+                try {
+                    project.saveSetup(copy.id(), same);
+                    ScenarioFolder.Entry made = source.create(copy, group);
+                    SwingUtilities.invokeLater(() -> {
+                        if (closed || source != folder) return;
+                        flushThen(() -> { // something may have been typed meanwhile
+                            open(made, copy);
+                            replaceEntry(made);
+                            updateActions();
+                            if (thenEdit) openEditor(null);
+                        });
+                    });
+                } catch (IOException | RuntimeException failure) {
+                    SwingUtilities.invokeLater(() -> ioError("Could not duplicate “" + scenario.name() + "”", failure));
+                }
+            });
         });
     }
 
@@ -1142,15 +1156,41 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
 
     private void newGroup() {
-        String name = "";
+        String typed = askGroupName("");
+        if (typed != null) moveToGroup(groups().stream().filter(typed::equalsIgnoreCase).findFirst().orElse(typed));
+    }
+
+    /** Asks until the name can be a group; null = cancelled. */
+    private String askGroupName(String name) {
         String problem = "";
         do {
             name = MessageDialogs.showInputDialog(this, problem.isEmpty() ? "Group name" : problem + ".\nGroup name", name);
-            if (name == null) return;
+            if (name == null) return null;
             problem = ScenarioFolder.groupProblem(name);
         } while (!problem.isEmpty());
-        String typed = name.strip();
-        moveToGroup(groups().stream().filter(typed::equalsIgnoreCase).findFirst().orElse(typed));
+        return name.strip();
+    }
+
+    private void renameGroup() {
+        if (entry == null || entry.group().isBlank()) return;
+        String old = entry.group(), next = askGroupName(old);
+        if (next == null || next.equals(old)) return;
+        flushThen(() -> {
+            ScenarioFolder source = folder;
+            String open = scenario.id();
+            background.execute(() -> {
+                try {
+                    source.renameGroup(old, next);
+                    SwingUtilities.invokeLater(() -> {
+                        if (closed || source != folder) return;
+                        reloadFromDisk(open);
+                        Toast.success(this, "Group renamed to " + next);
+                    });
+                } catch (IOException | RuntimeException failure) {
+                    SwingUtilities.invokeLater(() -> ioError("Could not rename the group “" + old + "”", failure));
+                }
+            });
+        });
     }
 
     void moveToGroup(String group) {
@@ -1175,15 +1215,17 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         });
     }
 
-    private void deleteScenario() {
-        if (entry == null || entry.bundled()) return;
-        if (MessageDialogs.showConfirmDialog(this, "Delete “" + scenario.name() + "” from the scenario folder?",
+    private void deleteFile(ScenarioFolder.Entry chosen) {
+        if (running || chosen == null || chosen.bundled()) return;
+        boolean open = chosen == entry;
+        String name = open ? scenario.name() : String.valueOf(chosen.path().getFileName());
+        if (MessageDialogs.showConfirmDialog(this, "Delete “" + name + "” from the scenario folder?",
                 "Delete scenario", javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
-        ScenarioFolder.Entry target = entry;
+        ScenarioFolder.Entry target = open ? entry : chosen; // the open one may have been saved while the question was shown
         background.execute(() -> {
             try {
                 folder.delete(target);
-                SwingUtilities.invokeLater(() -> reloadFromDisk(null));
+                SwingUtilities.invokeLater(() -> { if (open) reloadFromDisk(null); else flushThen(() -> reloadFromDisk(scenario.id())); });
             } catch (IOException | RuntimeException failure) {
                 SwingUtilities.invokeLater(() -> ioError("Could not delete scenario", failure));
             }
@@ -1207,35 +1249,39 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
 
     private void exportFile() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setSelectedFile(new java.io.File(fileName(scenario.name()) + ".yaml"));
-        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        Path path = chooser.getSelectedFile().toPath();
+        Path path = askFile(fileName(scenario.name()) + ".yaml", "Export scenario");
+        if (path == null) return;
         Scenario snapshot = scenario;
         background.execute(() -> {
             try {
                 Files.writeString(path, ScenarioFolder.write(snapshot));
-                SwingUtilities.invokeLater(() -> Toast.success(this, "Scenario exported"));
+                SwingUtilities.invokeLater(() -> Toast.success(this, "Exported to " + path.getFileName()));
             } catch (IOException | RuntimeException failure) {
                 SwingUtilities.invokeLater(() -> ioError("Could not export scenario", failure));
             }
         });
     }
 
-    private void saveReport() {
+    /** Where to write a file; a file already there is only replaced after a yes. Null = cancelled. */
+    private Path askFile(String suggested, String title) {
         JFileChooser chooser = new JFileChooser();
-        chooser.setSelectedFile(new java.io.File(fileName(scenario.name()) + "-results.md"));
-        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        chooser.setSelectedFile(new java.io.File(suggested));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return null;
         java.io.File file = chooser.getSelectedFile();
-        if (file.exists() && MessageDialogs.showConfirmDialog(this, "Replace “" + file.getName() + "”?", "Save report",
-                javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
+        return file.exists() && MessageDialogs.showConfirmDialog(this, "Replace “" + file.getName() + "”?", title,
+                javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION ? null : file.toPath();
+    }
+
+    private void saveReport() {
+        Path file = askFile(fileName(scenario.name()) + "-results.md", "Save report");
+        if (file == null) return;
         String name = scenario.name(), about = scenario.about();
         List<ScenarioResult> rows = results.rows();
         ScenarioRunner.Summary summary = results.summary();
         background.execute(() -> {
             try {
-                Files.writeString(file.toPath(), ScenarioReport.run(name, about, summary, rows));
-                SwingUtilities.invokeLater(() -> Toast.success(this, "Report saved to " + file.getName()));
+                Files.writeString(file, ScenarioReport.run(name, about, summary, rows));
+                SwingUtilities.invokeLater(() -> Toast.success(this, "Report saved to " + file.getFileName()));
             } catch (IOException | RuntimeException failure) {
                 SwingUtilities.invokeLater(() -> ioError("Could not save the report", failure));
             }
@@ -1263,10 +1309,23 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         if (next == entry || running) return;
         if (next.scenario() == null) { // keep the one that works on screen
             Toast.warn(this, next.problem());
-            SwingUtilities.invokeLater(() -> library.show(entries, entry));
+            SwingUtilities.invokeLater(this::selectOpenAgain);
             return;
         }
         flushThen(() -> open(next, next.scenario()));
+    }
+
+    /** Marks the open scenario in the list again, but not while a menu is open: its items are about the row it was opened on. */
+    private void selectOpenAgain() {
+        javax.swing.MenuSelectionManager menus = javax.swing.MenuSelectionManager.defaultManager();
+        if (menus.getSelectedPath().length == 0) { library.show(entries, entry); return; }
+        menus.addChangeListener(new javax.swing.event.ChangeListener() {
+            @Override public void stateChanged(javax.swing.event.ChangeEvent event) {
+                if (menus.getSelectedPath().length > 0) return;
+                menus.removeChangeListener(this);
+                SwingUtilities.invokeLater(ScenariosPanel.this::selectOpenAgain); // after the chosen item has run
+            }
+        });
     }
 
     private void open(ScenarioFolder.Entry nextEntry, Scenario next) {
@@ -1282,7 +1341,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         estimate = new ScenarioPlanner.Estimate(List.of("Checking scenario"), 0, 0);
         if (another) { // rows of another scenario would read as this one's
             Kept earlier = kept.get(next.id());
-            if (earlier == null) results.clear(); else results.restore(next.name(), earlier.rows(), earlier.summary());
+            if (earlier == null) results.clear(); else results.restore(next.name(), next.about(), earlier.rows(), earlier.summary());
             view.setSelected(earlier == null ? View.PLAN : View.RESULTS);
         }
         if (bundled() && drawer != null) drawer.dispose();
@@ -1367,13 +1426,22 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
 
     private void handleChanged(Scenario snapshot, ScenarioFolder.Entry previous, ScenarioFolder source, Runnable after) {
-        AtomicInteger choice = new AtomicInteger(1);
+        AtomicInteger choice = new AtomicInteger(-1);
         try {
             SwingUtilities.invokeAndWait(() -> choice.set(MessageDialogs.showOptionDialog(this,
-                    "This scenario changed on disk.", "Scenario changed", javax.swing.JOptionPane.DEFAULT_OPTION,
+                    "“" + snapshot.name() + "” was changed outside Corestra while you were editing it.\nKeep my version replaces the file; Load the file drops the edits made here.", "Scenario changed", javax.swing.JOptionPane.DEFAULT_OPTION,
                     javax.swing.JOptionPane.WARNING_MESSAGE, null, new Object[]{"Keep my version", "Load the file"}, "Keep my version")));
         } catch (Exception failure) {
             Thread.currentThread().interrupt();
+        }
+        if (choice.get() < 0) { // closed without a choice: neither version is thrown away, and the next save asks again
+            SwingUtilities.invokeLater(() -> {
+                if (closed) return;
+                saveFailed = true;
+                updateStatus();
+                Toast.warn(this, "Not saved: the file and your edits differ. You are asked again at the next save.");
+            });
+            return;
         }
         if (choice.get() == 0) {
             try {

@@ -46,6 +46,26 @@ public final class ScenarioReport {
         return out.toString();
     }
 
+    /** Detail of a Burp issue made from one case, in the small HTML Burp shows. */
+    public static String issueDetail(String scenario, String about, ScenarioResult row) {
+        StringBuilder out = new StringBuilder("<p><b>Scenario:</b> ").append(html(scenario)).append("<br>");
+        if (!about.isBlank()) out.append(html(about)).append("<br>");
+        out.append("<b>Case:</b> #").append(row.number()).append(' ').append(html(row.label())).append("<br><b>Result:</b> ").append(row.verdict().words).append("</p><ul>");
+        row.reasons().forEach(reason -> out.append("<li>").append(html(reason)).append("</li>"));
+        out.append("</ul>");
+        if (!row.values().isEmpty()) {
+            out.append("<p><b>Values before and after:</b></p><ul>");
+            row.values().forEach(value -> out.append("<li>").append(html(value.label())).append(": ").append(html(value.before())).append(" &rarr; ").append(html(value.after())).append("</li>"));
+            out.append("</ul>");
+        }
+        out.append("<p><b>Requests of this case, in order:</b></p><ol>");
+        row.sent().stream().limit(60).forEach(sent -> out.append("<li>").append(html(sent.step())).append(", as ").append(sent.who()).append(": ").append(sent.status() > 0 ? sent.status() : "no answer").append("</li>"));
+        if (row.sent().size() > 60) out.append("<li>… and ").append(row.sent().size() - 60).append(" more</li>");
+        return out.append("</ol><p>Created by hand from Corestra Scenarios; Corestra never raises issues on its own.</p>").toString();
+    }
+
+    private static String html(String text) { return line(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;"); }
+
     /** A code block whose fence is longer than any run of backticks in the text, so a response cannot end it. */
     private static String fenced(String text) {
         String shown = text.length() <= MAX_TEXT ? text : text.substring(0, MAX_TEXT) + "\n… cut, " + text.length() + " characters in all";

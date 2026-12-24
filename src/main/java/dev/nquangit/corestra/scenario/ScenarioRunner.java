@@ -299,6 +299,7 @@ public final class ScenarioRunner {
         reasons.addAll(0, proofs);
         if (!state.accepted && state.lastStatus >= 400 && held.stream().noneMatch(line -> line.contains("refused"))) held.addFirst("The server refused it with " + state.lastStatus);
         if (verdict == ScenarioResult.Verdict.OK) reasons.addAll(normal ? List.of("The unchanged flow works; the other cases are compared with it") : held);
+        reasons.addAll(state.notes);
         var sent = run.memory.keep(state.sent, verdict != ScenarioResult.Verdict.OK);
         return new CaseOutcome(new ScenarioResult(run.cases + 1, label, variant.cell, verdict, List.copyOf(new LinkedHashSet<>(reasons)), List.copyOf(new LinkedHashSet<>(shown)), sent, Math.max(0, state.focus)), measures, unchanged, blind);
     }
@@ -418,7 +419,8 @@ public final class ScenarioRunner {
         }
         checkStopped();
         FlowDefinition decide = range(prepared.flow, target, target);
-        List<FlowCaller.Called> answers = sendAtOnce(decide, person(state, who), variables); boolean cancelled = false;
+        AtOnce burst = new AtOnce(variables.size());
+        List<FlowCaller.Called> answers = sendAtOnce(burst, decide, person(state, who), variables); boolean cancelled = false;
         if (first && !answers.isEmpty()) state.focus = state.sent.size();
         int status = 0, answered = 0; Map<String, String> last = prepared.variables; boolean accepted = false;
         List<Integer> goOn = new ArrayList<>(); List<Map<String, String>> goOnWith = new ArrayList<>();
@@ -433,6 +435,11 @@ public final class ScenarioRunner {
             if (called.problem().isBlank()) { goOn.add(rounds.get(k)); goOnWith.add(called.variables()); }
         }
         if (cancelled) throw new Stopped();
+        if (!burst.batch().isEmpty()) state.notes.add(burst.batch());
+        if (!burst.separately().isEmpty()) {
+            String warning = "The calls “at the same time” were sent one by one, close together, because " + burst.separately() + ". A narrow race may be missed.";
+            if (!state.run.warnings.contains(warning)) state.run.warnings.add(warning);
+        }
         if (target < steps.size() - 1) for (int k = 0; k < goOn.size(); k++) {
             var after = invoke(state, range(prepared.flow, target + 1, steps.size() - 1), who, goOnWith.get(k), true, " · " + goOn.get(k) + "/" + count);
             if (after.problem().isBlank()) last = after.variables();
@@ -445,10 +452,10 @@ public final class ScenarioRunner {
     }
 
     /**
-     * One thread per round, all held at the same gate. An interrupt of this thread stops them and waits at most 5 seconds.
-     * shortcut: separate connections, not one HTTP/2 packet; use RaceRunner's batch when a target needs a tighter window.
+     * One thread per round; {@link AtOnce} holds the finished requests until all are ready. An interrupt of this thread stops
+     * them and waits at most 5 seconds.
      */
-    private List<FlowCaller.Called> sendAtOnce(FlowDefinition flow, String profile, List<Map<String, String>> variables) {
+    private List<FlowCaller.Called> sendAtOnce(AtOnce burst, FlowDefinition flow, String profile, List<Map<String, String>> variables) {
         int count = variables.size();
         FlowCaller.Called[] answers = new FlowCaller.Called[count];
         CountDownLatch ready = new CountDownLatch(count), gate = new CountDownLatch(1);
@@ -457,7 +464,7 @@ public final class ScenarioRunner {
             for (int i = 0; i < count; i++) {
                 int at = i;
                 Thread thread = new Thread(() -> {
-                    try { ready.countDown(); gate.await(); answers[at] = caller.call(flow, profile, variables.get(at)); }
+                    try { ready.countDown(); gate.await(); answers[at] = burst.join(() -> caller.call(flow, profile, variables.get(at))); }
                     catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
                     catch (RuntimeException failed) { answers[at] = new FlowCaller.Called(List.of(), variables.get(at), shortMessage(failed)); }
                 }, "corestra-scenario-together-" + (i + 1));
@@ -789,7 +796,7 @@ public final class ScenarioRunner {
     private static final class RequestLimit extends RuntimeException { }
     private static final class Stopped extends RuntimeException { }
     private static final class CaseState {
-        final RunState run; final Map<String, String> context; final Mutation mutation; final List<Integer> order; final String label; final List<String> problems = new ArrayList<>(); final List<ScenarioResult.Sent> sent = new ArrayList<>(); final List<StepSent> blockSent = new ArrayList<>(); final List<ExpectedStep> blockExpected = new ArrayList<>(); Map<String, String> borrowed; int lastStatus, focus = -1; boolean stop, focusExact, accepted;
+        final RunState run; final Map<String, String> context; final Mutation mutation; final List<Integer> order; final String label; final List<String> problems = new ArrayList<>(), notes = new ArrayList<>(); final List<ScenarioResult.Sent> sent = new ArrayList<>(); final List<StepSent> blockSent = new ArrayList<>(); final List<ExpectedStep> blockExpected = new ArrayList<>(); Map<String, String> borrowed; int lastStatus, focus = -1; boolean stop, focusExact, accepted;
         CaseState(RunState run, Map<String, String> context, Variant variant, String label) { this.run = run; this.context = context; this.mutation = variant.mutation; this.order = variant.order; this.label = label; }
     }
     private static final class RunState {

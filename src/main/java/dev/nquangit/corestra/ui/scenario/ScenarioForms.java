@@ -187,7 +187,7 @@ final class ScenarioForms {
                         value -> replace(path, Scenario.Block.repeat(value, block(path).blocks()).withTogether(block(path).together()), "repeat", true)));
                 SegmentedControl<Boolean> together = new SegmentedControl<Boolean>()
                         .addSegment(false, "One after another", "The next round starts when the last one ended")
-                        .addSegment(true, "At the same time", "All rounds are released at once, to find limits that are checked too late. Needs exactly one function call inside.");
+                        .addSegment(true, "At the same time", "All requests leave together as one batch (one packet over HTTP/2), to find limits that are checked too late. Needs exactly one function call inside.");
                 together.setSelected(block.together());
                 together.addChangeListener(value -> replace(path, block(path).withTogether(value), "together", false));
                 form.add("How", together);

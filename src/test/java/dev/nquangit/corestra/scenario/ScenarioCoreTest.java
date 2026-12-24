@@ -194,6 +194,33 @@ class ScenarioCoreTest {
     }
 
     @Test
+    void aGroupIsRenamedWithItsFilesAndNeverMergedIntoAnother(@TempDir Path root) throws Exception {
+        ScenarioFolder folder = new ScenarioFolder(root);
+        assertEquals("Money", folder.create(Scenario.create("a", "Pay"), "Money").group());
+        folder.create(Scenario.create("b", "Order"), "Orders");
+        Files.createDirectories(root.resolve("Emptied"));
+        folder.renameGroup("Money", "Emptied");
+        folder.renameGroup("Emptied", "emptied");
+        assertEquals(List.of("emptied", "Orders"), folder.list().stream().filter(entry -> !entry.bundled()).map(ScenarioFolder.Entry::group).toList());
+        assertThrows(java.io.IOException.class, () -> folder.renameGroup("emptied", "Orders"));
+        assertThrows(java.io.IOException.class, () -> folder.renameGroup("emptied", "a/b"));
+        assertThrows(ScenarioFolder.Changed.class, () -> folder.renameGroup("Gone", "Else"));
+        assertEquals(2, folder.list().stream().filter(entry -> !entry.bundled()).count());
+        var unknown = assertThrows(java.io.IOException.class, () -> ScenarioFolder.read(ScenarioFolder.write(Scenario.create("c", "Typo")) + "wiht: 1\n"));
+        assertTrue(unknown.getMessage().contains("Unknown field “wiht”; it can be about,"), unknown.getMessage());
+        assertFalse(unknown.getMessage().contains("dev.nquangit"), unknown.getMessage());
+    }
+
+    @Test
+    void anIssueShowsPlainTextEvenWhenTheServerSentHtml() {
+        var sent = new ScenarioResult.Sent("1 Pay <b>", "me", 200, "POST / HTTP/1.1", "x", "", false, "https://a.test");
+        String detail = ScenarioReport.issueDetail("Pay", "", new ScenarioResult(3, "n = <1>", "", ScenarioResult.Verdict.PROVEN,
+                List.of("balance changed by +5 & more"), List.of(new ScenarioResult.Value("balance of me", "1", "<img src=x>")), List.of(sent), 0));
+        assertTrue(detail.contains("#3 n = &lt;1&gt;") && detail.contains("+5 &amp; more") && detail.contains("1 Pay &lt;b&gt;, as me: 200"), detail);
+        assertFalse(detail.contains("<img"), detail);
+    }
+
+    @Test
     void movingToAGroupKeepsTheFileAndNeverOverwrites(@TempDir Path root) throws Exception {
         ScenarioFolder folder = new ScenarioFolder(root);
         var first = folder.move(folder.save(null, Scenario.create("a", "Pay"), false), " Money ");
