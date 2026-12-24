@@ -90,7 +90,7 @@ final class ScenarioLibrary {
 
     /** Everything the row leaves out or clips. */
     String hint(ScenarioFolder.Entry entry) {
-        List<String> lines = new ArrayList<>();
+        List<String> lines = new ArrayList<>(List.of(name(entry)));
         if (!entry.problem().isBlank()) lines.add(entry.problem());
         if (entry.scenario() == null) return String.join("\n", lines);
         if (!entry.scenario().about().isBlank()) lines.add(entry.scenario().about());
@@ -131,19 +131,19 @@ final class ScenarioLibrary {
                 }
             }, BorderLayout.CENTER);
             heading.add(count, BorderLayout.EAST);
-            JPanel first = new JPanel(new BorderLayout(6, 0)) {
+            JPanel second = new JPanel(new BorderLayout(6, 0)) {
                 @Override public Dimension getPreferredSize() { // as high with a pill as without, so rows do not jump when a run ends
                     Dimension size = super.getPreferredSize();
                     return new Dimension(size.width, Math.max(size.height, pill.getPreferredSize().height));
                 }
             };
-            first.setOpaque(false);
-            first.add(name, BorderLayout.CENTER);
-            first.add(pill, BorderLayout.EAST);
+            second.setOpaque(false);
+            second.add(about, BorderLayout.CENTER);
+            second.add(pill, BorderLayout.EAST); // beside the description: the name gets the whole width
             JPanel texts = new JPanel(new BorderLayout(0, 1));
             texts.setOpaque(false);
-            texts.add(first, BorderLayout.NORTH);
-            texts.add(about, BorderLayout.CENTER);
+            texts.add(name, BorderLayout.NORTH);
+            texts.add(second, BorderLayout.CENTER);
             body.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 8));
             body.add(picture, BorderLayout.WEST);
             body.add(texts, BorderLayout.CENTER);
