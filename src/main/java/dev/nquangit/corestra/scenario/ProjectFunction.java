@@ -23,6 +23,6 @@ public record ProjectFunction(String id, String name, String flowId, Map<String,
     public record Slot(String stepId, String kind, String selector) {
         public Slot { stepId = stepId == null ? "" : stepId; kind = kind == null ? "" : kind; selector = selector == null ? "" : selector; }
         public static Slot variable(String name) { return new Slot("", "", name); }
-        public boolean isVariable() { return stepId.isEmpty(); }
+        @com.fasterxml.jackson.annotation.JsonIgnore public boolean isVariable() { return stepId.isEmpty(); }
     }
 }

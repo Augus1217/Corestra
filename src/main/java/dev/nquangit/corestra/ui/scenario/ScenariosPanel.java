@@ -154,10 +154,10 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         if (addFunction != null) addFunction.addActionListener(event -> addDeclaredFunction());
         editorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, canvas, inspector);
         editorSplit.setResizeWeight(1);
-        editorSplit.setDividerLocation(0.75);
+        placeOnFirstLayout(editorSplit, 0.75);
         resultsSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, editorSplit, results);
         resultsSplit.setResizeWeight(1);
-        resultsSplit.setDividerLocation(0.93);
+        placeOnFirstLayout(resultsSplit, 0.93);
         results.setMinimumSize(new Dimension(1, 42));
 
         JPanel north = new JPanel(new BorderLayout());
@@ -175,10 +175,22 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             @Override public void componentShown(java.awt.event.ComponentEvent event) {
                 if (running) return;
                 refreshPeople();
+                rebuildSetupStrip();
                 scheduleEstimate();
             }
         });
         reloadFromDisk(null);
+    }
+
+    /** A proportional divider location is ignored until the split pane has a size. */
+    static void placeOnFirstLayout(JSplitPane split, double share) {
+        split.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent event) {
+                if (split.getWidth() <= 0 || split.getHeight() <= 0) return;
+                split.removeComponentListener(this);
+                split.setDividerLocation(share);
+            }
+        });
     }
 
     private JPanel toolbar() {
@@ -299,12 +311,14 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         }
         Map<String, ProjectFunction> projectFunctions = new LinkedHashMap<>();
         project.functions().forEach(function -> projectFunctions.put(function.id(), function));
+        java.util.Set<String> flowIds = safeFlows().stream().map(FlowDefinition::id).collect(java.util.stream.Collectors.toSet());
         for (Scenario.Fn function : scenario.functions()) {
             ScenarioSetup.Passed passed = setup.functions().get(function.name());
             ProjectFunction bound = passed == null ? null : projectFunctions.get(passed.functionId());
             JButton button = bound == null ? StyledButton.neutral(function.name() + " → choose…")
-                    : StyledButton.success(function.name() + " → " + bound.name());
-            if (bound == null) button.setIcon(new ToneDot(UiPalette.Tone.WARN));
+                    : flowIds.contains(bound.flowId()) ? StyledButton.success(function.name() + " → " + bound.name())
+                    : StyledButton.neutral(function.name() + " → " + bound.name() + " (flow missing)");
+            if (bound == null || !flowIds.contains(bound.flowId())) button.setIcon(new ToneDot(UiPalette.Tone.WARN));
             button.setToolTipText(Tooltips.text(bound == null ? "Choose the project function for " + function.signature()
                     : function.signature() + " uses " + bound.name()));
             button.addActionListener(event -> chooseFunction(function, bound));
@@ -324,20 +338,20 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             ProjectFunction candidate = functions.get(i);
             String label = labels.get(i);
             options.add(new ChooserPopup.Option(label, signature(candidate), candidate == current, false,
-                    () -> bind(required, candidate)).inGroup("Project functions"));
+                    () -> pick(required, candidate)).inGroup("Project functions"));
         }
         options.add(new ChooserPopup.Option("New function from a flow…", "Connect a Flowise flow", false, true,
                 () -> FunctionDialog.show(this, null, required, safeFlows()).ifPresent(function -> {
                     project.saveFunction(function);
                     bind(required, function);
                 })).inGroup("Actions"));
-        options.add(new ChooserPopup.Option("Edit…", current == null ? "Nothing chosen" : current.name(), false, true,
-                current == null ? null : () -> FunctionDialog.show(this, current, required, safeFlows()).ifPresent(function -> {
+        if (current != null) options.add(new ChooserPopup.Option("Edit…", current.name(), false, true,
+                () -> FunctionDialog.show(this, current, required, safeFlows()).ifPresent(function -> {
                     project.saveFunction(function);
                     bind(required, function);
                 })).inGroup("Actions"));
-        options.add(new ChooserPopup.Option("Clear", "Remove this binding", false, true,
-                current == null ? null : () -> clearBinding(required.name())).inGroup("Actions"));
+        if (current != null) options.add(new ChooserPopup.Option("Clear", "Remove this binding", false, true,
+                () -> clearBinding(required.name())).inGroup("Actions"));
         ChooserPopup.show(setupStrip, "Choose " + required.name(), required.signature(), options);
     }
 
@@ -348,6 +362,15 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private static String signature(ProjectFunction function) {
         return function.name() + "(" + String.join(", ", function.params().keySet()) + ")"
                 + (function.returns().isEmpty() ? "" : " → " + String.join(", ", function.returns().keySet()));
+    }
+
+    /** A function with too few parameters or results is completed first; what it already has stays for the other scenarios. */
+    private void pick(Scenario.Fn required, ProjectFunction function) {
+        if (function.params().size() >= required.params().size() && function.returns().size() >= required.returns().size()) bind(required, function);
+        else FunctionDialog.show(this, function, required, safeFlows()).ifPresent(completed -> {
+            project.saveFunction(completed);
+            bind(required, completed);
+        });
     }
 
     private void bind(Scenario.Fn required, ProjectFunction function) {
@@ -366,6 +389,13 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         boolean same = required.params().stream().allMatch(function.params()::containsKey)
                 && required.returns().stream().allMatch(function.returns()::containsKey);
         if (same) return Map.of();
+        if (required.params().size() <= 1 && function.params().size() == required.params().size()
+                && required.returns().size() <= 1 && function.returns().size() == required.returns().size()) { // nothing to choose
+            Map<String, String> only = new LinkedHashMap<>();
+            required.params().forEach(name -> only.put(name, function.params().keySet().iterator().next()));
+            required.returns().forEach(name -> only.put(name, function.returns().keySet().iterator().next()));
+            return only;
+        }
         JPanel form = new JPanel(new java.awt.GridBagLayout());
         Map<String, JComboBox<String>> fields = new LinkedHashMap<>();
         int row = 0;
@@ -641,7 +671,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         }, "corestra-scenario-run");
         runThread.setDaemon(true);
         runThread.start();
-        CorestraLog.info(CorestraLog.Area.EXTENSION, scenario.name(), "Scenario run started", "");
+        CorestraLog.info(CorestraLog.Area.SCENARIOS, scenario.name(), "Scenario run started", "");
     }
 
     private void stopRun() {
@@ -687,11 +717,11 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             case FAILED -> "Failed";
         };
         String done = prefix + " · " + summary.cases() + " cases · " + summary.requests() + " requests · "
-                + proven + " proven, " + check + " to check" + (summary.note().isBlank() ? "" : " · " + summary.note());
+                + proven + " proven, " + check + " to check" + (summary.note().isBlank() || summary.note().equals(prefix) ? "" : " · " + summary.note());
         updateActions();
         status.setText(done);
         status.setToolTipText(Tooltips.text(done));
-        CorestraLog.info(CorestraLog.Area.EXTENSION, scenario.name(), "Scenario run " + prefix.toLowerCase(), summary.note());
+        CorestraLog.info(CorestraLog.Area.SCENARIOS, scenario.name(), "Scenario run " + prefix.toLowerCase(), summary.note());
     }
 
     private void openResults() {
@@ -741,7 +771,11 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private void duplicate() {
         Scenario copy = scenario.withIdentity(UUID.randomUUID().toString(), scenario.name() + " (copy)");
         flushThen(() -> {
+            ScenarioSetup same = setup; // the copy keeps its functions, people and inputs
             open(null, copy);
+            changeSetup(same, true);
+            rebuildSetupStrip();
+            refreshPeople();
             dirty = true;
             autosave.restart();
             updateActions();
@@ -824,6 +858,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
 
     private void open(ScenarioFolder.Entry nextEntry, Scenario next) {
+        if (!next.id().equals(scenario.id())) results.clear(); // rows of another scenario would read as this one's
         entry = nextEntry;
         scenario = next;
         setup = project.setup(next.id());
@@ -995,7 +1030,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private void ioError(String title, Throwable failure) {
         String problem = title + ": " + message(failure);
         Toast.error(this, problem);
-        CorestraLog.report(CorestraLog.Area.EXTENSION, "Scenarios", problem);
+        CorestraLog.report(CorestraLog.Area.SCENARIOS, "Scenarios", problem);
     }
 
     private static String message(Throwable failure) {
@@ -1021,12 +1056,12 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         setupSave.stop();
         Future<?> setupFlush = background.submit(() -> {
             try { if (setupDirty) project.saveSetup(scenario.id(), setup); }
-            catch (RuntimeException failure) { CorestraLog.report(CorestraLog.Area.EXTENSION, "Scenarios", "Could not save setup: " + message(failure)); }
+            catch (RuntimeException failure) { CorestraLog.report(CorestraLog.Area.SCENARIOS, "Scenarios", "Could not save setup: " + message(failure)); }
         });
         Future<?> scenarioFlush = background.submit(() -> {
             if (!dirty || bundled()) return;
             try { folder.save(entry, scenario, false); }
-            catch (IOException | RuntimeException failure) { CorestraLog.report(CorestraLog.Area.EXTENSION, "Scenarios", "Could not save scenario: " + message(failure)); }
+            catch (IOException | RuntimeException failure) { CorestraLog.report(CorestraLog.Area.SCENARIOS, "Scenarios", "Could not save scenario: " + message(failure)); }
         });
         try {
             // Bounded: a "changed on disk" question may be waiting for this very thread.
@@ -1034,7 +1069,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             scenarioFlush.get(2, java.util.concurrent.TimeUnit.SECONDS);
         }
         catch (InterruptedException failure) { Thread.currentThread().interrupt(); }
-        catch (Exception failure) { CorestraLog.report(CorestraLog.Area.EXTENSION, "Scenarios", "Last edits may not be saved: " + message(failure)); }
+        catch (Exception failure) { CorestraLog.report(CorestraLog.Area.SCENARIOS, "Scenarios", "Last edits may not be saved: " + message(failure)); }
         background.shutdownNow();
     }
 

@@ -146,6 +146,13 @@ public final class CorestraRootPanel extends JPanel {
         ThemeCoordinator.applyTheme(panel, api); UiPolish.apply(panel);
     }
 
+    /** Installs the Scenarios workspace right after Manual Testing. */
+    public void installScenarios(JPanel panel, MontoyaApi api) {
+        tabs.insertTab("Scenarios", null, panel, "Build business-logic tests from your own flows and run them.",
+                manualTesting == null ? 1 : tabs.indexOfComponent(manualTesting) + 1);
+        ThemeCoordinator.applyTheme(panel, api); UiPolish.apply(panel);
+    }
+
     /**
      * Installs Watch as a global view on the rail ({@link HotkeyAction#VIEW_WATCH}).
      *

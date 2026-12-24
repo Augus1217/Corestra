@@ -9,10 +9,11 @@ import java.util.List;
  * @param label   what was changed, e.g. "Repeat 2 Apply coupon"; "Normal run" for the unchanged run
  * @param cell    {@code CHANGE:stepId} of a mutation, else blank
  * @param reasons one plain sentence per broken rule, or why there is no answer
+ * @param focus   index in {@code sent} of the request to read first: the changed step, else the first one that is not a value read
  * @param values  values read, e.g. "balance.balance of me: 100 → 90"
  */
 public record ScenarioResult(int number, String label, String cell, Verdict verdict, List<String> reasons,
-                             List<Value> values, List<Sent> sent) {
+                             List<Value> values, List<Sent> sent, int focus) {
     public ScenarioResult { reasons = List.copyOf(reasons); values = List.copyOf(values); sent = List.copyOf(sent); }
 
     /** PROVEN = a value broke a rule; CHECK = a person was not refused, look at the response; NO_ANSWER = could not run or read. */

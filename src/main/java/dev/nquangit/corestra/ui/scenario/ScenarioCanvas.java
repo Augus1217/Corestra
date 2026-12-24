@@ -492,6 +492,7 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
 
         void setEditing(boolean on) {
             remove.setEnabled(on);
+            remove.setVisible(!readOnly.get());
         }
 
         private void focus(int delta) {

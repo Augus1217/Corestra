@@ -37,6 +37,30 @@ class ScenarioRunnerTest {
         assertEquals(ScenarioRunner.End.DONE, runner.run(scenario, setup, results::add, ignored -> { }).end());
         assertTrue(results.stream().anyMatch(result -> result.verdict() == ScenarioResult.Verdict.PROVEN));
         assertTrue(caller.transferInputs.stream().allMatch(keys -> !keys.contains("balance")));
+        var first = results.getFirst();
+        assertTrue(first.sent().get(first.focus()).step().endsWith("Transfer"), "the transfer is shown, not the balance read: " + first);
+        assertEquals(1, first.values().size(), "two rules on one value show it once");
+    }
+
+    @Test void anEmptyValueIsSentNotTakenForAMissingOne() throws Exception {
+        Scenario scenario = bundled("odd-amounts.yaml");
+        FlowDefinition transfer = flow("transfer", "Transfer"), balance = flow("balance", "Balance");
+        var slot = new ProjectFunction.Slot(transfer.steps().getFirst().id(), "REQUEST_JSON_PATH", "amount");
+        Map<String, ProjectFunction> functions = Map.of("transfer", new ProjectFunction("transfer", "Transfer", transfer.id(), Map.of("amount", slot), Map.of()),
+                "balance", new ProjectFunction("balance", "Balance", balance.id(), Map.of(), Map.of("balance", ProjectFunction.Slot.variable("balance"))));
+        List<dev.nquangit.corestra.flow.rule.InjectRule> rules = new ArrayList<>();
+        FlowCaller caller = (flow, profile, variables) -> {
+            rules.addAll(flow.steps().getFirst().injectRules());
+            return new FlowCaller.Called(List.of(record(flow.steps().getFirst(), 200, true, ExecutionFailureType.NONE)), Map.of("balance", "1"), "");
+        };
+        List<ScenarioResult> results = new ArrayList<>();
+        var setup = ScenarioSetup.empty().withFunctions(Map.of("transfer", new ScenarioSetup.Passed("transfer", Map.of()), "balance", new ScenarioSetup.Passed("balance", Map.of())));
+        new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.of(id.equals(transfer.id()) ? transfer : balance)), caller)
+                .run(scenario, setup, results::add, ignored -> { });
+        var empty = rules.getLast();
+        assertEquals(dev.nquangit.corestra.flow.rule.InjectRule.ValueSourceType.STATIC, empty.valueSourceType());
+        assertEquals("", empty.staticValue());
+        assertEquals("amount = \"\"", results.getLast().label());
     }
 
     @Test void breakTheFlowFindsRepeatAndBorrowOnlyOnVulnerableShop() throws Exception {
@@ -70,6 +94,7 @@ class ScenarioRunnerTest {
             var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id))), new Exchange(halfUp));
             List<ScenarioResult> results = new ArrayList<>(); runner.run(scenario, setup, results::add, ignored -> { });
             assertEquals(halfUp, results.stream().anyMatch(r -> r.verdict() == ScenarioResult.Verdict.PROVEN));
+            assertTrue(results.getFirst().values().getFirst().label().startsWith("balance.sent + received × "), results.getFirst().values().toString());
         }
     }
 
@@ -84,6 +109,49 @@ class ScenarioRunnerTest {
         var setup = ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("action", Map.of()))).withPeople("me", "other");
         assertEquals(ScenarioRunner.End.DONE, runner.run(scenario, setup, results::add, ignored -> { }).end());
         assertTrue(results.stream().anyMatch(r -> r.verdict() == ScenarioResult.Verdict.CHECK));
+    }
+
+    @Test void refusingTheOtherPersonIsOkEvenWhenTheFlowCannotGoOn() throws Exception {
+        Scenario scenario = bundled("swap-people.yaml");
+        var steps = java.util.stream.Stream.of("view", "pay").map(id -> new FlowStep(id, id, true, "", new StoredRequestTemplate("GET", "https", "example.test", 443, "/orders/123/" + id, List.of(), ""), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW)).toList();
+        FlowDefinition action = new FlowDefinition("action-flow", "action", "", true, steps, null, null, null);
+        ProjectFunction fn = new ProjectFunction("action", "Action", action.id(), Map.of(), Map.of());
+        FlowCaller caller = (flow, profile, variables) -> {
+            Map<String, String> out = new LinkedHashMap<>(variables); List<StepExecutionRecord> records = new ArrayList<>();
+            for (FlowStep step : flow.steps()) if (step.enabled()) {
+                if (step.id().equals("pay") && !out.containsKey("price")) return new FlowCaller.Called(records, out, "missing price");
+                int status = profile.equals("other") ? 403 : 200;
+                records.add(record(step, status, true, ExecutionFailureType.NONE)); if (status == 200) out.put("price", "1");
+            }
+            return new FlowCaller.Called(records, out, "");
+        };
+        var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.of(fn), id -> Optional.of(action)), caller);
+        List<ScenarioResult> results = new ArrayList<>();
+        var setup = ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("action", Map.of()))).withPeople("me", "other");
+        assertEquals(ScenarioRunner.End.DONE, runner.run(scenario, setup, results::add, ignored -> { }).end());
+        assertTrue(results.size() > 1);
+        for (ScenarioResult result : results) assertEquals(ScenarioResult.Verdict.OK, result.verdict(), result.toString());
+    }
+
+    @Test void aNormalRunThatFailsIsNotShownAsOk() throws Exception {
+        Scenario scenario = bundled("swap-people.yaml");
+        var view = new FlowStep("view", "View order", true, "", new StoredRequestTemplate("GET", "https", "example.test", 443, "/orders/123", List.of(), ""), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
+        FlowDefinition action = new FlowDefinition("action-flow", "action", "", true, List.of(view), null, null, null);
+        ProjectFunction fn = new ProjectFunction("action", "Action", action.id(), Map.of(), Map.of());
+        var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.of(fn), id -> Optional.of(action)),
+                (flow, profile, variables) -> new FlowCaller.Called(List.of(record(flow.steps().getFirst(), 404, true, ExecutionFailureType.NONE)), variables, ""));
+        List<ScenarioResult> results = new ArrayList<>();
+        var setup = ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("action", Map.of()))).withPeople("me", "other");
+        assertEquals(ScenarioRunner.End.FAILED, runner.run(scenario, setup, results::add, ignored -> { }).end());
+        assertEquals(List.of(ScenarioResult.Verdict.NO_ANSWER), results.stream().map(ScenarioResult::verdict).toList());
+    }
+
+    @Test void valuesAreShownWithoutExponents() {
+        assertEquals("50038000", ScenarioRunner.display("5.0038E7"));
+        assertEquals("0.00001", ScenarioRunner.display("1E-5"));
+        assertEquals("1.5", ScenarioRunner.display("1.50"));
+        assertEquals("007", ScenarioRunner.display("007"));
+        assertEquals("1.200 VND", ScenarioRunner.display("1.200 VND"));
     }
 
     @Test void swapSkipsOverAStepThatIsOff() {

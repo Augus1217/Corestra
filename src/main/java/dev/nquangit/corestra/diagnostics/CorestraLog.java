@@ -43,7 +43,7 @@ public final class CorestraLog {
 
     /** Feature area an entry came from. New values are appended. */
     public enum Area {
-        FLOWISE("Flowise"), MANUAL_TESTING("Manual Testing"), AUTH("Auth"), SESSION("Session"),
+        FLOWISE("Flowise"), MANUAL_TESTING("Manual Testing"), SCENARIOS("Scenarios"), AUTH("Auth"), SESSION("Session"),
         AUTO_TRIGGER("Auto Trigger"), ACCESS("Access"), GLOBAL_RETRY("Global Retry"), WATCH("Watch"),
         STORAGE("Storage"), HOTKEYS("Hotkeys"), EXTENSION("Extension"), SCHEDULER("Scheduler"), SHADOW("Shadow"),
         WEBSOCKET("WebSocket");

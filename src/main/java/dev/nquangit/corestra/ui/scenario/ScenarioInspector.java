@@ -482,6 +482,7 @@ final class ScenarioInspector extends JPanel {
             actions.rule(ruleIndex, copy(terms, now.of(), now.with(), now.measure(), now.must(), now.than(), now.when()), "rule.terms", false);
         });
         row.add(remove);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         return row;
     }
 
@@ -507,6 +508,7 @@ final class ScenarioInspector extends JPanel {
         form.add("Parameters", params);
         form.add("Returns", returns);
         form.add("About", about);
+        focusWhenShown(name);
         while (FormDialogs.showForm(this, form.panel, current == null ? "Add function" : "Edit function", "scenario.function")) {
             String nextName = name.getText().strip();
             if (nextName.isBlank() || scenario.get().functions().stream().anyMatch(fn -> fn != current && fn.name().equals(nextName))) {
@@ -524,6 +526,17 @@ final class ScenarioInspector extends JPanel {
         }
     }
 
+    /** The option pane gives the focus to OK; typing should start in the first field. */
+    private static void focusWhenShown(JTextField field) {
+        field.addHierarchyListener(event -> {
+            if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0 && field.isShowing()) {
+                javax.swing.Timer later = new javax.swing.Timer(120, ignored -> field.requestFocusInWindow()); // after the pane's own focus request
+                later.setRepeats(false);
+                later.start();
+            }
+        });
+    }
+
     private void editInput(Scenario.Input current, int index) {
         JTextField name = new JTextField(current == null ? "" : current.name(), 24);
         JTextField value = new JTextField(current == null ? "" : current.value(), 24);
@@ -532,6 +545,7 @@ final class ScenarioInspector extends JPanel {
         form.add("Name", name);
         form.add("Default", value);
         form.add("About", about);
+        focusWhenShown(name);
         while (FormDialogs.showForm(this, form.panel, current == null ? "Add input" : "Edit input", "scenario.input")) {
             String nextName = name.getText().strip();
             if (nextName.isBlank() || scenario.get().inputs().stream().anyMatch(input -> input != current && input.name().equals(nextName))) {
@@ -623,13 +637,16 @@ final class ScenarioInspector extends JPanel {
     private static JComponent row(String title, String detail, Runnable editAction, Runnable removeAction) {
         JPanel row = new JPanel(new BorderLayout(5, 1));
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 48));
+        JPanel text = new JPanel(new BorderLayout(0, 1));
         JLabel heading = new JLabel(title);
         heading.setFont(heading.getFont().deriveFont(Font.BOLD));
-        row.add(heading, BorderLayout.NORTH);
-        JLabel muted = new JLabel(detail == null ? "" : detail);
-        muted.setForeground(UiPalette.muted());
-        row.add(muted, BorderLayout.CENTER);
+        text.add(heading, BorderLayout.CENTER);
+        if (detail != null && !detail.isBlank()) {
+            JLabel muted = new JLabel(detail);
+            muted.setForeground(UiPalette.muted());
+            text.add(muted, BorderLayout.SOUTH);
+        }
+        row.add(text, BorderLayout.CENTER);
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 1, 0));
         JButton edit = StyledButton.ghost("Edit");
         edit.addActionListener(event -> editAction.run());
@@ -639,6 +656,7 @@ final class ScenarioInspector extends JPanel {
         buttons.add(edit);
         buttons.add(remove);
         row.add(buttons, BorderLayout.EAST);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         return row;
     }
 
@@ -721,7 +739,7 @@ final class ScenarioInspector extends JPanel {
     }
 
     private static String verdict(ScenarioResult.Verdict verdict) {
-        return switch (verdict) { case PROVEN -> "Proven"; case CHECK -> "Check"; case NO_ANSWER -> "No answer"; case OK -> "OK"; };
+        return switch (verdict) { case PROVEN -> "Proven"; case CHECK -> "Check"; case NO_ANSWER -> "n/a"; case OK -> "OK"; };
     }
 
     private static UiPalette.Tone tone(ScenarioResult.Verdict verdict) {
@@ -747,7 +765,10 @@ final class ScenarioInspector extends JPanel {
     }
 
     private static final class Form {
-        final JPanel panel = new JPanel(new dev.nquangit.corestra.ui.component.ShrinkingGridBagLayout());
+        final JPanel panel = new JPanel(new dev.nquangit.corestra.ui.component.ShrinkingGridBagLayout()) {
+            // The page is a BoxLayout: without a limit it stretches the form over the free height.
+            @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }
+        };
         private int row;
         Form() { panel.setAlignmentX(Component.LEFT_ALIGNMENT); }
         void add(String label, Component field) {

@@ -72,6 +72,7 @@ final class FunctionDialog {
         final ProjectFunction current;
         final List<FlowDefinition> flows;
         SwingWorker<Choices, Void> worker;
+        String suggestedName = "";
         Choices choices = new Choices(List.of(), List.of());
 
         Editor(ProjectFunction current, Scenario.Fn required, List<FlowDefinition> flows) {
@@ -81,14 +82,23 @@ final class FunctionDialog {
             FlowItem[] items = new FlowItem[flows.size()];
             for (int i = 0; i < flows.size(); i++) items[i] = new FlowItem(flows.get(i), labels.get(i));
             flow = new JComboBox<>(items);
-            name.setText(current == null ? required == null ? "New function" : required.name() : current.name());
-            if (current != null) for (int i = 0; i < items.length; i++) if (items[i].flow.id().equals(current.flowId())) flow.setSelectedIndex(i);
+            if (current != null) name.setText(current.name());
+            if (current != null) flow.setSelectedIndex(-1); // its flow may be deleted: never pick another one silently
+            for (int i = items.length - 1; i >= 0; i--) {
+                boolean first = current != null ? items[i].flow.id().equals(current.flowId())
+                        : items[i].flow.steps().stream().anyMatch(dev.nquangit.corestra.flow.FlowStep::enabled);
+                if (first) flow.setSelectedIndex(i);
+            }
             JPanel head = new JPanel(new GridBagLayout());
             add(head, 0, "Name", name);
             add(head, 1, "Flow", flow);
             panel.add(head, BorderLayout.NORTH);
             slots.setLayout(new BoxLayout(slots, BoxLayout.Y_AXIS));
-            JScrollPane scroll = new JScrollPane(slots);
+            // At the top: a stretched BoxLayout would spread the headings over the whole dialog.
+            FitWidthPanel top = new FitWidthPanel();
+            top.setLayout(new BorderLayout());
+            top.add(slots, BorderLayout.NORTH);
+            JScrollPane scroll = new JScrollPane(top);
             scroll.setPreferredSize(new Dimension(650, 360));
             panel.add(scroll, BorderLayout.CENTER);
             problem.setForeground(UiPalette.Tone.BAD.foreground());
@@ -112,10 +122,18 @@ final class FunctionDialog {
 
         void load() {
             cancel();
+            if (flow.getSelectedItem() == null) {
+                problem.setForeground(UiPalette.Tone.BAD.foreground());
+                problem.setText("The flow of this function is gone. Choose another one.");
+                rebuildRows();
+                return;
+            }
             problem.setForeground(UiPalette.muted());
             problem.setText("Reading flow…");
             setRowsEnabled(false);
             FlowDefinition selected = ((FlowItem) flow.getSelectedItem()).flow;
+            // A function serves every scenario of the project, so it is named after its flow until the user types a name.
+            if (current == null && name.getText().equals(suggestedName)) name.setText(suggestedName = selected.name());
             worker = new SwingWorker<>() {
                 @Override protected Choices doInBackground() {
                     return new Choices(FunctionSlots.params(selected), FunctionSlots.returns(selected));
@@ -162,6 +180,7 @@ final class FunctionDialog {
 
         String problem() {
             if (name.getText().isBlank()) return "Give the function a name.";
+            if (flow.getSelectedItem() == null) return "Choose a flow.";
             if (worker != null && !worker.isDone()) return "Wait until the flow has been read.";
             for (Row row : params) if (row.choice() == null) return "Connect parameter “" + row.name + "”.";
             for (Row row : returns) if (row.choice() == null) return "Connect result “" + row.name + "”.";
@@ -274,7 +293,8 @@ final class FunctionDialog {
     private static final class ChoiceRenderer extends javax.swing.DefaultListCellRenderer {
         @Override public Component getListCellRendererComponent(javax.swing.JList<?> list, Object value, int index,
                                                                  boolean selected, boolean focus) {
-            return super.getListCellRendererComponent(list, value instanceof FunctionSlots.Choice choice ? choice.label() : "Not connected",
+            return super.getListCellRendererComponent(list, value instanceof FunctionSlots.Choice choice
+                            ? choice.label() + (index < 0 || choice.preview().isBlank() ? "" : "  =  " + choice.preview()) : "Not connected",
                     index, selected, focus);
         }
     }

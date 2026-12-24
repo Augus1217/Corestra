@@ -78,7 +78,8 @@ public final class ScenarioPlanner {
             hasMutation = true;
             List<Cell> cells = cells(block.mutate(), setup).stream()
                     .filter(Cell::on).filter(c -> block.changes().contains(c.change())).toList();
-            if (cells.isEmpty()) out.add("Turn on at least one mutation");
+            // Without a function there is nothing to change yet: that problem is named below.
+            if (cells.isEmpty() && !cells(block.mutate(), setup).isEmpty()) out.add("Turn on at least one mutation");
             for (Cell cell : cells) {
                 long copies = mutationMultiplicity(cell, block.mutate(), setup);
                 mutationCases += copies;

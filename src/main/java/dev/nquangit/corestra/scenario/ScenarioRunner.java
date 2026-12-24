@@ -60,7 +60,7 @@ public final class ScenarioRunner {
                         if (Thread.currentThread().isInterrupted()) return stopped(run);
                         run.runtimeFailures++;
                         run.emit(new ScenarioResult(run.cases + 1, caseLabel(values, varies, mutation), mutation == null ? "" : mutation.cell,
-                                ScenarioResult.Verdict.NO_ANSWER, List.of(shortMessage(failed)), List.of(), List.of()));
+                                ScenarioResult.Verdict.NO_ANSWER, List.of(shortMessage(failed)), List.of(), List.of(), 0));
                         if (run.runtimeFailures >= 3) return new Summary(End.FAILED, run.cases, run.requests, "Three cases failed unexpectedly in a row");
                     }
                 }
@@ -102,7 +102,8 @@ public final class ScenarioRunner {
                 continue;
             }
             BigDecimal from = sum(rule, before, state.context, reasons), to = sum(rule, after, state.context, reasons);
-            String valueLabel = valueLabel(rule); shown.add(new ScenarioResult.Value(valueLabel, text(before, rule), text(after, rule)));
+            String valueLabel = valueLabel(rule, state.context); boolean total = rule.value().size() > 1 || !rule.value().getFirst().times().isBlank();
+            shown.add(new ScenarioResult.Value(valueLabel, text(before, rule) + (total && from != null ? " → " + plain(from) : ""), text(after, rule) + (total && to != null ? " → " + plain(to) : "")));
             if (from == null || to == null) { verdict = higher(verdict, ScenarioResult.Verdict.NO_ANSWER); continue; }
             BigDecimal measured = rule.measure() == Scenario.Measure.END ? to : to.subtract(from); measures.put(i, measured);
             if (normal || !applies(rule.when(), state.lastStatus)) continue;
@@ -124,7 +125,8 @@ public final class ScenarioRunner {
             ExpectedStep missing = state.blockExpected.stream().filter(expected -> state.blockSent.stream()
                     .noneMatch(sent -> sent.record.stepId().equals(expected.id))).findFirst().orElse(null);
             if (broken != null) {
-                unchanged = "The unchanged flow does not work yet: step " + broken.label + (broken.record.responseStatusCode() > 0 ? " answered " + broken.record.responseStatusCode() : " was not sent");
+                unchanged = "The unchanged flow does not work yet: step " + broken.label + (broken.record.responseStatusCode() > 0 ? " answered " + broken.record.responseStatusCode()
+                        : " was not sent" + (state.problems.isEmpty() ? "" : ": " + state.problems.getFirst()));
                 reasons.add(unchanged);
             } else if (missing != null) {
                 unchanged = "The unchanged flow does not work yet: step " + missing.label + " was not sent";
@@ -136,8 +138,9 @@ public final class ScenarioRunner {
                 reasons.add(unchanged);
             }
         }
+        if (unchanged != null) verdict = ScenarioResult.Verdict.NO_ANSWER;
         var sent = run.memory.keep(state.sent, verdict != ScenarioResult.Verdict.OK);
-        return new CaseOutcome(new ScenarioResult(run.cases + 1, label, cell, verdict, List.copyOf(new LinkedHashSet<>(reasons)), shown, sent), measures, unchanged);
+        return new CaseOutcome(new ScenarioResult(run.cases + 1, label, cell, verdict, List.copyOf(new LinkedHashSet<>(reasons)), List.copyOf(new LinkedHashSet<>(shown)), sent, Math.max(0, state.focus)), measures, unchanged);
     }
 
     private Readings readValues(CaseState state) {
@@ -215,12 +218,15 @@ public final class ScenarioRunner {
         ProjectFunction project = planner.projectFunction(passed.functionId()).orElseThrow(); FlowDefinition source = planner.flow(project.flowId()).orElseThrow();
         Prepared prepared = prepare(source, fn, project, passed, args); String problem = ""; Map<String, String> finalVariables;
         if (mutation != null && mutation.change == Scenario.Change.OTHER_PERSON) {
-            int target = index(prepared.flow, mutation.stepId); Map<String, String> variables = prepared.variables; finalVariables = variables;
+            int target = index(prepared.flow, mutation.stepId); Map<String, String> variables = prepared.variables; finalVariables = variables; boolean refused = false;
             for (int part = 0; part < 3; part++) {
                 int from = part == 0 ? 0 : part == 1 ? target : target + 1, to = part == 0 ? target - 1 : part == 1 ? target : prepared.flow.steps().size() - 1;
                 if (from > to) continue;
                 var called = invoke(state, range(prepared.flow, from, to), part == 1 ? Scenario.Who.OTHER : who, variables, blocks);
-                variables = called.variables(); finalVariables = variables; if (!called.problem().isBlank()) { problem = called.problem(); break; }
+                variables = called.variables(); finalVariables = variables;
+                // Refusing the other person is the wanted answer: the flow has nothing to go on with, and that is not a failure.
+                if (part == 1) refused = called.records().stream().anyMatch(r -> r.responseStatusCode() >= 300 && r.responseStatusCode() <= 499);
+                if (!called.problem().isBlank()) { if (!refused) problem = called.problem(); break; }
             }
         } else if (mutation != null && mutation.change == Scenario.Change.BORROW) {
             Map<String, String> variables = state.borrowed == null ? prepared.variables : state.borrowed;
@@ -249,9 +255,14 @@ public final class ScenarioRunner {
             FlowStep step = flow.steps().stream().filter(s -> s.id().equals(record.stepId())).findFirst().orElse(null);
             String label = step == null ? "request" : (flow.steps().indexOf(step) + 1) + " " + step.name();
             state.sent.add(new ScenarioResult.Sent(label, who == Scenario.Who.OTHER ? "other" : "me", record.responseStatusCode(), cut(record.renderedRequest()), cut(record.receivedResponse()), record.errorMessage(), false, origin(record, step)));
+            if (blocks && (state.focus < 0 || !state.focusExact && state.mutation != null && record.stepId().equals(state.mutation.stepId))) {
+                state.focusExact = state.mutation != null && record.stepId().equals(state.mutation.stepId); state.focus = state.sent.size() - 1;
+            }
             if (blocks) { state.blockSent.add(new StepSent(record, who, label)); state.lastStatus = record.responseStatusCode(); }
         }
-        state.run.progress.accept(new Progress(state.run.cases, state.run.requests, state.label)); return called;
+        state.run.progress.accept(new Progress(state.run.cases, state.run.requests, state.label));
+        // "[SESSION_BINDING] " and the like are codes for the log, not for people.
+        return new FlowCaller.Called(called.records(), called.variables(), called.problem().replaceAll("\\[[A-Z_]+]\\s*", "").replace("failed: Request failed: ", "failed: "));
     }
 
     private static String origin(StepExecutionRecord record, FlowStep step) {
@@ -269,7 +280,7 @@ public final class ScenarioRunner {
             else {
                 int at = index(steps, slot.stepId()); FlowStep step = steps.get(at); InjectRule.Target target = InjectRule.Target.valueOf(slot.kind()); List<InjectRule> rules = new ArrayList<>(step.injectRules());
                 rules.removeIf(rule -> rule.enabled() && same(rule, target, slot.selector()));
-                rules.add(new InjectRule(UUID.randomUUID().toString(), "Scenario " + param, true, target, slot.selector(), InjectRule.ValueSourceType.VARIABLE, "__arg_" + param, "", InjectRule.WriteStrategy.OVERWRITE, jsonTransforms(step, target, slot.selector(), value)));
+                rules.add(new InjectRule(UUID.randomUUID().toString(), "Scenario " + param, true, target, slot.selector(), value.isBlank() ? InjectRule.ValueSourceType.STATIC : InjectRule.ValueSourceType.VARIABLE, "__arg_" + param, value.isBlank() ? value : "", InjectRule.WriteStrategy.OVERWRITE, jsonTransforms(step, target, slot.selector(), value)));
                 variables.put("__arg_" + param, value); steps.set(at, step.withInjectRules(rules));
             }
         }
@@ -351,7 +362,7 @@ public final class ScenarioRunner {
             }
         };
     }
-    private static String caseLabel(Map<String, String> values, List<Vary> varies, Mutation mutation) { List<String> parts = new ArrayList<>(); Set<String> names = new LinkedHashSet<>(); for (Vary vary : varies) if (names.add(vary.name)) parts.add(vary.name + " = " + values.get(vary.name)); if (mutation != null) parts.add(mutation.label); return parts.isEmpty() ? "Whole scenario" : String.join(", ", parts); }
+    private static String caseLabel(Map<String, String> values, List<Vary> varies, Mutation mutation) { List<String> parts = new ArrayList<>(); Set<String> names = new LinkedHashSet<>(); for (Vary vary : varies) if (names.add(vary.name)) parts.add(vary.name + " = " + (values.get(vary.name).isBlank() ? "\"" + values.get(vary.name) + "\"" : values.get(vary.name))); if (mutation != null) parts.add(mutation.label); return parts.isEmpty() ? "Whole scenario" : String.join(", ", parts); }
 
     private static BigDecimal sum(Scenario.Rule rule, Readings readings, Map<String, String> context, List<String> reasons) {
         BigDecimal sum = BigDecimal.ZERO;
@@ -365,8 +376,25 @@ public final class ScenarioRunner {
         return sum;
     }
 
-    private static String text(Readings readings, Scenario.Rule rule) { List<String> values = new ArrayList<>(); for (var term : rule.value()) readings.values.entrySet().stream().filter(e -> e.getKey().function.equals(term.call()) && e.getKey().result.equals(term.get())).findFirst().ifPresent(e -> values.add(e.getValue())); return String.join(" + ", values); }
-    private static String valueLabel(Scenario.Rule rule) { var first = rule.value().getFirst(); return first.call() + "." + first.get() + " of " + ((rule.of() == null || rule.of() == Scenario.Who.ME) ? "me" : "other"); }
+    private static String text(Readings readings, Scenario.Rule rule) { List<String> values = new ArrayList<>(); for (var term : rule.value()) readings.values.entrySet().stream().filter(e -> e.getKey().function.equals(term.call()) && e.getKey().result.equals(term.get())).findFirst().ifPresent(e -> values.add(display(e.getValue()))); return String.join(" + ", values); }
+    /** Numbers as people write them: a JSON number read as a double comes back as 5.0038E7. */
+    static String display(String raw) {
+        return raw.matches("[+-]?\\d{1,30}(\\.\\d{1,30})?([eE][+-]?\\d{1,2})?") && raw.matches(".*[.eE].*") ? plain(new BigDecimal(raw)) : raw;
+    }
+    /** e.g. "balance.sent + received × 25200 of me": all of the sum, or a gain would be blamed on its first value. */
+    private static String valueLabel(Scenario.Rule rule, Map<String, String> context) {
+        StringBuilder out = new StringBuilder(); String call = "";
+        for (Scenario.Term term : rule.value()) {
+            if (!out.isEmpty()) out.append(" + ");
+            if (!term.call().equals(call)) out.append(term.call()).append('.');
+            call = term.call(); out.append(term.get());
+            if (!term.times().isBlank()) {
+                String times; try { times = ScenarioPlanner.render(term.times(), context); } catch (IllegalArgumentException missing) { times = term.times(); }
+                out.append(" × ").append(times);
+            }
+        }
+        return out + " of " + (rule.of() == null || rule.of() == Scenario.Who.ME ? "me" : "other");
+    }
     private static boolean applies(Scenario.When when, int status) { return when == Scenario.When.ALWAYS || when == Scenario.When.ACCEPTED && status > 0 && status < 400 || when == Scenario.When.REFUSED && status >= 400; }
     private static ScenarioResult.Verdict higher(ScenarioResult.Verdict a, ScenarioResult.Verdict b) { return rank(b) > rank(a) ? b : a; }
     private static int rank(ScenarioResult.Verdict v) { return switch (v) { case OK -> 0; case NO_ANSWER -> 1; case CHECK -> 2; case PROVEN -> 3; }; }
@@ -397,7 +425,7 @@ public final class ScenarioRunner {
     private static final class RequestLimit extends RuntimeException { }
     private static final class Stopped extends RuntimeException { }
     private static final class CaseState {
-        final RunState run; final Map<String, String> context; final Mutation mutation; final String label; final List<String> problems = new ArrayList<>(); final List<ScenarioResult.Sent> sent = new ArrayList<>(); final List<StepSent> blockSent = new ArrayList<>(); final List<ExpectedStep> blockExpected = new ArrayList<>(); Map<String, String> borrowed; int lastStatus; boolean stop;
+        final RunState run; final Map<String, String> context; final Mutation mutation; final String label; final List<String> problems = new ArrayList<>(); final List<ScenarioResult.Sent> sent = new ArrayList<>(); final List<StepSent> blockSent = new ArrayList<>(); final List<ExpectedStep> blockExpected = new ArrayList<>(); Map<String, String> borrowed; int lastStatus, focus = -1; boolean stop, focusExact;
         CaseState(RunState run, Map<String, String> context, Mutation mutation, String label) { this.run = run; this.context = context; this.mutation = mutation; this.label = label; }
     }
     private static final class RunState {

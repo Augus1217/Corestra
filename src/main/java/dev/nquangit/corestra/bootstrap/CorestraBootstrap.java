@@ -470,6 +470,33 @@ public final class CorestraBootstrap {
         });
         rootPanel.installManualTesting(manualPanel, api);
 
+        // Scenarios: Flowise flows used as functions. Own engine and transport, so runs never touch Manual Testing's state.
+        var scenarioTransport = new dev.nquangit.corestra.manual.ManualSessionHttpClient(
+                new dev.nquangit.corestra.integration.ThrottledHttpClient(routingHttpClient, hostThrottle, true), sessionManager,
+                new SessionSelectionService(sessionManager, () -> settingsRepo.load().sessionSelection(), prompts), injectionService);
+        dev.nquangit.corestra.flow.execution.FlowDefinitionResolver scenarioFlows =
+                id -> controller.flows().stream().filter(flow -> flow.id().equals(id)).findFirst();
+        FlowEngine scenarioEngine = new FlowEngine(extractionService, injectionService, scenarioTransport, scenarioFlows, new ThreadSleeper());
+        scenarioEngine.setProfileVariables(true);
+        scenarioEngine.setLogArea(CorestraLog.Area.SCENARIOS);
+        var scenarioProject = new dev.nquangit.corestra.scenario.StoredScenarioProject(api.persistence());
+        var scenarioPlanner = new dev.nquangit.corestra.scenario.ScenarioPlanner(scenarioProject::function, scenarioFlows::resolve);
+        String scenarioFolderPref = "corestra.scenarios.folder";
+        var scenariosPanel = new dev.nquangit.corestra.ui.scenario.ScenariosPanel(scenarioProject, scenarioPlanner,
+                new dev.nquangit.corestra.scenario.ScenarioRunner(scenarioPlanner,
+                        new dev.nquangit.corestra.scenario.EngineFlowCaller(scenarioEngine, scenarioTransport)),
+                controller::flows,
+                () -> sessionManager.profilesAnonymousLast().stream()
+                        .map(profile -> new dev.nquangit.corestra.ui.scenario.ScenariosPanel.Person(profile.id(), profile.displayName())).toList(),
+                () -> {
+                    String folder = api.persistence().preferences().getString(scenarioFolderPref);
+                    return folder == null || folder.isBlank()
+                            ? java.nio.file.Path.of(System.getProperty("user.home"), "Corestra", "scenarios") : java.nio.file.Path.of(folder);
+                },
+                folder -> api.persistence().preferences().setString(scenarioFolderPref, folder.toString()), api);
+        registry.registerCloseable(scenariosPanel);
+        rootPanel.installScenarios(scenariosPanel, api);
+
         // Watch: before/after state probes around Repeater requests, configured in its own tab.
         WatchRepository watchRepository = new WatchRepository(api.persistence());
         MontoyaWatchProbeClient watchProbeClient = new MontoyaWatchProbeClient(api, trafficOrigin);

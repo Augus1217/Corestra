@@ -15,9 +15,8 @@ final class ResultOrder {
     }
 
     static Integer selection(List<ScenarioResult> rows, Integer current, boolean userPicked) {
-        if (current != null && rows.stream().anyMatch(row -> row.number() == current)) return current;
+        if (userPicked && current != null && rows.stream().anyMatch(row -> row.number() == current)) return current;
         if (userPicked || rows.isEmpty()) return null;
-        return ordered(rows).stream().filter(row -> row.verdict() != ScenarioResult.Verdict.OK)
-                .findFirst().orElse(ordered(rows).getFirst()).number();
+        return ordered(rows).getFirst().number();
     }
 }

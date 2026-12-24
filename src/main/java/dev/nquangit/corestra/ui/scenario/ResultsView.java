@@ -15,6 +15,7 @@ import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.SegmentedControl;
 import dev.nquangit.corestra.ui.component.StatusPill;
 import dev.nquangit.corestra.ui.component.ThemeBorder;
+import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UiPalette;
 import dev.nquangit.corestra.ui.component.WrappedText;
@@ -88,14 +89,19 @@ final class ResultsView extends JPanel {
     List<ScenarioResult> rows() { return List.copyOf(all); }
 
     void begin(String scenarioName) {
+        clear();
         this.scenarioName = scenarioName;
+        cards.show(card, RESULTS);
+    }
+
+    void clear() {
         all.clear();
         selectedNumber = null;
         userPicked = false;
         summary = null;
         refreshRows(false);
         showDetail();
-        cards.show(card, RESULTS);
+        cards.show(card, EMPTY);
     }
 
     void add(List<ScenarioResult> rows) {
@@ -151,6 +157,8 @@ final class ResultsView extends JPanel {
         table.setAutoCreateRowSorter(false);
         table.setRowHeight(table.getFontMetrics(table.getFont()).getHeight() + 8);
         table.getColumnModel().getColumn(0).setPreferredWidth(38);
+        table.getColumnModel().getColumn(0).setMaxWidth(56);
+        table.getColumnModel().getColumn(2).setMaxWidth(110);
         table.getColumnModel().getColumn(1).setPreferredWidth(180);
         table.getColumnModel().getColumn(2).setPreferredWidth(82);
         table.getColumnModel().getColumn(3).setPreferredWidth(300);
@@ -188,9 +196,13 @@ final class ResultsView extends JPanel {
         header.setBorder(BorderFactory.createEmptyBorder(5, 7, 5, 7));
         right.add(header, BorderLayout.NORTH);
 
+        // The requests take the free height; everything above keeps its own.
+        JPanel evidencePage = new FitWidthPanel();
+        evidencePage.setLayout(new BorderLayout());
         JPanel evidence = new JPanel();
+        evidencePage.add(evidence, BorderLayout.NORTH);
         evidence.setLayout(new javax.swing.BoxLayout(evidence, javax.swing.BoxLayout.Y_AXIS));
-        evidence.setBorder(BorderFactory.createEmptyBorder(5, 7, 5, 7));
+        evidencePage.setBorder(BorderFactory.createEmptyBorder(5, 7, 5, 7));
         evidence.add(section("Reasons"));
         evidence.add(reasons);
         evidence.add(section("Values"));
@@ -202,16 +214,18 @@ final class ResultsView extends JPanel {
         JScrollPane requestList = new JScrollPane(requests);
         requestList.setPreferredSize(new Dimension(250, 105));
         requestList.setAlignmentX(Component.LEFT_ALIGNMENT);
-        evidence.add(requestList);
+        evidencePage.add(requestList, BorderLayout.CENTER);
 
         JTabbedPane messages = new JTabbedPane();
         messages.addTab("Request", request.component());
         messages.addTab("Response", response.component());
-        JSplitPane detail = new JSplitPane(JSplitPane.VERTICAL_SPLIT, new JScrollPane(evidence), messages);
-        detail.setResizeWeight(0.5);
+        JSplitPane detail = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(evidencePage), messages);
+        detail.setResizeWeight(0.4);
+        ScenariosPanel.placeOnFirstLayout(detail, 0.42);
         right.add(detail, BorderLayout.CENTER);
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, right);
-        split.setResizeWeight(0.52);
+        split.setResizeWeight(0.4);
+        ScenariosPanel.placeOnFirstLayout(split, 0.4);
         return split;
     }
 
@@ -240,12 +254,15 @@ final class ResultsView extends JPanel {
         detailTitle.setText(row == null ? "Result" : row.label());
         detailPill.setText(row == null ? "" : verdict(row.verdict()));
         detailPill.setTone(row == null ? UiPalette.Tone.MUTED : tone(row.verdict()));
-        reasons.setText(row == null || row.reasons().isEmpty() ? "No problems found." : String.join("\n", row.reasons()));
+        reasons.setText(row == null ? "" : row.reasons().isEmpty() ? "No problems found." : String.join("\n", row.reasons()));
         reasons.setCaretPosition(0);
         valuesModel.set(row == null ? List.of() : row.values());
         requestsModel.clear();
         if (row != null) row.sent().forEach(requestsModel::addElement);
-        if (!requestsModel.isEmpty()) requests.setSelectedIndex(0);
+        if (!requestsModel.isEmpty()) {
+            requests.setSelectedIndex(row.focus());
+            requests.ensureIndexIsVisible(row.focus());
+        }
         else showRequest();
     }
 
@@ -260,39 +277,13 @@ final class ResultsView extends JPanel {
         ScenarioResult.Sent sent = requests.getSelectedValue();
         ScenarioResult result = selected();
         if (sent == null || sent.request() == null || sent.request().isBlank()) return;
-        Endpoint endpoint = endpoint(sent.request());
-        if (endpoint == null) return;
-        HttpService service = HttpService.httpService(endpoint.host(), endpoint.port(), endpoint.secure());
+        if (sent.origin().isBlank()) {
+            Toast.warn(this, "The target of this request is not known");
+            return;
+        }
+        HttpService service = HttpService.httpService(sent.origin());
         api.repeater().sendToRepeater(HttpRequest.httpRequest(service, sent.request()),
                 "Scenario · " + (result == null ? scenarioName : result.label()));
-    }
-
-    static Endpoint endpoint(String request) {
-        for (String line : request.split("\\r?\\n")) {
-            if (!line.regionMatches(true, 0, "Host:", 0, 5)) continue;
-            String value = line.substring(5).strip();
-            if (value.isEmpty()) return null;
-            String host = value;
-            int port = 443;
-            if (value.startsWith("[")) {
-                int close = value.indexOf(']');
-                if (close < 0) return null;
-                host = value.substring(1, close);
-                if (close + 1 < value.length() && value.charAt(close + 1) == ':') port = port(value.substring(close + 2), 443);
-            } else {
-                int colon = value.lastIndexOf(':');
-                if (colon > 0 && value.indexOf(':') == colon) {
-                    host = value.substring(0, colon);
-                    port = port(value.substring(colon + 1), 443);
-                }
-            }
-            return new Endpoint(host, port, port != 80);
-        }
-        return null;
-    }
-
-    private static int port(String text, int fallback) {
-        try { return Integer.parseInt(text); } catch (RuntimeException ignored) { return fallback; }
     }
 
     private static String summary(ScenarioResult result) {
@@ -316,8 +307,6 @@ final class ResultsView extends JPanel {
     private static UiPalette.Tone tone(ScenarioResult.Verdict verdict) {
         return switch (verdict) { case PROVEN -> UiPalette.Tone.BAD; case CHECK, NO_ANSWER -> UiPalette.Tone.WARN; case OK -> UiPalette.Tone.OK; };
     }
-
-    record Endpoint(String host, int port, boolean secure) { }
 
     private final class ResultModel extends AbstractTableModel {
         private List<ScenarioResult> shown = List.of();

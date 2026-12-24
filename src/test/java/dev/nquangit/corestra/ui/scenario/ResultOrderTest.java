@@ -22,11 +22,12 @@ class ResultOrderTest {
         List<ScenarioResult> rows = List.of(result(1, ScenarioResult.Verdict.OK), result(2, ScenarioResult.Verdict.PROVEN));
         assertEquals(2, ResultOrder.selection(rows, null, false));
         assertEquals(1, ResultOrder.selection(rows, 1, true));
+        assertEquals(2, ResultOrder.selection(rows, 1, false)); // a worse case found later takes over until the user picks
         assertEquals(1, ResultOrder.selection(List.of(result(1, ScenarioResult.Verdict.OK),
                 result(2, ScenarioResult.Verdict.PROVEN), result(3, ScenarioResult.Verdict.CHECK)), 1, true));
     }
 
     private static ScenarioResult result(int number, ScenarioResult.Verdict verdict) {
-        return new ScenarioResult(number, "Case " + number, "", verdict, List.of(), List.of(), List.of());
+        return new ScenarioResult(number, "Case " + number, "", verdict, List.of(), List.of(), List.of(), 0);
     }
 }

@@ -80,6 +80,7 @@ public final class FormDialogs {
             body = scroll;
         }
         JOptionPane pane = new JOptionPane(body, JOptionPane.PLAIN_MESSAGE, JOptionPane.OK_CANCEL_OPTION);
+        acceptOnEnter(content, pane);
         JDialog dialog = pane.createDialog(parent, title);
         dialog.setResizable(true);
         if (screen != null) {
@@ -92,6 +93,18 @@ public final class FormDialogs {
         Object value = pane.getValue();
         commitEdits(content);
         return value instanceof Integer option && option == JOptionPane.OK_OPTION;
+    }
+
+    /** Enter in a text field means OK; left to the option pane it closed the dialog and dropped what was typed. */
+    private static void acceptOnEnter(JComponent content, JOptionPane pane) {
+        content.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+                .put(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), "corestra.accept");
+        content.getActionMap().put("corestra.accept", new javax.swing.AbstractAction() {
+            @Override public boolean isEnabled() { // buttons, lists and tables keep their own Enter
+                return java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() instanceof javax.swing.JTextField;
+            }
+            @Override public void actionPerformed(java.awt.event.ActionEvent event) { pane.setValue(JOptionPane.OK_OPTION); }
+        });
     }
 
     /** {@link #autoFit(Window, String)} without remembering the size. */

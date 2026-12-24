@@ -75,11 +75,12 @@ public final class FunctionSlots {
             if (snapshot == null) continue;
             String prefix = "Step " + (i + 1) + " " + step.name() + " · ";
             var candidates = suggestions.analyze(snapshot, List.of()).candidates().stream()
+                    .filter(c -> !c.selector().equals("pointer:")) // the whole body, listed as "body"
                     .sorted(java.util.Comparator.comparingInt(c -> c.type() == ExtractRule.ExtractorType.JSON_PATH ? 0 : 1)).toList();
             for (var candidate : candidates) add(out, seen, new Choice(
                     new ProjectFunction.Slot(step.id(), candidate.type().name(), candidate.selector()),
-                    prefix + label(candidate.type()) + (candidate.selector().isBlank() ? "" : " " + candidate.selector()),
-                    preview(candidate.preview()), candidate.variable()));
+                    prefix + label(candidate.type()) + (candidate.selector().isBlank() ? "" : " " + candidate.selector().replaceFirst("^pointer:/", "")),
+                    ScenarioRunner.display(preview(candidate.preview())), candidate.variable()));
         }
         return List.copyOf(out.size() > MAX ? out.subList(0, MAX) : out);
     }
