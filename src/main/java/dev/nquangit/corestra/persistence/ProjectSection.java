@@ -11,13 +11,14 @@ public enum ProjectSection {
     WATCHES("Watches", "watches", CorestraSettingsKeys.WATCH_DOCUMENT),
     SETTINGS("Project settings", "settings", CorestraSettingsKeys.PROJECT_SETTINGS),
     /** Small documents kept under their own keys ({@link #EXTRA_KEYS}); no single storage key. */
-    EXTRAS("Compare ignore rules and retest baselines", "extras", null);
+    EXTRAS("Scenario functions, compare ignore rules and retest baselines", "extras", null);
 
     /** Project keys the {@link #EXTRAS} section carries; a file can write no other key. */
     public static final java.util.List<String> EXTRA_KEYS = java.util.List.of(
             dev.nquangit.corestra.access.evaluate.OwnerDiff.STORAGE_KEY,
             dev.nquangit.corestra.access.retest.RetestBaselineStore.STORAGE_KEY,
-            dev.nquangit.corestra.manual.ManualIgnoreRules.STORAGE_KEY);
+            dev.nquangit.corestra.manual.ManualIgnoreRules.STORAGE_KEY,
+            dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY);
 
     private final String label;
     private final String field;

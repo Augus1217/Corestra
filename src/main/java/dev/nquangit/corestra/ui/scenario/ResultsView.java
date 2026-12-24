@@ -1,12 +1,6 @@
 package dev.nquangit.corestra.ui.scenario;
 
 import burp.api.montoya.MontoyaApi;
-import burp.api.montoya.http.HttpService;
-import burp.api.montoya.http.message.requests.HttpRequest;
-import burp.api.montoya.http.message.responses.HttpResponse;
-import burp.api.montoya.ui.editor.EditorOptions;
-import burp.api.montoya.ui.editor.HttpRequestEditor;
-import burp.api.montoya.ui.editor.HttpResponseEditor;
 import dev.nquangit.corestra.scenario.ScenarioResult;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
 import dev.nquangit.corestra.ui.component.EmptyHint;
@@ -14,34 +8,24 @@ import dev.nquangit.corestra.ui.component.MenuGroup;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.SegmentedControl;
 import dev.nquangit.corestra.ui.component.StatusPill;
-import dev.nquangit.corestra.ui.component.ThemeBorder;
-import dev.nquangit.corestra.ui.component.Toast;
-import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UiPalette;
 import dev.nquangit.corestra.ui.component.WrappedText;
 
 import javax.swing.BorderFactory;
-import javax.swing.DefaultListCellRenderer;
-import javax.swing.DefaultListModel;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
-import javax.swing.JTabbedPane;
 import javax.swing.JTable;
-import javax.swing.JTextArea;
 import javax.swing.ListSelectionModel;
 import javax.swing.table.AbstractTableModel;
-import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -51,7 +35,6 @@ final class ResultsView extends JPanel {
     private static final String EMPTY = "empty";
     private static final String RESULTS = "results";
 
-    private final MontoyaApi api;
     private final CardLayout cards = new CardLayout();
     private final JPanel card = new JPanel(cards);
     private final List<ScenarioResult> all = new ArrayList<>();
@@ -65,21 +48,19 @@ final class ResultsView extends JPanel {
     private final WrappedText reasons = new WrappedText("", 380);
     private final ValuesModel valuesModel = new ValuesModel();
     private final JTable values = new JTable(valuesModel);
-    private final DefaultListModel<ScenarioResult.Sent> requestsModel = new DefaultListModel<>();
-    private final JList<ScenarioResult.Sent> requests = new JList<>(requestsModel);
-    private final MessageView request;
-    private final MessageView response;
+    private final SentView sent;
     private Integer selectedNumber;
     private boolean userPicked;
     private boolean refreshing;
     private ScenarioRunner.Summary summary;
     private String scenarioName = "Scenario";
 
+    /** Below this width the evidence goes under the table. */
+    private static final int STACK_BELOW = 900;
+
     ResultsView(MontoyaApi api) {
         super(new BorderLayout());
-        this.api = api;
-        request = MessageView.request(api);
-        response = MessageView.response(api);
+        sent = new SentView(api, () -> selected() == null ? scenarioName : selected().label());
         card.add(empty(), EMPTY);
         card.add(results(), RESULTS);
         add(card, BorderLayout.CENTER);
@@ -111,6 +92,15 @@ final class ResultsView extends JPanel {
         selectedNumber = ResultOrder.selection(all, selectedNumber, userPicked);
         refreshRows(false);
         if (!Objects.equals(previous, selectedNumber)) showDetail();
+    }
+
+    ScenarioRunner.Summary summary() { return summary; }
+
+    /** Shows the rows of an earlier run again. */
+    void restore(String scenarioName, List<ScenarioResult> rows, ScenarioRunner.Summary summary) {
+        begin(scenarioName);
+        add(rows);
+        finish(summary);
     }
 
     void finish(ScenarioRunner.Summary summary) {
@@ -174,7 +164,7 @@ final class ResultsView extends JPanel {
             showDetail();
         });
         RowActions.on(table)
-                .item("Send to Repeater", this::sendToRepeater).group(MenuGroup.RUN)
+                .item("Send to Repeater", sent::sendToRepeater).group(MenuGroup.RUN)
                 .copy("Copy summary", row -> summary(model.row(row)))
                 .install();
         JPanel left = new JPanel(new BorderLayout());
@@ -185,9 +175,6 @@ final class ResultsView extends JPanel {
         reasons.setOpaque(false);
         values.setFillsViewportHeight(false);
         values.setRowHeight(values.getFontMetrics(values.getFont()).getHeight() + 7);
-        requests.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        requests.setCellRenderer(new RequestRenderer());
-        requests.addListSelectionListener(event -> { if (!event.getValueIsAdjusting()) showRequest(); });
         JPanel right = new JPanel(new BorderLayout());
         JPanel header = new JPanel(new BorderLayout(6, 0));
         detailTitle.setFont(detailTitle.getFont().deriveFont(Font.BOLD));
@@ -211,21 +198,30 @@ final class ResultsView extends JPanel {
         valueScroll.setAlignmentX(Component.LEFT_ALIGNMENT);
         evidence.add(valueScroll);
         evidence.add(section("Requests"));
-        JScrollPane requestList = new JScrollPane(requests);
+        JScrollPane requestList = new JScrollPane(sent.list);
         requestList.setPreferredSize(new Dimension(250, 105));
         requestList.setAlignmentX(Component.LEFT_ALIGNMENT);
         evidencePage.add(requestList, BorderLayout.CENTER);
 
-        JTabbedPane messages = new JTabbedPane();
-        messages.addTab("Request", request.component());
-        messages.addTab("Response", response.component());
-        JSplitPane detail = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(evidencePage), messages);
+        JSplitPane detail = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(evidencePage), sent.messages);
         detail.setResizeWeight(0.4);
         ScenariosPanel.placeOnFirstLayout(detail, 0.42);
         right.add(detail, BorderLayout.CENTER);
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, right);
         split.setResizeWeight(0.4);
-        ScenariosPanel.placeOnFirstLayout(split, 0.4);
+        for (java.awt.Component side : new java.awt.Component[]{left, right, detail.getLeftComponent(), detail.getRightComponent()})
+            side.setMinimumSize(new java.awt.Dimension(0, 0)); // a wide table may not push the evidence off the screen
+        split.addComponentListener(new java.awt.event.ComponentAdapter() {
+            private Boolean stacked;
+            @Override public void componentResized(java.awt.event.ComponentEvent event) {
+                if (split.getWidth() <= 0 || split.getHeight() <= 0) return;
+                boolean narrow = split.getWidth() < STACK_BELOW;
+                if (stacked != null && stacked == narrow) return; // keep the place the user dragged the divider to
+                stacked = narrow;
+                split.setOrientation(narrow ? JSplitPane.VERTICAL_SPLIT : JSplitPane.HORIZONTAL_SPLIT);
+                split.setDividerLocation(0.4);
+            }
+        });
         return split;
     }
 
@@ -257,33 +253,7 @@ final class ResultsView extends JPanel {
         reasons.setText(row == null ? "" : row.reasons().isEmpty() ? "No problems found." : String.join("\n", row.reasons()));
         reasons.setCaretPosition(0);
         valuesModel.set(row == null ? List.of() : row.values());
-        requestsModel.clear();
-        if (row != null) row.sent().forEach(requestsModel::addElement);
-        if (!requestsModel.isEmpty()) {
-            requests.setSelectedIndex(row.focus());
-            requests.ensureIndexIsVisible(row.focus());
-        }
-        else showRequest();
-    }
-
-    private void showRequest() {
-        ScenarioResult.Sent sent = requests.getSelectedValue();
-        request.show(sent == null ? "" : sent.request());
-        response.show(sent == null ? "" : sent.response());
-    }
-
-    private void sendToRepeater() {
-        if (api == null) return;
-        ScenarioResult.Sent sent = requests.getSelectedValue();
-        ScenarioResult result = selected();
-        if (sent == null || sent.request() == null || sent.request().isBlank()) return;
-        if (sent.origin().isBlank()) {
-            Toast.warn(this, "The target of this request is not known");
-            return;
-        }
-        HttpService service = HttpService.httpService(sent.origin());
-        api.repeater().sendToRepeater(HttpRequest.httpRequest(service, sent.request()),
-                "Scenario · " + (result == null ? scenarioName : result.label()));
+        sent.show(row == null ? List.of() : row.sent(), row == null ? 0 : row.focus());
     }
 
     private static String summary(ScenarioResult result) {
@@ -300,11 +270,11 @@ final class ResultsView extends JPanel {
         return label;
     }
 
-    private static String verdict(ScenarioResult.Verdict verdict) {
+    static String verdict(ScenarioResult.Verdict verdict) {
         return switch (verdict) { case PROVEN -> "Proven"; case CHECK -> "Check"; case NO_ANSWER -> "No answer"; case OK -> "OK"; };
     }
 
-    private static UiPalette.Tone tone(ScenarioResult.Verdict verdict) {
+    static UiPalette.Tone tone(ScenarioResult.Verdict verdict) {
         return switch (verdict) { case PROVEN -> UiPalette.Tone.BAD; case CHECK, NO_ANSWER -> UiPalette.Tone.WARN; case OK -> UiPalette.Tone.OK; };
     }
 
@@ -340,54 +310,6 @@ final class ResultsView extends JPanel {
         @Override public Object getValueAt(int row, int column) {
             ScenarioResult.Value value = values.get(row);
             return switch (column) { case 0 -> value.label(); case 1 -> value.before(); default -> value.after(); };
-        }
-    }
-
-    private static final class RequestRenderer extends DefaultListCellRenderer {
-        @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
-                                                                 boolean selected, boolean focus) {
-            ScenarioResult.Sent sent = (ScenarioResult.Sent) value;
-            String status = sent.problem() != null && !sent.problem().isBlank() ? "not sent"
-                    : sent.dropped() ? "dropped" : String.valueOf(sent.status());
-            JLabel label = (JLabel) super.getListCellRendererComponent(list,
-                    (index + 1) + ". " + sent.step() + " · " + sent.who() + " · " + status, index, selected, focus);
-            label.setToolTipText(Tooltips.text(sent.problem()));
-            return label;
-        }
-    }
-
-    private interface MessageView {
-        Component component();
-        void show(String raw);
-
-        static MessageView request(MontoyaApi api) {
-            if (api == null) return text();
-            HttpRequestEditor editor = api.userInterface().createHttpRequestEditor(EditorOptions.READ_ONLY);
-            return new MessageView() {
-                @Override public Component component() { return editor.uiComponent(); }
-                @Override public void show(String raw) { editor.setRequest(HttpRequest.httpRequest(raw == null ? "" : raw)); }
-            };
-        }
-
-        static MessageView response(MontoyaApi api) {
-            if (api == null) return text();
-            HttpResponseEditor editor = api.userInterface().createHttpResponseEditor(EditorOptions.READ_ONLY);
-            return new MessageView() {
-                @Override public Component component() { return editor.uiComponent(); }
-                @Override public void show(String raw) { editor.setResponse(HttpResponse.httpResponse(raw == null ? "" : raw)); }
-            };
-        }
-
-        private static MessageView text() {
-            JTextArea area = new JTextArea();
-            area.setEditable(false);
-            area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, area.getFont().getSize()));
-            JScrollPane pane = new JScrollPane(area);
-            pane.setBorder(new ThemeBorder(1, 0, 0, 0, UiPalette::line));
-            return new MessageView() {
-                @Override public Component component() { return pane; }
-                @Override public void show(String raw) { area.setText(raw == null ? "" : raw); area.setCaretPosition(0); }
-            };
         }
     }
 }

@@ -15,15 +15,16 @@ final class ScenarioSentences {
     static Text block(Scenario.Block block) {
         return switch (block.kind()) {
             case CALL -> new Text(call(block.function(), block.with()), person(block.as()));
-            case REPEAT -> new Text("Repeat " + block.repeat() + " times", childCount(block));
-            case VARY -> new Text("Try " + block.vary() + " = " + block.values(), childCount(block));
-            case MUTATE -> new Text("Mutate " + block.function() + ": " + block.changes().stream()
-                    .map(ScenarioSentences::change).collect(Collectors.joining(", ")), "Flow mutation matrix");
+            case REPEAT -> new Text("Repeat " + block.repeat() + " times" + (block.together() ? " at the same time" : ""), childCount(block));
+            case ORDERS -> new Text("Try every order of these, up to " + block.orders() + " long", childCount(block));
+            case VARY -> new Text("For each " + block.vary() + " of " + block.values(), childCount(block));
+            case MUTATE -> new Text("Change the flow of " + call(block.function(), block.with()) + ": " + block.changes().stream()
+                    .map(ScenarioSentences::change).collect(Collectors.joining(", ")), person(block.as()) + ", one case per change of a step");
         };
     }
 
     static String rule(Scenario.Rule rule) {
-        if (rule.refuse() != null) return who(rule.refuse()) + " must be refused";
+        if (rule.refuse() != null) return rule.refuse() == Scenario.Who.OTHER ? "The other person must be refused" : "I must be refused";
         String value = rule.value().stream().map(ScenarioSentences::term).collect(Collectors.joining(" + "));
         String measure = rule.measure() == Scenario.Measure.END ? "ends at" : "changes by";
         String than = rule.againstNormal() ? "as in the normal run" : rule.than();
@@ -50,7 +51,7 @@ final class ScenarioSentences {
     }
 
     private static String childCount(Scenario.Block block) {
-        return block.blocks().size() + (block.blocks().size() == 1 ? " block" : " blocks");
+        return block.blocks().size() + (block.blocks().size() == 1 ? " step" : " steps");
     }
 
     private static String change(Scenario.Change change) {

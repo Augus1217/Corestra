@@ -8,19 +8,206 @@ import org.junit.jupiter.api.Test;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ScenarioRunnerTest {
     @Test void bundledTemplatesReadAndValidate() throws Exception {
-        for (String name : List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "currency-rounding.yaml")) {
+        for (String name : List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "currency-rounding.yaml",
+                "same-time.yaml", "profit-loop.yaml")) {
             try (InputStream in = getClass().getResourceAsStream("/scenarios/" + name)) {
                 assertNotNull(in, name);
                 Scenario scenario = ScenarioFolder.read(new String(in.readAllBytes(), StandardCharsets.UTF_8));
                 assertEquals(List.of(), ScenarioPlanner.problems(scenario), name);
             }
         }
+    }
+
+    @Test void togetherReleasesTargetsAtOnceAndKeepsHttpRefusalsUsable() {
+        FlowDefinition action = new FlowDefinition("action-flow", "action", "", true, List.of(
+                step("prepare", "Prepare", "GET", ""), step("target", "Target", "POST", ""),
+                step("finish", "Finish", "GET", "")), null, null, null);
+        FlowDefinition balance = flow("balance", "Balance");
+        Map<String, ProjectFunction> functions = Map.of(
+                "action", new ProjectFunction("action", "Action", action.id(), Map.of(), Map.of()),
+                "balance", new ProjectFunction("balance", "Balance", balance.id(), Map.of(),
+                        Map.of("balance", ProjectFunction.Slot.variable("balance"))));
+        Map<String, FlowDefinition> flows = Map.of(action.id(), action, balance.id(), balance);
+        Scenario scenario = raceScenario("4");
+        AtomicInteger entered = new AtomicInteger(), active = new AtomicInteger(), most = new AtomicInteger(), money = new AtomicInteger();
+        CountDownLatch allTargets = new CountDownLatch(4);
+        FlowCaller caller = (flow, profile, variables) -> {
+            FlowStep sent = flow.steps().stream().filter(FlowStep::enabled).findFirst().orElseThrow();
+            Map<String, String> out = new HashMap<>(variables);
+            if (flow.name().equals("balance")) out.put("balance", Integer.toString(money.get()));
+            if (sent.id().equals("target")) {
+                int running = active.incrementAndGet(); most.accumulateAndGet(running, Math::max);
+                int number = entered.incrementAndGet(); allTargets.countDown();
+                try { assertTrue(allTargets.await(2, TimeUnit.SECONDS), "targets were not released together"); }
+                catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+                finally { active.decrementAndGet(); }
+                boolean accepted = number == 4;
+                if (accepted) money.incrementAndGet();
+                return new FlowCaller.Called(List.of(record(sent, accepted ? 200 : 409, true, ExecutionFailureType.NONE)), out,
+                        accepted ? "" : "already used");
+            }
+            return new FlowCaller.Called(List.of(record(sent, 200, true, ExecutionFailureType.NONE)), out, "");
+        };
+        var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)),
+                id -> Optional.ofNullable(flows.get(id))), caller);
+        List<ScenarioResult> results = new ArrayList<>();
+        ScenarioSetup setup = ScenarioSetup.empty().withFunctions(Map.of(
+                "action", new ScenarioSetup.Passed("action", Map.of()),
+                "balance", new ScenarioSetup.Passed("balance", Map.of())));
+
+        assertEquals(ScenarioRunner.End.DONE, runner.run(scenario, setup, results::add, ignored -> { }).end());
+        assertTrue(most.get() > 1, "target calls must overlap");
+        assertEquals(ScenarioResult.Verdict.PROVEN, results.getFirst().verdict(), results.getFirst().toString());
+        assertTrue(results.getFirst().sent().stream().filter(sent -> sent.step().contains("at once")).count() == 4);
+        assertTrue(results.getFirst().sent().stream().anyMatch(sent -> sent.step().endsWith("at once 4/4")));
+    }
+
+    @Test void aSimultaneousCallWithoutAnAnswerIsNeverOk() {
+        FlowDefinition action = new FlowDefinition("action-flow", "action", "", true, List.of(step("target", "Target", "POST", "")), null, null, null);
+        FlowDefinition balance = flow("balance", "Balance");
+        Map<String, ProjectFunction> functions = Map.of("action", new ProjectFunction("action", "Action", action.id(), Map.of(), Map.of()),
+                "balance", new ProjectFunction("balance", "Balance", balance.id(), Map.of(), Map.of("balance", ProjectFunction.Slot.variable("balance"))));
+        Map<String, FlowDefinition> flows = Map.of(action.id(), action, balance.id(), balance);
+        AtomicInteger entered = new AtomicInteger();
+        FlowCaller caller = (flow, profile, variables) -> {
+            boolean lost = flow.name().equals("action") && entered.incrementAndGet() == 1;
+            Map<String, String> out = new HashMap<>(variables);
+            out.put("balance", "5");
+            return new FlowCaller.Called(List.of(record(flow.steps().getFirst(), lost ? 0 : 409, !lost, ExecutionFailureType.NONE)), out, lost ? "connection refused" : "");
+        };
+        List<ScenarioResult> results = new ArrayList<>();
+        new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id))), caller)
+                .run(raceScenario("4"), ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("action", Map.of()),
+                        "balance", new ScenarioSetup.Passed("balance", Map.of()))), results::add, ignored -> { });
+        assertEquals(ScenarioResult.Verdict.NO_ANSWER, results.getFirst().verdict());
+        assertTrue(results.getFirst().reasons().contains("1 of 4 simultaneous calls got no answer: connection refused"), results.getFirst().toString());
+    }
+
+    @Test void togetherChecksTheWholeBatchBeforeSendingIt() {
+        FlowDefinition action = new FlowDefinition("action-flow", "action", "", true, List.of(
+                step("prepare", "Prepare", "GET", ""), step("target", "Target", "POST", "")), null, null, null);
+        FlowDefinition balance = flow("balance", "Balance");
+        Map<String, ProjectFunction> functions = Map.of(
+                "action", new ProjectFunction("action", "Action", action.id(), Map.of(), Map.of()),
+                "balance", new ProjectFunction("balance", "Balance", balance.id(), Map.of(),
+                        Map.of("balance", ProjectFunction.Slot.variable("balance"))));
+        Map<String, FlowDefinition> flows = Map.of(action.id(), action, balance.id(), balance);
+        AtomicInteger actionCalls = new AtomicInteger();
+        FlowCaller caller = (flow, profile, variables) -> {
+            FlowStep sent = flow.steps().stream().filter(FlowStep::enabled).findFirst().orElseThrow();
+            Map<String, String> out = new HashMap<>(variables);
+            if (flow.name().equals("balance")) out.put("balance", "0"); else actionCalls.incrementAndGet();
+            return new FlowCaller.Called(List.of(record(sent, 200, true, ExecutionFailureType.NONE)), out, "");
+        };
+        var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)),
+                id -> Optional.ofNullable(flows.get(id))), caller);
+        ScenarioSetup setup = new ScenarioSetup(Map.of("action", new ScenarioSetup.Passed("action", Map.of()),
+                "balance", new ScenarioSetup.Passed("balance", Map.of())), Map.of(), "", "", List.of(), 4, 0);
+
+        assertEquals(ScenarioRunner.End.REQUEST_LIMIT,
+                runner.run(raceScenario("3"), setup, ignored -> fail("partial case must be dropped"), ignored -> { }).end());
+        assertEquals(0, actionCalls.get());
+    }
+
+    @Test void interruptingTogetherStopsItsWorkerThreads() throws Exception {
+        FlowDefinition action = flow("action", "Action"), balance = flow("balance", "Balance");
+        Map<String, ProjectFunction> functions = Map.of(
+                "action", new ProjectFunction("action", "Action", action.id(), Map.of(), Map.of()),
+                "balance", new ProjectFunction("balance", "Balance", balance.id(), Map.of(),
+                        Map.of("balance", ProjectFunction.Slot.variable("balance"))));
+        Map<String, FlowDefinition> flows = Map.of(action.id(), action, balance.id(), balance);
+        CountDownLatch entered = new CountDownLatch(3); AtomicBoolean release = new AtomicBoolean();
+        FlowCaller caller = (flow, profile, variables) -> {
+            FlowStep sent = flow.steps().stream().filter(FlowStep::enabled).findFirst().orElseThrow();
+            if (flow.name().equals("balance")) {
+                Map<String, String> out = new HashMap<>(variables); out.put("balance", "0");
+                return new FlowCaller.Called(List.of(record(sent, 200, true, ExecutionFailureType.NONE)), out, "");
+            }
+            entered.countDown();
+            try { while (!release.get()) Thread.sleep(10_000); }
+            catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            return new FlowCaller.Called(List.of(record(sent, 0, false, ExecutionFailureType.CANCELLED)), variables, "cancelled");
+        };
+        var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)),
+                id -> Optional.ofNullable(flows.get(id))), caller);
+        ScenarioSetup setup = ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("action", Map.of()),
+                "balance", new ScenarioSetup.Passed("balance", Map.of())));
+        var summary = new java.util.concurrent.atomic.AtomicReference<ScenarioRunner.Summary>();
+        Thread run = new Thread(() -> summary.set(runner.run(raceScenario("3"), setup, ignored -> { }, ignored -> { })));
+        run.start(); assertTrue(entered.await(2, TimeUnit.SECONDS)); run.interrupt(); run.join(6_000); release.set(true);
+
+        assertFalse(run.isAlive(), "runner must not hang while stopping together calls");
+        assertEquals(ScenarioRunner.End.STOPPED, summary.get().end());
+        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> {
+            while (Thread.getAllStackTraces().keySet().stream().anyMatch(t -> t.isAlive() && t.getName().startsWith("corestra-scenario-together-")))
+                Thread.sleep(10);
+        });
+    }
+
+    @Test void ordersAreLazyShortestFirstAndSkipMissingSiblingResults() {
+        FlowDefinition first = flow("first", "First"), second = flow("second", "Second"), balance = flow("balance", "Balance");
+        Map<String, ProjectFunction> functions = Map.of(
+                "first", new ProjectFunction("first", "First", first.id(), Map.of(), Map.of("token", ProjectFunction.Slot.variable("token"))),
+                "second", new ProjectFunction("second", "Second", second.id(), Map.of("token", ProjectFunction.Slot.variable("token")), Map.of()),
+                "balance", new ProjectFunction("balance", "Balance", balance.id(), Map.of(), Map.of("balance", ProjectFunction.Slot.variable("balance"))));
+        Map<String, FlowDefinition> flows = Map.of(first.id(), first, second.id(), second, balance.id(), balance);
+        Scenario scenario = new Scenario("scenario", 1, "orders", "Orders", "", List.of(
+                new Scenario.Fn("first", List.of(), List.of("token"), ""), new Scenario.Fn("second", List.of("token"), List.of(), ""),
+                new Scenario.Fn("balance", List.of(), List.of("balance"), "")), List.of(),
+                List.of(Scenario.Block.orders("2", List.of(Scenario.Block.call("first", null, Map.of()),
+                        Scenario.Block.call("second", null, Map.of("token", "{{first.token}}"))))),
+                List.of(Scenario.Rule.change("balance", "balance", Scenario.Compare.AT_MOST, "0", Scenario.When.ALWAYS)));
+        ScenarioSetup setup = ScenarioSetup.empty().withFunctions(Map.of("first", new ScenarioSetup.Passed("first", Map.of()),
+                "second", new ScenarioSetup.Passed("second", Map.of()), "balance", new ScenarioSetup.Passed("balance", Map.of())));
+        List<String> calls = new ArrayList<>();
+        FlowCaller caller = (flow, profile, variables) -> {
+            FlowStep sent = flow.steps().stream().filter(FlowStep::enabled).findFirst().orElseThrow();
+            Map<String, String> out = new HashMap<>(variables);
+            if (flow.name().equals("first")) { calls.add("first"); out.put("token", "t"); }
+            if (flow.name().equals("second")) calls.add("second");
+            if (flow.name().equals("balance")) out.put("balance", "0");
+            return new FlowCaller.Called(List.of(record(sent, 200, true, ExecutionFailureType.NONE)), out, "");
+        };
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id)));
+        List<ScenarioResult> results = new ArrayList<>();
+
+        assertEquals(new ScenarioPlanner.Estimate(List.of(), 3, 11), planner.estimate(scenario, setup));
+        assertEquals(ScenarioRunner.End.DONE, new ScenarioRunner(planner, caller).run(scenario, setup, results::add, ignored -> { }).end());
+        assertEquals(List.of("first", "first → first", "first → second"), results.stream().map(ScenarioResult::label).toList());
+        assertEquals(List.of("first", "first", "first", "first", "second"), calls);
+    }
+
+    @Test void tryFunctionUsesTheProjectNamesAndReturnsProblems() {
+        FlowDefinition flow = flow("lookup", "Lookup");
+        ProjectFunction function = new ProjectFunction("lookup", "Lookup", flow.id(),
+                Map.of("projectArg", ProjectFunction.Slot.variable("input")),
+                Map.of("projectResult", ProjectFunction.Slot.variable("output")));
+        FlowCaller caller = (calledFlow, profile, variables) -> {
+            assertEquals("actor", profile); assertEquals("hello", variables.get("input"));
+            Map<String, String> out = new HashMap<>(variables); out.put("output", "world");
+            return new FlowCaller.Called(List.of(record(calledFlow.steps().getFirst(), 200, true, ExecutionFailureType.NONE)), out, "");
+        };
+        var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.of(function), id -> id.equals(flow.id()) ? Optional.of(flow) : Optional.empty()), caller);
+
+        ScenarioRunner.Tried tried = runner.tryFunction(function, Map.of("projectArg", "hello"), "actor");
+        assertEquals(Map.of("projectResult", "world"), tried.outputs());
+        assertEquals(1, tried.sent().size());
+        assertEquals("", tried.problem());
+        ScenarioRunner.Tried missing = runner.tryFunction(function, Map.of("projectArg", "hello"), "actor");
+        assertDoesNotThrow(() -> new ScenarioRunner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.empty()), caller)
+                .tryFunction(function, Map.of(), ""));
+        assertFalse(missing.sent().isEmpty());
     }
 
     @Test void negativeTransferIsProvenAndFunctionVariablesDoNotLeak() throws Exception {
@@ -239,6 +426,14 @@ class ScenarioRunnerTest {
         return new Scenario("scenario", 1, "simple", "Simple", "",
                 List.of(new Scenario.Fn("action", List.of(), List.of(), ""), new Scenario.Fn("worth", List.of(), List.of("value"), "")),
                 List.of(), run, List.of(Scenario.Rule.change("worth", "value", Scenario.Compare.AT_MOST, mutate ? "normal" : "0", Scenario.When.ALWAYS)));
+    }
+
+    private static Scenario raceScenario(String times) {
+        return new Scenario("scenario", 1, "race", "Race", "", List.of(
+                new Scenario.Fn("action", List.of(), List.of(), ""),
+                new Scenario.Fn("balance", List.of(), List.of("balance"), "")), List.of(),
+                List.of(Scenario.Block.repeat(times, List.of(Scenario.Block.call("action", null, Map.of()))).withTogether(true)),
+                List.of(Scenario.Rule.change("balance", "balance", Scenario.Compare.AT_MOST, "0", Scenario.When.ALWAYS)));
     }
 
     private static Scenario bundled(String name) throws Exception {

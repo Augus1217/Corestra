@@ -14,11 +14,10 @@ class ScenarioSentencesTest {
         assertEquals("transfer(amount = {{amount}})", ScenarioSentences.block(
                 Scenario.Block.call("transfer", Scenario.Who.ME, Map.of("amount", "{{amount}}"))).title());
         assertEquals("Repeat 10 times", ScenarioSentences.block(Scenario.Block.repeat("10", List.of())).title());
-        assertEquals("Try amount = 1000..1400 step 25", ScenarioSentences.block(
+        assertEquals("For each amount of 1000..1400 step 25", ScenarioSentences.block(
                 Scenario.Block.vary("amount", "1000..1400 step 25", List.of())).title());
-        assertEquals("Mutate checkout: skip, repeat, swap", ScenarioSentences.block(new Scenario.Block(
-                null, "checkout", null, null, null, Scenario.Who.ME, Map.of(),
-                List.of(Scenario.Change.SKIP, Scenario.Change.REPEAT, Scenario.Change.SWAP), List.of())).title());
+        assertEquals("Change the flow of checkout(): skip, repeat, swap", ScenarioSentences.block(Scenario.Block.mutate("checkout",
+                List.of(Scenario.Change.SKIP, Scenario.Change.REPEAT, Scenario.Change.SWAP))).title());
     }
 
     @Test
@@ -29,6 +28,6 @@ class ScenarioSentencesTest {
 
         assertEquals("balance of me changes by at most 0", ScenarioSentences.rule(value));
         assertEquals("balance of me changes by at most as in the normal run, when accepted", ScenarioSentences.rule(normal));
-        assertEquals("other must be refused", ScenarioSentences.rule(Scenario.Rule.refused(Scenario.Who.OTHER)));
+        assertEquals("The other person must be refused", ScenarioSentences.rule(Scenario.Rule.refused(Scenario.Who.OTHER)));
     }
 }

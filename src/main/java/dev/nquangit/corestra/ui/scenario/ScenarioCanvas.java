@@ -3,6 +3,7 @@ package dev.nquangit.corestra.ui.scenario;
 import dev.nquangit.corestra.scenario.BlockTree;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.ui.component.StyledButton;
+import dev.nquangit.corestra.ui.component.ThemeBorder;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UiPalette;
 
@@ -21,13 +22,14 @@ import javax.swing.SwingUtilities;
 import java.awt.AWTEvent;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
@@ -39,31 +41,40 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import java.util.function.BiConsumer;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** Palette and nested block canvas, including host-independent mouse drag and drop. */
+/**
+ * The steps and checks of a scenario as one column of cards. With {@link Actions} it is the editor: the selected card
+ * opens its form in place, "+" between two cards inserts there and cards are dragged to reorder. Without, it is the
+ * read-only plan of the run page.
+ */
 final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
     record Selection(boolean rule, List<Integer> path) {
         Selection { path = List.copyOf(path); }
     }
 
-    private enum NewItem { CALL, REPEAT, VARY, MUTATE, VALUE_RULE, REFUSED_RULE }
+    /** What the editor does; the canvas itself never changes the scenario. */
+    interface Actions {
+        void removeBlock(List<Integer> path);
+        void moveBlock(List<Integer> from, List<Integer> to);
+        void removeRule(int index);
+        void moveRule(int from, int before);
+        /** Offers the steps that can be inserted at {@code at}. */
+        void chooseStep(Component anchor, List<Integer> at);
+        /** Offers the checks that can be inserted before {@code index}. */
+        void chooseCheck(Component anchor, int index);
+        /** The fields of the selected card. */
+        JComponent form(Selection selection);
+        /** Name, functions and inputs, above the steps. */
+        JComponent intro();
+    }
+
+    private static final int GAP = 12;
 
     private final Supplier<Scenario> scenario;
-    private final Supplier<Boolean> readOnly;
-    private final Consumer<Selection> select;
-    private final Consumer<List<Integer>> removeBlock;
-    private final BiConsumer<List<Integer>, List<Integer>> moveBlock;
-    private final BiConsumer<Scenario.Block, List<Integer>> addBlock;
-    private final Consumer<Integer> removeRule;
-    private final BiConsumer<Integer, Integer> moveRule;
-    private final BiConsumer<Scenario.Rule, Integer> addRule;
-    private final JPanel base = new JPanel(new BorderLayout());
-    private final JPanel palette = new JPanel();
+    private final java.util.function.Consumer<Selection> select;
+    private final Actions actions;
     private final JPanel content = new FitWidthPanel();
     private final JScrollPane scroll = new JScrollPane(content);
     private final Overlay overlay = new Overlay();
@@ -74,214 +85,169 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
     private Drag drag;
     private Point lastPointer;
     private boolean editing = true;
+    private boolean focusSelected;
 
-    ScenarioCanvas(Supplier<Scenario> scenario, Supplier<Boolean> readOnly, Consumer<Selection> select,
-                   Consumer<List<Integer>> removeBlock, BiConsumer<List<Integer>, List<Integer>> moveBlock,
-                   BiConsumer<Scenario.Block, List<Integer>> addBlock, Consumer<Integer> removeRule,
-                   BiConsumer<Integer, Integer> moveRule, BiConsumer<Scenario.Rule, Integer> addRule) {
+    /** @param actions null = read-only */
+    ScenarioCanvas(Supplier<Scenario> scenario, java.util.function.Consumer<Selection> select, Actions actions) {
         this.scenario = Objects.requireNonNull(scenario);
-        this.readOnly = Objects.requireNonNull(readOnly);
         this.select = Objects.requireNonNull(select);
-        this.removeBlock = Objects.requireNonNull(removeBlock);
-        this.moveBlock = Objects.requireNonNull(moveBlock);
-        this.addBlock = Objects.requireNonNull(addBlock);
-        this.removeRule = Objects.requireNonNull(removeRule);
-        this.moveRule = Objects.requireNonNull(moveRule);
-        this.addRule = Objects.requireNonNull(addRule);
-
-        palette.setLayout(new BoxLayout(palette, BoxLayout.Y_AXIS));
-        palette.setBorder(BorderFactory.createEmptyBorder(6, 6, 12, 6));
-        palette.setPreferredSize(new Dimension(180, 1));
-        JScrollPane paletteScroll = new JScrollPane(palette);
-        paletteScroll.setBorder(new dev.nquangit.corestra.ui.component.ThemeBorder(0, 0, 0, 1, UiPalette::line));
+        this.actions = actions;
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setBorder(BorderFactory.createEmptyBorder(10, 12, 28, 12));
+        content.setBorder(BorderFactory.createEmptyBorder(8, 12, 28, 12));
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.getVerticalScrollBar().setUnitIncrement(16);
-        base.add(paletteScroll, BorderLayout.WEST);
-        base.add(scroll, BorderLayout.CENTER);
-        add(base, DEFAULT_LAYER);
+        add(scroll, DEFAULT_LAYER);
         overlay.setOpaque(false);
         add(overlay, DRAG_LAYER);
         setLayout(null);
         autoScroll.setRepeats(true);
-
         getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "scenario.cancelDrag");
         getActionMap().put("scenario.cancelDrag", new javax.swing.AbstractAction() {
             @Override public void actionPerformed(ActionEvent event) { cancelDrag(); }
+            // Esc belongs to the drawer unless a card is being dragged.
+            @Override public boolean isEnabled() { return dragging(); }
         });
         rebuild(null);
     }
 
     @Override public void doLayout() {
-        base.setBounds(0, 0, getWidth(), getHeight());
+        scroll.setBounds(0, 0, getWidth(), getHeight());
         overlay.setBounds(0, 0, getWidth(), getHeight());
     }
 
+    @Override public Dimension getPreferredSize() { return scroll.getPreferredSize(); }
+
     boolean dragging() { return drag != null && drag.started; }
 
+    private boolean editable() { return actions != null && editing; }
+
     void setEditing(boolean editing) {
+        if (actions == null || this.editing == editing) return;
         this.editing = editing;
-        palette.setEnabled(editing && !readOnly.get());
-        for (Card card : cards) card.setEditing(editing && !readOnly.get());
+        if (!editing) cancelDrag();
+        enable(content, editing);
     }
 
-    void setSelection(Selection selection) {
-        selected = selection;
-        for (Card card : cards) card.repaint();
+    private static void enable(Component component, boolean on) {
+        component.setEnabled(on);
+        if (component instanceof Container container) for (Component child : container.getComponents()) enable(child, on);
     }
 
     Selection selection() { return selected; }
 
-    /** Rebuilds while keeping scroll and the selected card's keyboard focus. */
+    /** Card texts only: the form being typed in stays as it is. */
+    void refreshTitles() { cards.forEach(Card::refresh); }
+
+    /** Rebuilds while keeping the scroll position and the focused field or card. */
     void rebuild(Selection selection) {
         if (drag != null) return;
         Point view = scroll.getViewport().getViewPosition();
-        boolean restoreFocus = cards.stream().anyMatch(Component::isFocusOwner);
+        Component focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        boolean inside = focus != null && SwingUtilities.isDescendingFrom(focus, content);
+        String field = inside ? fieldName(focus) : null;
+        boolean opened = !Objects.equals(selected, selection);
+        boolean card = focusSelected || inside && field == null;
+        focusSelected = false;
         selected = selection;
         gaps.clear();
         cards.clear();
-        rebuildPalette();
         content.removeAll();
-        addBlocks(scenario.get().run(), List.of(), content, 0);
-        JLabel rules = section("Must always hold");
-        rules.setBorder(BorderFactory.createEmptyBorder(12, 0, 5, 0));
-        content.add(rules);
-        addRuleGap(0);
-        for (int i = 0; i < scenario.get().rules().size(); i++) {
-            Scenario.Rule rule = scenario.get().rules().get(i);
-            Card card = new Card(new Selection(true, List.of(i)), ScenarioSentences.rule(rule), "", UiPalette.Tone.OK::foreground);
-            int index = i;
-            card.remove.addActionListener(event -> removeRule.accept(index));
-            content.add(card);
-            cards.add(card);
-            addRuleGap(i + 1);
+        if (actions != null) {
+            JComponent intro = actions.intro();
+            intro.setAlignmentX(Component.LEFT_ALIGNMENT);
+            content.add(intro);
         }
+        content.add(section("Steps", "Run from top to bottom, once per case"));
+        addBlocks(scenario.get().run(), List.of(), content);
+        content.add(section("Must always hold", "Checked after every case; a case that breaks one is proven"));
+        List<Scenario.Rule> rules = scenario.get().rules();
+        for (int i = 0; i < rules.size(); i++) {
+            addGap(content, List.of(i), true);
+            addCard(content, new Selection(true, List.of(i)));
+        }
+        addEnd(content, List.of(rules.size()), true, rules.isEmpty());
         content.add(Box.createVerticalGlue());
         content.revalidate();
         content.repaint();
-        setEditing(editing);
+        if (!editing) enable(content, false);
         SwingUtilities.invokeLater(() -> {
             scroll.getViewport().setViewPosition(clamp(view, scroll.getViewport()));
-            if (restoreFocus && selected != null) cards.stream().filter(c -> c.selection.equals(selected)).findFirst()
-                    .ifPresent(c -> c.requestFocusInWindow());
+            Card current = cards.stream().filter(c -> c.selection.equals(selected)).findFirst().orElse(null);
+            if (opened && current != null) current.scrollRectToVisible(new Rectangle(0, 0, 1, Math.min(current.getHeight(), scroll.getViewport().getHeight())));
+            Component again = field == null ? null : named(content, field);
+            if (again != null) again.requestFocusInWindow();
+            else if (card && current != null) current.requestFocusInWindow();
         });
     }
 
-    private void rebuildPalette() {
-        palette.removeAll();
-        palette.add(section("Functions"));
-        for (Scenario.Fn fn : scenario.get().functions()) {
-            palette.add(paletteCard(fn.name(), fn.signature(), NewItem.CALL, fn.name()));
-        }
-        JButton addFunction = StyledButton.ghost("+ Add function");
-        addFunction.setAlignmentX(Component.LEFT_ALIGNMENT);
-        addFunction.setName("addFunction");
-        palette.add(addFunction);
-        palette.add(section("Control"));
-        palette.add(paletteCard("Repeat", "Run blocks N times", NewItem.REPEAT, null));
-        palette.add(paletteCard("Try values", "One case per value", NewItem.VARY, null));
-        palette.add(paletteCard("Mutate flow", "Skip, repeat, swap…", NewItem.MUTATE, null));
-        palette.add(section("Checks"));
-        palette.add(paletteCard("Value rule", "Compare values before and after", NewItem.VALUE_RULE, null));
-        palette.add(paletteCard("Other must be refused", "Check cross-person access", NewItem.REFUSED_RULE, null));
-        palette.revalidate();
-        palette.repaint();
+    /** Fields are rebuilt with their form; their names say which one had the focus. */
+    private String fieldName(Component focus) {
+        for (Component at = focus; at != null && at != content; at = at.getParent())
+            if (at.getName() != null && at.getName().startsWith("field:")) return at.getName();
+        return null;
     }
 
-    JButton addFunctionButton() {
-        for (Component component : palette.getComponents()) {
-            if (component instanceof JButton button && "addFunction".equals(button.getName())) return button;
+    private static Component named(Container root, String name) {
+        for (Component child : root.getComponents()) {
+            if (name.equals(child.getName())) return child;
+            Component found = child instanceof Container container ? named(container, name) : null;
+            if (found != null) return found;
         }
         return null;
     }
 
-    private JComponent paletteCard(String title, String detail, NewItem item, String function) {
-        JPanel card = new PaletteCard(title, detail);
-        DragSource source = new DragSource(item, function, null);
-        DragMouse mouse = new DragMouse(source);
-        card.addMouseListener(mouse);
-        card.addMouseMotionListener(mouse);
-        card.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "scenario.append");
-        card.getActionMap().put("scenario.append", new javax.swing.AbstractAction() {
-            @Override public void actionPerformed(ActionEvent event) { append(source); }
-        });
-        return card;
-    }
-
-    private void addBlocks(List<Scenario.Block> blocks, List<Integer> parent, JPanel into, int depth) {
-        addGap(into, append(parent, 0), blocks.isEmpty());
+    private void addBlocks(List<Scenario.Block> blocks, List<Integer> parent, JPanel into) {
         for (int i = 0; i < blocks.size(); i++) {
-            Scenario.Block block = blocks.get(i);
             List<Integer> path = append(parent, i);
-            ScenarioSentences.Text words = ScenarioSentences.block(block);
-            ColorSource bar = block.kind() == Scenario.Block.Kind.MUTATE ? UiPalette::accent
-                    : block.container() ? UiPalette.Tone.INFO::foreground : UiPalette.Tone.INFO::foreground;
-            Card card = new Card(new Selection(false, path), words.title(), words.detail(), bar);
-            card.remove.addActionListener(event -> removeBlock.accept(path));
-            cards.add(card);
-            into.add(card);
-            if (block.container()) {
+            addGap(into, path, false);
+            addCard(into, new Selection(false, path));
+            if (blocks.get(i).container()) {
                 JPanel children = new JPanel();
+                children.setOpaque(false);
                 children.setLayout(new BoxLayout(children, BoxLayout.Y_AXIS));
-                children.setBorder(BorderFactory.createEmptyBorder(5, 16, 2, 0));
-                addBlocks(block.blocks(), path, children, depth + 1);
+                children.setAlignmentX(Component.LEFT_ALIGNMENT);
+                children.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createEmptyBorder(0, 14, 0, 0),
+                        BorderFactory.createCompoundBorder(new ThemeBorder(0, 2, 0, 0, UiPalette::line), BorderFactory.createEmptyBorder(0, 12, 0, 0))));
+                addBlocks(blocks.get(i).blocks(), path, children);
                 into.add(children);
             }
-            addGap(into, append(parent, i + 1), false);
         }
+        addEnd(into, append(parent, blocks.size()), false, blocks.isEmpty());
     }
 
-    private void addGap(JPanel into, List<Integer> path, boolean empty) {
-        GapView gap = new GapView(path, false, empty);
+    private void addCard(JPanel into, Selection at) {
+        Card card = new Card(at);
+        cards.add(card);
+        into.add(card);
+    }
+
+    private void addGap(JPanel into, List<Integer> path, boolean rule) {
+        GapView gap = new GapView(path, rule);
         gaps.add(gap);
         into.add(gap);
     }
 
-    private void addRuleGap(int index) {
-        GapView gap = new GapView(List.of(index), true, scenario.get().rules().isEmpty());
-        gaps.add(gap);
-        content.add(gap);
-    }
-
-    private void append(DragSource source) {
-        if (!editable()) return;
-        if (source.item == NewItem.VALUE_RULE || source.item == NewItem.REFUSED_RULE) {
-            addRule.accept(newRule(source.item), scenario.get().rules().size());
+    /** The end of a list: the last drop place and, in the editor, its "+ Add" button. */
+    private void addEnd(JPanel into, List<Integer> path, boolean rule, boolean empty) {
+        addGap(into, path, rule);
+        if (actions == null) {
+            if (empty) into.add(muted(rule ? "No checks yet" : "No steps yet"));
             return;
         }
-        List<Integer> target = List.of(scenario.get().run().size());
-        if (selected != null && !selected.rule()) {
-            Scenario.Block block = BlockTree.get(scenario.get().run(), selected.path());
-            if (block != null && block.container()) target = append(selected.path(), block.blocks().size());
-        }
-        addBlock.accept(newBlock(source), target);
+        JButton add = StyledButton.neutral(rule ? "+ Add check" : "+ Add step");
+        add.setAlignmentX(Component.LEFT_ALIGNMENT);
+        add.setName("field:add" + rule + path);
+        add.addActionListener(event -> choose(add, path, rule));
+        into.add(add);
     }
 
-    private boolean editable() {
-        return editing && !readOnly.get();
+    private void choose(Component anchor, List<Integer> path, boolean rule) {
+        if (!editable()) return;
+        if (rule) actions.chooseCheck(anchor, path.getFirst()); else actions.chooseStep(anchor, path);
     }
 
-    private Scenario.Block newBlock(DragSource source) {
-        String first = scenario.get().functions().isEmpty() ? "function" : scenario.get().functions().getFirst().name();
-        return switch (source.item) {
-            case CALL -> Scenario.Block.call(source.function == null ? first : source.function, Scenario.Who.ME, Map.of());
-            case REPEAT -> Scenario.Block.repeat("2", List.of());
-            case VARY -> Scenario.Block.vary("value", "1, 2", List.of());
-            case MUTATE -> Scenario.Block.mutate(first, List.of(Scenario.Change.SKIP, Scenario.Change.REPEAT));
-            default -> throw new IllegalArgumentException("Not a block");
-        };
-    }
-
-    private Scenario.Rule newRule(NewItem item) {
-        Scenario.Fn reads = scenario.get().functions().stream().filter(fn -> !fn.returns().isEmpty()).findFirst().orElse(null);
-        return item == NewItem.REFUSED_RULE ? Scenario.Rule.refused(Scenario.Who.OTHER)
-                : Scenario.Rule.change(reads == null ? "function" : reads.name(), reads == null ? "value" : reads.returns().getFirst(), Scenario.Compare.AT_MOST, "0", Scenario.When.ALWAYS);
-    }
-
-    private void begin(DragSource source, MouseEvent event) {
-        if (source.path == null && !editable()) return;
-        drag = new Drag(source, event.getLocationOnScreen(), label(source));
+    private void begin(Card card, MouseEvent event) {
+        drag = new Drag(card, event.getLocationOnScreen());
         lastPointer = event.getLocationOnScreen();
     }
 
@@ -298,28 +264,24 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
 
     private void released(MouseEvent event) {
         if (drag == null) return;
-        boolean wasDrag = drag.started;
-        if (wasDrag) finishDrag(event.getLocationOnScreen());
-        else {
-            DragSource source = drag.source;
-            drag = null;
-            if (source.path == null) append(source);
-            else select.accept(source.selection());
-        }
+        if (drag.started) { finishDrag(event.getLocationOnScreen()); return; }
+        Selection pressed = drag.card.selection;
+        drag = null;
+        focusSelected = true;
+        select.accept(actions != null && pressed.equals(selected) ? null : pressed); // a second click folds the card
     }
 
     private void updateDrag(Point screen) {
         Point here = new Point(screen);
         SwingUtilities.convertPointFromScreen(here, this);
-        overlay.ghost = new Rectangle(here.x + 10, here.y + 10, Math.min(260, Math.max(100,
-                overlay.getFontMetrics(getFont()).stringWidth(drag.title) + 24)), 30);
+        overlay.ghost = new Rectangle(here.x + 10, here.y + 10, Math.clamp(
+                overlay.getFontMetrics(getFont()).stringWidth(drag.title) + 24, 100, 300), 30);
         Point canvasPoint = new Point(screen);
         SwingUtilities.convertPointFromScreen(canvasPoint, content);
         List<CanvasDropTargets.Gap> choices = gaps.stream().map(gap -> new CanvasDropTargets.Gap(
                 SwingUtilities.convertRectangle(gap.getParent(), gap.getBounds(), content), gap.path, gap.rule)).toList();
-        List<Integer> from = drag.source.path;
-        boolean rule = drag.source.rule();
-        drag.target = CanvasDropTargets.choose(choices, canvasPoint, from, rule);
+        boolean rule = drag.card.selection.rule();
+        drag.target = CanvasDropTargets.choose(choices, canvasPoint, drag.card.selection.path(), rule);
         GapView chosen = gaps.stream().filter(gap -> gap.rule == rule && gap.path.equals(drag.target)).findFirst().orElse(null);
         overlay.line = chosen == null ? null : SwingUtilities.convertRectangle(chosen.getParent(), chosen.getBounds(), this);
         overlay.repaint();
@@ -329,19 +291,15 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
         Drag finished = drag;
         Point point = new Point(screen);
         SwingUtilities.convertPointFromScreen(point, scroll);
-        boolean inside = scroll.contains(point) && editable();
-        List<Integer> target = inside ? finished.target : null;
+        List<Integer> target = scroll.contains(point) && editable() ? finished.target : null;
         stopDrag();
         if (target == null) return;
-        DragSource source = finished.source;
-        if (source.rule()) {
-            if (source.path == null) addRule.accept(newRule(source.item), target.getFirst());
-            else moveRule.accept(source.path.getFirst(), target.getFirst());
-        } else if (source.path == null) addBlock.accept(newBlock(source), target);
-        else moveBlock.accept(source.path, target);
+        Selection from = finished.card.selection;
+        if (from.rule()) actions.moveRule(from.path().getFirst(), target.getFirst());
+        else actions.moveBlock(from.path(), target);
     }
 
-    private void cancelDrag() {
+    void cancelDrag() {
         if (drag != null) stopDrag();
     }
 
@@ -374,55 +332,57 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
                 Math.clamp(point.y, 0, Math.max(0, view.height - extent.height)));
     }
 
-    private static List<Integer> append(List<Integer> path, int value) {
+    static List<Integer> append(List<Integer> path, int value) {
         List<Integer> out = new ArrayList<>(path);
         out.add(value);
         return List.copyOf(out);
     }
 
-    private static JLabel section(String text) {
-        JLabel label = new JLabel(text);
+    private static JComponent section(String title, String about) {
+        JPanel row = new JPanel(new BorderLayout(8, 0)) {
+            @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }
+        };
+        row.setOpaque(false);
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row.setBorder(BorderFactory.createEmptyBorder(12, 0, 0, 0));
+        JLabel label = new JLabel(title);
         label.setFont(label.getFont().deriveFont(Font.BOLD));
+        row.add(label, BorderLayout.WEST);
+        row.add(muted(about), BorderLayout.CENTER);
+        return row;
+    }
+
+    private static JLabel muted(String text) {
+        JLabel label = new JLabel(text);
+        label.setForeground(UiPalette.muted());
         label.setAlignmentX(Component.LEFT_ALIGNMENT);
-        label.setBorder(BorderFactory.createEmptyBorder(7, 3, 4, 3));
         return label;
     }
 
-    private String label(DragSource source) {
-        if (source.path != null) {
-            if (source.rule()) return ScenarioSentences.rule(scenario.get().rules().get(source.path.getFirst()));
-            Scenario.Block block = BlockTree.get(scenario.get().run(), source.path);
-            return block == null ? "Block" : ScenarioSentences.block(block).title();
+    private ScenarioSentences.Text words(Selection at) {
+        if (at.rule()) {
+            int index = at.path().getFirst();
+            return index < scenario.get().rules().size() ? new ScenarioSentences.Text(ScenarioSentences.rule(scenario.get().rules().get(index)), "")
+                    : new ScenarioSentences.Text("Check", "");
         }
-        return switch (source.item) {
-            case CALL -> source.function + "()";
-            case REPEAT -> "Repeat";
-            case VARY -> "Try values";
-            case MUTATE -> "Mutate flow";
-            case VALUE_RULE -> "Value rule";
-            case REFUSED_RULE -> "Other must be refused";
-        };
+        Scenario.Block block = BlockTree.get(scenario.get().run(), at.path());
+        return block == null || block.kind() == null ? new ScenarioSentences.Text("Unknown step", "") : ScenarioSentences.block(block);
     }
 
     @Override public void close() { cancelDrag(); }
 
-    private record DragSource(NewItem item, String function, List<Integer> path) {
-        boolean rule() { return item == NewItem.VALUE_RULE || item == NewItem.REFUSED_RULE; }
-        Selection selection() { return new Selection(rule(), path); }
-    }
-
     private final class Drag {
-        final DragSource source;
+        final Card card;
         final Point press;
         final String title;
         final java.awt.event.AWTEventListener listener;
         boolean started;
         List<Integer> target;
 
-        Drag(DragSource source, Point press, String title) {
-            this.source = source;
+        Drag(Card card, Point press) {
+            this.card = card;
             this.press = press;
-            this.title = title;
+            this.title = card.heading.getText();
             listener = event -> {
                 if (!(event instanceof MouseEvent mouse)) return;
                 if (mouse.getID() == MouseEvent.MOUSE_DRAGGED || mouse.getID() == MouseEvent.MOUSE_MOVED) moved(mouse);
@@ -433,141 +393,166 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
         }
     }
 
-    private final class DragMouse extends MouseAdapter {
-        private final DragSource source;
-        DragMouse(DragSource source) { this.source = source; }
-        @Override public void mousePressed(MouseEvent event) {
-            if (SwingUtilities.isRightMouseButton(event)) cancelDrag();
-            else if (SwingUtilities.isLeftMouseButton(event)) begin(source, event);
-        }
-        @Override public void mouseDragged(MouseEvent event) { moved(event); }
-        @Override public void mouseReleased(MouseEvent event) { if (SwingUtilities.isLeftMouseButton(event)) released(event); }
-    }
-
     private final class Card extends JPanel {
         final Selection selection;
-        final JButton remove = StyledButton.ghost("×");
-        ColorSource bar;
+        final JLabel heading = new JLabel();
+        final JLabel detail = muted("");
+        final boolean accent;
 
-        Card(Selection selection, String title, String detail, ColorSource bar) {
-            super(new BorderLayout(6, 1));
+        Card(Selection selection) {
+            super(new BorderLayout(0, 0));
             this.selection = selection;
-            this.bar = bar;
+            Scenario.Block block = selection.rule() ? null : BlockTree.get(scenario.get().run(), selection.path());
+            accent = block != null && block.kind() == Scenario.Block.Kind.MUTATE;
             setOpaque(false);
             setFocusable(true);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             setAlignmentX(Component.LEFT_ALIGNMENT);
-            setMaximumSize(new Dimension(Integer.MAX_VALUE, detail.isBlank() ? 38 : 54));
-            setBorder(BorderFactory.createEmptyBorder(7, 10, 7, 5));
-            // On the card, not its labels: a label with a tooltip swallows the mouse events the card needs.
-            setToolTipText(Tooltips.text(detail.isBlank() ? title : title + "\n" + detail));
-            JLabel heading = new JLabel(title);
+            setBorder(BorderFactory.createEmptyBorder(6, 12, 6, 5));
+            JPanel top = new JPanel(new BorderLayout(8, 0));
+            top.setOpaque(false);
             heading.setFont(heading.getFont().deriveFont(Font.BOLD));
-            add(heading, BorderLayout.NORTH);
-            if (!detail.isBlank()) {
-                JLabel muted = new JLabel(detail);
-                muted.setForeground(UiPalette.muted());
-                add(muted, BorderLayout.CENTER);
+            JPanel text = new JPanel(new BorderLayout());
+            text.setOpaque(false);
+            text.add(heading, BorderLayout.CENTER);
+            text.add(detail, BorderLayout.SOUTH);
+            if (!selection.rule()) {
+                JLabel number = muted(selection.path().stream().map(at -> String.valueOf(at + 1)).collect(java.util.stream.Collectors.joining(".")));
+                number.setVerticalAlignment(JLabel.TOP);
+                top.add(number, BorderLayout.WEST);
             }
-            remove.setToolTipText(Tooltips.text("Remove (Delete)"));
-            add(remove, BorderLayout.EAST);
-            NewItem item = selection.rule() ? NewItem.VALUE_RULE : blockItem(BlockTree.get(scenario.get().run(), selection.path()));
-            DragMouse mouse = new DragMouse(new DragSource(item, null, selection.path()));
+            top.add(text, BorderLayout.CENTER);
+            if (actions != null) {
+                JButton remove = StyledButton.ghost("×");
+                remove.setToolTipText(Tooltips.text("Remove (Delete)"));
+                remove.addActionListener(event -> remove());
+                top.add(remove, BorderLayout.EAST);
+            }
+            add(top, BorderLayout.NORTH);
+            if (actions != null && selection.equals(selected)) {
+                JComponent form = actions.form(selection);
+                form.setOpaque(false);
+                form.setCursor(Cursor.getDefaultCursor());
+                form.setBorder(BorderFactory.createEmptyBorder(6, selection.rule() ? 0 : 16, 4, 6));
+                form.addMouseListener(new MouseAdapter() { }); // a click between two fields must not fold the card
+                add(form, BorderLayout.CENTER);
+            }
+            refresh();
+            MouseAdapter mouse = new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent event) {
+                    if (SwingUtilities.isRightMouseButton(event)) cancelDrag();
+                    else if (SwingUtilities.isLeftMouseButton(event)) begin(Card.this, event);
+                }
+                @Override public void mouseDragged(MouseEvent event) { moved(event); }
+                @Override public void mouseReleased(MouseEvent event) { if (SwingUtilities.isLeftMouseButton(event)) released(event); }
+            };
             addMouseListener(mouse);
             addMouseMotionListener(mouse);
-            getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "scenario.select");
-            getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "scenario.delete");
-            getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, InputEvent.ALT_DOWN_MASK), "scenario.up");
-            getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, InputEvent.ALT_DOWN_MASK), "scenario.down");
-            getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "scenario.focusUp");
-            getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "scenario.focusDown");
-            getActionMap().put("scenario.select", swingAction(() -> select.accept(selection)));
-            getActionMap().put("scenario.delete", swingAction(() -> {
-                if (selection.rule()) removeRule.accept(selection.path().getFirst()); else removeBlock.accept(selection.path());
-            }));
-            getActionMap().put("scenario.up", swingAction(() -> move(-1)));
-            getActionMap().put("scenario.down", swingAction(() -> move(1)));
-            getActionMap().put("scenario.focusUp", swingAction(() -> focus(-1)));
-            getActionMap().put("scenario.focusDown", swingAction(() -> focus(1)));
+            key(KeyEvent.VK_ENTER, 0, () -> { focusSelected = true; select.accept(selection.equals(selected) && actions != null ? null : selection); });
+            key(KeyEvent.VK_UP, 0, () -> focus(-1));
+            key(KeyEvent.VK_DOWN, 0, () -> focus(1));
+            if (actions == null) return;
+            key(KeyEvent.VK_DELETE, 0, this::remove);
+            key(KeyEvent.VK_UP, InputEvent.ALT_DOWN_MASK, () -> move(-1));
+            key(KeyEvent.VK_DOWN, InputEvent.ALT_DOWN_MASK, () -> move(1));
         }
 
-        void setEditing(boolean on) {
-            remove.setEnabled(on);
-            remove.setVisible(!readOnly.get());
+        @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }
+
+        void refresh() {
+            ScenarioSentences.Text words = words(selection);
+            heading.setText(words.title());
+            detail.setText(words.detail());
+            detail.setVisible(!words.detail().isBlank());
+            // On the card, not its labels: a label with a tooltip swallows the mouse events the card needs.
+            setToolTipText(Tooltips.text(words.detail().isBlank() ? words.title() : words.title() + "\n" + words.detail()));
+        }
+
+        private void key(int code, int modifiers, Runnable run) {
+            String name = "scenario." + code + "." + modifiers;
+            getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(code, modifiers), name);
+            getActionMap().put(name, new javax.swing.AbstractAction() {
+                @Override public void actionPerformed(ActionEvent event) { run.run(); }
+            });
+        }
+
+        private void remove() {
+            if (!editable()) return;
+            if (selection.rule()) actions.removeRule(selection.path().getFirst()); else actions.removeBlock(selection.path());
         }
 
         private void focus(int delta) {
             int index = cards.indexOf(this) + delta;
-            if (index >= 0 && index < cards.size()) cards.get(index).requestFocusInWindow();
+            if (index < 0 || index >= cards.size()) return;
+            Card next = cards.get(index);
+            next.requestFocusInWindow();
+            next.scrollRectToVisible(new Rectangle(0, 0, 1, next.getHeight()));
         }
 
         private void move(int delta) {
-            if (!editing || readOnly.get()) return;
+            if (!editable()) return;
             int index = selection.path().getLast();
             int target = index + delta;
             if (target < 0) return;
             if (selection.rule()) {
-                if (target < scenario.get().rules().size()) moveRule.accept(index, target);
+                if (target < scenario.get().rules().size()) actions.moveRule(index, delta < 0 ? target : index + 2);
                 return;
             }
             List<Integer> parent = selection.path().subList(0, selection.path().size() - 1);
             List<Scenario.Block> siblings = parent.isEmpty() ? scenario.get().run()
                     : Objects.requireNonNull(BlockTree.get(scenario.get().run(), parent)).blocks();
-            if (target < siblings.size()) moveBlock.accept(selection.path(),
-                    append(parent, delta < 0 ? index - 1 : index + 2));
+            if (target < siblings.size()) actions.moveBlock(selection.path(), append(parent, delta < 0 ? index - 1 : index + 2));
         }
 
         @Override protected void paintComponent(Graphics graphics) {
             Graphics2D g = (Graphics2D) graphics.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            boolean on = selection.equals(selected) || isFocusOwner();
             g.setColor(UiPalette.surface());
-            g.fillRoundRect(0, 0, getWidth(), getHeight(), 6, 6);
-            g.setColor(selection.equals(selected) ? UiPalette.selectionBar() : UiPalette.line());
-            g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 6, 6);
-            g.setColor(bar.color());
-            g.fillRoundRect(0, 0, 4, getHeight(), 6, 6);
-            if (selection.equals(selected)) {
-                g.setStroke(new BasicStroke(2));
-                g.setColor(UiPalette.selectionBar());
-                g.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 6, 6);
-            }
+            g.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
+            g.setColor(selection.rule() ? UiPalette.Tone.OK.foreground() : accent ? UiPalette.accent() : UiPalette.Tone.INFO.foreground());
+            g.fillRoundRect(0, 0, 4, getHeight(), 4, 4);
+            g.setColor(on ? UiPalette.selectionBar() : UiPalette.line());
+            g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
             g.dispose();
             super.paintComponent(graphics);
         }
     }
 
-    private static NewItem blockItem(Scenario.Block block) {
-        if (block == null || block.kind() == null) return NewItem.CALL;
-        return switch (block.kind()) {
-            case CALL -> NewItem.CALL;
-            case REPEAT -> NewItem.REPEAT;
-            case VARY -> NewItem.VARY;
-            case MUTATE -> NewItem.MUTATE;
-        };
-    }
-
+    /** Space between two cards: a place to drop, and in the editor a "+" that inserts right there. */
     private final class GapView extends JComponent {
         final List<Integer> path;
         final boolean rule;
-        final boolean empty;
-        GapView(List<Integer> path, boolean rule, boolean empty) {
+        private boolean hover;
+
+        GapView(List<Integer> path, boolean rule) {
             this.path = path;
             this.rule = rule;
-            this.empty = empty;
             setAlignmentX(Component.LEFT_ALIGNMENT);
-            setMaximumSize(new Dimension(Integer.MAX_VALUE, empty ? 34 : 10));
-            setPreferredSize(new Dimension(20, empty ? 34 : 10));
-            setToolTipText(empty ? Tooltips.text("Drop a block here") : null);
+            int height = actions == null ? 6 : GAP;
+            setPreferredSize(new Dimension(20, height));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
+            if (actions == null) return;
+            setToolTipText(Tooltips.text(rule ? "Add a check here" : "Add a step here"));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override public void mouseEntered(MouseEvent event) { hover = editable(); repaint(); }
+                @Override public void mouseExited(MouseEvent event) { hover = false; repaint(); }
+                @Override public void mousePressed(MouseEvent event) { if (SwingUtilities.isLeftMouseButton(event)) choose(GapView.this, path, rule); }
+            });
         }
+
         @Override protected void paintComponent(Graphics graphics) {
-            if (!empty) return;
+            if (!hover || dragging()) return;
             Graphics2D g = (Graphics2D) graphics.create();
-            g.setColor(UiPalette.line());
-            g.setStroke(new BasicStroke(1, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1, new float[]{4, 4}, 0));
-            g.drawRoundRect(1, 2, getWidth() - 3, getHeight() - 5, 5, 5);
-            g.setColor(UiPalette.muted());
-            String text = rule ? "Drop a rule here" : "Drop a block here";
-            int x = Math.max(4, (getWidth() - g.getFontMetrics().stringWidth(text)) / 2);
-            g.drawString(text, x, (getHeight() + g.getFontMetrics().getAscent()) / 2 - 2);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int x = getWidth() / 2, y = getHeight() / 2;
+            g.setColor(UiPalette.selectionBar());
+            g.drawLine(0, y, getWidth(), y);
+            g.fillOval(x - 6, y - 6, 12, 12);
+            g.setColor(UiPalette.onAccent());
+            g.drawLine(x - 3, y, x + 3, y);
+            g.drawLine(x, y - 3, x, y + 3);
             g.dispose();
         }
     }
@@ -585,51 +570,16 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
                 g.drawLine(line.x, line.y + line.height / 2, line.x + line.width, line.y + line.height / 2);
             }
             if (ghost != null && drag != null) {
-                g.setComposite(java.awt.AlphaComposite.SrcOver.derive(0.82f));
+                g.setComposite(java.awt.AlphaComposite.SrcOver.derive(0.88f));
                 g.setColor(UiPalette.surface());
-                g.fillRoundRect(ghost.x, ghost.y, ghost.width, ghost.height, 6, 6);
+                g.fillRoundRect(ghost.x, ghost.y, ghost.width, ghost.height, 8, 8);
                 g.setColor(UiPalette.selectionBar());
-                g.drawRoundRect(ghost.x, ghost.y, ghost.width, ghost.height, 6, 6);
+                g.drawRoundRect(ghost.x, ghost.y, ghost.width, ghost.height, 8, 8);
                 g.setColor(UiPalette.text());
+                g.clipRect(ghost.x, ghost.y, ghost.width - 8, ghost.height);
                 g.drawString(drag.title, ghost.x + 10, ghost.y + 20);
             }
             g.dispose();
         }
-    }
-
-    private static final class PaletteCard extends JPanel {
-        PaletteCard(String title, String detail) {
-            super(new BorderLayout(0, 1));
-            setOpaque(false);
-            setFocusable(true);
-            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            setAlignmentX(Component.LEFT_ALIGNMENT);
-            setMaximumSize(new Dimension(Integer.MAX_VALUE, 52));
-            setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
-            setToolTipText(Tooltips.text(detail));
-            JLabel heading = new JLabel(title);
-            heading.setFont(heading.getFont().deriveFont(Font.BOLD));
-            JLabel muted = new JLabel(detail);
-            muted.setForeground(UiPalette.muted());
-            add(heading, BorderLayout.NORTH);
-            add(muted, BorderLayout.CENTER);
-        }
-        @Override protected void paintComponent(Graphics graphics) {
-            Graphics2D g = (Graphics2D) graphics.create();
-            g.setColor(UiPalette.surface());
-            g.fillRoundRect(0, 0, getWidth(), getHeight(), 6, 6);
-            g.setColor(UiPalette.line());
-            g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 6, 6);
-            g.dispose();
-            super.paintComponent(graphics);
-        }
-    }
-
-    private interface ColorSource { Color color(); }
-
-    private static javax.swing.Action swingAction(Runnable run) {
-        return new javax.swing.AbstractAction() {
-            @Override public void actionPerformed(ActionEvent event) { run.run(); }
-        };
     }
 }

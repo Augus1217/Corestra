@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.ui.scenario;
 
 import burp.api.montoya.MontoyaApi;
+
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.scenario.BlockTree;
@@ -13,36 +14,44 @@ import dev.nquangit.corestra.scenario.ScenarioResult;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
 import dev.nquangit.corestra.scenario.ScenarioSetup;
 import dev.nquangit.corestra.ui.component.ChooserPopup;
+import dev.nquangit.corestra.ui.component.Drawer;
 import dev.nquangit.corestra.ui.component.FormDialogs;
 import dev.nquangit.corestra.ui.component.MenuGroup;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
-import dev.nquangit.corestra.ui.component.StatusPill;
+import dev.nquangit.corestra.ui.component.RowActions;
+import dev.nquangit.corestra.ui.component.SegmentedControl;
+import dev.nquangit.corestra.ui.component.StableSidebarSplitPane;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.ThemeBorder;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.ViewRail;
 import dev.nquangit.corestra.ui.component.WrapLayout;
 import dev.nquangit.corestra.util.UniqueLabels;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JFileChooser;
-import javax.swing.Icon;
 import javax.swing.JLabel;
-import javax.swing.JMenuItem;
 import javax.swing.JPanel;
-import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
+import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
@@ -50,14 +59,12 @@ import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
@@ -68,10 +75,17 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** Swing screen for composing, setting up and running portable test scenarios. */
+/**
+ * The Scenarios tab: the library on the left; the chosen scenario's setup for this project, its plan and its results on the
+ * right. Editing happens in a drawer over the results, the project's functions live in a rail view.
+ */
 public final class ScenariosPanel extends JPanel implements AutoCloseable {
     /** One selectable project person. IDs remain internal; only {@link #name()} is displayed. */
-    public record Person(String id, String name) { }
+    public record Person(String id, String name) { @Override public String toString() { return name; } }
+    private enum View { PLAN, STEPS, RESULTS }
+    /** Runs whose rows stay in memory when another scenario is opened. */
+    private static final int KEPT_RUNS = 3;
+    private static final String FUNCTIONS_VIEW = "Functions";
 
     private final ScenarioProject project;
     private final ScenarioPlanner planner;
@@ -93,21 +107,43 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private final Timer autosave = new Timer(600, event -> saveAsync(false, null));
     private final Timer setupSave = new Timer(300, event -> saveSetupAsync());
     private final Timer drain = new Timer(100, this::drainRunEvents);
-    private final JButton chooser = StyledButton.neutral("No scenarios ▾");
-    private final JButton create = StyledButton.neutral("+ New");
-    private final JButton more = StyledButton.icon("⋯", "Scenario actions");
+    private final StyledButton edit = StyledButton.neutral("Edit");
     private final JButton undo = StyledButton.ghost("Undo");
     private final JButton redo = StyledButton.ghost("Redo");
+    private final JLabel saved = new JLabel();
     private final StyledButton run = StyledButton.primary("▶ Test");
-    private final JComboBox<PersonItem> me = new JComboBox<>();
-    private final JComboBox<PersonItem> other = new JComboBox<>();
+    private final JComboBox<Person> me = new JComboBox<>();
+    private final JComboBox<Person> other = new JComboBox<>();
+    private final JLabel otherLabel = new JLabel("and the other person");
+    private final JTextField maxRequests = new JTextField(5);
+    private final JTextField waitMillis = new JTextField(5);
+    private final JLabel title = new JLabel(" ");
+    private final JLabel about = new JLabel(" ");
     private final JLabel status = new JLabel("Loading scenarios…");
-    private final JPanel setupStrip = new JPanel(new WrapLayout(FlowLayout.LEFT, 6, 4));
+    private final JPanel functionChips = wrap();
+    private final JPanel inputFields = wrap();
+    private final JComponent inputRow;
+    private final SegmentedControl<View> view = new SegmentedControl<View>()
+            .addSegment(View.PLAN, "Plan", "What this scenario does and checks. Click a step to edit it.")
+            .addSegment(View.STEPS, "Steps", "Which steps of the changed flow are skipped, repeated, swapped… and what came out")
+            .addSegment(View.RESULTS, "Results", "Every case of the last run");
+    private final CardLayout pages = new CardLayout();
+    private final JPanel page = new JPanel(pages);
+    private final ScenarioLibrary library = new ScenarioLibrary(this::switchTo);
+    private final RowActions libraryActions;
     private final ResultsView results;
+    private final MutationMatrix matrix = new MutationMatrix(this::toggleCell, this::openResult);
+    private final ScenarioCanvas plan;
+    private final JPanel editor = new JPanel(new BorderLayout());
     private final ScenarioCanvas canvas;
-    private final ScenarioInspector inspector;
-    private final JSplitPane editorSplit;
-    private final JSplitPane resultsSplit;
+    private final ScenarioForms forms;
+    private final FunctionsView functionsView;
+    private final List<Runnable> inputCommits = new ArrayList<>();
+    private final Map<String, Kept> kept = new LinkedHashMap<>(8, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Kept> eldest) { return size() > KEPT_RUNS; }
+    };
+    private Drawer.Handle drawer;
+    private ViewRail rail;
     private final List<Component> setupControls = new ArrayList<>();
     private ScenarioFolder folder;
     private List<ScenarioFolder.Entry> entries = List.of();
@@ -122,7 +158,6 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private boolean setupDirty;
     private boolean saveFailed;
     private boolean running;
-    private boolean resultsOpened;
     private boolean fillingPeople;
     private boolean closed;
     private long runButtonChangedAt;
@@ -147,39 +182,66 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         drain.setRepeats(true);
         drain.start();
         results = new ResultsView(api);
-        canvas = new ScenarioCanvas(() -> scenario, this::bundled, this::select,
-                this::deleteBlock, this::moveBlock, this::addBlock, this::deleteRule, this::moveRule, this::addRule);
-        inspector = new ScenarioInspector(() -> scenario, () -> setup, planner, results::rows, inspectorActions());
-        JButton addFunction = canvas.addFunctionButton();
-        if (addFunction != null) addFunction.addActionListener(event -> addDeclaredFunction());
-        editorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, canvas, inspector);
-        editorSplit.setResizeWeight(1);
-        placeOnFirstLayout(editorSplit, 0.75);
-        resultsSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, editorSplit, results);
-        resultsSplit.setResizeWeight(1);
-        placeOnFirstLayout(resultsSplit, 0.93);
-        results.setMinimumSize(new Dimension(1, 42));
+        plan = new ScenarioCanvas(() -> scenario, selected -> { if (selected != null) openEditor(selected); }, null);
+        forms = new ScenarioForms(editor, () -> scenario, formActions());
+        canvas = new ScenarioCanvas(() -> scenario, this::select, canvasActions());
+        editor.add(canvas, BorderLayout.CENTER);
+        editor.setFocusable(true);
+        functionsView = new FunctionsView(project, runner, this::safeFlows, people, this::usedBy, () -> running, this::projectChanged, api);
+        inputRow = row("Inputs", inputFields);
+        libraryActions = RowActions.on(library.list)
+                .add("New scenario", this::newScenario)
+                .add("Import file…", this::importFile)
+                .edit("Edit", () -> onSelected(() -> openEditor(null)))
+                .add("Duplicate", () -> onSelected(() -> duplicate(false))).hiddenWhen(() -> library.selected() == null)
+                .item("Rename…", () -> onSelected(this::rename)).hiddenWhen(this::templateSelected)
+                .item("Export file…", () -> onSelected(this::exportFile)).group(MenuGroup.CLIPBOARD)
+                .add("Scenario folder…", this::chooseFolder).group(MenuGroup.EDIT)
+                .add("Reload from disk", () -> flushThen(() -> reloadFromDisk(scenario.id()))).group(MenuGroup.EDIT)
+                .remove("Delete…", () -> { if (!templateSelected()) onSelected(this::deleteScenario); }).hiddenWhen(this::templateSelected)
+                .install();
+        JPanel side = new JPanel(new BorderLayout());
+        side.add(libraryActions.headerBar("Scenarios"), BorderLayout.NORTH);
+        JScrollPane files = new JScrollPane(library.list);
+        files.setBorder(BorderFactory.createEmptyBorder());
+        side.add(files, BorderLayout.CENTER);
 
-        JPanel north = new JPanel(new BorderLayout());
-        north.add(toolbar(), BorderLayout.NORTH);
-        setupStrip.setBorder(new ThemeBorder(0, 0, 1, 0, UiPalette::line));
-        north.add(setupStrip, BorderLayout.SOUTH);
-        add(north, BorderLayout.NORTH);
-        add(resultsSplit, BorderLayout.CENTER);
+        page.add(plan, View.PLAN.name());
+        page.add(matrix, View.STEPS.name());
+        page.add(results, View.RESULTS.name());
+        view.addChangeListener(value -> pages.show(page, value.name()));
+        view.setSelected(View.PLAN);
+        JPanel main = new JPanel(new BorderLayout());
+        StableSidebarSplitPane split = new StableSidebarSplitPane(side, main, 250).rememberWidth("sidebar.scenarios");
+        main.add(head(split.collapseButton()), BorderLayout.NORTH);
+        main.add(page, BorderLayout.CENTER);
+        add(split, BorderLayout.CENTER);
         bindKeys();
         refreshPeople();
-        rebuildSetupStrip();
+        rebuildSetup();
         updateActions();
         addComponentListener(new java.awt.event.ComponentAdapter() {
-            // Sessions, flows and functions change on other tabs.
-            @Override public void componentShown(java.awt.event.ComponentEvent event) {
-                if (running) return;
-                refreshPeople();
-                rebuildSetupStrip();
-                scheduleEstimate();
-            }
+            @Override public void componentShown(java.awt.event.ComponentEvent event) { projectChanged(); }
         });
         reloadFromDisk(null);
+    }
+
+    /** Adds the project's functions as a view of this tab. */
+    public void setViewRail(ViewRail rail) {
+        this.rail = rail;
+        rail.addView(FUNCTIONS_VIEW, ViewRail.Icon.FUNCTION, "Functions: your flows as scenario building blocks", functionsView, this, null);
+        rail.setCount(FUNCTIONS_VIEW, project.functions().size());
+    }
+
+    /** Sessions, flows, functions, or the whole project (import, clean-up) changed outside this page. */
+    private void projectChanged() {
+        if (rail != null) rail.setCount(FUNCTIONS_VIEW, project.functions().size());
+        if (running) return;
+        if (!setupDirty) setup = project.setup(scenario.id());
+        refreshPeople();
+        rebuildSetup();
+        refreshPlan();
+        scheduleEstimate();
     }
 
     /** A proportional divider location is ignored until the split pane has a size. */
@@ -193,42 +255,118 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         });
     }
 
-    private JPanel toolbar() {
-        JPanel bar = new JPanel(new WrapLayout(FlowLayout.LEFT, 6, 5));
-        bar.setBorder(new ThemeBorder(0, 0, 1, 0, UiPalette::line));
-        chooser.addActionListener(event -> showChooser());
-        create.addActionListener(event -> newScenario());
-        more.addActionListener(event -> scenarioMenu().show(more, 0, more.getHeight()));
+    /** Title, what this project fills in, and the switch between plan and results. */
+    private JComponent head(JComponent collapse) {
+        run.addActionListener(event -> toggleRun());
+        edit.addActionListener(event -> { if (bundled()) duplicate(true); else openEditor(null); });
         undo.addActionListener(event -> undo());
         redo.addActionListener(event -> redo());
-        run.addActionListener(event -> toggleRun());
         me.addActionListener(event -> peopleChanged());
         other.addActionListener(event -> peopleChanged());
-        status.setForeground(UiPalette.muted());
-        status.setToolTipText(Tooltips.text("Loading scenario"));
-        bar.add(chooser);
-        bar.add(create);
-        bar.add(more);
-        bar.add(undo);
-        bar.add(redo);
-        bar.add(run);
-        bar.add(new JLabel("Run as"));
-        bar.add(me);
-        bar.add(new JLabel("Other"));
-        bar.add(other);
-        bar.add(status);
-        return bar;
+        title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 2f));
+        about.setForeground(UiPalette.muted());
+        saved.setForeground(UiPalette.muted());
+        JPanel names = new JPanel(new BorderLayout(0, 2));
+        names.add(title, BorderLayout.NORTH);
+        names.add(about, BorderLayout.SOUTH);
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        buttons.add(edit);
+        buttons.add(run);
+        JPanel first = new JPanel(new BorderLayout(6, 0));
+        first.setBorder(BorderFactory.createEmptyBorder(7, 6, 5, 2));
+        JPanel fold = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        fold.add(collapse);
+        first.add(fold, BorderLayout.WEST);
+        first.add(names, BorderLayout.CENTER);
+        first.add(buttons, BorderLayout.EAST);
+
+        JPanel people = wrap();
+        people.add(me);
+        people.add(otherLabel);
+        people.add(other);
+        JPanel limits = wrap();
+        limits.add(new JLabel("Stop after"));
+        limits.add(maxRequests);
+        limits.add(new JLabel("requests, wait"));
+        limits.add(waitMillis);
+        limits.add(new JLabel("ms before values are read again"));
+        for (JTextField field : List.of(maxRequests, waitMillis)) onCommit(field, this::limitsChanged);
+        JPanel setupRows = new JPanel();
+        setupRows.setLayout(new javax.swing.BoxLayout(setupRows, javax.swing.BoxLayout.Y_AXIS));
+        for (JComponent line : List.of(row("Functions", functionChips), row("Run as", people), inputRow, row("Limits", limits))) setupRows.add(line);
+        setupRows.setBorder(BorderFactory.createCompoundBorder(new ThemeBorder(1, 0, 1, 0, UiPalette::line), BorderFactory.createEmptyBorder(4, 6, 4, 6)));
+
+        JPanel last = new JPanel(new BorderLayout(10, 0));
+        last.setBorder(BorderFactory.createEmptyBorder(5, 6, 5, 6));
+        last.add(view, BorderLayout.WEST);
+        last.add(status, BorderLayout.CENTER);
+        JPanel head = new JPanel(new BorderLayout());
+        head.add(first, BorderLayout.NORTH);
+        head.add(setupRows, BorderLayout.CENTER);
+        head.add(last, BorderLayout.SOUTH);
+        return head;
+    }
+
+    private static JPanel wrap() {
+        return new JPanel(new WrapLayout(FlowLayout.LEFT, 5, 2)) {
+            @Override public void setBounds(int x, int y, int width, int height) {
+                boolean resized = width != getWidth();
+                super.setBounds(x, y, width, height);
+                if (resized) SwingUtilities.invokeLater(this::revalidate); // the height was asked for at the old width
+            }
+        };
+    }
+
+    private static JComponent row(String label, JComponent content) {
+        JPanel row = new JPanel(new BorderLayout(4, 0));
+        JLabel name = new JLabel(label);
+        name.setForeground(UiPalette.muted());
+        name.setVerticalAlignment(JLabel.TOP);
+        name.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+        name.setPreferredSize(new Dimension(74, 24));
+        row.add(name, BorderLayout.WEST);
+        row.add(content, BorderLayout.CENTER);
+        return row;
+    }
+
+    private static void onCommit(JTextField field, Runnable save) {
+        field.addActionListener(event -> save.run());
+        field.addFocusListener(new java.awt.event.FocusAdapter() {
+            @Override public void focusLost(java.awt.event.FocusEvent event) { if (!event.isTemporary()) save.run(); }
+        });
+    }
+
+    private boolean templateSelected() { return library.selected() == null || library.selected().bundled(); }
+
+    /** A right-click selects a row while the previous scenario is still being saved: wait for it, then act on the row. */
+    private void onSelected(Runnable action) {
+        ScenarioFolder.Entry target = library.selected();
+        if (running) return;
+        if (target == null || target == entry) { action.run(); return; }
+        if (target.scenario() != null) flushThen(() -> { if (entry != target) open(target, target.scenario()); action.run(); });
+    }
+
+    private void openEditor(ScenarioCanvas.Selection selected) {
+        if (bundled()) {
+            Toast.show(this, UiPalette.Tone.INFO, "Basic templates stay as they are", "Duplicate to edit", () -> duplicate(true));
+            return;
+        }
+        drawer = Drawer.open(this, new Drawer.Spec("Edit scenario").body(editor).key("scenario.editor").width(0.6, 460, 1000)
+                .header(saved, undo, redo)
+                .footerText("Saved automatically · Ctrl+Z undoes · Esc or a click outside closes")
+                .onClosed(forms::commitPending));
+        if (selected != null || selection == null) select(selected);
     }
 
     private void bindKeys() {
-        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_Z,
+        editor.getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_Z,
                 menuMask()), "scenario.undo");
-        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_Y,
+        editor.getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_Y,
                 menuMask()), "scenario.redo");
-        getActionMap().put("scenario.undo", new AbstractAction() {
+        editor.getActionMap().put("scenario.undo", new AbstractAction() {
             @Override public void actionPerformed(ActionEvent event) { if (!textFocus()) undo(); }
         });
-        getActionMap().put("scenario.redo", new AbstractAction() {
+        editor.getActionMap().put("scenario.redo", new AbstractAction() {
             @Override public void actionPerformed(ActionEvent event) { if (!textFocus()) redo(); }
         });
     }
@@ -243,72 +381,83 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         return focus instanceof javax.swing.text.JTextComponent;
     }
 
-    private ScenarioInspector.Actions inspectorActions() {
-        return new ScenarioInspector.Actions() {
-            @Override public void scenario(Scenario next, String field, boolean typing) { edit(next, "scenario." + field, typing, true); }
-            @Override public void setup(ScenarioSetup next) { changeSetup(next, false); }
+    private ScenarioForms.Actions formActions() {
+        return new ScenarioForms.Actions() {
+            @Override public void scenario(Scenario next, String field, boolean typing) { edit(next, "scenario." + field, typing); }
             @Override public void block(List<Integer> path, Scenario.Block next, String field, boolean typing) {
-                edit(scenario.withRun(BlockTree.replace(scenario.run(), path, next)), "block." + path + "." + field, typing, true);
+                edit(scenario.withRun(BlockTree.replace(scenario.run(), path, next)), "block." + path + "." + field, typing);
             }
             @Override public void rule(int index, Scenario.Rule next, String field, boolean typing) {
                 List<Scenario.Rule> rules = new ArrayList<>(scenario.rules());
                 rules.set(index, next);
-                edit(scenario.withRules(rules), "rule." + index + "." + field, typing, true);
+                edit(scenario.withRules(rules), "rule." + index + "." + field, typing);
             }
             @Override public void renameFunction(String oldName, String newName, Scenario.Fn replacement) {
                 renameDeclaredFunction(oldName, newName, replacement);
             }
             @Override public void removeFunction(String name) { removeDeclaredFunction(name); }
-            @Override public void selectResult(int number) { results.selectResult(number); openResults(); }
         };
     }
 
-    private void showChooser() {
+    private ScenarioCanvas.Actions canvasActions() {
+        return new ScenarioCanvas.Actions() {
+            @Override public void removeBlock(List<Integer> path) { deleteBlock(path); }
+            @Override public void moveBlock(List<Integer> from, List<Integer> to) { ScenariosPanel.this.moveBlock(from, to); }
+            @Override public void removeRule(int index) { deleteRule(index); }
+            @Override public void moveRule(int from, int before) { ScenariosPanel.this.moveRule(from, before); }
+            @Override public void chooseStep(Component anchor, List<Integer> at) { ScenariosPanel.this.chooseStep(anchor, at); }
+            @Override public void chooseCheck(Component anchor, int index) { ScenariosPanel.this.chooseCheck(anchor, index); }
+            @Override public JComponent form(ScenarioCanvas.Selection selected) { return forms.form(selected); }
+            @Override public JComponent intro() { return forms.intro(); }
+        };
+    }
+
+    private void chooseStep(Component anchor, List<Integer> at) {
+        forms.commitPending();
         List<ChooserPopup.Option> options = new ArrayList<>();
-        for (ScenarioFolder.Entry candidate : entries) {
-            Scenario value = candidate.scenario();
-            String label = value == null ? candidate.path() == null ? "Broken scenario" : candidate.path().getFileName().toString() : value.name();
-            options.add(new ChooserPopup.Option(label, candidate.problem(), candidate == entry, false,
-                    value == null ? null : () -> switchTo(candidate), null, List.of()).inGroup(candidate.group()));
+        for (Scenario.Fn fn : scenario.functions())
+            options.add(option(fn.signature(), fn.about(), () -> addBlock(call(fn, at), at)).inGroup("Call a function"));
+        options.add(option("New function…", "Declare one more function this scenario needs", forms::addFunction).inGroup("Call a function"));
+        options.add(option("Repeat", "Run steps several times, one after another", () -> addBlock(Scenario.Block.repeat("10", List.of()), at)).inGroup("Around other steps"));
+        options.add(option("Repeat at the same time", "Release one call many times at once", () -> addBlock(Scenario.Block.repeat("10", List.of()).withTogether(true), at)).inGroup("Around other steps"));
+        options.add(option("For each value", "One case per value, such as amounts just past a rounding edge", () -> addBlock(Scenario.Block.vary("value", "1, 2", List.of()), at)).inGroup("Around other steps"));
+        options.add(option("Every order", "One case per sequence of the steps inside, to find a loop that pays", () -> addBlock(Scenario.Block.orders("3", List.of()), at)).inGroup("Around other steps"));
+        for (Scenario.Fn fn : scenario.functions())
+            options.add(option("Change the flow of " + fn.name(), "Skip, repeat, swap… its steps, one case per change", () -> addBlock(Scenario.Block
+                    .mutate(fn.name(), ScenarioForms.CHANGES.stream().filter(change -> change != Scenario.Change.OTHER_PERSON).toList())
+                    .withArgs(call(fn, at).with()), at)).inGroup("Break a flow"));
+        ChooserPopup.show(anchor, "Add a step", "Drag cards to move them later", options);
+    }
+
+    private void chooseCheck(Component anchor, int index) {
+        forms.commitPending();
+        List<ChooserPopup.Option> options = new ArrayList<>();
+        boolean changes = ScenarioPlanner.mutation(scenario) != null;
+        for (Scenario.Fn fn : scenario.functions()) for (String result : fn.returns()) {
+            String name = fn.name() + "." + result;
+            options.add(option(name + " must not grow", "Its change is at most 0", () -> addRule(Scenario.Rule.change(fn.name(), result, Scenario.Compare.AT_MOST, "0", Scenario.When.ALWAYS), index)).inGroup("A value"));
+            options.add(option(name + " must not shrink", "Its change is at least 0", () -> addRule(Scenario.Rule.change(fn.name(), result, Scenario.Compare.AT_LEAST, "0", Scenario.When.ALWAYS), index)).inGroup("A value"));
+            if (changes) options.add(option(name + " as in the normal run", "Compared with the unchanged flow", () -> addRule(Scenario.Rule.change(fn.name(), result, Scenario.Compare.AT_MOST, Scenario.Rule.NORMAL, Scenario.When.ALWAYS), index)).inGroup("A value"));
         }
-        ChooserPopup.show(chooser, "Scenarios", folderPath.get().toString(), options);
+        options.add(option("The other person must be refused", "Every success as the other person is marked to check", () -> addRule(Scenario.Rule.refused(Scenario.Who.OTHER), index)).inGroup("Access"));
+        options.add(option("New function…", "A check reads a value a function returns, such as a balance", forms::addFunction).inGroup("More"));
+        ChooserPopup.show(anchor, "Add a check", "", options);
     }
 
-    private JPopupMenu scenarioMenu() {
-        List<MenuGroup.Entry> items = new ArrayList<>();
-        items.add(menu(MenuGroup.CREATE, "Duplicate", this::duplicate));
-        items.add(menu(MenuGroup.EDIT, "Rename…", this::rename));
-        items.add(menu(MenuGroup.DELETE, "Delete…", this::deleteScenario));
-        items.add(menu(MenuGroup.CREATE, "Import file…", this::importFile));
-        items.add(menu(MenuGroup.CLIPBOARD, "Export file…", this::exportFile));
-        items.add(menu(MenuGroup.EDIT, "Scenario folder…", this::chooseFolder));
-        items.add(menu(MenuGroup.EDIT, "Reload from disk", () -> flushThen(() -> reloadFromDisk(scenario.id()))));
-        JPopupMenu popup = MenuGroup.popup(items);
-        boolean file = entry != null && !entry.bundled();
-        for (Component component : popup.getComponents()) if (component instanceof JMenuItem item) {
-            if ((item.getText().startsWith("Delete") || item.getText().startsWith("Rename")) && !file) item.setEnabled(false);
-        }
-        return popup;
+    private static ChooserPopup.Option option(String label, String detail, Runnable pick) { return new ChooserPopup.Option(label, detail, false, false, pick); }
+
+    /** A call with every argument that has an obvious source already filled in. */
+    private Scenario.Block call(Scenario.Fn fn, List<Integer> at) {
+        List<String> names = ScenarioScope.names(scenario, at);
+        Map<String, String> args = new LinkedHashMap<>();
+        for (String param : fn.params()) args.put(param, names.contains("{{" + param + "}}") ? "{{" + param + "}}"
+                : names.stream().filter(name -> name.endsWith("." + param + "}}")).reduce((first, last) -> last).orElse(""));
+        return Scenario.Block.call(fn.name(), Scenario.Who.ME, args);
     }
 
-    private static MenuGroup.Entry menu(MenuGroup group, String label, Runnable action) {
-        JMenuItem item = new JMenuItem(label);
-        item.addActionListener(event -> action.run());
-        return new MenuGroup.Entry(group, item);
-    }
-
-    private void rebuildSetupStrip() {
-        setupStrip.removeAll();
+    private void rebuildSetup() {
+        functionChips.removeAll();
         setupControls.clear();
-        if (bundled()) {
-            JLabel info = new JLabel("Basic template, read-only");
-            info.setForeground(UiPalette.muted());
-            setupStrip.add(info);
-            JButton duplicate = StyledButton.neutral("Duplicate to edit");
-            duplicate.addActionListener(event -> duplicate());
-            setupStrip.add(duplicate);
-            setupControls.add(duplicate);
-        }
         Map<String, ProjectFunction> projectFunctions = new LinkedHashMap<>();
         project.functions().forEach(function -> projectFunctions.put(function.id(), function));
         java.util.Set<String> flowIds = safeFlows().stream().map(FlowDefinition::id).collect(java.util.stream.Collectors.toSet());
@@ -321,16 +470,95 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             if (bound == null || !flowIds.contains(bound.flowId())) button.setIcon(new ToneDot(UiPalette.Tone.WARN));
             button.setToolTipText(Tooltips.text(bound == null ? "Choose the project function for " + function.signature()
                     : function.signature() + " uses " + bound.name()));
-            button.addActionListener(event -> chooseFunction(function, bound));
-            setupStrip.add(button);
+            button.addActionListener(event -> chooseFunction(button, function, bound));
+            functionChips.add(button);
             setupControls.add(button);
         }
-        setupStrip.revalidate();
-        setupStrip.repaint();
+        if (scenario.functions().isEmpty()) functionChips.add(new JLabel("None yet. Edit the scenario to add one."));
+        functionChips.revalidate();
+        functionChips.repaint();
+        inputFields.removeAll();
+        inputCommits.clear();
+        for (Scenario.Input input : scenario.inputs()) {
+            String value = setup.inputs().getOrDefault(input.name(), input.value());
+            JTextField field = new JTextField(value, Math.clamp(value.length() + 1, 6, 24));
+            field.setToolTipText(Tooltips.text(input.about() + (input.value().isBlank() ? "" : "\nScenario default: " + input.value())));
+            Runnable commit = () -> inputChanged(input, field.getText());
+            onCommit(field, commit);
+            inputCommits.add(commit);
+            JLabel name = new JLabel(input.name());
+            name.setLabelFor(field);
+            inputFields.add(name);
+            inputFields.add(field);
+            setupControls.add(field);
+        }
+        inputFields.revalidate();
+        inputRow.setVisible(!scenario.inputs().isEmpty());
+        maxRequests.setText(String.valueOf(setup.maxRequests()));
+        waitMillis.setText(String.valueOf(setup.waitMillis()));
+        setupControls.addAll(List.of(maxRequests, waitMillis, me, other));
+        boolean two = ScenarioPlanner.usesOther(scenario);
+        otherLabel.setVisible(two);
+        other.setVisible(two);
         setupControls.forEach(component -> component.setEnabled(!running));
     }
 
-    private void chooseFunction(Scenario.Fn required, ProjectFunction current) {
+    private void inputChanged(Scenario.Input input, String text) {
+        Map<String, String> inputs = new LinkedHashMap<>(setup.inputs());
+        if (text.equals(input.value())) inputs.remove(input.name()); else inputs.put(input.name(), text);
+        changeSetup(setup.withInputs(inputs));
+    }
+
+    private void limitsChanged() {
+        try { changeSetup(setup.withLimits(Integer.parseInt(maxRequests.getText().strip()), Integer.parseInt(waitMillis.getText().strip()))); }
+        catch (NumberFormatException notANumber) { Toast.warn(this, "Limits are whole numbers"); }
+        maxRequests.setText(String.valueOf(setup.maxRequests())); // also when it was out of range
+        waitMillis.setText(String.valueOf(setup.waitMillis()));
+    }
+
+    private void toggleCell(String key) {
+        if (running) return;
+        Scenario.Block changed = ScenarioPlanner.mutation(scenario);
+        if (changed == null || !changed.changes().contains(Scenario.Change.valueOf(key.substring(0, key.indexOf(':'))))) {
+            Toast.info(this, "This kind of change is not used by the scenario. Add it in the editor.");
+            return;
+        }
+        List<String> skipped = new ArrayList<>(setup.skippedCells());
+        if (!skipped.remove(key)) skipped.add(key);
+        changeSetup(setup.withSkippedCells(skipped));
+        refreshPlan();
+    }
+
+    private void openResult(int number) { view.setSelected(View.RESULTS); results.selectResult(number); }
+
+    /** Texts, plan and step matrix of the scenario as it is now. */
+    private void refreshPlan() {
+        title.setText(scenario.name().isBlank() ? "New scenario" : scenario.name());
+        about.setText(scenario.about().isBlank() ? " " : scenario.about().replaceAll("\\s+", " "));
+        about.setToolTipText(Tooltips.text(scenario.about()));
+        plan.rebuild(null);
+        Scenario.Block changed = ScenarioPlanner.mutation(scenario);
+        view.setSegmentEnabled(View.STEPS, changed != null);
+        if (changed == null && view.getSelected() == View.STEPS) view.setSelected(View.PLAN);
+        List<ScenarioPlanner.Cell> cells;
+        try { cells = changed == null ? List.of() : planner.cells(changed.mutate(), setup); } catch (RuntimeException failure) { cells = List.of(); }
+        matrix.show(cells, changed == null ? List.of() : changed.changes());
+        matrix.results(results.rows());
+    }
+
+    /** Names of the scenarios that pass this function. */
+    private List<String> usedBy(String functionId) {
+        List<String> names = new ArrayList<>();
+        for (ScenarioFolder.Entry candidate : entries) {
+            Scenario value = candidate.scenario();
+            if (value == null) continue;
+            Map<String, ScenarioSetup.Passed> passed = (value.id().equals(scenario.id()) ? setup : project.setup(value.id())).functions();
+            if (value.functions().stream().map(fn -> passed.get(fn.name())).anyMatch(p -> p != null && functionId.equals(p.functionId()))) names.add(value.name());
+        }
+        return names;
+    }
+
+    private void chooseFunction(Component anchor, Scenario.Fn required, ProjectFunction current) {
         List<ProjectFunction> functions = project.functions();
         List<String> labels = UniqueLabels.of(functions.stream().map(ProjectFunction::name).toList());
         List<ChooserPopup.Option> options = new ArrayList<>();
@@ -352,14 +580,14 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                 })).inGroup("Actions"));
         if (current != null) options.add(new ChooserPopup.Option("Clear", "Remove this binding", false, true,
                 () -> clearBinding(required.name())).inGroup("Actions"));
-        ChooserPopup.show(setupStrip, "Choose " + required.name(), required.signature(), options);
+        ChooserPopup.show(anchor, "Choose " + required.name(), required.signature(), options);
     }
 
     private List<FlowDefinition> safeFlows() {
         try { return List.copyOf(flows.get()); } catch (RuntimeException failure) { return List.of(); }
     }
 
-    private static String signature(ProjectFunction function) {
+    static String signature(ProjectFunction function) {
         return function.name() + "(" + String.join(", ", function.params().keySet()) + ")"
                 + (function.returns().isEmpty() ? "" : " → " + String.join(", ", function.returns().keySet()));
     }
@@ -378,9 +606,8 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         if (names == null) return;
         Map<String, ScenarioSetup.Passed> bindings = new LinkedHashMap<>(setup.functions());
         bindings.put(required.name(), new ScenarioSetup.Passed(function.id(), names));
-        changeSetup(setup.withFunctions(bindings), true);
-        rebuildSetupStrip();
-        scheduleEstimate(); // the function itself may have changed while the binding stayed the same
+        changeSetup(setup.withFunctions(bindings));
+        projectChanged(); // the function itself may have changed while the binding stayed the same
     }
 
     private Map<String, String> mapping(Scenario.Fn required, ProjectFunction function) {
@@ -428,32 +655,34 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private void clearBinding(String name) {
         Map<String, ScenarioSetup.Passed> bindings = new LinkedHashMap<>(setup.functions());
         bindings.remove(name);
-        changeSetup(setup.withFunctions(bindings), true);
-        rebuildSetupStrip();
+        changeSetup(setup.withFunctions(bindings));
+        rebuildSetup();
+        refreshPlan();
     }
 
-    private void refreshPeople() {
+    /** The people of the project by unique name, after "nobody in particular". */
+    static List<Person> choices(Supplier<List<Person>> people, String none) {
         List<Person> values;
         try { values = List.copyOf(people.get()); } catch (RuntimeException failure) { values = List.of(); }
         List<String> labels = UniqueLabels.of(values.stream().map(Person::name).toList());
+        List<Person> choices = new ArrayList<>(List.of(new Person("", none)));
+        for (int i = 0; i < values.size(); i++) choices.add(new Person(values.get(i).id(), labels.get(i)));
+        return choices;
+    }
+
+    private void refreshPeople() {
         fillingPeople = true;
         me.removeAllItems();
         other.removeAllItems();
-        me.addItem(new PersonItem("", "As captured"));
-        other.addItem(new PersonItem("", "Not chosen"));
-        for (int i = 0; i < values.size(); i++) {
-            Person person = values.get(i);
-            PersonItem item = new PersonItem(person.id(), labels.get(i));
-            me.addItem(item);
-            other.addItem(item);
-        }
+        choices(people, "As captured").forEach(me::addItem);
+        choices(people, "Not chosen").forEach(other::addItem);
         selectPerson(me, setup.me());
         selectPerson(other, setup.other());
         fillingPeople = false;
     }
 
-    private static void selectPerson(JComboBox<PersonItem> combo, String id) {
-        for (int i = 0; i < combo.getItemCount(); i++) if (combo.getItemAt(i).id.equals(id)) {
+    private static void selectPerson(JComboBox<Person> combo, String id) {
+        for (int i = 0; i < combo.getItemCount(); i++) if (combo.getItemAt(i).id().equals(id)) {
             combo.setSelectedIndex(i);
             return;
         }
@@ -462,110 +691,100 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
 
     private void peopleChanged() {
         if (fillingPeople || running) return;
-        PersonItem mine = (PersonItem) me.getSelectedItem();
-        PersonItem theirs = (PersonItem) other.getSelectedItem();
-        changeSetup(setup.withPeople(mine == null ? "" : mine.id, theirs == null ? "" : theirs.id), true);
+        Person mine = (Person) me.getSelectedItem(), theirs = (Person) other.getSelectedItem();
+        changeSetup(setup.withPeople(mine == null ? "" : mine.id(), theirs == null ? "" : theirs.id()));
     }
 
     private void select(ScenarioCanvas.Selection selected) {
-        inspector.commitPending();
+        forms.commitPending();
         selection = selected;
-        canvas.setSelection(selected);
-        inspector.rebuild(selected);
+        rebuildEditor();
     }
 
-    private void edit(Scenario next, String field, boolean typing, boolean rebuildInspector) {
+    /** Builds the cards and the open form again from the scenario as it is now. */
+    private void rebuildEditor() {
+        forms.commitPending(); // text typed next to the control that caused this
+        forms.reset();
+        canvas.rebuild(selection);
+        SwingUtilities.invokeLater(() -> { // the card that had the focus is gone: keep Ctrl+Z working
+            Component owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+            if (editor.isShowing() && (owner == null || !SwingUtilities.isDescendingFrom(owner, editor))) editor.requestFocusInWindow();
+        });
+    }
+
+    private void edit(Scenario next, String field, boolean typing) {
         if (running || bundled() || next.equals(scenario)) return;
         history().record(scenario, field, typing);
         scenario = next;
         dirty = true;
         saveFailed = false;
         autosave.restart();
-        canvas.rebuild(selection);
-        wireCanvasActions();
-        if (rebuildInspector && !typing) inspector.rebuild(selection);
-        rebuildSetupStrip();
+        if (typing) canvas.refreshTitles();
+        else {
+            rebuildEditor();
+            rebuildSetup();
+        }
+        refreshPlan();
         scheduleEstimate();
         updateActions();
     }
 
-    private void wireCanvasActions() {
-        JButton addFunction = canvas.addFunctionButton();
-        if (addFunction != null && addFunction.getActionListeners().length == 0) addFunction.addActionListener(event -> addDeclaredFunction());
+    /** An edit that moves cards; {@code then} is the card open afterwards. */
+    private void restructure(Scenario next, ScenarioCanvas.Selection then) {
+        if (running || bundled() || next.equals(scenario)) return;
+        selection = then;
+        edit(next, "blocks", false);
     }
 
-    private void changeSetup(ScenarioSetup next, boolean refreshInspector) {
+    private void changeSetup(ScenarioSetup next) {
         if (running || next.equals(setup)) return;
         setup = next;
         setupDirty = true;
         setupSave.restart();
         scheduleEstimate();
-        if (refreshInspector) inspector.rebuild(selection);
         updateStatus();
     }
 
     void addBlock(Scenario.Block block, List<Integer> path) {
-        if (running || bundled()) return;
-        inspector.commitPending();
-        edit(scenario.withRun(BlockTree.insert(scenario.run(), path, block)), "blocks", false, false);
-        selection = new ScenarioCanvas.Selection(false, path);
-        canvas.rebuild(selection);
-        wireCanvasActions();
-        inspector.rebuild(selection);
+        forms.commitPending();
+        restructure(scenario.withRun(BlockTree.insert(scenario.run(), path, block)), new ScenarioCanvas.Selection(false, path));
     }
 
     void moveBlock(List<Integer> from, List<Integer> to) {
-        if (running || bundled()) return;
-        inspector.commitPending();
+        forms.commitPending();
         BlockTree.Moved moved = BlockTree.move(scenario.run(), from, to);
-        if (moved == null || moved.blocks().equals(scenario.run())) return;
-        edit(scenario.withRun(moved.blocks()), "blocks", false, false);
-        selection = new ScenarioCanvas.Selection(false, moved.path());
-        canvas.rebuild(selection);
-        wireCanvasActions();
-        inspector.rebuild(selection);
+        if (moved != null) restructure(scenario.withRun(moved.blocks()), new ScenarioCanvas.Selection(false, moved.path()));
     }
 
     void deleteBlock(List<Integer> path) {
-        if (running || bundled() || BlockTree.get(scenario.run(), path) == null) return;
-        inspector.commitPending();
-        edit(scenario.withRun(BlockTree.remove(scenario.run(), path)), "blocks", false, false);
-        select(null);
+        forms.commitPending();
+        if (BlockTree.get(scenario.run(), path) != null) restructure(scenario.withRun(BlockTree.remove(scenario.run(), path)), null);
     }
 
     private void addRule(Scenario.Rule rule, int before) {
-        if (running || bundled()) return;
-        inspector.commitPending();
+        forms.commitPending();
         List<Scenario.Rule> rules = new ArrayList<>(scenario.rules());
         int at = Math.clamp(before, 0, rules.size());
         rules.add(at, rule);
-        edit(scenario.withRules(rules), "rules", false, false);
-        select(new ScenarioCanvas.Selection(true, List.of(at)));
+        restructure(scenario.withRules(rules), new ScenarioCanvas.Selection(true, List.of(at)));
     }
 
     private void moveRule(int from, int before) {
-        if (running || bundled() || from < 0 || from >= scenario.rules().size()) return;
-        inspector.commitPending();
+        forms.commitPending();
+        if (from < 0 || from >= scenario.rules().size()) return;
         List<Scenario.Rule> rules = new ArrayList<>(scenario.rules());
         Scenario.Rule rule = rules.remove(from);
         int at = Math.clamp(before - (before > from ? 1 : 0), 0, rules.size());
         rules.add(at, rule);
-        edit(scenario.withRules(rules), "rules", false, false);
-        select(new ScenarioCanvas.Selection(true, List.of(at)));
+        restructure(scenario.withRules(rules), new ScenarioCanvas.Selection(true, List.of(at)));
     }
 
     private void deleteRule(int index) {
-        if (running || bundled() || index < 0 || index >= scenario.rules().size()) return;
-        inspector.commitPending();
+        forms.commitPending();
+        if (index < 0 || index >= scenario.rules().size()) return;
         List<Scenario.Rule> rules = new ArrayList<>(scenario.rules());
         rules.remove(index);
-        edit(scenario.withRules(rules), "rules", false, false);
-        select(null);
-    }
-
-    private void addDeclaredFunction() {
-        select(null);
-        inspector.addFunction();
+        restructure(scenario.withRules(rules), null);
     }
 
     private void renameDeclaredFunction(String oldName, String newName, Scenario.Fn replacement) {
@@ -573,19 +792,21 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         ScenarioRefactor.Renamed renamed = ScenarioRefactor.function(scenario, setup, oldName, newName);
         List<Scenario.Fn> functions = new ArrayList<>(renamed.scenario().functions());
         for (int i = 0; i < functions.size(); i++) if (functions.get(i).name().equals(newName)) functions.set(i, replacement);
-        setup = renamed.setup();
+        Map<String, ScenarioSetup.Passed> bindings = new LinkedHashMap<>(setup.functions());
+        bindings.putAll(renamed.setup().functions()); // the old name stays bound, so undoing the rename needs no new choice
+        setup = renamed.setup().withFunctions(bindings);
         setupDirty = true;
         setupSave.restart();
-        edit(renamed.scenario().withFunctions(functions), "functions", false, true);
+        edit(renamed.scenario().withFunctions(functions), "functions", false);
     }
 
     private void removeDeclaredFunction(String name) {
         boolean used = usesFunction(scenario.run(), name) || scenario.rules().stream().flatMap(rule -> rule.value().stream())
                 .anyMatch(term -> term.call().equals(name)) || setup.functions().containsKey(name);
-        if (used && MessageDialogs.showConfirmDialog(this, "“" + name + "” is used by this scenario. Remove its declaration?",
+        if (used && MessageDialogs.showConfirmDialog(editor, "“" + name + "” is used by this scenario. Remove its declaration?",
                 "Remove function", javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
         List<Scenario.Fn> functions = scenario.functions().stream().filter(function -> !function.name().equals(name)).toList();
-        edit(scenario.withFunctions(functions), "functions", false, true);
+        edit(scenario.withFunctions(functions), "functions", false);
     }
 
     private static boolean usesFunction(List<Scenario.Block> blocks, String name) {
@@ -616,24 +837,26 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         run.setToolTipText(Tooltips.text(running ? "Stop this run" : ready ? "Run this scenario" : String.join("\n", estimate.problems())));
         undo.setEnabled(!running && !bundled() && history().canUndo());
         redo.setEnabled(!running && !bundled() && history().canRedo());
-        chooser.setEnabled(!running);
-        create.setEnabled(!running);
-        more.setEnabled(!running);
-        me.setEnabled(!running);
-        other.setEnabled(!running);
+        library.list.setEnabled(!running);
+        edit.setText(bundled() ? "Duplicate to edit" : "Edit");
+        edit.setEnabled(!running);
         canvas.setEditing(!running);
-        inspector.setEditing(!running);
+        matrix.setEditing(!running);
         setupControls.forEach(component -> component.setEnabled(!running));
         updateStatus();
     }
 
     private void updateStatus() {
         String text;
+        saved.setText(saveFailed ? "Not saved" : dirty ? "Saving…" : "Saved");
+        saved.setForeground(saveFailed ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
+        boolean ready = estimate.problems().isEmpty();
+        status.setIcon(new ToneDot(saveFailed ? UiPalette.Tone.BAD : running ? UiPalette.Tone.INFO : ready ? UiPalette.Tone.OK : UiPalette.Tone.WARN));
         if (saveFailed) text = "Not saved";
         else if (running) text = progress == null ? "Running…" : "Running · " + progress.cases() + " cases · "
                 + progress.requests() + " requests · " + progress.running();
         else if (!estimate.problems().isEmpty()) text = "Not ready: " + estimate.problems().getFirst();
-        else text = "Ready · " + estimate.cases() + " cases, about " + estimate.requests() + " requests";
+        else text = "Ready · " + estimate.cases() + (estimate.cases() == 1 ? " case, about " : " cases, about ") + estimate.requests() + " requests";
         status.setText(text);
         status.setToolTipText(Tooltips.text(!estimate.problems().isEmpty() ? String.join("\n", estimate.problems()) : text));
     }
@@ -641,11 +864,19 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private void toggleRun() {
         long now = System.currentTimeMillis();
         if (now - runButtonChangedAt < 400) return;
-        if (running) stopRun(); else flushThen(this::startRun);
+        if (running) stopRun(); else flushThen(this::testNow);
+    }
+
+    /** The estimate on screen may be older than a value committed by this very click. */
+    private void testNow() {
+        if (functionsView.trying()) { Toast.warn(this, "A function is being tried; wait for it or stop it"); return; }
+        estimate = planner.estimate(scenario, setup);
+        updateActions();
+        if (estimate.problems().isEmpty()) startRun(); else Toast.warn(this, estimate.problems().getFirst());
     }
 
     private void startRun() {
-        if (running || !estimate.problems().isEmpty()) return;
+        if (running) return;
         long id = runGeneration.incrementAndGet();
         Scenario snapshot = scenario;
         ScenarioSetup setupSnapshot = setup;
@@ -654,8 +885,11 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         runButtonChangedAt = System.currentTimeMillis();
         run.setText("■ Stop");
         run.setDanger(true);
+        kept.remove(snapshot.id());
         results.begin(snapshot.name());
-        openResults();
+        matrix.results(List.of());
+        view.setSelected(View.RESULTS);
+        if (drawer != null && drawer.isOpen() && !drawer.isPinned()) drawer.dispose(); // it would cover the results
         updateActions();
         runThread = new Thread(() -> {
             ScenarioRunner.Summary summary;
@@ -695,7 +929,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         }
         if (!added.isEmpty()) {
             results.add(added);
-            inspector.repaint();
+            matrix.results(results.rows());
         }
         if (ended != null) endRun(ended);
         else if (running) updateStatus();
@@ -710,36 +944,37 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         results.finish(summary);
         long proven = results.rows().stream().filter(row -> row.verdict() == ScenarioResult.Verdict.PROVEN).count();
         long check = results.rows().stream().filter(row -> row.verdict() == ScenarioResult.Verdict.CHECK).count();
+        long unanswered = results.rows().stream().filter(row -> row.verdict() == ScenarioResult.Verdict.NO_ANSWER).count();
+        kept.put(scenario.id(), new Kept(results.rows(), summary));
+        library.outcome(scenario.id(), proven > 0 ? new ScenarioLibrary.Outcome(proven + " proven", UiPalette.Tone.BAD)
+                : check > 0 ? new ScenarioLibrary.Outcome(check + " to check", UiPalette.Tone.WARN)
+                : unanswered > 0 ? new ScenarioLibrary.Outcome("No answer", UiPalette.Tone.WARN)
+                : summary.end() == ScenarioRunner.End.DONE ? new ScenarioLibrary.Outcome("OK", UiPalette.Tone.OK) : new ScenarioLibrary.Outcome("Stopped", UiPalette.Tone.MUTED));
         String prefix = switch (summary.end()) {
             case DONE -> "Done";
             case STOPPED -> "Stopped";
-            case REQUEST_LIMIT -> "Request limit";
+            case REQUEST_LIMIT -> "Request limit reached";
             case FAILED -> "Failed";
         };
-        String done = prefix + " · " + summary.cases() + " cases · " + summary.requests() + " requests · "
-                + proven + " proven, " + check + " to check" + (summary.note().isBlank() || summary.note().equals(prefix) ? "" : " · " + summary.note());
+        String done = prefix + " · " + summary.cases() + (summary.cases() == 1 ? " case · " : " cases · ") + summary.requests() + " requests · "
+                + proven + " proven, " + check + " to check" + (unanswered > 0 ? ", " + unanswered + " without an answer" : "") + (summary.note().isBlank() || summary.note().equals(prefix) ? "" : " · " + summary.note());
         updateActions();
         status.setText(done);
+        status.setIcon(new ToneDot(proven > 0 ? UiPalette.Tone.BAD : check + unanswered > 0 ? UiPalette.Tone.WARN : UiPalette.Tone.OK));
         status.setToolTipText(Tooltips.text(done));
         CorestraLog.info(CorestraLog.Area.SCENARIOS, scenario.name(), "Scenario run " + prefix.toLowerCase(), summary.note());
     }
 
-    private void openResults() {
-        if (resultsOpened) return;
-        resultsOpened = true;
-        SwingUtilities.invokeLater(() -> resultsSplit.setDividerLocation(0.55));
-    }
-
     private void undo() {
-        inspector.commitPending();
-        if (running || bundled() || !history().canUndo()) return;
+        forms.commitPending();
+        if (canvas.dragging() || running || bundled() || !history().canUndo()) return;
         scenario = history().undo(scenario);
         changedByHistory();
     }
 
     private void redo() {
-        inspector.commitPending();
-        if (running || bundled() || !history().canRedo()) return;
+        forms.commitPending();
+        if (canvas.dragging() || running || bundled() || !history().canRedo()) return;
         scenario = history().redo(scenario);
         changedByHistory();
     }
@@ -748,10 +983,10 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         dirty = true;
         autosave.restart();
         selection = null;
+        forms.reset();
         canvas.rebuild(null);
-        wireCanvasActions();
-        inspector.rebuild(null);
-        rebuildSetupStrip();
+        rebuildSetup();
+        refreshPlan();
         scheduleEstimate();
         updateActions();
     }
@@ -765,27 +1000,30 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         flushThen(() -> {
             open(null, fresh);
             autosave.restart();
+            openEditor(null);
         });
     }
 
-    private void duplicate() {
+    private void duplicate(boolean thenEdit) {
         Scenario copy = scenario.withIdentity(UUID.randomUUID().toString(), scenario.name() + " (copy)");
         flushThen(() -> {
             ScenarioSetup same = setup; // the copy keeps its functions, people and inputs
             open(null, copy);
-            changeSetup(same, true);
-            rebuildSetupStrip();
+            changeSetup(same);
             refreshPeople();
+            rebuildSetup();
+            refreshPlan();
             dirty = true;
             autosave.restart();
             updateActions();
+            if (thenEdit) openEditor(null);
         });
     }
 
     private void rename() {
         String name = MessageDialogs.showInputDialog(this, "Scenario name", scenario.name());
         if (name == null || name.isBlank()) return;
-        edit(scenario.withIdentity(scenario.id(), name.strip()), "name", false, true);
+        edit(scenario.withIdentity(scenario.id(), name.strip()), "name", false);
     }
 
     private void deleteScenario() {
@@ -853,12 +1091,18 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
 
     private void switchTo(ScenarioFolder.Entry next) {
-        if (next == entry || next.scenario() == null) return;
+        if (next == entry || running) return;
+        if (next.scenario() == null) { // keep the one that works on screen
+            Toast.warn(this, next.problem());
+            SwingUtilities.invokeLater(() -> library.show(entries, entry));
+            return;
+        }
         flushThen(() -> open(next, next.scenario()));
     }
 
     private void open(ScenarioFolder.Entry nextEntry, Scenario next) {
-        if (!next.id().equals(scenario.id())) results.clear(); // rows of another scenario would read as this one's
+        canvas.cancelDrag();
+        boolean another = !next.id().equals(scenario.id());
         entry = nextEntry;
         scenario = next;
         setup = project.setup(next.id());
@@ -867,13 +1111,18 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         saveFailed = false;
         selection = null;
         estimate = new ScenarioPlanner.Estimate(List.of("Checking scenario"), 0, 0);
-        chooser.setText(next.name() + " ▾");
+        if (another) { // rows of another scenario would read as this one's
+            Kept earlier = kept.get(next.id());
+            if (earlier == null) results.clear(); else results.restore(next.name(), earlier.rows(), earlier.summary());
+            view.setSelected(earlier == null ? View.PLAN : View.RESULTS);
+        }
+        if (bundled() && drawer != null) drawer.dispose();
+        library.show(entries, entry);
         refreshPeople();
+        forms.reset();
         canvas.rebuild(null);
-        wireCanvasActions();
-        inspector.rebuild(null);
-        inspector.setReadOnly(bundled());
-        rebuildSetupStrip();
+        rebuildSetup();
+        refreshPlan();
         scheduleEstimate();
         updateActions();
     }
@@ -961,7 +1210,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             try {
                 ScenarioFolder.Entry saved = source.save(previous, snapshot, true);
                 SwingUtilities.invokeLater(() -> {
-                    if (scenario == snapshot && source == folder) { entry = saved; dirty = false; saveFailed = false; replaceEntry(saved); }
+                    if (scenario == snapshot && source == folder) { entry = saved; dirty = false; saveFailed = false; replaceEntry(saved); updateStatus(); }
                     if (after != null) after.run();
                 });
             } catch (IOException | RuntimeException failure) {
@@ -995,6 +1244,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                 && next.get(i).scenario().id().equals(saved.scenario().id())) { at = i; break; }
         if (at < 0) next.add(saved); else next.set(at, saved);
         entries = List.copyOf(next);
+        library.show(entries, entry);
     }
 
     private void saveSetupAsync() {
@@ -1020,8 +1270,10 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         });
     }
 
-    private void flushThen(Runnable after) {
-        inspector.commitPending();
+    void flushThen(Runnable after) {
+        forms.commitPending();
+        List.copyOf(inputCommits).forEach(Runnable::run); // buttons take no focus, so the field typed in has not saved yet
+        limitsChanged();
         setupSave.stop();
         saveSetupAsync();
         saveAsync(false, after);
@@ -1039,6 +1291,8 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
 
     /** Test seam: opens an in-memory editable scenario without touching disk. */
     void openForTest(Scenario value) { loadGeneration.incrementAndGet(); open(null, value); dirty = false; }
+    /** Test seam: the content of the editor drawer. */
+    JPanel editorForTest() { return editor; }
     /** Test seam: current immutable snapshot. */
     Scenario scenarioForTest() { return scenario; }
 
@@ -1051,7 +1305,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         setupSave.stop();
         drain.stop();
         canvas.close();
-        inspector.commitPending();
+        plan.close();
+        functionsView.close();
+        forms.commitPending();
         autosave.stop();
         setupSave.stop();
         Future<?> setupFlush = background.submit(() -> {
@@ -1073,7 +1329,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         background.shutdownNow();
     }
 
-    private record PersonItem(String id, String label) { @Override public String toString() { return label; } }
+    private record Kept(List<ScenarioResult> rows, ScenarioRunner.Summary summary) { }
 
     private record ToneDot(UiPalette.Tone tone) implements Icon {
         @Override public void paintIcon(Component component, Graphics graphics, int x, int y) {

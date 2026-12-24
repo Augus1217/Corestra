@@ -83,6 +83,31 @@ class ProjectExtrasExportTest {
         assertEquals("2 new · 2 unchanged", plan.results().get(ProjectSection.EXTRAS).summary());
     }
 
+    @Test void scenarioFunctionsMergeOneByOneAndFollowACopiedFlow() throws Exception {
+        String key = dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY;
+        ObjectMapper m = new ObjectMapper();
+        var local = new ProjectDocument(1, ProjectMetadata.createNew(), ProjectSettings.defaults(), List.of(flow("f", "mine")),
+                dev.nquangit.corestra.access.workspace.AccessWorkspace.empty(), List.of(), null, Map.of(), List.of())
+                .withExtras(Map.of(key, "{\"functions\":[{\"id\":\"a\",\"name\":\"mine\",\"flowId\":\"f\"}],\"setups\":{\"s1\":{\"me\":\"x\"}}}"));
+        var other = new ProjectDocument(1, ProjectMetadata.createNew(), ProjectSettings.defaults(), List.of(flow("f", "theirs")),
+                dev.nquangit.corestra.access.workspace.AccessWorkspace.empty(), List.of(), null, Map.of(), List.of())
+                .withExtras(Map.of(key, "{\"functions\":[{\"id\":\"b\",\"name\":\"theirs\",\"flowId\":\"f\"}],\"setups\":{\"s2\":{\"me\":\"y\"}}}"));
+        var file = serializer.readProject(serializer.serializeProject(other));
+
+        var merged = new ProjectImportService(serializer, () -> 1L, () -> "copy").plan(file, local, Map.of(
+                ProjectSection.FLOWS, ProjectImportService.Mode.MERGE, ProjectSection.EXTRAS, ProjectImportService.Mode.MERGE)).merged();
+
+        var stored = m.readTree(merged.extras().get(key));
+        assertEquals(List.of("a", "b"), stored.get("functions").findValuesAsText("id"));
+        assertEquals(List.of("f", "copy"), stored.get("functions").findValuesAsText("flowId"), "the imported function calls the imported flow");
+        assertEquals("x", stored.at("/setups/s1/me").asText());
+        assertEquals("y", stored.at("/setups/s2/me").asText());
+    }
+
+    private static dev.nquangit.corestra.flow.FlowDefinition flow(String id, String name) {
+        return new dev.nquangit.corestra.flow.FlowDefinition(id, name, "", true, List.of(), null, null, null);
+    }
+
     @Test void undoRefusesAndKeepsTheSnapshotWhenASavedSectionCannotBeRead() {
         Map<String, String> holder = new java.util.HashMap<>();
         ProjectImportService.UndoStore undo = new ProjectImportService.UndoStore() {

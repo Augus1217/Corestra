@@ -61,6 +61,34 @@ class ScenarioCoreTest {
         assertNotNull(nestedTarget);
         assertEquals(List.of(b, a, c), nestedTarget.blocks().getFirst().blocks());
         assertEquals(List.of(0, 1), nestedTarget.path());
+
+        var orders = Scenario.Block.orders("2", List.of(a, b));
+        assertEquals("c", BlockTree.replace(List.of(orders), List.of(0, 1), c).getFirst().blocks().get(1).call());
+    }
+
+    @Test void validatesTogetherAndOrdersLimits() {
+        Scenario.Fn a = new Scenario.Fn("a", List.of(), List.of("value"), "");
+        Scenario.Fn b = new Scenario.Fn("b", List.of("value"), List.of(), "");
+        Scenario.Rule rule = Scenario.Rule.change("a", "value", Scenario.Compare.AT_MOST, "0", Scenario.When.ALWAYS);
+        Scenario badTogether = new Scenario("scenario", 1, "same", "Same", "", List.of(a), List.of(),
+                List.of(Scenario.Block.repeat("31", List.of(Scenario.Block.call("a", null, Map.of()),
+                        Scenario.Block.call("a", null, Map.of()))).withTogether(true)), List.of(rule));
+        assertTrue(ScenarioPlanner.problems(badTogether).contains("At the same time needs exactly one function call"));
+        assertTrue(ScenarioPlanner.problems(badTogether).contains("At the same time allows at most 30 calls"));
+
+        Scenario validOrders = new Scenario("scenario", 1, "orders", "Orders", "", List.of(a, b),
+                List.of(new Scenario.Input("longest", "2", "")), List.of(Scenario.Block.orders("{{longest}}", List.of(
+                        Scenario.Block.call("b", null, Map.of("value", "{{a.value}}")),
+                        Scenario.Block.repeat("2", List.of(Scenario.Block.call("a", null, Map.of())))))), List.of(rule));
+        assertEquals(List.of(), ScenarioPlanner.problems(validOrders));
+
+        Scenario badOrders = validOrders.withRun(List.of(Scenario.Block.orders("7", List.of(
+                Scenario.Block.vary("x", "1", List.of(Scenario.Block.call("a", null, Map.of()))))),
+                Scenario.Block.mutate("a", List.of(Scenario.Change.REPEAT))));
+        List<String> problems = ScenarioPlanner.problems(badOrders);
+        assertTrue(problems.contains("Every order: longest must be between 1 and 6"));
+        assertTrue(problems.contains("Every order cannot contain For each value"));
+        assertTrue(problems.contains("Every order cannot be used with Change the flow"));
     }
 
     @Test void estimatesOneHundredThousandCasesWithoutBuildingThem() {

@@ -66,39 +66,45 @@ public record Scenario(String corestra, int version, String id, String name, Str
     }
 
     /**
-     * One block; exactly one of {@code call}, {@code repeat}, {@code vary}, {@code mutate} is set ({@link #kind()}).
+     * One block; exactly one of {@code call}, {@code repeat}, {@code vary}, {@code mutate}, {@code orders} is set ({@link #kind()}).
      * CALL and MUTATE use {@code as} (null = me) and {@code with}; REPEAT and VARY are followed/filled by {@code blocks}:
-     * REPEAT runs its blocks {@code repeat} times, VARY gives {@code {{vary}}} one value per case for its blocks.
+     * REPEAT runs its blocks {@code repeat} times, one after the other or, with {@code together}, all at the same moment;
+     * VARY gives {@code {{vary}}} one value per case for its blocks; ORDERS makes one case per sequence of 1 to
+     * {@code orders} of its blocks, each usable more than once (looks for loops that leave a gain).
      */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
-    @JsonPropertyOrder({"call", "mutate", "repeat", "vary", "values", "as", "with", "changes", "do"})
+    @JsonPropertyOrder({"call", "mutate", "repeat", "together", "vary", "values", "orders", "as", "with", "changes", "do"})
     public record Block(@JsonInclude(JsonInclude.Include.NON_NULL) String call, @JsonInclude(JsonInclude.Include.NON_NULL) String mutate,
                         @JsonInclude(JsonInclude.Include.NON_NULL) String repeat, @JsonInclude(JsonInclude.Include.NON_NULL) String vary,
                         String values, Who as, Map<String, String> with,
-                        List<Change> changes, @JsonProperty("do") List<Block> blocks) {
-        public enum Kind { CALL, MUTATE, REPEAT, VARY }
+                        List<Change> changes, @JsonProperty("do") List<Block> blocks,
+                        @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean together,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) String orders) {
+        public enum Kind { CALL, MUTATE, REPEAT, VARY, ORDERS }
 
-        public Block { values = vary == null ? values : text(values); with = map(with); changes = list(changes); blocks = list(blocks); }
+        public Block { values = vary == null ? values : text(values); with = map(with); changes = list(changes); blocks = list(blocks); together &= repeat != null; }
 
-        public static Block call(String fn, Who as, Map<String, String> with) { return new Block(fn, null, null, null, null, as, with, null, null); }
-        public static Block mutate(String fn, List<Change> changes) { return new Block(null, fn, null, null, null, Who.ME, null, changes, null); }
-        public static Block repeat(String times, List<Block> blocks) { return new Block(null, null, times, null, null, null, null, null, blocks); }
-        public static Block vary(String name, String values, List<Block> blocks) { return new Block(null, null, null, name, values, null, null, null, blocks); }
+        public static Block call(String fn, Who as, Map<String, String> with) { return new Block(fn, null, null, null, null, as, with, null, null, false, null); }
+        public static Block mutate(String fn, List<Change> changes) { return new Block(null, fn, null, null, null, Who.ME, null, changes, null, false, null); }
+        public static Block repeat(String times, List<Block> blocks) { return new Block(null, null, times, null, null, null, null, null, blocks, false, null); }
+        public static Block vary(String name, String values, List<Block> blocks) { return new Block(null, null, null, name, values, null, null, null, blocks, false, null); }
+        public static Block orders(String longest, List<Block> blocks) { return new Block(null, null, null, null, null, null, null, null, blocks, false, longest); }
 
         /** The kind, or null when the block names none or more than one. */
         @JsonIgnore public Kind kind() {
             Kind kind = null;
-            Object[] set = {call, mutate, repeat, vary};
+            Object[] set = {call, mutate, repeat, vary, orders};
             for (int i = 0; i < set.length; i++) if (set[i] != null) { if (kind != null) return null; kind = Kind.values()[i]; }
             return kind;
         }
         /** Function called or mutated, else null. */
         @JsonIgnore public String function() { return call != null ? call : mutate; }
-        @JsonIgnore public boolean container() { return repeat != null || vary != null; }
-        public Block withBlocks(List<Block> blocks) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks); }
-        public Block withAs(Who as) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks); }
-        public Block withArgs(Map<String, String> with) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks); }
-        public Block withChanges(List<Change> changes) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks); }
+        @JsonIgnore public boolean container() { return repeat != null || vary != null || orders != null; }
+        public Block withBlocks(List<Block> blocks) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders); }
+        public Block withTogether(boolean together) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders); }
+        public Block withAs(Who as) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders); }
+        public Block withArgs(Map<String, String> with) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders); }
+        public Block withChanges(List<Change> changes) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders); }
     }
 
     /** One summand of a checked value: result {@code get} of {@code call}, multiplied by {@code times} (blank = 1). */

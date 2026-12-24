@@ -150,6 +150,7 @@ public final class CorestraRootPanel extends JPanel {
     public void installScenarios(JPanel panel, MontoyaApi api) {
         tabs.insertTab("Scenarios", null, panel, "Build business-logic tests from your own flows and run them.",
                 manualTesting == null ? 1 : tabs.indexOfComponent(manualTesting) + 1);
+        if (panel instanceof dev.nquangit.corestra.ui.scenario.ScenariosPanel scenarios) scenarios.setViewRail(rail);
         ThemeCoordinator.applyTheme(panel, api); UiPolish.apply(panel);
     }
 

@@ -22,9 +22,18 @@ public final class StoredScenarioProject implements ScenarioProject {
     private final Map<String, ProjectFunction> functions = new LinkedHashMap<>();
     private final Map<String, ScenarioSetup> setups = new LinkedHashMap<>();
 
+    private String read;
+
     public StoredScenarioProject(Persistence persistence) {
         data = Objects.requireNonNull(persistence, "persistence").extensionData();
+        load();
+    }
+
+    /** A project import or Danger Zone writes the stored text directly: read it again when it is not the one seen last. */
+    private void load() {
         String raw = data.getString(STORAGE_KEY);
+        if (Objects.equals(raw, read)) return;
+        read = raw; functions.clear(); setups.clear();
         if (raw == null || raw.isBlank()) return;
         try {
             Document document = JSON.readValue(raw, Document.class);
@@ -34,19 +43,21 @@ public final class StoredScenarioProject implements ScenarioProject {
             }
         } catch (Exception unreadable) {
             Quarantine.move(data, WHAT, STORAGE_KEY, STORAGE_KEY + ".quarantine", raw, unreadable);
+            read = data.getString(STORAGE_KEY);
         }
     }
 
-    @Override public synchronized List<ProjectFunction> functions() { return List.copyOf(functions.values()); }
-    @Override public synchronized Optional<ProjectFunction> function(String id) { return Optional.ofNullable(functions.get(id)); }
+    @Override public synchronized List<ProjectFunction> functions() { load(); return List.copyOf(functions.values()); }
+    @Override public synchronized Optional<ProjectFunction> function(String id) { load(); return Optional.ofNullable(functions.get(id)); }
 
     @Override public synchronized void saveFunction(ProjectFunction function) {
         Objects.requireNonNull(function, "function");
         if (function.id() == null || function.id().isBlank()) throw new IllegalArgumentException("Function id must not be blank");
-        functions.put(function.id(), function); save();
+        load(); functions.put(function.id(), function); save();
     }
 
     @Override public synchronized void deleteFunction(String id) {
+        load();
         if (functions.remove(id) == null) return;
         setups.replaceAll((scenario, setup) -> new ScenarioSetup(
                 setup.functions().entrySet().stream().filter(entry -> !entry.getValue().functionId().equals(id))
@@ -56,16 +67,17 @@ public final class StoredScenarioProject implements ScenarioProject {
         save();
     }
 
-    @Override public synchronized ScenarioSetup setup(String scenarioId) { return setups.getOrDefault(scenarioId, ScenarioSetup.empty()); }
+    @Override public synchronized ScenarioSetup setup(String scenarioId) { load(); return setups.getOrDefault(scenarioId, ScenarioSetup.empty()); }
     @Override public synchronized void saveSetup(String scenarioId, ScenarioSetup setup) {
         if (scenarioId == null || scenarioId.isBlank()) throw new IllegalArgumentException("Scenario id must not be blank");
-        setups.put(scenarioId, Objects.requireNonNull(setup)); save();
+        load(); setups.put(scenarioId, Objects.requireNonNull(setup)); save();
     }
 
     private void save() {
         try {
-            if (functions.isEmpty() && setups.isEmpty()) { data.deleteString(STORAGE_KEY); return; }
-            data.setString(STORAGE_KEY, JSON.writeValueAsString(new Document(new ArrayList<>(functions.values()), new LinkedHashMap<>(setups))));
+            if (functions.isEmpty() && setups.isEmpty()) { data.deleteString(STORAGE_KEY); read = null; return; }
+            String text = JSON.writeValueAsString(new Document(new ArrayList<>(functions.values()), new LinkedHashMap<>(setups)));
+            data.setString(STORAGE_KEY, text); read = text;
         } catch (Exception failed) { throw new IllegalStateException("Could not save scenarios", failed); }
     }
 

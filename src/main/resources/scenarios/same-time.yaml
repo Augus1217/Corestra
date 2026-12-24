@@ -1,0 +1,29 @@
+corestra: scenario
+version: 1
+id: basic.same-time
+name: Same request at once
+about: Send one action many times at the same moment, to find a limit that is checked too late.
+functions:
+  - name: action
+  - name: checkBalance
+    returns: [balance]
+inputs:
+  - name: times
+    value: '10'
+    about: How many calls are released together, at most 30.
+  - name: gain
+    value: '0'
+    about: What one allowed use may add to the balance.
+run:
+  - repeat: '{{times}}'
+    together: true
+    do:
+      - call: action
+rules:
+  - value:
+      - call: checkBalance
+        get: balance
+    measure: change
+    must: at-most
+    than: '{{gain}}'
+    when: always

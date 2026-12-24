@@ -35,8 +35,8 @@ class ScenariosPanelTest {
                     List::of, List::of, () -> folder, ignored -> { }, null);
             panel.openForTest(Scenario.create("s", "Smoke"));
             panel.addBlock(Scenario.Block.vary("value", "1, 2", List.of()), List.of(0));
-            JTextField name = field(panel, "Value name");
-            JTextField values = field(panel, "Values");
+            JTextField name = field(panel.editorForTest(), "Value name");
+            JTextField values = field(panel.editorForTest(), "Values");
             name.setText("amount");
             name.postActionEvent();
             values.setText("5, 6");
@@ -47,6 +47,56 @@ class ScenariosPanelTest {
         assertEquals("amount", vary.vary());
         assertEquals("5, 6", vary.values());
         ref.get().close();
+    }
+
+    @Test
+    void aLimitTypedJustBeforeTestCounts() throws Exception {
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.empty(), id -> Optional.empty());
+        MemoryProject project = new MemoryProject();
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        java.util.concurrent.CountDownLatch flushed = new java.util.concurrent.CountDownLatch(1);
+        SwingUtilities.invokeAndWait(() -> {
+            ScenariosPanel panel = new ScenariosPanel(project, planner,
+                    new ScenarioRunner(planner, (flow, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "")),
+                    List::of, List::of, () -> folder, ignored -> { }, null);
+            panel.openForTest(Scenario.create("s", "Smoke"));
+            find(panel, JTextField.class, field -> "500".equals(field.getText())).setText("9000");
+            panel.flushThen(flushed::countDown);
+            ref.set(panel);
+        });
+        assertEquals(true, flushed.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        ref.get().close();
+        assertEquals(9000, project.setup("s").maxRequests());
+    }
+
+    @Test
+    void anotherChoiceInTheSameFormKeepsTextTypedJustBefore() throws Exception {
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.empty(), id -> Optional.empty());
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> {
+            ScenariosPanel panel = new ScenariosPanel(new MemoryProject(), planner,
+                    new ScenarioRunner(planner, (flow, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "")),
+                    List::of, List::of, () -> folder, ignored -> { }, null);
+            panel.openForTest(Scenario.create("s", "Smoke"));
+            panel.addBlock(Scenario.Block.repeat("2", List.of()), List.of(0));
+            javax.swing.JComboBox<?> times = find(panel.editorForTest(), javax.swing.JComboBox.class, box -> true);
+            ((JTextField) times.getEditor().getEditorComponent()).setText("7");
+            find(panel.editorForTest(), javax.swing.AbstractButton.class, button -> "At the same time".equals(button.getText())).doClick();
+            ref.set(panel);
+        });
+        Scenario.Block repeat = ref.get().scenarioForTest().run().getFirst();
+        assertEquals("7", repeat.repeat());
+        assertEquals(true, repeat.together());
+        ref.get().close();
+    }
+
+    private static <T extends Component> T find(Container root, Class<T> type, java.util.function.Predicate<T> matches) {
+        for (Component child : root.getComponents()) {
+            if (type.isInstance(child) && matches.test(type.cast(child))) return type.cast(child);
+            T found = child instanceof Container container ? find(container, type, matches) : null;
+            if (found != null) return found;
+        }
+        return null;
     }
 
     private static JTextField field(Container root, String tooltip) {

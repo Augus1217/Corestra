@@ -23,6 +23,8 @@ import java.util.regex.Pattern;
 /** Checks a scenario with its setup and turns it into cases, one at a time (nothing is generated ahead). */
 public final class ScenarioPlanner {
     static final int MAX_CASES = 5_000;
+    static final int MAX_TOGETHER = 30;
+    private static final int MAX_ORDER = 6;
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_-]*");
     private static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9._-]*");
     private static final Pattern TEMPLATE = Pattern.compile("\\{\\{\\s*([^{}]+?)\\s*}}");
@@ -56,7 +58,13 @@ public final class ScenarioPlanner {
         supplied.addAll(declaredResults);
         int[] mutations = {0};
         validateBlocks(scenario, scenario.run(), 1, new LinkedHashSet<>(supplied), mutations, out);
-        if (mutations[0] > 1) out.add("Use at most one Mutate block");
+        if (mutations[0] > 1) out.add("Use Change the flow at most once");
+        List<Scenario.Block> all = flatten(scenario.run());
+        long orders = all.stream().filter(block -> block.kind() == Scenario.Block.Kind.ORDERS).count();
+        if (orders > 1) out.add("Use Every order at most once");
+        if (orders > 0 && mutations[0] > 0) out.add("Every order cannot be used with Change the flow");
+        // The unchanged run must be accepted everywhere; of simultaneous calls some are rightly refused.
+        if (mutations[0] > 0 && all.stream().anyMatch(Scenario.Block::together)) out.add("At the same time cannot be used with Change the flow");
         if (scenario.rules().isEmpty()) out.add("Add a rule, or nothing can be concluded");
         boolean hasMutation = mutations[0] == 1;
         for (Scenario.Rule rule : scenario.rules()) validateRule(scenario, rule, supplied, hasMutation, out);
@@ -71,7 +79,7 @@ public final class ScenarioPlanner {
         Map<String, String> inputs = inputValues(scenario, setup);
         long combinations = countVary(scenario.run(), inputs, out);
         long mutationCases = 0;
-        long baseRequests = countCalls(scenario.run(), setup, null);
+        long baseRequests = countCalls(scenario.run(), setup, inputs);
         long mutationRequests = 0;
         boolean hasMutation = false;
         for (Scenario.Block block : flatten(scenario.run())) if (block.kind() == Scenario.Block.Kind.MUTATE) {
@@ -86,11 +94,26 @@ public final class ScenarioPlanner {
                 mutationRequests += copies * (baseRequests + mutationDelta(cell, block.mutate(), setup));
             }
         }
-        long cases = combinations * Math.max(1, mutationCases);
+        long orderCases = 0, orderRequests = 0;
+        for (Scenario.Block block : flatten(scenario.run())) {
+            if (block.together() && number(block.repeat(), inputs) > MAX_TOGETHER) out.add("At the same time allows at most 30 calls");
+            if (block.kind() != Scenario.Block.Kind.ORDERS || hasMutation) continue;
+            int longest = longest(block, inputs);
+            if (longest < 1) { out.add("Every order: longest must be between 1 and 6"); continue; }
+            long[] each = new long[block.blocks().size()];
+            for (int i = 0; i < each.length; i++) each[i] = countCalls(List.of(block.blocks().get(i)), setup, inputs);
+            for (List<Integer> order : orders(scenario, block, longest)) {
+                if (++orderCases > MAX_CASES) break;
+                for (int index : order) orderRequests += each[index];
+            }
+            if (orderCases == 0) out.add("Every order needs a value that no step gives");
+        }
+        long cases = saturatingMultiply(combinations, Math.max(1, Math.max(mutationCases, orderCases)));
         if (mutationCases > 0) cases++;
         long reads = valueReadRequests(scenario, setup);
         long requests = hasMutation && mutationCases > 0
                 ? baseRequests + reads + saturatingMultiply(combinations, mutationRequests + mutationCases * reads)
+                : orderCases > 0 ? saturatingMultiply(combinations, orderCases * (baseRequests + reads) + orderRequests)
                 : saturatingMultiply(combinations, baseRequests + reads);
         if (cases > MAX_CASES) out.add("Scenario makes more than 5000 cases");
 
@@ -169,6 +192,92 @@ public final class ScenarioPlanner {
         return values;
     }
 
+    /** The longest sequence of a Try orders block, or 0 when it is not a whole number from 1 to 6. */
+    static int longest(Scenario.Block block, Map<String, String> inputs) {
+        int value = number(block.orders(), inputs);
+        return value > MAX_ORDER ? 0 : Math.max(0, value);
+    }
+
+    /** A whole number text with inputs filled in; -1 when it is not one (yet). */
+    private static int number(String text, Map<String, String> inputs) {
+        try { return new BigDecimal(render(text, inputs).strip()).intValueExact(); }
+        catch (IllegalArgumentException | ArithmeticException unknown) { return -1; }
+    }
+
+    /**
+     * Every sequence of 1 to {@code longest} blocks inside {@code block} (indexes, each usable again), shortest first and made
+     * one at a time. A block that needs a result only its siblings give is used after one of them, never before.
+     */
+    static Iterable<List<Integer>> orders(Scenario scenario, Scenario.Block block, int longest) {
+        List<Scenario.Block> blocks = block.blocks();
+        Set<String> before = new HashSet<>();
+        resultsBefore(scenario, scenario.run(), block, before);
+        List<Set<String>> gives = new ArrayList<>(), needs = new ArrayList<>();
+        Set<String> siblings = new HashSet<>();
+        for (Scenario.Block child : blocks) {
+            Set<String> given = new HashSet<>(), needed = new HashSet<>();
+            walk(scenario, List.of(child), given, needed);
+            gives.add(given); needs.add(needed); siblings.addAll(given);
+        }
+        needs.forEach(needed -> { needed.retainAll(siblings); needed.removeAll(before); });
+        return () -> new java.util.Iterator<>() {
+            private final List<Integer> order = new ArrayList<>();
+            private int length = 1;
+            private List<Integer> next = find(0);
+
+            /** The next sequence of this length whose last open place starts at {@code from}; then longer ones. */
+            private List<Integer> find(int from) {
+                while (length <= longest) {
+                    while (true) {
+                        int index = from;
+                        while (index < blocks.size() && !ready(index)) index++;
+                        if (index < blocks.size()) {
+                            order.add(index);
+                            if (order.size() == length) return List.copyOf(order);
+                            from = 0;
+                        } else if (order.isEmpty()) break;
+                        else from = order.removeLast() + 1;
+                    }
+                    length++; from = 0;
+                }
+                return null;
+            }
+            private boolean ready(int index) {
+                return needs.get(index).stream().allMatch(name -> order.stream().anyMatch(done -> gives.get(done).contains(name)));
+            }
+            @Override public boolean hasNext() { return next != null; }
+            @Override public List<Integer> next() {
+                if (next == null) throw new java.util.NoSuchElementException();
+                List<Integer> result = next;
+                next = find(order.removeLast() + 1);
+                return result;
+            }
+        };
+    }
+
+    /** Results available when {@code target} starts; true once it was reached. */
+    private static boolean resultsBefore(Scenario scenario, List<Scenario.Block> blocks, Scenario.Block target, Set<String> out) {
+        for (Scenario.Block block : blocks) {
+            if (block == target) return true;
+            walk(scenario, block.blocks().isEmpty() ? List.of(block) : List.of(), out, new HashSet<>());
+            if (resultsBefore(scenario, block.blocks(), target, out)) return true;
+        }
+        return false;
+    }
+
+    /** Collects what the blocks give and what they need from outside, in running order. */
+    private static void walk(Scenario scenario, List<Scenario.Block> blocks, Set<String> gives, Set<String> needs) {
+        for (Scenario.Block block : blocks) {
+            List<String> texts = new ArrayList<>(block.with().values());
+            if (block.repeat() != null) texts.add(block.repeat());
+            for (String text : texts) TEMPLATE.matcher(text).results().map(match -> match.group(1).strip())
+                    .filter(name -> !gives.contains(name)).forEach(needs::add);
+            Scenario.Fn fn = block.call() == null ? null : scenario.function(block.call());
+            if (fn != null) fn.returns().forEach(result -> gives.add(fn.name() + "." + result));
+            walk(scenario, block.blocks(), gives, needs);
+        }
+    }
+
     static List<String> values(String source, Map<String, String> context) {
         String rendered = render(source, context);
         List<String> result = new ArrayList<>();
@@ -245,7 +354,7 @@ public final class ScenarioPlanner {
             }
             if (kind == Scenario.Block.Kind.MUTATE) {
                 mutations[0]++;
-                if (block.changes().isEmpty()) out.add("Choose at least one change for Mutate");
+                if (block.changes().isEmpty()) out.add("Choose at least one change of the flow");
             } else if (kind == Scenario.Block.Kind.REPEAT) {
                 if (block.blocks().isEmpty()) out.add("Repeat needs blocks to run");
                 templates(block.repeat(), supplied, out);
@@ -255,6 +364,18 @@ public final class ScenarioPlanner {
                             || count.compareTo(BigDecimal.ONE) < 0 || count.compareTo(BigDecimal.valueOf(200)) > 0)
                         out.add("Repeat must be between 1 and 200");
                 }
+                if (block.together()) {
+                    if (block.blocks().size() != 1 || block.blocks().getFirst().kind() != Scenario.Block.Kind.CALL)
+                        out.add("At the same time needs exactly one function call");
+                    if (number(block.repeat(), Map.of()) > MAX_TOGETHER) out.add("At the same time allows at most 30 calls");
+                }
+                validateBlocks(scenario, block.blocks(), depth + 1, new LinkedHashSet<>(supplied), mutations, out);
+            } else if (kind == Scenario.Block.Kind.ORDERS) {
+                if (block.blocks().isEmpty()) out.add("Every order has no steps inside yet");
+                if (flatten(block.blocks()).stream().anyMatch(child -> child.kind() == Scenario.Block.Kind.VARY)) out.add("Every order cannot contain For each value");
+                Set<String> inputs = scenario.inputs().stream().map(Scenario.Input::name).collect(java.util.stream.Collectors.toSet());
+                templates(block.orders(), inputs, out);
+                if (!hasTemplate(block.orders()) && longest(block, Map.of()) < 1) out.add("Every order: longest must be between 1 and 6");
                 validateBlocks(scenario, block.blocks(), depth + 1, new LinkedHashSet<>(supplied), mutations, out);
             } else if (kind == Scenario.Block.Kind.VARY) {
                 if (!NAME.matcher(block.vary() == null ? "" : block.vary()).matches()) out.add("Try values name has invalid characters");
@@ -291,7 +412,7 @@ public final class ScenarioPlanner {
         for (String arg : rule.with().keySet()) if (!params.contains(arg)) out.add("Rule has unknown argument " + arg);
         rule.with().values().forEach(value -> templates(value, supplied, out));
         if (rule.againstNormal() && (!mutate || rule.measure() != Scenario.Measure.CHANGE))
-            out.add("Normal needs a Mutate block and a change measure");
+            out.add("\"As in the normal run\" needs a Change the flow step");
         else if (!rule.againstNormal() && !hasTemplate(rule.than()) && decimal(rule.than()) == null)
             out.add("Rule limit must be a number, template, or normal");
         templates(rule.than(), supplied, out);
@@ -311,7 +432,13 @@ public final class ScenarioPlanner {
         while (matcher.find()) { String key = matcher.group(1).strip(); if (!supplied.contains(key)) out.add("{{" + key + "}} has no value"); }
     }
 
-    private static boolean usesOther(Scenario scenario) {
+    /** The block that changes a flow, or null. */
+    public static Scenario.Block mutation(Scenario scenario) {
+        return flatten(scenario.run()).stream().filter(block -> block.kind() == Scenario.Block.Kind.MUTATE).findFirst().orElse(null);
+    }
+
+    /** Whether the scenario needs a second person. */
+    public static boolean usesOther(Scenario scenario) {
         if (flatten(scenario.run()).stream().anyMatch(b -> b.as() == Scenario.Who.OTHER
                 || b.changes().contains(Scenario.Change.OTHER_PERSON))) return true;
         return scenario.rules().stream().anyMatch(r -> r.of() == Scenario.Who.OTHER || r.refuse() == Scenario.Who.OTHER);
@@ -326,16 +453,17 @@ public final class ScenarioPlanner {
         return count;
     }
 
-    private long countCalls(List<Scenario.Block> blocks, ScenarioSetup setup, String skipMutation) {
+    /** Requests of the blocks; a Try orders block counts as none here, its sequences are counted one by one. */
+    private long countCalls(List<Scenario.Block> blocks, ScenarioSetup setup, Map<String, String> inputs) {
         long count = 0;
         for (Scenario.Block block : blocks) {
-            if (block.kind() == Scenario.Block.Kind.CALL || block.kind() == Scenario.Block.Kind.MUTATE) {
-                if (block.kind() == Scenario.Block.Kind.MUTATE && block.function().equals(skipMutation)) continue;
-                count += enabledSteps(block.function(), setup);
-            } else if (block.kind() == Scenario.Block.Kind.REPEAT) {
-                BigDecimal n = decimal(block.repeat()); long times = n == null ? 1 : Math.max(1, Math.min(200, n.longValue()));
-                count += times * countCalls(block.blocks(), setup, skipMutation);
-            } else if (block.kind() == Scenario.Block.Kind.VARY) count += countCalls(block.blocks(), setup, skipMutation);
+            if (block.kind() == null) continue;
+            count += switch (block.kind()) {
+                case CALL, MUTATE -> enabledSteps(block.function(), setup);
+                case REPEAT -> Math.clamp(number(block.repeat(), inputs), 1, 200) * countCalls(block.blocks(), setup, inputs);
+                case VARY -> countCalls(block.blocks(), setup, inputs);
+                case ORDERS -> 0;
+            };
         }
         return count;
     }
