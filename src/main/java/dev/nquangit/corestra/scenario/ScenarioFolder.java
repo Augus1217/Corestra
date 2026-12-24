@@ -177,22 +177,22 @@ public final class ScenarioFolder {
     }
 
     public static Scenario read(String yaml) throws IOException {
-        if (yaml == null) throw new IOException("Line 1: Empty scenario");
+        if (yaml == null) throw new IOException("Empty scenario");
         byte[] bytes = yaml.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_BYTES) throw new IOException("Line 1: Scenario files may not exceed 256 KB");
+        if (bytes.length > MAX_BYTES) throw new IOException("Scenario files may not exceed 256 KB");
         int aliasLine = anchorLine(yaml);
         if (aliasLine > 0) throw new IOException("Line " + aliasLine + ": YAML anchors and aliases are not allowed");
         try {
             Scenario scenario = YAML.readValue(yaml, Scenario.class);
-            if (scenario == null) throw new IOException("Line 1: Empty scenario");
-            if (!Scenario.KIND.equals(scenario.corestra())) throw new IOException("Line 1: This is not a Corestra scenario");
-            if (scenario.version() > Scenario.VERSION) throw new IOException("Line 1: This scenario was made by a newer Corestra");
-            if (scenario.version() != Scenario.VERSION) throw new IOException("Line 1: Unsupported scenario version");
+            if (scenario == null) throw new IOException("Empty scenario");
+            if (!Scenario.KIND.equals(scenario.corestra())) throw new IOException("This is not a Corestra scenario");
+            if (scenario.version() > Scenario.VERSION) throw new IOException("This scenario was made by a newer Corestra");
+            if (scenario.version() != Scenario.VERSION) throw new IOException("Unsupported scenario version");
             for (Scenario.Block block : ScenarioPlanner.flatten(scenario.run())) if (block.kind() == null)
-                throw new IOException("Line 1: Every block needs exactly one of call, mutate, repeat or vary");
+                throw new IOException("Every block needs exactly one of call, mutate, repeat or vary");
             return scenario;
-        } catch (JsonProcessingException failed) { throw parseError(failed); }
-        catch (IllegalArgumentException failed) { throw new IOException("Line 1: " + oneLine(failed), failed); }
+        } catch (JsonProcessingException failed) { throw parseError(yaml, failed); }
+        catch (IllegalArgumentException failed) { throw new IOException("" + oneLine(failed), failed); }
     }
 
     public static String write(Scenario scenario) throws IOException {
@@ -209,7 +209,7 @@ public final class ScenarioFolder {
             Path absolute = inside(path); long modified = Files.getLastModifiedTime(absolute, LinkOption.NOFOLLOW_LINKS).toMillis();
             long size = Files.size(absolute); Cached old = cache.get(absolute);
             if (old != null && old.modified == modified && old.size == size) return old.entry;
-            if (size > MAX_BYTES) return broken(absolute, "Line 1: Scenario files may not exceed 256 KB", modified, size);
+            if (size > MAX_BYTES) return broken(absolute, "Scenario files may not exceed 256 KB", modified, size);
             byte[] bytes = Files.readAllBytes(absolute); long stamp = hash(bytes);
             String group = group(absolute);
             Entry entry;
@@ -268,12 +268,21 @@ public final class ScenarioFolder {
     private static byte[] readLimited(InputStream in) throws IOException {
         byte[] bytes = in.readNBytes((int) MAX_BYTES + 1); if (bytes.length > MAX_BYTES) throw new IOException("Scenario files may not exceed 256 KB"); return bytes;
     }
-    private static IOException parseError(JsonProcessingException failed) {
+    private static IOException parseError(String yaml, JsonProcessingException failed) {
         JsonLocation at = failed.getLocation(); int line = at == null || at.getLineNr() < 1 ? 1 : at.getLineNr();
         String why = failed instanceof com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException unknown
                 ? "Unknown field “" + unknown.getPropertyName() + "”; it can be " + unknown.getKnownPropertyIds().stream().map(String::valueOf).sorted().collect(java.util.stream.Collectors.joining(", "))
                 : oneLine(failed);
+        if (failed instanceof com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException unknown) line = lineOf(yaml, unknown.getPropertyName(), line);
         return new IOException("Line " + line + ": " + why, failed);
+    }
+
+    /** The parser reports where it stopped, which is after the field: the nearest line at or above that has it. */
+    private static int lineOf(String yaml, String field, int stopped) {
+        java.util.regex.Pattern has = java.util.regex.Pattern.compile("(^|[\\s{,\\-\"'])" + java.util.regex.Pattern.quote(field) + "[\"']?\\s*:");
+        List<String> lines = yaml.lines().toList();
+        for (int line = Math.min(stopped, lines.size()); line > 0; line--) if (has.matcher(lines.get(line - 1)).find()) return line;
+        return stopped;
     }
     private static String oneLine(Throwable failed) {
         String message = Objects.requireNonNullElse(failed.getMessage(), failed.getClass().getSimpleName());

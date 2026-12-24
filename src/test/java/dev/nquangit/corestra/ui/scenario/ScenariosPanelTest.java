@@ -4,8 +4,10 @@ import dev.nquangit.corestra.scenario.FlowCaller;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
+import dev.nquangit.corestra.scenario.ScenarioFolder;
 import dev.nquangit.corestra.scenario.ScenarioPlanner;
 import dev.nquangit.corestra.scenario.ScenarioProject;
+import dev.nquangit.corestra.scenario.ScenarioRun;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
 import dev.nquangit.corestra.scenario.ScenarioSetup;
 import org.junit.jupiter.api.Test;
@@ -157,6 +159,76 @@ class ScenariosPanelTest {
         ref.get().close();
     }
 
+    private static Scenario calling(String id, String name) {
+        return Scenario.create(id, name).withFunctions(List.of(new Scenario.Fn("act", List.of(), List.of(), "")))
+                .withRun(List.of(Scenario.Block.call("act", Scenario.Who.OTHER, Map.of()))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.OTHER)));
+    }
+
+    private static void until(java.util.concurrent.Callable<Boolean> done) throws Exception {
+        long end = System.currentTimeMillis() + 8000;
+        while (System.currentTimeMillis() < end) {
+            java.util.concurrent.FutureTask<Boolean> asked = new java.util.concurrent.FutureTask<>(done);
+            SwingUtilities.invokeAndWait(asked);
+            if (asked.get()) return;
+            Thread.sleep(30);
+        }
+        org.junit.jupiter.api.Assertions.fail("Timed out");
+    }
+
+    @Test
+    void severalScenariosRunOneAfterAnotherKeepTheirResultsAndAStopEndsAllOfThem() throws Exception {
+        ScenarioFolder files = new ScenarioFolder(folder);
+        ScenarioFolder.Entry first = files.save(null, calling("one", "One"), false), second = files.save(null, calling("two", "Two"), false), third = files.save(null, calling("three", "Three"), false);
+        var step = new dev.nquangit.corestra.flow.FlowStep("s1", "Act", true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("GET", "https", "example.test", 443, "/", List.of(), ""),
+                List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("f", "Act", "", true, List.of(step), null, null, null);
+        MemoryProject project = new MemoryProject();
+        project.setup = ScenarioSetup.empty().withFunctions(Map.of("act", new ScenarioSetup.Passed("fn", Map.of()))).withPeople("", "bob");
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.of(new ProjectFunction("fn", "Act", "f", Map.of(), Map.of())), id -> Optional.of(flow));
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.CountDownLatch hang = new java.util.concurrent.CountDownLatch(1);
+        FlowCaller caller = (sent, profile, variables) -> {
+            if (calls.incrementAndGet() == 4) try { hang.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            return new FlowCaller.Called(List.of(), Map.of(), "no answer");
+        };
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> ref.set(new ScenariosPanel(project, planner, new ScenarioRunner(planner, caller),
+                new ScenarioFlows(() -> List.of(flow), List::of, List::of), () -> List.of(new ScenariosPanel.Person("bob", "Bob")), () -> folder, ignored -> { }, null)));
+        ScenariosPanel panel = ref.get();
+        until(() -> panel.scenarioForTest().functions().size() == 1);
+        SwingUtilities.invokeAndWait(() -> panel.startBatch(List.of(first, second, third)));
+        until(() -> project.runs.size() == 3);
+        assertEquals(3, calls.get());
+        for (ScenarioRun run : project.runs.values()) assertEquals(1, run.rows().size(), run.toString());
+        assertEquals("Three", panel.scenarioForTest().name());
+
+        SwingUtilities.invokeAndWait(() -> panel.startBatch(List.of(first, second)));
+        until(() -> calls.get() == 4);
+        Thread.sleep(450); // the button ignores a second press right after Test
+        SwingUtilities.invokeAndWait(() -> find(panel, javax.swing.AbstractButton.class, button -> "■ Stop".equals(button.getText())).doClick());
+        until(() -> find(panel, javax.swing.AbstractButton.class, button -> "▶ Test".equals(button.getText())) != null);
+        Thread.sleep(200);
+        assertEquals(4, calls.get(), "the second scenario of the batch was not started");
+        panel.close();
+    }
+
+    @Test
+    void anImportKeepsAFreeIdAndGivesATakenOneANewId() throws Exception {
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.empty(), id -> Optional.empty());
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        Path library = folder.resolve("library"), file = folder.resolve("shared.yaml"), broken = folder.resolve("broken.yaml");
+        java.nio.file.Files.writeString(file, ScenarioFolder.write(calling("shared", "Shared")));
+        java.nio.file.Files.writeString(broken, "nope: 1");
+        SwingUtilities.invokeAndWait(() -> ref.set(new ScenariosPanel(new MemoryProject(), planner,
+                new ScenarioRunner(planner, (flow, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "")),
+                new ScenarioFlows(List::of, List::of, List::of), List::of, () -> library, ignored -> { }, null)));
+        SwingUtilities.invokeAndWait(() -> ref.get().importFiles(List.of(file, broken, file)));
+        until(() -> new ScenarioFolder(library).list().stream().filter(entry -> !entry.bundled()).count() == 2);
+        var ids = new ScenarioFolder(library).list().stream().filter(entry -> !entry.bundled()).map(entry -> entry.scenario().id()).toList();
+        assertEquals(1, ids.stream().filter("shared"::equals).count(), ids.toString());
+        ref.get().close();
+    }
+
     private static final class MemoryProject implements ScenarioProject {
         private ScenarioSetup setup = ScenarioSetup.empty();
         @Override public List<ProjectFunction> functions() { return List.of(); }
@@ -165,5 +237,8 @@ class ScenariosPanelTest {
         @Override public void deleteFunction(String id) { }
         @Override public ScenarioSetup setup(String scenarioId) { return setup; }
         @Override public void saveSetup(String scenarioId, ScenarioSetup setup) { this.setup = setup; }
+        final Map<String, ScenarioRun> runs = new java.util.concurrent.ConcurrentHashMap<>();
+        @Override public Optional<ScenarioRun> lastRun(String scenarioId) { return Optional.ofNullable(runs.get(scenarioId)); }
+        @Override public void saveRun(String scenarioId, ScenarioRun run) { if (run == null) runs.remove(scenarioId); else runs.put(scenarioId, run); }
     }
 }

@@ -6,10 +6,14 @@ import dev.nquangit.corestra.flow.*;
 import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
+import dev.nquangit.corestra.http.diff.DiffIgnoreRules;
+import dev.nquangit.corestra.http.diff.RawHttpMessage;
+import dev.nquangit.corestra.http.diff.ResponseDiff;
 import dev.nquangit.corestra.http.json.JsonPathSelector;
 import dev.nquangit.corestra.http.transform.JsonCast;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.Consumer;
@@ -59,6 +63,7 @@ public final class ScenarioRunner {
                 run.emit(normal.result);
                 if (normal.unchangedFailure != null) return run.end(End.FAILED, normal.unchangedFailure);
                 run.normal = normal.measures;
+                run.normalAnswers = Map.copyOf(normal.answers);
             }
             boolean found = only == null || only.equals(NORMAL_RUN);
             for (Map<String, String> values : combinations) {
@@ -225,7 +230,7 @@ public final class ScenarioRunner {
         CaseState state = run.current = new CaseState(run, context, variant, label);
         String notReset = putBack(state);
         if (notReset != null) return new CaseOutcome(new ScenarioResult(run.cases + 1, label, variant.cell, ScenarioResult.Verdict.NO_ANSWER,
-                List.of(notReset + ". The case itself was not sent."), List.of(), run.memory.keep(state.sent, true), 0), Map.of(), normal ? notReset : null, true);
+                List.of(notReset + ". The case itself was not sent."), List.of(), run.memory.keep(state.sent, true), 0), Map.of(), normal ? notReset : null, true, Map.of());
         if (variant.mutation != null && variant.mutation.change == Scenario.Change.BORROW) prepareBorrow(state);
         Readings before = run.after != null && run.after.atRequests == run.requests && run.after.success ? run.after : readValues(state);
         executeBlocks(run.scenario.run(), state);
@@ -242,7 +247,7 @@ public final class ScenarioRunner {
                     int status = sent.record.responseStatusCode(); asked = true;
                     if (status >= 200 && status <= 299) {
                         verdict = higher(verdict, ScenarioResult.Verdict.CHECK);
-                        reasons.add("other got " + status + " on " + sent.label + "; compare the response");
+                        reasons.add("other got " + status + " on " + sent.label + "; " + comparedWithMine(run.normalAnswers.get(sent.record.stepId()), sent.record.receivedResponse()));
                     } else if (status > 0) held.add("other was refused with " + status + " on " + sent.label);
                 }
                 if (!asked) { verdict = higher(verdict, ScenarioResult.Verdict.NO_ANSWER); reasons.add("Nothing was sent as the other person"); }
@@ -301,7 +306,35 @@ public final class ScenarioRunner {
         if (verdict == ScenarioResult.Verdict.OK) reasons.addAll(normal ? List.of("The unchanged flow works; the other cases are compared with it") : held);
         reasons.addAll(state.notes);
         var sent = run.memory.keep(state.sent, verdict != ScenarioResult.Verdict.OK);
-        return new CaseOutcome(new ScenarioResult(run.cases + 1, label, variant.cell, verdict, List.copyOf(new LinkedHashSet<>(reasons)), List.copyOf(new LinkedHashSet<>(shown)), sent, Math.max(0, state.focus)), measures, unchanged, blind);
+        return new CaseOutcome(new ScenarioResult(run.cases + 1, label, variant.cell, verdict, List.copyOf(new LinkedHashSet<>(reasons)), List.copyOf(new LinkedHashSet<>(shown)), sent, Math.max(0, state.focus)), measures, unchanged, blind, normal ? answers(state) : Map.of());
+    }
+
+    private static Map<String, String> answers(CaseState state) {
+        Map<String, String> answers = new HashMap<>();
+        for (StepSent sent : state.blockSent) answers.put(sent.record.stepId(), cut(sent.record.receivedResponse()));
+        return answers;
+    }
+
+    /**
+     * How the other person's answer relates to the one I got for the same step in the normal run. A hint for the reader, never
+     * a verdict: a public page looks the same to everybody, and a refusal may come as 200.
+     */
+    static String comparedWithMine(String mine, String theirs) {
+        if (mine == null || mine.isBlank() || theirs == null || theirs.isBlank()) return "compare the response";
+        RawHttpMessage a = RawHttpMessage.parse(mine.getBytes(StandardCharsets.UTF_8)), b = RawHttpMessage.parse(cut(theirs).getBytes(StandardCharsets.UTF_8));
+        ResponseDiff.Result diff = ResponseDiff.diff(a, b, DiffIgnoreRules.builtIn());
+        if (diff.bodiesIdentical()) return diff.refSize() == 0 ? "the answer is empty, as mine was in the normal run" : "the answer is the same as mine in the normal run";
+        if (!diff.json()) return "the answer differs from mine in the normal run (" + diff.otherSize() + " bytes, mine " + diff.refSize() + "); compare the response";
+        long same = diff.count(ResponseDiff.Change.SAME), changed = diff.count(ResponseDiff.Change.CHANGED);
+        String missing = names(diff, ResponseDiff.Change.REMOVED), extra = names(diff, ResponseDiff.Change.ADDED);
+        if (missing.isEmpty() && extra.isEmpty()) return "the answer has the same fields as mine in the normal run" + (changed == 0 ? "" : "; other values in " + names(diff, ResponseDiff.Change.CHANGED));
+        if (same + changed == 0) return "the answer has none of the fields I got in the normal run, only " + (extra.isEmpty() ? "an empty body" : extra) + ": this may be a refusal sent as a success";
+        return "the answer differs from mine in the normal run: " + (missing.isEmpty() ? "" : "without " + missing) + (missing.isEmpty() || extra.isEmpty() ? "" : ", ") + (extra.isEmpty() ? "" : "with " + extra + " added");
+    }
+
+    private static String names(ResponseDiff.Result diff, ResponseDiff.Change change) {
+        List<String> names = diff.fields().stream().filter(field -> !field.ignored() && field.change() == change).map(field -> field.path().replaceFirst("^\\$\\.", "")).toList();
+        return names.stream().limit(3).collect(java.util.stream.Collectors.joining(", ")) + (names.size() > 3 ? " and " + (names.size() - 3) + " more" : "");
     }
 
     private Readings readValues(CaseState state) {
@@ -792,7 +825,7 @@ public final class ScenarioRunner {
     private record Readings(Map<ValueKey, String> values, int atRequests, boolean success) { }
     private record StepSent(StepExecutionRecord record, Scenario.Who who, String label) { }
     private record ExpectedStep(String id, String label) { }
-    private record CaseOutcome(ScenarioResult result, Map<Integer, BigDecimal> measures, String unchangedFailure, boolean blind) { }
+    private record CaseOutcome(ScenarioResult result, Map<Integer, BigDecimal> measures, String unchangedFailure, boolean blind, Map<String, String> answers) { }
     private static final class RequestLimit extends RuntimeException { }
     private static final class Stopped extends RuntimeException { }
     private static final class CaseState {
@@ -800,7 +833,7 @@ public final class ScenarioRunner {
         CaseState(RunState run, Map<String, String> context, Variant variant, String label) { this.run = run; this.context = context; this.mutation = variant.mutation; this.order = variant.order; this.label = label; }
     }
     private static final class RunState {
-        final Scenario scenario; final ScenarioSetup setup; final Consumer<ScenarioResult> results; final Consumer<Progress> progress; final Memory memory = new Memory(); int cases; int requests; int runtimeFailures, blind; Map<Integer, BigDecimal> normal = Map.of(); Readings after; CaseState current;
+        final Scenario scenario; final ScenarioSetup setup; final Consumer<ScenarioResult> results; final Consumer<Progress> progress; final Memory memory = new Memory(); int cases; int requests; int runtimeFailures, blind; Map<Integer, BigDecimal> normal = Map.of(); Map<String, String> normalAnswers = Map.of(); Readings after; CaseState current;
         final List<String> warnings = new ArrayList<>(); final Map<Integer, Integer> refusals = new TreeMap<>(); int accepted; boolean steady;
         RunState(Scenario scenario, ScenarioSetup setup, Consumer<ScenarioResult> results, Consumer<Progress> progress) { this.scenario = scenario; this.setup = setup; this.results = results; this.progress = progress; }
         void emit(ScenarioResult result) { current = null; results.accept(result); cases++; }

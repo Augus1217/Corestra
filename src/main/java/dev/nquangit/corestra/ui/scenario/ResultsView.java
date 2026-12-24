@@ -13,6 +13,7 @@ import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.execution.OrganizerLog;
 import dev.nquangit.corestra.scenario.ScenarioReport;
 import dev.nquangit.corestra.scenario.ScenarioResult;
+import dev.nquangit.corestra.scenario.ScenarioRun;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
 import dev.nquangit.corestra.ui.component.BurpIssueForm;
 import dev.nquangit.corestra.ui.component.EmptyHint;
@@ -44,6 +45,7 @@ import java.awt.FlowLayout;
 import java.awt.Font;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -57,9 +59,13 @@ final class ResultsView extends JPanel {
     private final List<ScenarioResult> all = new ArrayList<>();
     private final ResultModel model = new ResultModel();
     private final JTable table = EmptyHint.table(model, "No matching results.");
-    private final SegmentedControl<Boolean> filter = new SegmentedControl<Boolean>()
-            .addSegment(false, "All", "Every case")
-            .addSegment(true, "Findings", "Proven, check and no-verdict cases");
+    private enum Show { ALL, FINDINGS, CHANGED }
+    private final SegmentedControl<Show> filter = new SegmentedControl<Show>()
+            .addSegment(Show.ALL, "All", "Every case")
+            .addSegment(Show.FINDINGS, "Findings", "Proven, check and no-verdict cases")
+            .addSegment(Show.CHANGED, "Changed", "Cases whose result is not the one they had before this run");
+    private final JLabel when = new JLabel();
+    private Map<String, ScenarioResult.Verdict> before = Map.of();
     private final JLabel detailTitle = new JLabel("Result");
     private final StatusPill detailPill = new StatusPill("", UiPalette.Tone.MUTED);
     private final WrappedText reasons = new WrappedText("", 380);
@@ -87,7 +93,7 @@ final class ResultsView extends JPanel {
     ResultsView(MontoyaApi api, Consumer<String> again, Runnable saveReport) {
         super(new BorderLayout());
         this.api = api;
-        save.setToolTipText("Every case, and the requests of all but the OK ones, as a Markdown file. Results are lost when Burp closes.");
+        save.setToolTipText("Every case, and the requests of all but the OK ones, as a Markdown file. The Burp project keeps the last run of each scenario, with requests for findings only.");
         save.addActionListener(event -> saveReport.run());
         this.again = again;
         sent = new SentView(api, () -> selected() == null ? scenarioName : selected().label());
@@ -99,8 +105,10 @@ final class ResultsView extends JPanel {
 
     List<ScenarioResult> rows() { return List.copyOf(all); }
 
-    void begin(String scenarioName, String about) {
+    /** @param before what was known of each case before this run, by label */
+    void begin(String scenarioName, String about, Map<String, ScenarioResult.Verdict> before) {
         clear();
+        this.before = before;
         this.scenarioName = scenarioName;
         scenarioAbout = about;
         cards.show(card, RESULTS);
@@ -111,6 +119,10 @@ final class ResultsView extends JPanel {
         selectedNumber = null;
         userPicked = false;
         summary = null;
+        before = Map.of();
+        when.setText("");
+        filter.setSelected(Show.ALL);
+        filter.setSegmentEnabled(Show.CHANGED, false);
         save.setEnabled(false);
         warn(List.of());
         refreshRows(false);
@@ -130,14 +142,27 @@ final class ResultsView extends JPanel {
     ScenarioRunner.Summary summary() { return summary; }
 
     /** Shows the rows of an earlier run again. */
-    void restore(String scenarioName, String about, List<ScenarioResult> rows, ScenarioRunner.Summary summary) {
-        begin(scenarioName, about);
-        add(rows);
-        finish(summary);
+    void restore(String scenarioName, String about, ScenarioRun run) {
+        begin(scenarioName, about, run.before());
+        add(run.rows());
+        finish(run.summary(), run.at());
     }
 
-    void finish(ScenarioRunner.Summary summary) {
+    Map<String, ScenarioResult.Verdict> before() { return before; }
+
+    /** Cases whose result is not the one known before this run. */
+    long changed() { return all.stream().filter(row -> was(row) != null).count(); }
+
+    /** The earlier verdict of the case when it was another one, else null. */
+    private ScenarioResult.Verdict was(ScenarioResult row) {
+        ScenarioResult.Verdict earlier = before.get(label(row));
+        return earlier == row.verdict() ? null : earlier;
+    }
+
+    void finish(ScenarioRunner.Summary summary, long at) {
         this.summary = summary;
+        when.setText("Run " + java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault())));
+        filter.setSegmentEnabled(Show.CHANGED, changed() > 0);
         save.setEnabled(!all.isEmpty());
         List<String> lines = new ArrayList<>(summary.warnings());
         if (summary.end() == ScenarioRunner.End.FAILED) lines.addFirst((summary.note().startsWith("Nothing was tested") ? "" : "Not finished: ") + summary.note());
@@ -149,7 +174,7 @@ final class ResultsView extends JPanel {
     void selectResult(int number) {
         selectedNumber = number;
         userPicked = true;
-        filter.setSelected(false);
+        filter.setSelected(Show.ALL);
         refreshRows(true);
         showDetail();
     }
@@ -277,16 +302,18 @@ final class ResultsView extends JPanel {
         }.execute();
     }
 
-    static final String AGAIN = "Again: ";
-    private static String label(ScenarioResult row) { return row.label().startsWith(AGAIN) ? row.label().substring(AGAIN.length()) : row.label(); }
+    private static String label(ScenarioResult row) { return ScenarioRun.label(row); }
 
     private JComponent results() {
-        filter.setSelected(false);
+        filter.setSelected(Show.ALL);
+        filter.setSegmentEnabled(Show.CHANGED, false);
+        when.setForeground(UiPalette.muted());
         filter.addChangeListener(ignored -> {
             refreshRows(false);
         });
         JPanel left0 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3)), right0 = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 3));
         left0.add(filter);
+        right0.add(when);
         right0.add(save);
         JPanel filters = new JPanel(new BorderLayout());
         filters.add(left0, BorderLayout.WEST);
@@ -408,7 +435,7 @@ final class ResultsView extends JPanel {
         detailTitle.setText(row == null ? "Result" : row.label());
         detailPill.setText(row == null ? "" : verdict(row.verdict()));
         detailPill.setTone(row == null ? UiPalette.Tone.MUTED : tone(row.verdict()));
-        reasons.setText(row == null ? "" : row.reasons().isEmpty() ? "Nothing broke a check." : String.join("\n", row.reasons()));
+        reasons.setText(row == null ? "" : (was(row) == null ? "" : "Before this run: " + verdict(was(row)) + "\n") + (row.reasons().isEmpty() ? "Nothing broke a check." : String.join("\n", row.reasons())));
         reasons.setCaretPosition(0);
         valuesModel.set(row == null ? List.of() : row.values());
         sent.show(row == null ? List.of() : row.sent(), row == null ? 0 : row.focus());
@@ -439,8 +466,9 @@ final class ResultsView extends JPanel {
     private final class ResultModel extends AbstractTableModel {
         private List<ScenarioResult> shown = List.of();
         void refresh() {
-            shown = ResultOrder.ordered(all.stream().filter(row -> !Boolean.TRUE.equals(filter.getSelected())
-                    || row.verdict() != ScenarioResult.Verdict.OK).toList());
+            Show show = filter.getSelected();
+            shown = ResultOrder.ordered(all.stream().filter(row -> show == Show.FINDINGS ? row.verdict() != ScenarioResult.Verdict.OK
+                    : show != Show.CHANGED || was(row) != null).toList());
             fireTableDataChanged();
         }
         ScenarioResult row(int row) { return row < 0 || row >= shown.size() ? null : shown.get(row); }
@@ -454,7 +482,7 @@ final class ResultsView extends JPanel {
                 case 0 -> result.number();
                 case 1 -> result.label();
                 case 2 -> result.verdict();
-                default -> result.reasons().isEmpty() ? "Nothing broke a check" : result.verdict() == ScenarioResult.Verdict.OK ? String.join("; ", result.reasons()) : result.reasons().getFirst();
+                default -> (was(result) == null ? "" : "Was " + verdict(was(result)) + ". ") + (result.reasons().isEmpty() ? "Nothing broke a check" : result.verdict() == ScenarioResult.Verdict.OK ? String.join("; ", result.reasons()) : result.reasons().getFirst());
             };
         }
     }

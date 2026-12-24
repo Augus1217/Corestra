@@ -72,6 +72,25 @@ public final class StoredScenarioProject implements ScenarioProject {
         load(); setups.put(scenarioId, Objects.requireNonNull(setup)); save();
     }
 
+    /** One entry per scenario, so that a run rewrites only its own results. */
+    static final String RUN_KEY = STORAGE_KEY + ".run.";
+
+    @Override public Optional<ScenarioRun> lastRun(String scenarioId) {
+        String key = RUN_KEY + scenarioId, raw = data.getString(key);
+        if (raw == null || raw.isBlank()) return Optional.empty();
+        try { return Optional.ofNullable(JSON.readValue(raw, ScenarioRun.class)); }
+        catch (Exception unreadable) {
+            Quarantine.move(data, "Scenario results", key, key + ".quarantine", raw, unreadable);
+            return Optional.empty();
+        }
+    }
+
+    @Override public void saveRun(String scenarioId, ScenarioRun run) {
+        if (run == null) { data.deleteString(RUN_KEY + scenarioId); return; }
+        try { data.setString(RUN_KEY + scenarioId, JSON.writeValueAsString(run.forStorage())); }
+        catch (Exception failed) { throw new IllegalStateException("Could not store the results", failed); }
+    }
+
     private void save() {
         try {
             if (functions.isEmpty() && setups.isEmpty()) { data.deleteString(STORAGE_KEY); read = null; return; }

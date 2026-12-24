@@ -1,0 +1,70 @@
+package dev.nquangit.corestra.scenario;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The last run of one scenario in this project.
+ *
+ * @param at     when it ended, epoch milliseconds
+ * @param before what was last known of each case before this run, by case label; empty after the first run
+ */
+public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<ScenarioResult> rows, Map<String, ScenarioResult.Verdict> before) {
+    /** Starts the label of a case that was run once more by hand. */
+    public static final String AGAIN = "Again: ";
+    /** Characters of requests and responses stored with the project per scenario; findings come first. */
+    static final int STORED_TEXT = 1_000_000;
+    /** Requests listed (without their text) for the cases that were OK. */
+    static final int STORED_OK_REQUESTS = 5_000;
+
+    public ScenarioRun {
+        rows = rows == null ? List.of() : List.copyOf(rows);
+        before = before == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(before));
+        summary = summary == null ? new ScenarioRunner.Summary(ScenarioRunner.End.STOPPED, rows.size(), 0, "") : summary;
+    }
+
+    /** The name of the case, also for a row that was run again. */
+    public static String label(ScenarioResult row) { return row.label().startsWith(AGAIN) ? row.label().substring(AGAIN.length()) : row.label(); }
+
+    /** What is known of each case after this run. A case that got no verdict this time keeps the one it had. */
+    public Map<String, ScenarioResult.Verdict> known() {
+        Map<String, ScenarioResult.Verdict> known = new LinkedHashMap<>(before.size() > ScenarioPlanner.MAX_CASES ? Map.of() : before); // renamed cases do not pile up
+        for (ScenarioResult row : rows) if (row.verdict() == ScenarioResult.Verdict.NO_ANSWER) known.putIfAbsent(label(row), row.verdict()); else known.put(label(row), row.verdict());
+        return known;
+    }
+
+    /** Every verdict, reason and value, but request texts only for findings and only up to {@link #STORED_TEXT}. */
+    ScenarioRun forStorage() {
+        ScenarioResult[] out = new ScenarioResult[rows.size()];
+        long[] left = {STORED_TEXT};
+        int listed = 0;
+        for (ScenarioResult.Verdict verdict : ScenarioResult.Verdict.values()) for (int i = 0; i < out.length; i++) {
+            ScenarioResult row = rows.get(i);
+            if (row.verdict() != verdict) continue;
+            boolean ok = verdict == ScenarioResult.Verdict.OK;
+            if (ok && (listed += row.sent().size()) > STORED_OK_REQUESTS) {
+                List<String> reasons = new ArrayList<>(row.reasons());
+                reasons.add("Its requests were not stored with the project, to save space");
+                out[i] = new ScenarioResult(row.number(), row.label(), row.cell(), verdict, reasons, row.values(), List.of(), 0);
+            } else out[i] = with(row, row.sent().stream().map(sent -> {
+                long size = sent.request().length() + (long) sent.response().length();
+                if (ok || size > left[0]) return bare(sent);
+                left[0] -= size;
+                return sent;
+            }).toList());
+        }
+        return new ScenarioRun(at, summary, List.of(out), before);
+    }
+
+    public ScenarioRun withoutTexts() { return new ScenarioRun(at, summary, rows.stream().map(row -> with(row, row.sent().stream().map(ScenarioRun::bare).toList())).toList(), before); }
+
+    public long textSize() { return rows.stream().flatMap(row -> row.sent().stream()).mapToLong(sent -> sent.request().length() + (long) sent.response().length()).sum(); }
+
+    private static ScenarioResult.Sent bare(ScenarioResult.Sent sent) {
+        return sent.request().isEmpty() && sent.response().isEmpty() ? sent : new ScenarioResult.Sent(sent.step(), sent.who(), sent.status(), "", "", sent.problem(), true, sent.origin());
+    }
+    private static ScenarioResult with(ScenarioResult row, List<ScenarioResult.Sent> sent) { return new ScenarioResult(row.number(), row.label(), row.cell(), row.verdict(), row.reasons(), row.values(), sent, row.focus()); }
+}

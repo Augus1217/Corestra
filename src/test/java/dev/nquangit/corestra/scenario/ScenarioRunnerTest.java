@@ -105,6 +105,16 @@ class ScenarioRunnerTest {
         };
     }
 
+    @Test void theOtherPersonsAnswerIsComparedWithMine() {
+        String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n", mine = head + "{\"id\":1,\"total\":5,\"by\":\"alice\"}";
+        assertEquals("the answer is the same as mine in the normal run", ScenarioRunner.comparedWithMine(mine, mine));
+        assertEquals("the answer has the same fields as mine in the normal run; other values in total", ScenarioRunner.comparedWithMine(mine, mine.replace("5", "9")));
+        assertTrue(ScenarioRunner.comparedWithMine(mine, head + "{\"error\":\"no\"}").contains("only error: this may be a refusal"));
+        assertEquals("the answer differs from mine in the normal run: without total", ScenarioRunner.comparedWithMine(mine, head + "{\"id\":1,\"by\":\"alice\"}"));
+        assertTrue(ScenarioRunner.comparedWithMine("HTTP/1.1 200 OK\r\n\r\n<p>a</p>", "HTTP/1.1 200 OK\r\n\r\n<p>other</p>").contains("12 bytes, mine 8"));
+        assertEquals("compare the response", ScenarioRunner.comparedWithMine(null, mine));
+    }
+
     @Test void refusingEverythingIsSaidSoInsteadOfAPlainOk() {
         List<ScenarioResult> results = new ArrayList<>();
         var summary = runWith(counted(Scenario.When.ACCEPTED), 100, answering(n -> 401, () -> "5"), results, null);

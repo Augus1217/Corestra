@@ -165,6 +165,35 @@ class ScenarioCoreTest {
         assertNull(data.get(StoredScenarioProject.STORAGE_KEY + ".quarantine"));
     }
 
+    @Test void anUnknownFieldIsReportedOnItsOwnLine() {
+        assertTrue(assertThrows(java.io.IOException.class, () -> ScenarioFolder.read("nope: 1")).getMessage().startsWith("Line 1: "));
+        assertTrue(assertThrows(java.io.IOException.class, () -> ScenarioFolder.read("corestra: scenario\nversion: 1\nrun:\n  - call: pay\n    wiht: {amount: 1}\n")).getMessage().startsWith("Line 5: "));
+    }
+
+    @Test void theLastRunIsStoredWithTheRequestsOfFindingsOnly() {
+        Map<String, String> data = new HashMap<>(); Persistence persistence = persistence(data);
+        var ok = new ScenarioResult(1, "a", "", ScenarioResult.Verdict.OK, List.of("fine"), List.of(), List.of(new ScenarioResult.Sent("1 x", "me", 200, "REQ", "RES", "", false, "https://t")), 0);
+        var proven = new ScenarioResult(2, "b", "", ScenarioResult.Verdict.PROVEN, List.of("gain"), List.of(new ScenarioResult.Value("v", "1", "2")), ok.sent(), 0);
+        var huge = new ScenarioResult(3, "c", "", ScenarioResult.Verdict.PROVEN, List.of(), List.of(), List.of(new ScenarioResult.Sent("1 x", "me", 200, "REQ", "R".repeat(ScenarioRun.STORED_TEXT), "", false, "")), 0);
+        var summary = new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 3, 3, "", List.of("doubt"));
+        new StoredScenarioProject(persistence).saveRun("s", new ScenarioRun(5, summary, List.of(ok, proven, huge), Map.of("b", ScenarioResult.Verdict.OK)));
+        ScenarioRun read = new StoredScenarioProject(persistence).lastRun("s").orElseThrow();
+        assertEquals(summary, read.summary());
+        assertEquals(proven, read.rows().get(1));
+        assertTrue(read.rows().getFirst().sent().getFirst().dropped());
+        assertTrue(read.rows().get(2).sent().getFirst().dropped());
+        assertEquals(Map.of("b", ScenarioResult.Verdict.OK), read.before());
+        new StoredScenarioProject(persistence).saveRun("s", null);
+        assertTrue(data.isEmpty());
+    }
+
+    @Test void aCaseWithoutAVerdictKeepsWhatWasKnownOfIt() {
+        java.util.function.BiFunction<String, ScenarioResult.Verdict, ScenarioResult> row = (label, verdict) -> new ScenarioResult(1, label, "", verdict, List.of(), List.of(), List.of(), 0);
+        var run = new ScenarioRun(1, null, List.of(row.apply("a", ScenarioResult.Verdict.NO_ANSWER), row.apply("b", ScenarioResult.Verdict.PROVEN), row.apply(ScenarioRun.AGAIN + "b", ScenarioResult.Verdict.OK)),
+                Map.of("a", ScenarioResult.Verdict.PROVEN));
+        assertEquals(Map.of("a", ScenarioResult.Verdict.PROVEN, "b", ScenarioResult.Verdict.OK), run.known());
+    }
+
     @Test void projectStoreQuarantinesUnreadableJson() {
         Map<String, String> data = new HashMap<>(); data.put(StoredScenarioProject.STORAGE_KEY, "{");
         new StoredScenarioProject(persistence(data));
