@@ -73,6 +73,127 @@ class ScenarioRunnerTest {
         assertTrue(results.getFirst().sent().stream().anyMatch(sent -> sent.step().endsWith("at once 4/4")));
     }
 
+    /** Runs action / balance flows of one step each with the given caller. */
+    private static ScenarioRunner.Summary runWith(Scenario scenario, int maxRequests, FlowCaller caller, List<ScenarioResult> results, String only) {
+        FlowDefinition action = flow("action", "Action"), balance = flow("balance", "Balance");
+        Map<String, ProjectFunction> functions = Map.of("action", new ProjectFunction("action", "Action", action.id(), Map.of(), Map.of()),
+                "balance", new ProjectFunction("balance", "Balance", balance.id(), Map.of(), Map.of("balance", ProjectFunction.Slot.variable("balance"))));
+        Map<String, FlowDefinition> flows = Map.of(action.id(), action, balance.id(), balance);
+        var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id))), caller);
+        runner.settleMillis = 0;
+        ScenarioSetup setup = new ScenarioSetup(Map.of("action", new ScenarioSetup.Passed("action", Map.of()), "balance", new ScenarioSetup.Passed("balance", Map.of())),
+                Map.of(), "", "", List.of(), maxRequests, 0);
+        return runner.run(scenario, setup, only, results::add, ignored -> { });
+    }
+
+    /** Repeats "action" for n = 1, 2, 3; the balance may not change when it was accepted. */
+    private static Scenario counted(Scenario.When when) {
+        Scenario race = raceScenario("{{n}}");
+        return race.withRun(List.of(Scenario.Block.vary("n", "1, 2, 3", List.of(Scenario.Block.repeat("{{n}}", List.of(Scenario.Block.call("action", null, Map.of())))))))
+                .withRules(List.of(Scenario.Rule.change("balance", "balance", Scenario.Compare.AT_MOST, "0", when)));
+    }
+
+    private static FlowCaller answering(java.util.function.IntUnaryOperator statusOfAction, java.util.function.Supplier<String> balance) {
+        AtomicInteger calls = new AtomicInteger();
+        return (flow, profile, variables) -> {
+            Map<String, String> out = new HashMap<>(variables);
+            boolean read = flow.name().equals("balance");
+            if (read && balance.get() != null) out.put("balance", balance.get());
+            int status = read ? 200 : statusOfAction.applyAsInt(calls.incrementAndGet());
+            return new FlowCaller.Called(List.of(record(flow.steps().getFirst(), status, status > 0, ExecutionFailureType.NONE)), out, status == 0 ? "connection refused" : "");
+        };
+    }
+
+    @Test void refusingEverythingIsSaidSoInsteadOfAPlainOk() {
+        List<ScenarioResult> results = new ArrayList<>();
+        var summary = runWith(counted(Scenario.When.ACCEPTED), 100, answering(n -> 401, () -> "5"), results, null);
+        assertEquals(ScenarioRunner.End.DONE, summary.end());
+        assertTrue(summary.warnings().getFirst().startsWith("Every call was refused (401 × 3)"), summary.toString());
+        assertTrue(results.getFirst().reasons().getFirst().startsWith("It was refused with 401"), results.getFirst().toString());
+    }
+
+    @Test void anOkSaysWhatWasSeen() {
+        List<ScenarioResult> results = new ArrayList<>();
+        assertEquals(List.of(), runWith(counted(Scenario.When.ALWAYS), 100, answering(n -> 200, () -> "5"), results, null).warnings());
+        assertEquals(List.of("balance of me did not change (limit: at most 0)"), results.getFirst().reasons());
+    }
+
+    @Test void nothingIsSentWhenTheValueCannotBeRead() {
+        AtomicInteger actions = new AtomicInteger();
+        for (String broken : new String[]{null, "12 items, 5 left"}) {
+            List<ScenarioResult> results = new ArrayList<>();
+            var summary = runWith(counted(Scenario.When.ALWAYS), 100, answering(n -> actions.incrementAndGet() + 199, () -> broken), results, null);
+            assertEquals(ScenarioRunner.End.FAILED, summary.end());
+            assertTrue(summary.note().startsWith("Nothing was tested"), summary.note());
+            assertEquals(1, results.size());
+            assertFalse(results.getFirst().sent().isEmpty(), "the read is there to look at");
+        }
+        assertEquals(0, actions.get());
+    }
+
+    @Test void aRefusedLastCallDoesNotHideWhatTheAcceptedOnesDid() {
+        AtomicInteger money = new AtomicInteger();
+        List<ScenarioResult> results = new ArrayList<>();
+        runWith(counted(Scenario.When.ACCEPTED), 100, answering(n -> { if (n == 2) money.incrementAndGet(); return n == 2 ? 200 : 409; }, () -> "" + money.get()), results, null);
+        assertEquals(ScenarioResult.Verdict.PROVEN, results.get(1).verdict(), results.toString());
+        assertEquals("balance of me changed by +1 (limit: at most 0)", results.get(1).reasons().getFirst());
+    }
+
+    @Test void aRefusedCopyAfterTheLastStepDoesNotSkipTheCheck() {
+        List<ScenarioResult> results = new ArrayList<>();
+        AtomicInteger money = new AtomicInteger();
+        FlowDefinition action = flow("action", "Action"), worth = flow("worth", "Worth");
+        Map<String, ProjectFunction> functions = Map.of("action", new ProjectFunction("action", "Action", action.id(), Map.of(), Map.of()),
+                "worth", new ProjectFunction("worth", "Worth", worth.id(), Map.of(), Map.of("value", ProjectFunction.Slot.variable("value"))));
+        FlowCaller caller = (flow, who, variables) -> {
+            List<StepExecutionRecord> records = new ArrayList<>();
+            for (FlowStep step : flow.steps()) {
+                boolean copy = step.id().contains("-scenario-");
+                if (flow.name().equals("action")) money.addAndGet(copy ? 5 : 1); // the copy pays although it says 409
+                records.add(record(step, copy ? 409 : 200, true, ExecutionFailureType.NONE));
+            }
+            Map<String, String> out = new HashMap<>(variables); out.put("value", "" + money.get());
+            return new FlowCaller.Called(records, out, "");
+        };
+        Scenario scenario = simpleScenario(true).withRules(List.of(Scenario.Rule.change("worth", "value", Scenario.Compare.AT_MOST, "normal", Scenario.When.ACCEPTED)));
+        var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.of(id.equals(action.id()) ? action : worth)), caller);
+        runner.settleMillis = 0;
+        runner.run(scenario, ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("action", Map.of()), "worth", new ScenarioSetup.Passed("worth", Map.of()))), results::add, ignored -> { });
+        assertEquals(ScenarioResult.Verdict.PROVEN, results.getLast().verdict(), results.toString());
+    }
+
+    @Test void aCaseCutByTheLimitStaysWithWhatItSent() {
+        List<ScenarioResult> results = new ArrayList<>();
+        var summary = runWith(counted(Scenario.When.ALWAYS), 5, answering(n -> 200, () -> "5"), results, null); // 2 reads, case 1: 1 + 1 read, case 2: 1 of 2
+        assertEquals(ScenarioRunner.End.REQUEST_LIMIT, summary.end());
+        assertEquals(ScenarioResult.Verdict.NO_ANSWER, results.getLast().verdict());
+        assertTrue(results.getLast().reasons().getFirst().contains("after 1 request of it"), results.getLast().toString());
+        assertEquals(1, results.getLast().sent().size());
+    }
+
+    @Test void aValueThatMovesOnItsOwnIsReported() {
+        AtomicInteger clock = new AtomicInteger();
+        var summary = runWith(counted(Scenario.When.ALWAYS), 100, answering(n -> 200, () -> "" + clock.incrementAndGet()), new ArrayList<>(), null);
+        assertTrue(summary.warnings().getFirst().contains("changed on its own before anything was tested"), summary.toString());
+    }
+
+    @Test void aDeadServerStopsTheRun() {
+        List<ScenarioResult> results = new ArrayList<>();
+        Scenario many = counted(Scenario.When.ALWAYS);
+        many = many.withRun(List.of(Scenario.Block.vary("n", "1..40", many.run().getFirst().blocks())));
+        var summary = runWith(many, 5000, answering(n -> 0, () -> "5"), results, null);
+        assertEquals(ScenarioRunner.End.FAILED, summary.end());
+        assertEquals(10, results.size());
+        assertTrue(summary.note().contains("without an answer: connection refused"), summary.note());
+    }
+
+    @Test void oneCaseCanRunAlone() {
+        List<ScenarioResult> results = new ArrayList<>();
+        assertEquals(ScenarioRunner.End.DONE, runWith(counted(Scenario.When.ALWAYS), 100, answering(n -> 200, () -> "5"), results, "n = 2").end());
+        assertEquals(List.of("n = 2"), results.stream().map(ScenarioResult::label).toList());
+        assertTrue(runWith(counted(Scenario.When.ALWAYS), 100, answering(n -> 200, () -> "5"), results, "n = 9").note().contains("no longer has the case"));
+    }
+
     @Test void aSimultaneousCallWithoutAnAnswerIsNeverOk() {
         FlowDefinition action = new FlowDefinition("action-flow", "action", "", true, List.of(step("target", "Target", "POST", "")), null, null, null);
         FlowDefinition balance = flow("balance", "Balance");

@@ -210,11 +210,16 @@ final class FunctionsView extends JPanel {
     private void done(ProjectFunction function, ScenarioRunner.Tried tried) {
         trying = null;
         tryButton.setText("▶ Try once");
-        if (selected() == null || !selected().id().equals(function.id())) return; // another function is on screen now
-        String values = tried.outputs().entrySet().stream().map(e -> e.getKey() + " = " + e.getValue()).collect(Collectors.joining("\n"));
-        boolean worked = tried.problem().isBlank();
+        if (selected() == null || !selected().id().equals(function.id())) { // another function is on screen now
+            Toast.info(this, function.name() + " was tried: " + (tried.problem().isBlank() ? "it answered" : tried.problem()));
+            return;
+        }
+        String values = tried.outputs().entrySet().stream().map(e -> e.getKey() + " = " + ScenarioRunner.readAs(e.getValue())).collect(Collectors.joining("\n"));
+        int status = tried.sent().isEmpty() ? 0 : tried.sent().getLast().status();
+        String problem = !tried.problem().isBlank() ? tried.problem() : status >= 400 ? "The server refused it: the last request was answered " + status : "";
+        boolean worked = problem.isBlank();
         outcome.setForeground(worked ? UiPalette.Tone.OK.foreground() : UiPalette.Tone.BAD.foreground());
-        outcome.setText(worked ? values.isEmpty() ? "Worked. This function returns nothing." : values : tried.problem() + (values.isEmpty() ? "" : "\n" + values));
+        outcome.setText(worked ? values.isEmpty() ? "Worked. This function returns nothing." : values : problem + (values.isEmpty() ? "" : "\n" + values));
         sent.show(tried.sent(), Math.max(0, tried.sent().size() - 1));
     }
 

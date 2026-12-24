@@ -158,6 +158,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private boolean setupDirty;
     private boolean saveFailed;
     private boolean running;
+    private String runningOnly;
     private boolean fillingPeople;
     private boolean closed;
     private long runButtonChangedAt;
@@ -181,7 +182,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         setupSave.setRepeats(false);
         drain.setRepeats(true);
         drain.start();
-        results = new ResultsView(api);
+        results = new ResultsView(api, this::runAgain);
         plan = new ScenarioCanvas(() -> scenario, selected -> { if (selected != null) openEditor(selected); }, null);
         forms = new ScenarioForms(editor, () -> scenario, formActions());
         canvas = new ScenarioCanvas(() -> scenario, this::select, canvasActions());
@@ -510,7 +511,12 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
 
     private void limitsChanged() {
-        try { changeSetup(setup.withLimits(Integer.parseInt(maxRequests.getText().strip()), Integer.parseInt(waitMillis.getText().strip()))); }
+        try {
+            int most = Integer.parseInt(maxRequests.getText().strip()), wait = Integer.parseInt(waitMillis.getText().strip());
+            changeSetup(setup.withLimits(most, wait));
+            if (setup.maxRequests() != most || setup.waitMillis() != wait)
+                Toast.warn(this, "Limits go from 1 to 20000 requests and from 0 to 60000 ms; now " + setup.maxRequests() + " requests, " + setup.waitMillis() + " ms");
+        }
         catch (NumberFormatException notANumber) { Toast.warn(this, "Limits are whole numbers"); }
         maxRequests.setText(String.valueOf(setup.maxRequests())); // also when it was out of range
         waitMillis.setText(String.valueOf(setup.waitMillis()));
@@ -541,7 +547,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         view.setSegmentEnabled(View.STEPS, changed != null);
         if (changed == null && view.getSelected() == View.STEPS) view.setSelected(View.PLAN);
         List<ScenarioPlanner.Cell> cells;
-        try { cells = changed == null ? List.of() : planner.cells(changed.mutate(), setup); } catch (RuntimeException failure) { cells = List.of(); }
+        try { cells = changed == null ? List.of() : planner.cells(changed.mutate(), setup); } catch (RuntimeException failure) { cells = List.of(); ioError("Could not list the steps of the flow", failure); }
         matrix.show(cells, changed == null ? List.of() : changed.changes());
         matrix.results(results.rows());
     }
@@ -584,7 +590,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
 
     private List<FlowDefinition> safeFlows() {
-        try { return List.copyOf(flows.get()); } catch (RuntimeException failure) { return List.of(); }
+        try { return List.copyOf(flows.get()); } catch (RuntimeException failure) { ioError("Could not read the flows", failure); return List.of(); }
     }
 
     static String signature(ProjectFunction function) {
@@ -663,7 +669,10 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     /** The people of the project by unique name, after "nobody in particular". */
     static List<Person> choices(Supplier<List<Person>> people, String none) {
         List<Person> values;
-        try { values = List.copyOf(people.get()); } catch (RuntimeException failure) { values = List.of(); }
+        try { values = List.copyOf(people.get()); } catch (RuntimeException failure) {
+            values = List.of();
+            CorestraLog.report(CorestraLog.Area.SCENARIOS, "Scenarios", "Could not list the sessions: " + message(failure));
+        }
         List<String> labels = UniqueLabels.of(values.stream().map(Person::name).toList());
         List<Person> choices = new ArrayList<>(List.of(new Person("", none)));
         for (int i = 0; i < values.size(); i++) choices.add(new Person(values.get(i).id(), labels.get(i)));
@@ -686,7 +695,25 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             combo.setSelectedIndex(i);
             return;
         }
-        combo.setSelectedIndex(0);
+        combo.addItem(new Person(id, GONE)); // never shown as "As captured": that is not who would be sent
+        combo.setSelectedIndex(combo.getItemCount() - 1);
+    }
+
+    private static final String GONE = "Deleted session";
+
+    /** The planner's estimate, plus what only this page knows: a chosen person that no longer exists. */
+    private ScenarioPlanner.Estimate estimate(Scenario scenario, ScenarioSetup setup, java.util.Set<String> known) {
+        ScenarioPlanner.Estimate value = planner.estimate(scenario, setup);
+        if (known.contains(setup.me()) && (!ScenarioPlanner.usesOther(scenario) || known.contains(setup.other()))) return value;
+        List<String> problems = new ArrayList<>(value.problems());
+        problems.add("The session chosen under Run as was deleted; choose another");
+        return new ScenarioPlanner.Estimate(problems, value.cases(), value.requests());
+    }
+
+    private java.util.Set<String> knownPeople() {
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        for (int i = 0; i < me.getItemCount(); i++) if (!me.getItemAt(i).name().equals(GONE)) ids.add(me.getItemAt(i).id());
+        return ids;
     }
 
     private void peopleChanged() {
@@ -818,14 +845,20 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         long generation = estimateGeneration.incrementAndGet();
         Scenario snapshot = scenario;
         ScenarioSetup setupSnapshot = setup;
+        java.util.Set<String> known = knownPeople();
         background.execute(() -> {
             ScenarioPlanner.Estimate next;
-            try { next = planner.estimate(snapshot, setupSnapshot); }
-            catch (RuntimeException failure) { next = new ScenarioPlanner.Estimate(List.of(message(failure)), 0, 0); }
+            List<String> names = List.of();
+            try {
+                next = estimate(snapshot, setupSnapshot, known);
+                if (next.problems().isEmpty()) names = runner.cases(snapshot, setupSnapshot, 500);
+            } catch (RuntimeException failure) { next = new ScenarioPlanner.Estimate(List.of(message(failure)), 0, 0); }
             ScenarioPlanner.Estimate value = next;
+            List<String> cases = names;
             SwingUtilities.invokeLater(() -> {
                 if (closed || generation != estimateGeneration.get() || scenario != snapshot || setup != setupSnapshot) return;
                 estimate = value;
+                results.plan(cases, value.cases());
                 updateActions();
             });
         });
@@ -856,7 +889,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         else if (running) text = progress == null ? "Running…" : "Running · " + progress.cases() + " cases · "
                 + progress.requests() + " requests · " + progress.running();
         else if (!estimate.problems().isEmpty()) text = "Not ready: " + estimate.problems().getFirst();
-        else text = "Ready · " + estimate.cases() + (estimate.cases() == 1 ? " case, about " : " cases, about ") + estimate.requests() + " requests";
+        else text = "Ready · " + estimate.cases() + (estimate.cases() == 1 ? " case, about " : " cases, about ") + estimate.requests() + " requests"
+                + (estimate.requests() > setup.maxRequests() ? ", but it stops after " + setup.maxRequests() : "");
+        if (!saveFailed && !running && ready && estimate.requests() > setup.maxRequests()) status.setIcon(new ToneDot(UiPalette.Tone.WARN));
         status.setText(text);
         status.setToolTipText(Tooltips.text(!estimate.problems().isEmpty() ? String.join("\n", estimate.problems()) : text));
     }
@@ -864,38 +899,48 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private void toggleRun() {
         long now = System.currentTimeMillis();
         if (now - runButtonChangedAt < 400) return;
-        if (running) stopRun(); else flushThen(this::testNow);
+        if (running) stopRun(); else flushThen(() -> testNow(null));
     }
 
     /** The estimate on screen may be older than a value committed by this very click. */
-    private void testNow() {
+    private void testNow(String only) {
         if (functionsView.trying()) { Toast.warn(this, "A function is being tried; wait for it or stop it"); return; }
-        estimate = planner.estimate(scenario, setup);
+        estimate = estimate(scenario, setup, knownPeople());
         updateActions();
-        if (estimate.problems().isEmpty()) startRun(); else Toast.warn(this, estimate.problems().getFirst());
+        if (estimate.problems().isEmpty()) startRun(only); else Toast.warn(this, estimate.problems().getFirst());
     }
 
-    private void startRun() {
+    /** One case once more, with the scenario and setup as they are now; the rows already there stay. */
+    private void runAgain(String label) {
+        if (running) Toast.warn(this, "Wait for this run, or stop it first"); else flushThen(() -> testNow(label));
+    }
+
+    private void startRun(String only) {
         if (running) return;
+        int offset = only == null ? 0 : results.rows().stream().mapToInt(ScenarioResult::number).max().orElse(0);
         long id = runGeneration.incrementAndGet();
         Scenario snapshot = scenario;
         ScenarioSetup setupSnapshot = setup;
         running = true;
+        runningOnly = only;
         progress = null;
         runButtonChangedAt = System.currentTimeMillis();
         run.setText("■ Stop");
         run.setDanger(true);
-        kept.remove(snapshot.id());
-        results.begin(snapshot.name());
-        matrix.results(List.of());
+        if (only == null) {
+            kept.remove(snapshot.id());
+            results.begin(snapshot.name());
+            matrix.results(List.of());
+        }
         view.setSelected(View.RESULTS);
         if (drawer != null && drawer.isOpen() && !drawer.isPinned()) drawer.dispose(); // it would cover the results
         updateActions();
         runThread = new Thread(() -> {
             ScenarioRunner.Summary summary;
             try {
-                summary = runner.run(snapshot, setupSnapshot,
-                        result -> runEvents.add(new RunEvent.Result(id, result)),
+                summary = runner.run(snapshot, setupSnapshot, only,
+                        result -> runEvents.add(new RunEvent.Result(id, only == null ? result : new ScenarioResult(offset + result.number(), ResultsView.AGAIN + result.label(),
+                                result.cell(), result.verdict(), result.reasons(), result.values(), result.sent(), result.focus()))),
                         value -> runEvents.add(new RunEvent.Progress(id, value)));
             } catch (RuntimeException failure) {
                 summary = new ScenarioRunner.Summary(Thread.currentThread().isInterrupted() ? ScenarioRunner.End.STOPPED
@@ -905,7 +950,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         }, "corestra-scenario-run");
         runThread.setDaemon(true);
         runThread.start();
-        CorestraLog.info(CorestraLog.Area.SCENARIOS, scenario.name(), "Scenario run started", "");
+        CorestraLog.info(CorestraLog.Area.SCENARIOS, scenario.name(), only == null ? "Scenario run started" : "Case run again: " + only, "");
     }
 
     private void stopRun() {
@@ -941,14 +986,24 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         runButtonChangedAt = System.currentTimeMillis();
         run.setText("▶ Test");
         run.setDanger(false);
+        ScenarioRunner.Summary ofThisRun = summary;
+        if (runningOnly != null && results.summary() != null) { // the rows are still those of the whole run, so is what is said about them
+            ScenarioRunner.Summary whole = results.summary();
+            java.util.Set<String> doubts = new java.util.LinkedHashSet<>(whole.warnings());
+            if (summary.end() == ScenarioRunner.End.FAILED) doubts.add("Running “" + runningOnly + "” again did not finish: " + summary.note());
+            doubts.addAll(summary.warnings());
+            summary = new ScenarioRunner.Summary(whole.end(), whole.cases(), whole.requests(), whole.note(), List.copyOf(doubts));
+        }
         results.finish(summary);
-        long proven = results.rows().stream().filter(row -> row.verdict() == ScenarioResult.Verdict.PROVEN).count();
-        long check = results.rows().stream().filter(row -> row.verdict() == ScenarioResult.Verdict.CHECK).count();
-        long unanswered = results.rows().stream().filter(row -> row.verdict() == ScenarioResult.Verdict.NO_ANSWER).count();
+        List<ScenarioResult> judged = results.rows().stream().filter(row -> !row.label().startsWith(ResultsView.AGAIN)).toList(); // a repeated case is not another finding
+        long proven = judged.stream().filter(row -> row.verdict() == ScenarioResult.Verdict.PROVEN).count();
+        long check = judged.stream().filter(row -> row.verdict() == ScenarioResult.Verdict.CHECK).count();
+        long unanswered = judged.stream().filter(row -> row.verdict() == ScenarioResult.Verdict.NO_ANSWER).count();
         kept.put(scenario.id(), new Kept(results.rows(), summary));
         library.outcome(scenario.id(), proven > 0 ? new ScenarioLibrary.Outcome(proven + " proven", UiPalette.Tone.BAD)
                 : check > 0 ? new ScenarioLibrary.Outcome(check + " to check", UiPalette.Tone.WARN)
-                : unanswered > 0 ? new ScenarioLibrary.Outcome("No answer", UiPalette.Tone.WARN)
+                : unanswered > 0 ? new ScenarioLibrary.Outcome("No verdict", UiPalette.Tone.WARN)
+                : !summary.warnings().isEmpty() ? new ScenarioLibrary.Outcome("In doubt", UiPalette.Tone.WARN)
                 : summary.end() == ScenarioRunner.End.DONE ? new ScenarioLibrary.Outcome("OK", UiPalette.Tone.OK) : new ScenarioLibrary.Outcome("Stopped", UiPalette.Tone.MUTED));
         String prefix = switch (summary.end()) {
             case DONE -> "Done";
@@ -956,14 +1011,19 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             case REQUEST_LIMIT -> "Request limit reached";
             case FAILED -> "Failed";
         };
-        String done = prefix + " · " + summary.cases() + (summary.cases() == 1 ? " case · " : " cases · ") + summary.requests() + " requests · "
-                + proven + " proven, " + check + " to check" + (unanswered > 0 ? ", " + unanswered + " without an answer" : "") + (summary.note().isBlank() || summary.note().equals(prefix) ? "" : " · " + summary.note());
+        String done = prefix + " · " + summary.cases() + (summary.cases() == 1 ? " case · " : " cases · ") + count(summary.requests()) + " · "
+                + proven + " proven, " + check + " to check" + (unanswered > 0 ? ", " + unanswered + " without a verdict" : "");
+        if (runningOnly != null) done = (ofThisRun.end() == ScenarioRunner.End.DONE ? "Ran again" : "Ran again, not finished") + " · " + runningOnly + " · " + count(ofThisRun.requests())
+                + (results.rows().isEmpty() ? "" : " · " + ResultsView.verdict(results.rows().getLast().verdict()));
+        if (runningOnly != null && !results.rows().isEmpty()) results.selectResult(results.rows().getLast().number());
         updateActions();
         status.setText(done);
-        status.setIcon(new ToneDot(proven > 0 ? UiPalette.Tone.BAD : check + unanswered > 0 ? UiPalette.Tone.WARN : UiPalette.Tone.OK));
+        status.setIcon(new ToneDot(proven > 0 ? UiPalette.Tone.BAD : check + unanswered + summary.warnings().size() > 0 || summary.end() != ScenarioRunner.End.DONE ? UiPalette.Tone.WARN : UiPalette.Tone.OK));
         status.setToolTipText(Tooltips.text(done));
-        CorestraLog.info(CorestraLog.Area.SCENARIOS, scenario.name(), "Scenario run " + prefix.toLowerCase(), summary.note());
+        CorestraLog.info(CorestraLog.Area.SCENARIOS, scenario.name(), "Scenario run " + prefix.toLowerCase(), String.join("\n", java.util.stream.Stream.concat(java.util.stream.Stream.of(summary.note()), summary.warnings().stream()).filter(line -> !line.isBlank()).toList()));
     }
+
+    private static String count(int requests) { return requests + (requests == 1 ? " request" : " requests"); }
 
     private void undo() {
         forms.commitPending();

@@ -348,13 +348,14 @@ final class ScenarioForms {
         });
         form.add("Than", than);
         JComboBox<Scenario.When> when = new JComboBox<>(Scenario.When.values());
-        when.setRenderer(new LabelRenderer<Scenario.When>(value -> switch (value) { case ALWAYS -> "always"; case ACCEPTED -> "only when the last request was accepted"; case REFUSED -> "only when the last request was refused"; }));
+        when.setRenderer(new LabelRenderer<Scenario.When>(value -> switch (value) { case ALWAYS -> "always"; case ACCEPTED -> "only when the server accepted it"; case REFUSED -> "only when the server refused it"; }));
         when.setSelectedItem(rule.when());
         when.addActionListener(event -> {
             Scenario.Rule now = rule(index);
             actions.rule(index, copy(now.value(), now.of(), now.with(), now.measure(), now.must(), now.than(),
                     (Scenario.When) when.getSelectedItem()), "rule.when", false);
         });
+        when.setToolTipText(Tooltips.text("Accepted: at least one call of the case was answered below 400. Refused: every call was answered 400 or more."));
         form.add("When", when);
         body.add(form.panel);
         return body;

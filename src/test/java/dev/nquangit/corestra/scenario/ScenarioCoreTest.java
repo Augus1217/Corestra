@@ -42,6 +42,18 @@ class ScenarioCoreTest {
         assertEquals(new BigDecimal("1234.56"), ScenarioRunner.number("EUR 1,234.56"));
         assertEquals(new BigDecimal("1E+3"), ScenarioRunner.number(" 1e3 "));
         assertNull(ScenarioRunner.number("abc"));
+        assertEquals(new BigDecimal("1234.56"), ScenarioRunner.number("1.234,56 €"));
+        assertEquals(new BigDecimal("1234567"), ScenarioRunner.number("1.234.567 đ"));
+        assertEquals(new BigDecimal("1234567.5"), ScenarioRunner.number("1 234 567,5"));
+        assertEquals(new BigDecimal("0.125"), ScenarioRunner.number("0,125"));
+        assertEquals(new BigDecimal("1200"), ScenarioRunner.number("1,200"));
+        assertEquals(new BigDecimal("1.200"), ScenarioRunner.number("1.200"));
+        assertEquals(new BigDecimal("-5"), ScenarioRunner.number("-$5"));
+        assertEquals(new BigDecimal("-5"), ScenarioRunner.number("USD -5"));
+        assertEquals(0, new BigDecimal("50038000").compareTo(ScenarioRunner.number("5.0038E7")));
+        for (String several : List.of("12 items, 5 left", "2026-12-24", "1.2.3", "")) assertNull(ScenarioRunner.number(several), several);
+        assertEquals("1.200 VND (read as 1.2)", ScenarioRunner.readAs("1.200 VND"));
+        assertEquals("1200.5", ScenarioRunner.readAs("1200.5"));
     }
 
     @Test void movesNestedBlocksAndRejectsMovingIntoItself() {

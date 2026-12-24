@@ -12,8 +12,10 @@ import dev.nquangit.corestra.ui.component.UiPalette;
 import dev.nquangit.corestra.ui.component.WrappedText;
 
 import javax.swing.BorderFactory;
+import javax.swing.DefaultListModel;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
@@ -29,6 +31,7 @@ import java.awt.Font;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /** Live scenario results list and the selected case's evidence. */
 final class ResultsView extends JPanel {
@@ -42,7 +45,7 @@ final class ResultsView extends JPanel {
     private final JTable table = EmptyHint.table(model, "No matching results.");
     private final SegmentedControl<Boolean> filter = new SegmentedControl<Boolean>()
             .addSegment(false, "All", "Every case")
-            .addSegment(true, "Findings", "Proven, check and no-answer cases");
+            .addSegment(true, "Findings", "Proven, check and no-verdict cases");
     private final JLabel detailTitle = new JLabel("Result");
     private final StatusPill detailPill = new StatusPill("", UiPalette.Tone.MUTED);
     private final WrappedText reasons = new WrappedText("", 380);
@@ -58,8 +61,15 @@ final class ResultsView extends JPanel {
     /** Below this width the evidence goes under the table. */
     private static final int STACK_BELOW = 900;
 
-    ResultsView(MontoyaApi api) {
+    private final WrappedText warnings = new WrappedText("", 700);
+    private final JLabel plannedTitle = new JLabel();
+    private final DefaultListModel<String> planned = new DefaultListModel<>();
+    private final Consumer<String> again;
+
+    /** @param again runs the case with this label once more */
+    ResultsView(MontoyaApi api, Consumer<String> again) {
         super(new BorderLayout());
+        this.again = again;
         sent = new SentView(api, () -> selected() == null ? scenarioName : selected().label());
         card.add(empty(), EMPTY);
         card.add(results(), RESULTS);
@@ -80,6 +90,7 @@ final class ResultsView extends JPanel {
         selectedNumber = null;
         userPicked = false;
         summary = null;
+        warn(List.of());
         refreshRows(false);
         showDetail();
         cards.show(card, EMPTY);
@@ -105,6 +116,10 @@ final class ResultsView extends JPanel {
 
     void finish(ScenarioRunner.Summary summary) {
         this.summary = summary;
+        List<String> lines = new ArrayList<>(summary.warnings());
+        if (summary.end() == ScenarioRunner.End.FAILED) lines.addFirst((summary.note().startsWith("Nothing was tested") ? "" : "Not finished: ") + summary.note());
+        if (summary.end() == ScenarioRunner.End.REQUEST_LIMIT) lines.addFirst("Not finished: the request limit was reached, so the cases after #" + all.stream().mapToInt(ScenarioResult::number).max().orElse(0) + " were not tested. Raise “Stop after” to run them all.");
+        warn(lines);
         refreshRows(false);
     }
 
@@ -127,14 +142,43 @@ final class ResultsView extends JPanel {
         }
     }
 
+    /** What Test is about to run, shown until there are results; {@code total} may be more than the names. */
+    void plan(List<String> names, long total) {
+        planned.clear();
+        planned.addAll(names);
+        if (total > names.size()) planned.addElement("… and " + (total - names.size()) + " more");
+        plannedTitle.setText(names.isEmpty() ? "Not run yet. The cases appear here once the scenario is ready." : "Not run yet. Test will run "
+                + (total == 1 ? "this case:" : "these " + total + " cases, one after another:"));
+    }
+
+    private void warn(List<String> lines) {
+        warnings.setText(String.join("\n", lines));
+        warnings.setForeground(UiPalette.Tone.WARN.foreground());
+        warnings.setVisible(!lines.isEmpty());
+        revalidate();
+    }
+
     private JComponent empty() {
         JPanel empty = new JPanel(new BorderLayout());
-        JLabel hint = new JLabel("Results appear here after Test. Every case keeps its requests and values before and after.");
-        hint.setForeground(UiPalette.muted());
-        hint.setHorizontalAlignment(JLabel.CENTER);
-        empty.add(hint, BorderLayout.CENTER);
+        plannedTitle.setBorder(BorderFactory.createEmptyBorder(8, 8, 6, 8));
+        plan(List.of(), 0);
+        JList<String> list = new JList<>(planned);
+        list.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
+        list.setPrototypeCellValue("Repeat 2 Apply coupon"); // thousands of rows need no measuring
+        JScrollPane scroll = new JScrollPane(list);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        empty.add(plannedTitle, BorderLayout.NORTH);
+        empty.add(scroll, BorderLayout.CENTER);
         return empty;
     }
+
+    private void runAgain() {
+        ScenarioResult row = selected();
+        if (row != null) again.accept(label(row));
+    }
+
+    static final String AGAIN = "Again: ";
+    private static String label(ScenarioResult row) { return row.label().startsWith(AGAIN) ? row.label().substring(AGAIN.length()) : row.label(); }
 
     private JComponent results() {
         filter.setSelected(false);
@@ -164,6 +208,7 @@ final class ResultsView extends JPanel {
             showDetail();
         });
         RowActions.on(table)
+                .item("Run this case again", this::runAgain).group(MenuGroup.RUN)
                 .item("Send to Repeater", sent::sendToRepeater).group(MenuGroup.RUN)
                 .copy("Copy summary", row -> summary(model.row(row)))
                 .install();
@@ -190,7 +235,7 @@ final class ResultsView extends JPanel {
         evidencePage.add(evidence, BorderLayout.NORTH);
         evidence.setLayout(new javax.swing.BoxLayout(evidence, javax.swing.BoxLayout.Y_AXIS));
         evidencePage.setBorder(BorderFactory.createEmptyBorder(5, 7, 5, 7));
-        evidence.add(section("Reasons"));
+        evidence.add(section("What happened"));
         evidence.add(reasons);
         evidence.add(section("Values"));
         JScrollPane valueScroll = new JScrollPane(values);
@@ -222,7 +267,12 @@ final class ResultsView extends JPanel {
                 split.setDividerLocation(0.4);
             }
         });
-        return split;
+        warnings.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        warnings.setVisible(false);
+        JPanel page = new JPanel(new BorderLayout());
+        page.add(warnings, BorderLayout.NORTH);
+        page.add(split, BorderLayout.CENTER);
+        return page;
     }
 
     private void selectNumber(Integer number, boolean scroll) {
@@ -250,7 +300,7 @@ final class ResultsView extends JPanel {
         detailTitle.setText(row == null ? "Result" : row.label());
         detailPill.setText(row == null ? "" : verdict(row.verdict()));
         detailPill.setTone(row == null ? UiPalette.Tone.MUTED : tone(row.verdict()));
-        reasons.setText(row == null ? "" : row.reasons().isEmpty() ? "No problems found." : String.join("\n", row.reasons()));
+        reasons.setText(row == null ? "" : row.reasons().isEmpty() ? "Nothing broke a check." : String.join("\n", row.reasons()));
         reasons.setCaretPosition(0);
         valuesModel.set(row == null ? List.of() : row.values());
         sent.show(row == null ? List.of() : row.sent(), row == null ? 0 : row.focus());
@@ -271,7 +321,7 @@ final class ResultsView extends JPanel {
     }
 
     static String verdict(ScenarioResult.Verdict verdict) {
-        return switch (verdict) { case PROVEN -> "Proven"; case CHECK -> "Check"; case NO_ANSWER -> "No answer"; case OK -> "OK"; };
+        return switch (verdict) { case PROVEN -> "Proven"; case CHECK -> "Check"; case NO_ANSWER -> "No verdict"; case OK -> "OK"; };
     }
 
     static UiPalette.Tone tone(ScenarioResult.Verdict verdict) {
@@ -296,7 +346,7 @@ final class ResultsView extends JPanel {
                 case 0 -> result.number();
                 case 1 -> result.label();
                 case 2 -> result.verdict();
-                default -> result.reasons().isEmpty() ? "No problems found" : result.reasons().getFirst();
+                default -> result.reasons().isEmpty() ? "Nothing broke a check" : result.verdict() == ScenarioResult.Verdict.OK ? String.join("; ", result.reasons()) : result.reasons().getFirst();
             };
         }
     }
