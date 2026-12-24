@@ -100,6 +100,12 @@ public final class ActorAvatar implements Icon {
         return UiTheme.pick(new Color(entry[1]), new Color(entry[3]));
     }
 
+    /** Fill of one of the six soft pairs, for tiles that are not actors. */
+    public static Color fill(int slot) { return UiTheme.pick(new Color(COLOURS[slot][0]), new Color(COLOURS[slot][2])); }
+
+    /** Line colour matching {@link #fill(int)}. */
+    public static Color ink(int slot) { return UiTheme.pick(new Color(COLOURS[slot][1]), new Color(COLOURS[slot][3])); }
+
     private static volatile java.util.Map<String, Integer> assigned = java.util.Map.of();
 
     /**

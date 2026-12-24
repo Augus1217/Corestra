@@ -588,6 +588,20 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         return names;
     }
 
+    /** Scenario id → its functions this project has not chosen a function for. */
+    private Map<String, List<String>> missingFunctions() {
+        java.util.Set<String> existing = project.functions().stream().map(ProjectFunction::id).collect(java.util.stream.Collectors.toSet());
+        Map<String, List<String>> missing = new HashMap<>();
+        for (ScenarioFolder.Entry candidate : entries) {
+            if (candidate.scenario() == null) continue;
+            boolean open = candidate.scenario().id().equals(scenario.id());
+            Map<String, ScenarioSetup.Passed> passed = (open ? setup : project.setup(candidate.scenario().id())).functions();
+            missing.put(candidate.scenario().id(), (open ? scenario : candidate.scenario()).functions().stream().map(Scenario.Fn::name)
+                    .filter(name -> passed.get(name) == null || !existing.contains(passed.get(name).functionId())).toList());
+        }
+        return missing;
+    }
+
     private void chooseFunction(Component anchor, Scenario.Fn required, ProjectFunction current) {
         List<ProjectFunction> functions = project.functions();
         List<String> labels = UniqueLabels.of(functions.stream().map(ProjectFunction::name).toList());
@@ -895,6 +909,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         undo.setEnabled(!running && !bundled() && history().canUndo());
         redo.setEnabled(!running && !bundled() && history().canRedo());
         library.list.setEnabled(!running);
+        library.state(missingFunctions(), running ? scenario.id() : null);
         edit.setText(bundled() ? "Duplicate to edit" : "Edit");
         edit.setEnabled(!running);
         canvas.setEditing(!running);

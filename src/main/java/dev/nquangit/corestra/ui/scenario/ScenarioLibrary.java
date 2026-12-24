@@ -8,14 +8,18 @@ import dev.nquangit.corestra.util.UniqueLabels;
 
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.Graphics;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -23,7 +27,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/** The scenario files as a list: the user's own first, then the basic templates, each with the outcome of its last run. */
+/**
+ * The scenario files as a list: the user's own first, then the basic templates. Each row shows what the scenario does
+ * (picture), and whether it still needs functions, is running, or how its last run ended.
+ */
 final class ScenarioLibrary {
     record Outcome(String text, UiPalette.Tone tone) { }
 
@@ -33,6 +40,8 @@ final class ScenarioLibrary {
         @Override public void setFixedCellHeight(int height) { super.setFixedCellHeight(-1); } // group headings make rows differ in height
     };
     private final Map<String, Outcome> outcomes = new HashMap<>();
+    private Map<String, List<String>> missing = Map.of();
+    private String running;
     private List<String> names = List.of();
     private boolean filling;
 
@@ -63,6 +72,34 @@ final class ScenarioLibrary {
 
     void outcome(String scenarioId, Outcome outcome) { outcomes.put(scenarioId, outcome); list.repaint(); }
 
+    /** {@code missing}: scenario id → names of its functions no project function is chosen for; {@code running}: id, or null. */
+    void state(Map<String, List<String>> missing, String running) {
+        if (this.missing.equals(missing) && java.util.Objects.equals(this.running, running)) return;
+        this.missing = Map.copyOf(missing);
+        this.running = running;
+        list.repaint();
+    }
+
+    /** What the row says at its right edge, or null. Missing functions come before an old result: Test is held back by them. */
+    Outcome shown(ScenarioFolder.Entry entry) {
+        if (entry.scenario() == null) return null;
+        String id = entry.scenario().id();
+        if (id.equals(running)) return new Outcome("Running…", UiPalette.Tone.INFO);
+        return missing.getOrDefault(id, List.of()).isEmpty() ? outcomes.get(id) : new Outcome("Not set up", UiPalette.Tone.MUTED);
+    }
+
+    /** Everything the row leaves out or clips. */
+    String hint(ScenarioFolder.Entry entry) {
+        List<String> lines = new ArrayList<>();
+        if (!entry.problem().isBlank()) lines.add(entry.problem());
+        if (entry.scenario() == null) return String.join("\n", lines);
+        if (!entry.scenario().about().isBlank()) lines.add(entry.scenario().about());
+        lines.add(ScenarioKind.of(entry.scenario()).words + ".");
+        List<String> needed = missing.getOrDefault(entry.scenario().id(), List.of());
+        if (!needed.isEmpty()) lines.add("Not set up: choose a function for " + String.join(", ", needed) + ".");
+        return String.join("\n", lines);
+    }
+
     static String group(ScenarioFolder.Entry entry) {
         return entry.bundled() ? "Basic templates" : entry.group().isBlank() ? "My scenarios" : entry.group();
     }
@@ -73,46 +110,85 @@ final class ScenarioLibrary {
 
     private final class Row extends JPanel implements ListCellRenderer<ScenarioFolder.Entry> {
         private final JLabel group = new JLabel();
+        private final JLabel count = new JLabel();
+        private final JPanel heading = new JPanel(new BorderLayout(6, 0));
+        private final JLabel picture = new JLabel();
         private final JLabel name = new JLabel();
         private final JLabel about = new JLabel();
         private final StatusPill pill = new StatusPill("", UiPalette.Tone.MUTED);
-        private final JPanel body = new JPanel(new BorderLayout(6, 1));
+        private final JPanel body = new JPanel(new BorderLayout(8, 0));
+        private boolean chosen;
 
         Row() {
             super(new BorderLayout());
-            group.setBorder(BorderFactory.createEmptyBorder(10, 8, 3, 8));
-            body.setBorder(BorderFactory.createEmptyBorder(4, 8, 5, 8));
-            body.add(name, BorderLayout.CENTER);
-            body.add(pill, BorderLayout.EAST);
-            body.add(about, BorderLayout.SOUTH);
-            add(group, BorderLayout.NORTH);
+            heading.setOpaque(false);
+            heading.setBorder(BorderFactory.createEmptyBorder(12, 10, 4, 10));
+            heading.add(group, BorderLayout.WEST);
+            heading.add(new JComponent() {
+                @Override protected void paintComponent(Graphics g) {
+                    g.setColor(UiPalette.hairline());
+                    g.drawLine(0, getHeight() / 2, getWidth(), getHeight() / 2);
+                }
+            }, BorderLayout.CENTER);
+            heading.add(count, BorderLayout.EAST);
+            JPanel first = new JPanel(new BorderLayout(6, 0)) {
+                @Override public Dimension getPreferredSize() { // as high with a pill as without, so rows do not jump when a run ends
+                    Dimension size = super.getPreferredSize();
+                    return new Dimension(size.width, Math.max(size.height, pill.getPreferredSize().height));
+                }
+            };
+            first.setOpaque(false);
+            first.add(name, BorderLayout.CENTER);
+            first.add(pill, BorderLayout.EAST);
+            JPanel texts = new JPanel(new BorderLayout(0, 1));
+            texts.setOpaque(false);
+            texts.add(first, BorderLayout.NORTH);
+            texts.add(about, BorderLayout.CENTER);
+            body.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 8));
+            body.add(picture, BorderLayout.WEST);
+            body.add(texts, BorderLayout.CENTER);
+            add(heading, BorderLayout.NORTH);
             add(body, BorderLayout.CENTER);
         }
 
         @Override public Component getListCellRendererComponent(JList<? extends ScenarioFolder.Entry> list, ScenarioFolder.Entry entry,
                                                                 int index, boolean selected, boolean focus) {
-            boolean usable = entry.scenario() != null;
             Font font = list.getFont();
+            Color text = list.getForeground();
+            chosen = selected;
             setBackground(list.getBackground());
-            boolean first = index <= 0 || !group(model.get(index - 1)).equals(group(entry));
-            group.setVisible(first);
-            group.setText(group(entry));
+            String title = group(entry);
+            heading.setVisible(index <= 0 || !group(model.get(index - 1)).equals(title));
+            group.setText(title);
             group.setFont(font.deriveFont(Font.BOLD));
-            group.setForeground(UiPalette.muted());
-            body.setBackground(selected ? list.getSelectionBackground() : list.getBackground());
-            name.setFont(font);
+            group.setForeground(UiPalette.Tone.MUTED.foreground());
+            count.setText(String.valueOf(Collections.list(model.elements()).stream().filter(other -> group(other).equals(title)).count()));
+            count.setFont(font);
+            count.setForeground(UiPalette.Tone.MUTED.foreground());
+            body.setBackground(selected ? UiPalette.selectionBackground() : list.getBackground());
+            picture.setIcon(ScenarioKind.of(entry.scenario()).icon(Math.round(list.getFontMetrics(font).getHeight() * 1.8f)));
+            name.setFont(font.deriveFont(Font.BOLD));
             name.setText(index >= 0 && index < names.size() ? names.get(index) : name(entry));
-            name.setForeground(selected ? list.getSelectionForeground() : list.getForeground());
-            String detail = entry.problem().isBlank() && usable ? entry.scenario().about() : entry.problem();
+            name.setForeground(text);
+            String detail = !entry.problem().isBlank() || entry.scenario() == null ? entry.problem() : entry.scenario().about();
+            if (detail.isBlank()) detail = ScenarioKind.of(entry.scenario()).words;
             about.setFont(font);
-            about.setText(detail.isBlank() ? " " : detail);
-            about.setForeground(!entry.problem().isBlank() ? UiPalette.Tone.WARN.foreground() : selected ? list.getSelectionForeground() : UiPalette.muted());
-            Outcome outcome = usable ? outcomes.get(entry.scenario().id()) : null;
+            about.setText(detail);
+            about.setForeground(!entry.problem().isBlank() ? UiPalette.Tone.WARN.foreground() : UiPalette.Tone.MUTED.foreground());
+            Outcome outcome = shown(entry);
             pill.setFont(font);
             pill.setVisible(outcome != null);
             if (outcome != null) { pill.setText(outcome.text()); pill.setTone(outcome.tone()); }
-            setToolTipText(Tooltips.text(detail));
+            setToolTipText(Tooltips.text(hint(entry)));
+            getAccessibleContext().setAccessibleName(name.getText() + (outcome == null ? "" : ", " + outcome.text()));
             return this;
+        }
+
+        @Override public void paint(Graphics g) {
+            super.paint(g);
+            if (!chosen) return;
+            g.setColor(UiPalette.selectionBar());
+            g.fillRect(0, body.getY(), 3, body.getHeight());
         }
     }
 }
