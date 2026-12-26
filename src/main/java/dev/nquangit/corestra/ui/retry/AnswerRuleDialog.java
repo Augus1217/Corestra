@@ -11,6 +11,7 @@ import dev.nquangit.corestra.ui.component.JsonPathCompletion;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.WidthTrackingPanel;
 import dev.nquangit.corestra.ui.component.WrappedText;
 
 import javax.swing.BorderFactory;
@@ -20,6 +21,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
@@ -50,7 +52,9 @@ public final class AnswerRuleDialog extends JPanel {
     AnswerRuleDialog(AnswerRules.Rule existing, String request, int status, String response) {
         this.existing = existing;
         this.request = request; this.status = status; this.response = response;
-        setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+        setLayout(new BorderLayout());
+        JPanel fields = new WidthTrackingPanel(null), result = new JPanel(new BorderLayout());
+        fields.setLayout(new BoxLayout(fields, BoxLayout.Y_AXIS));
         host.setText(existing == null ? AnswerRules.host(request) : existing.host());
         path.setText(existing == null ? "" : existing.path());
         message.setText(existing == null ? "" : existing.message());
@@ -58,20 +62,20 @@ public final class AnswerRuleDialog extends JPanel {
         refused.setRows(drafts(existing == null ? List.of() : existing.refused()));
         String body = response.contains("\r\n\r\n") ? response.substring(response.indexOf("\r\n\r\n") + 4) : response;
         JsonPathCompletion.install(message, () -> body, () -> JsonPathCompletion.Dialect.values()[0]);
-        add(line("Host", host, "Requests to this host, whoever sends them"));
-        add(line("Path", path, existing == null ? "Regex the path must contain; empty = every path of the host"
+        fields.add(line("Host", host, "Requests to this host, whoever sends them"));
+        fields.add(line("Path", path, existing == null ? "Regex the path must contain; empty = every path of the host"
                 : "Regex the path must contain; empty = every path. Another host or path makes a second rule"));
-        add(section("Accepted when")); add(accepted);
-        add(section("Refused when")); add(refused);
-        add(line("Server's words", message, "JSON path of its message, e.g. error.message; shown with the answer. Optional"));
-        add(section("This answer reads as")); add(reading);
+        fields.add(section("Accepted when")); fields.add(accepted);
+        fields.add(section("Refused when")); fields.add(refused);
+        fields.add(line("Server's words", message, "JSON path of its message, e.g. error.message; shown with the answer. Optional"));
+        result.add(section("This answer reads as"), BorderLayout.NORTH); result.add(reading, BorderLayout.CENTER);
         if (existing != null) {
             JButton delete = StyledButton.danger("Delete this rule");
             delete.addActionListener(event -> { deleted = true; SwingUtilities.getWindowAncestor(this).dispose(); });
             JPanel row = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 0, 8));
-            row.add(delete); row.setAlignmentX(LEFT_ALIGNMENT); add(row);
+            row.add(delete); fields.add(row);
         }
-        for (Component child : getComponents()) ((JComponent) child).setAlignmentX(LEFT_ALIGNMENT);
+        for (Component child : fields.getComponents()) ((JComponent) child).setAlignmentX(LEFT_ALIGNMENT);
         reading.setEditable(false); reading.setOpaque(false);
         later.setRepeats(false);
         DocumentListener typed = new DocumentListener() {
@@ -83,7 +87,17 @@ public final class AnswerRuleDialog extends JPanel {
         accepted.addChangeListener(rows -> changed());
         refused.addChangeListener(rows -> changed());
         changed();
-        setPreferredSize(new Dimension(Math.max(660, getPreferredSize().width), getPreferredSize().height));
+        JScrollPane scroll = new JScrollPane(fields);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        add(scroll, BorderLayout.CENTER);
+        add(result, BorderLayout.SOUTH); // below the scrolled part: how the answer reads is always in sight
+    }
+
+    /** One line per condition, room for the scroll bar and a second line of the reading. */
+    @Override public Dimension getPreferredSize() {
+        Dimension size = super.getPreferredSize();
+        return new Dimension(Math.max(860, size.width + 20), Math.min(620, size.height + reading.getFontMetrics(reading.getFont()).getHeight()));
     }
 
     /**

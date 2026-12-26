@@ -166,8 +166,9 @@ final class ResultsView extends JPanel {
     /** Cases whose result is not the one known before this run. */
     long changed() { return all.stream().filter(row -> was(row) != null).count(); }
 
-    /** The earlier verdict of the case when it was another one, else null. */
+    /** The earlier verdict of the case when it was another one, else null; a row this run did not reach has nothing to compare. */
     private ScenarioResult.Verdict was(ScenarioResult row) {
+        if (ScenarioRun.earlier(row)) return null;
         ScenarioResult.Verdict earlier = before.get(label(row));
         return earlier == row.verdict() ? null : earlier;
     }
@@ -336,9 +337,11 @@ final class ResultsView extends JPanel {
         table.setRowHeight(table.getFontMetrics(table.getFont()).getHeight() + 8);
         table.getColumnModel().getColumn(0).setPreferredWidth(38);
         table.getColumnModel().getColumn(0).setMaxWidth(56);
-        table.getColumnModel().getColumn(2).setMaxWidth(110);
         table.getColumnModel().getColumn(1).setPreferredWidth(180);
-        table.getColumnModel().getColumn(2).setPreferredWidth(82);
+        int pill = new StatusPill(verdict(ScenarioResult.Verdict.PROVEN), UiPalette.Tone.BAD).getPreferredSize().width + 16; // the longest one is never cut
+        table.getColumnModel().getColumn(2).setMinWidth(pill);
+        table.getColumnModel().getColumn(2).setPreferredWidth(pill);
+        table.getColumnModel().getColumn(2).setMaxWidth(pill + 40);
         table.getColumnModel().getColumn(3).setPreferredWidth(300);
         table.getColumnModel().getColumn(2).setCellRenderer(StatusPill.renderer(value -> tone((ScenarioResult.Verdict) value),
                 value -> verdict((ScenarioResult.Verdict) value)));
@@ -498,7 +501,7 @@ final class ResultsView extends JPanel {
                 case 0 -> result.number();
                 case 1 -> result.label();
                 case 2 -> result.verdict();
-                default -> (was(result) == null ? "" : "Was " + verdict(was(result)) + ". ") + (result.reasons().isEmpty() ? "Nothing broke a check" : result.verdict() == ScenarioResult.Verdict.OK ? String.join("; ", result.reasons()) : result.reasons().getFirst());
+                default -> (ScenarioRun.earlier(result) ? "Earlier run. " : "") + (was(result) == null ? "" : "Was " + verdict(was(result)) + ". ") + (result.reasons().isEmpty() ? "Nothing broke a check" : result.verdict() == ScenarioResult.Verdict.OK ? String.join("; ", result.reasons()) : result.reasons().getFirst());
             };
         }
     }

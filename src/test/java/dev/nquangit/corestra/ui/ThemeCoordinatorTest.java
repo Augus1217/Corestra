@@ -48,6 +48,29 @@ class ThemeCoordinatorTest {
     }
 
     @Test
+    void mutedAndStatusTextFollowsAChangeOfTheme() {
+        Object before = UIManager.get("Panel.background");
+        try {
+            UIManager.put("Panel.background", new java.awt.Color(0x26282B));
+            javax.swing.JLabel hint = new javax.swing.JLabel("hint"), own = new javax.swing.JLabel("own");
+            hint.setForeground(dev.nquangit.corestra.ui.component.UiPalette.muted());
+            own.setForeground(java.awt.Color.MAGENTA);
+            JPanel root = new JPanel();
+            root.add(hint);
+            root.add(own);
+            ThemeCoordinator.keepCorestraUi(root);
+
+            UIManager.put("Panel.background", java.awt.Color.WHITE);
+            for (javax.swing.JLabel label : new javax.swing.JLabel[]{hint, own}) label.setUI(new javax.swing.plaf.basic.BasicLabelUI()); // FlatLaf hands out new ones on a change of theme
+
+            assertEquals(new java.awt.Color(0x5F5F5F), hint.getForeground());
+            assertEquals(java.awt.Color.MAGENTA, own.getForeground());
+        } finally {
+            UIManager.put("Panel.background", before);
+        }
+    }
+
+    @Test
     void burpThemingKeepsWhatCorestraSet() {
         JList<String> custom = new JList<>();
         ListCellRenderer<Object> own = new DefaultListCellRenderer();

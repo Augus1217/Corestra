@@ -56,6 +56,13 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
 
     private static boolean partial(ScenarioResult row) { return !row.reasons().isEmpty() && row.reasons().getFirst().contains(ScenarioRunner.MIDDLE); }
 
+    /** One row per case, for counting: a case run again by hand counts with its newest verdict, not twice. */
+    public List<ScenarioResult> judged() {
+        Map<String, ScenarioResult> again = new LinkedHashMap<>();
+        for (ScenarioResult row : rows) if (row.label().startsWith(AGAIN) && row.verdict() != ScenarioResult.Verdict.NO_ANSWER) again.put(label(row), row);
+        return rows.stream().filter(row -> !row.label().startsWith(AGAIN)).map(row -> again.getOrDefault(row.label(), row)).toList();
+    }
+
     /** What is known of each case after this run. A case that got no verdict this time keeps the one it had. */
     public Map<String, ScenarioResult.Verdict> known() {
         Map<String, ScenarioResult.Verdict> known = new LinkedHashMap<>(before.size() > ScenarioPlanner.MAX_CASES ? Map.of() : before); // renamed cases do not pile up

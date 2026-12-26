@@ -41,7 +41,7 @@ public record RetryCondition(boolean enabled, int group, RetryConditionSource so
         }
         boolean valueless = !operator.needsValue();
         if (enabled && !valueless && value.isBlank()) {
-            throw new IllegalArgumentException("Condition " + source.label() + " " + operator + " needs a value");
+            throw new IllegalArgumentException("Condition on " + (source.needsSelector() ? "“" + selector + "”" : source.label()) + " needs a value to compare with");
         }
         if (enabled && operator == StepConditionOperator.MATCHES_REGEX) {
             try {

@@ -128,8 +128,9 @@ final class RetryConditionEditor extends JPanel {
     }
 
     private void refreshError() {
-        // Nothing typed yet is not an error: saving names what is missing.
-        String problem = draft.selector().isBlank() && draft.value().isBlank() ? null : draft.error();
+        // A field still empty is not an error: saving names what is missing.
+        boolean unfinished = draft.source().needsSelector() && draft.selector().isBlank() || draft.operator().needsValue() && draft.value().isBlank();
+        String problem = unfinished ? null : draft.error();
         error.setText(problem == null ? "" : problem);
         error.setVisible(problem != null);
         revalidate();

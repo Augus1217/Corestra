@@ -76,10 +76,17 @@ public final class ThemeCoordinator {
      * JComboBox focusability (false: Tab, arrows, Enter, Delete, Ctrl+C stop working), JTextArea fonts (monospace lost) and JTable
      * row heights. Each component below {@code root}, and any added later, gets a guard that undoes such a change when
      * Burp's own code made it and the old value was Corestra's. Everything else Burp themes is kept.
+     * Text set to a colour of {@link dev.nquangit.corestra.ui.component.UiPalette.Tone} follows a change of theme.
      */
     static void keepCorestraUi(Component root) {
         if (root instanceof JComponent component && component.getClientProperty(GUARDED) == null) {
             component.putClientProperty(GUARDED, Boolean.TRUE);
+            if (component instanceof javax.swing.JLabel || component instanceof javax.swing.text.JTextComponent || component instanceof javax.swing.AbstractButton) {
+                component.addPropertyChangeListener("UI", event -> {
+                    java.awt.Color now = dev.nquangit.corestra.ui.component.UiPalette.Tone.inThisTheme(component.getForeground());
+                    if (now != null) component.setForeground(now);
+                });
+            }
             if (component instanceof JList<?> list) {
                 @SuppressWarnings("unchecked") JList<Object> l = (JList<Object>) list;
                 undoBurp(l, "cellRenderer", (old, now) -> !(old instanceof UIResource),

@@ -1070,7 +1070,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             summary = new ScenarioRunner.Summary(whole.end(), whole.cases(), whole.requests(), whole.note(), List.copyOf(doubts));
         }
         long now = System.currentTimeMillis();
-        List<ScenarioResult> judged = results.rows().stream().filter(row -> !row.label().startsWith(ScenarioRun.AGAIN)).toList(); // a repeated case is not another finding
+        List<ScenarioResult> judged = new ScenarioRun(now, summary, results.rows(), Map.of()).judged();
         long proven = count(judged, ScenarioResult.Verdict.PROVEN), check = count(judged, ScenarioResult.Verdict.CHECK), unanswered = count(judged, ScenarioResult.Verdict.NO_ANSWER);
         ScenarioRun ended = ended(summary, now);
         earlier = null;
@@ -1115,7 +1115,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
 
     /** What the list says about a run. */
     static ScenarioLibrary.Outcome outcome(ScenarioRun run) {
-        List<ScenarioResult> judged = run.rows().stream().filter(row -> !row.label().startsWith(ScenarioRun.AGAIN)).toList();
+        List<ScenarioResult> judged = run.judged();
         long proven = count(judged, ScenarioResult.Verdict.PROVEN), check = count(judged, ScenarioResult.Verdict.CHECK);
         return proven > 0 ? new ScenarioLibrary.Outcome(proven + " broken", UiPalette.Tone.BAD)
                 : check > 0 ? new ScenarioLibrary.Outcome(check + " to check", UiPalette.Tone.WARN)

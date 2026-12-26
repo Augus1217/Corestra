@@ -467,6 +467,13 @@ class ScenarioVerdictTest {
         assertEquals(1, new ScenarioRun(3, ended, List.of(open), Map.of()).over(new ScenarioRun(2, ended, List.of(open), Map.of()), "today").rows().size());
     }
 
+    @Test void aCaseRunAgainCountsOnceWithItsNewestVerdict() {
+        var ended = new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 2, 1, "");
+        ScenarioResult first = new ScenarioResult(1, "case 1", "", CHECK, List.of("went through"), List.of(), List.of(), 0), other = new ScenarioResult(2, "case 2", "", OK, List.of(), List.of(), List.of(), 0),
+                again = new ScenarioResult(3, ScenarioRun.AGAIN + "case 1", "", PROVEN, List.of("must be refused"), List.of(), List.of(), 0), unread = new ScenarioResult(4, ScenarioRun.AGAIN + "case 2", "", NO_ANSWER, List.of("no answer"), List.of(), List.of(), 0);
+        assertEquals(List.of(PROVEN, OK), new ScenarioRun(1, ended, List.of(first, other, again, unread), Map.of()).judged().stream().map(ScenarioResult::verdict).toList());
+    }
+
     // --- found by the second review
 
     private static final Answer DOUBTED = new Answer(Answer.Meaning.REFUSED, "403", Answer.DOUBT + "“403”", true);
