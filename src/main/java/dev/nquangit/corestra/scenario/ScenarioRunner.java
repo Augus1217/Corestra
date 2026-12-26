@@ -383,7 +383,7 @@ public final class ScenarioRunner {
                 case REPEAT -> {
                     int count;
                     try { count = new BigDecimal(ScenarioPlanner.render(block.repeat(), state.context)).intValueExact(); }
-                    catch (ArithmeticException bad) { state.problems.add("Repeat must be a whole number"); state.stop = state.cut = true; return; }
+                    catch (ArithmeticException | NumberFormatException bad) { state.problems.add("Repeat must be a whole number"); state.stop = state.cut = true; return; }
                     catch (IllegalArgumentException missing) { state.problems.add(missing.getMessage()); state.stop = state.cut = true; return; }
                     if (count < 1 || count > 200) { state.problems.add("Repeat must be between 1 and 200"); state.stop = state.cut = true; return; }
                     if (block.together()) executeTogether(block.blocks().getFirst(), count, state);

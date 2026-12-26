@@ -396,10 +396,12 @@ class ScenarioVerdictTest {
 
     @Test void onlyIdsMayDifferBetweenTwoRedirects() {
         String[][] same = {{"https://h/orders/7/done?id=7", "https://h/orders/12/done?id=12"}, {"/cb?code=9f86d081884c7d65", "/cb?code=2c26b46b68ffc68f"}, {"/orders/ORD-1042/done", "/orders/ORD-1043/done"},
-                {"/cb?state=3f2504e0-4f89-41d3-9a0c-0305e82c3301", "/cb?state=3f2504e0-4f89-41d3-9a0c-0305e82c3302"}, {"/message/12/sent", "/message/13/sent"}, {"/a?orderId=1042", "/a?orderId=1043"}, {"/cb?code=S7lxlOBeZQQYbYS6WxSbIA", "/cb?code=Qcb0Orv1zh30vL1MPRsbm4"}, {"/a?t=1766700000", "/a?t=1766700009"}};
+                {"/cb?state=3f2504e0-4f89-41d3-9a0c-0305e82c3301", "/cb?state=3f2504e0-4f89-41d3-9a0c-0305e82c3302"}, {"/a?orderId=1042", "/a?orderId=1043"}};
         String[][] other = {{"/a?failed=0", "/a?failed=1"}, {"/a?paid=1", "/a?paid=0"}, {"/a?rc=0", "/a?rc=51"}, {"/pay/complete-3ds-order", "/pay/declined-3ds-order"}, {"/account?ok=1", "/account?error=duplicate"},
                 {"/checkout/step/3", "/checkout/step/1"}, {"/a?error=1001", "/a?error=1002"}, {"https://h/done", "https://login/done"}, {"/done", "/done?x=1"}, {"/2024-order-complete-page", "/2024-order-declined-page"},
-                {"/checkout/step-4", "/checkout/step-1"}, {"/checkout/step4.html", "/checkout/step1.html"}, {"/pay/success/1", "/pay/success/0"}, {"/a?msg=Order_1042_accepted", "/a?msg=Order_1042_declined"},
+                {"/checkout/step-4", "/checkout/step-1"}, {"/checkout/step4.html", "/checkout/step1.html"}, {"/pay/success/1", "/pay/success/0"}, {"/checkout/4", "/checkout/2"}, {"/payment/outcome/2", "/payment/outcome/3"}, {"/account/message/12", "/account/message/47"},
+                {"/http/200", "/http/409"}, {"/a?messageId=12", "/a?messageId=47"}, {"/a?payment=2", "/a?payment=3"}, {"/a?r=20241226103000PASS", "/a?r=20241226103000FAIL"}, {"/r/tx1042paid20240101", "/r/tx1042fail20240101"},
+                {"/r/ok-20261226-000017", "/r/no-20261226-000018"}, {"/a?r=eyJvayI6dHJ1ZSwiaWQiOjEwNDJ9", "/a?r=eyJvayI6ZmFsc2UsImlkIjoxMDQzfQ"}, {"/a?msg=Order_1042_accepted", "/a?msg=Order_1042_declined"},
                 {"/OrderComplete2024.aspx", "/OrderDeclined2024.aspx"}, {"/a?http_status=200", "/a?http_status=409"}, {"/a?resp_code=000", "/a?resp_code=116"}, {"/cb?code=SplxlOBeZQQYbYS6WxSbIA", "/cb?code=Qcb0Orv1zh30vL1MPRsbm4"}, {"/a?x=txn-2024-0042-paid", "/a?x=txn-2024-0042-void"}};
         for (String[] pair : same) assertTrue(CaseJudge.samePlace("302 " + pair[0], "302 " + pair[1]), List.of(pair).toString());
         for (String[] pair : other) assertFalse(CaseJudge.samePlace("302 " + pair[0], "302 " + pair[1]), List.of(pair).toString());
@@ -585,6 +587,38 @@ class ScenarioVerdictTest {
             if (step.equals("Submit") && ++submits[0] < 3) { points[0] += 10; if (submits[0] == 1) money[0] -= 10; }
             return 200;
         });
+        is(CHECK, "Repeat 1 Submit", "Submit was accepted twice");
+    }
+
+    // --- found by the fourth review
+
+    @Test void aBurstBeforeACallThatWasNotMadeProvesNothing() {
+        flow("approve", step("Approve", "POST"));
+        functions.put("approve", new ProjectFunction("approve", "approve", "approve", Map.of("id", ProjectFunction.Slot.variable("id")), Map.of()));
+        flow("pay", gives(step("Submit", "POST"), "id"));
+        functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of(), Map.of("id", ProjectFunction.Slot.variable("id"))));
+        for (int accepted = 1; accepted <= 3; accepted++) {
+            rows.clear(); int[] calls = {0}; int which = accepted;
+            Scenario scenario = new Scenario("scenario", 1, "s", "S", "", List.of(new Scenario.Fn("pay", List.of(), List.of("id"), ""), new Scenario.Fn("approve", List.of("id"), List.of(), "")), List.of(),
+                    List.of(Scenario.Block.repeat("3", List.of(Scenario.Block.call("pay", null, Map.of()))).withTogether(true), Scenario.Block.call("approve", null, Map.of("id", "{{pay.id}}"))), List.of(Scenario.Rule.refused(Scenario.Who.ME)));
+            run(scenario, setup(scenario), (step, who, values) -> ++calls[0] == which ? 200 : 409);
+            is(NO_ANSWER, "Whole scenario", "The last call was not made");
+        }
+    }
+
+    @Test void anAcceptedBurstBeforeARefusedOneIsForAPersonToJudge() {
+        flow("pay", step("Submit", "POST")); int[] calls = {0};
+        Scenario.Block burst = Scenario.Block.repeat("3", call("pay")).withTogether(true);
+        Scenario scenario = scenario(List.of(burst, burst), Scenario.Rule.refused(Scenario.Who.ME));
+        run(scenario, setup(scenario), (step, who, values) -> ++calls[0] <= 3 ? 200 : 409);
+        is(CHECK, "Whole scenario", "the same call was accepted before");
+    }
+
+    @Test void aValueThatOnlyHasToEndSomewhereLeavesASecondAcceptedRequestOpen() {
+        flow("pay", step("Submit", "POST")); int[] submits = {0};
+        Scenario.Rule change = money(Scenario.Compare.AT_MOST, "0");
+        Scenario scenario = scenario(change(Scenario.Change.REPEAT), change, new Scenario.Rule(change.value(), Scenario.Who.ME, null, Scenario.Measure.END, Scenario.Compare.AT_LEAST, "0", Scenario.When.ALWAYS, null));
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Submit") && ++submits[0] < 3) money[0] -= 10; return 200; });
         is(CHECK, "Repeat 1 Submit", "Submit was accepted twice");
     }
 }

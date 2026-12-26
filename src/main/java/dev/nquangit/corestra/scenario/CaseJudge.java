@@ -251,12 +251,13 @@ final class CaseJudge {
     private void meRefused() {
         List<Call> mine = state.calls.stream().filter(call -> call.who() == Scenario.Who.ME).toList();
         if (mine.isEmpty()) { unknown.add("Nothing was sent as me"); return; }
-        Call last = mine.getLast();
-        Call accepted = mine.stream().filter(call -> call.name().equals(last.name()) && call.decision().is(ACCEPTED)).reduce((a, b) -> b).orElse(null);
-        if (state.cut && (accepted == null || accepted == last)) unknown.add("The last call was not made, so nothing shows whether I would be refused there");
-        if (accepted == null || state.cut && accepted == last) return;
-        String said = accepted.label() + " answered " + accepted.decision().shown();
-        if (accepted == last || last.atOnce() > 1 && accepted.atOnce() > 1) proofs.add("I was not refused: " + said);
+        Call last = mine.getLast(); int at = mine.size() - 1;
+        while (at >= 0 && !(mine.get(at).name().equals(last.name()) && mine.get(at).decision().is(ACCEPTED))) at--;
+        boolean atEnd = at >= 0 && mine.size() - 1 - at < Math.max(1, last.atOnce()); // the last call, or one sent at the same time
+        if (state.cut && (at < 0 || atEnd)) unknown.add("The last call was not made, so nothing shows whether I would be refused there");
+        if (at < 0 || state.cut && atEnd) return;
+        String said = mine.get(at).label() + " answered " + mine.get(at).decision().shown();
+        if (atEnd) proofs.add("I was not refused: " + said);
         else checks.add("The last call was " + (last.decision().is(REFUSED) ? "refused" : "not accepted") + ", but the same call was accepted before: " + said + ". If no such call may be accepted, this breaks the rule");
     }
 
@@ -296,13 +297,15 @@ final class CaseJudge {
 
     /**
      * Whether the values show that only one of two accepted requests counted: they all ended as in the normal run, and the normal
-     * run moves at least one. What an “as in the normal run” rule has to say was said by {@link #againstNormal}.
+     * run moves at least one. A value that only has to end somewhere is not compared, so it leaves the question open. What an
+     * “as in the normal run” rule has to say was said by {@link #againstNormal}.
      */
     private boolean secondDidNotCount() {
         boolean one = false;
         for (var each : measures.entrySet()) {
             Scenario.Rule rule = run.scenario.rules().get(each.getKey()); BigDecimal normal = run.normal.get(each.getKey()), measured = each.getValue();
-            if (rule.measure() != Scenario.Measure.CHANGE || normal == null) continue;
+            if (rule.measure() != Scenario.Measure.CHANGE) return false;
+            if (normal == null) continue;
             if (!rule.againstNormal() && measured.compareTo(normal) != 0) return false;
             one |= normal.signum() != 0 && measured.signum() != 0;
         }
@@ -369,34 +372,29 @@ final class CaseJudge {
     }
 
     /**
-     * Whether two redirects ("302 /orders/12/done") say the same: only ids may differ. When in doubt they differ, so that ?paid=0
-     * never passes for ?paid=1; that costs a verdict, not a wrong one.
+     * Whether two redirects ("302 /orders/12/done") say the same: only what is surely an id may differ. Anything else may carry the
+     * result (?paid=0, /checkout/2, a signed or encoded text), and guessing wrong would prove a bug that is not there.
+     * shortcut: ids of other shapes give no verdict, until an answer rule can name the redirect that means accepted.
      */
     static boolean samePlace(String a, String b) {
         String[] mine = a.split("(?=[/?&#=])|(?<=[/?&#=])"), theirs = b.split("(?=[/?&#=])|(?<=[/?&#=])");
         if (mine.length != theirs.length) return false;
         for (int i = 0; i < mine.length; i++) {
             if (mine[i].equals(theirs[i])) continue;
-            if (i < 2 || !(token(mine[i]) && token(theirs[i])) && !sameId(mine[i - 1], mine[i - 2], mine[i], theirs[i])) return false;
+            if (i < 2 || !(mine[i].matches(TOKEN) && theirs[i].matches(TOKEN)) && !sameId(mine[i - 1], mine[i - 2], mine[i], theirs[i])) return false;
         }
         return true;
     }
 
-    /** A UUID, hex, or 16 characters and more with digits and nothing that could be a word. */
-    private static boolean token(String text) {
-        return text.matches("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|(?=.*\\d)[0-9a-fA-F]{16,}")
-                || text.matches("(?=.*\\d.*\\d)[A-Za-z0-9_.-]{16,}") && !text.matches(".*([a-z]{5}|[A-Z]{5}|[A-Z][a-z]{4}).*|(.*[_.-])?[A-Za-z]{3,}([_.-].*)?");
-    }
+    /** A UUID, or 16 and more hex characters with a letter among them. */
+    private static final String TOKEN = "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|(?=.*\\d)(?=.*[a-fA-F])[0-9a-fA-F]{16,}";
+    private static final String THING = "(order|invoice|payment|transaction|txn|booking|ticket|transfer|receipt)";
 
-    /**
-     * Two numbers, or ORD-1042 and ORD-1043, where only an id can stand: in a path after a word that is not a result or a step, in a
-     * parameter whose name says id or order; a long number (a time) in any other one. 0 and 1 may mean no and yes.
-     */
+    /** Two numbers, or ORD-1042 and ORD-1043, right after the thing they name: /orders/12, ?id=12, ?order_id=12. 0 and 1 may mean no and yes. */
     private static boolean sameId(String delimiter, String name, String mine, String theirs) {
         String id = "([A-Z]{1,4}[-_]?(?=\\d{3}))?\\d+";
-        if (!mine.matches(id) || !theirs.matches(id) || !mine.replaceAll("\\d+$", "").equals(theirs.replaceAll("\\d+$", "")) || mine.matches("0*[01]?") || theirs.matches("0*[01]?")
-                || name.matches("(?i).*(stat|code|step|stage|phase|page|err|fail|succe|result|reason|msg|flag|valid|paid|void).*|.*\\b(ok|rc|ret)")) return false;
-        return delimiter.equals("/") || delimiter.equals("=") && (name.matches("(?i).*(id|order|invoice|payment|transaction|txn|booking|ticket|ref|number|num|no)") || mine.length() > 8 && theirs.length() > 8);
+        return mine.matches(id) && theirs.matches(id) && mine.replaceAll("\\d+$", "").equals(theirs.replaceAll("\\d+$", "")) && !mine.matches("0*[01]?") && !theirs.matches("0*[01]?")
+                && name.matches(delimiter.equals("/") ? "(?i)" + THING + "s" : delimiter.equals("=") ? "(?i)(" + THING + "[_-]?)?(id|no|number)" : "(?!)");
     }
 
     /**
