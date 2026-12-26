@@ -20,6 +20,7 @@ import dev.nquangit.corestra.variable.VariableScope;
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.flow.FlowStep;
 import dev.nquangit.corestra.flow.StoredRequestTemplate;
+import dev.nquangit.corestra.flow.control.StepActionType;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 
@@ -115,6 +116,29 @@ public final class AuthProviderFlowAnalyzer {
         return new AuthProviderFlowAnalysis(outputs, List.copyOf(requiredInputs), suggestions, issues);
     }
 
+    /** State keys (without {@code auth.}) the provider's login and refresh flows extract, flows they trigger included. */
+    public static Set<String> loginOutputs(AuthProvider provider, List<FlowDefinition> flows) {
+        LinkedHashSet<String> keys = new LinkedHashSet<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        java.util.ArrayDeque<String> open = new java.util.ArrayDeque<>(List.of(provider.loginFlowId(), provider.refreshFlowId()));
+        while (!open.isEmpty()) {
+            String id = open.pop().strip();
+            if (id.isEmpty() || !seen.add(id)) continue;
+            flows.stream().filter(flow -> flow.id().equals(id)).findFirst()
+                    .map(dev.nquangit.corestra.flow.FlowStepEffective::materialize).ifPresent(flow -> flow.steps().stream()
+                            .filter(FlowStep::enabled).forEach(step -> {
+                                step.extractRules().stream().filter(ExtractRule::enabled)
+                                        .forEach(rule -> keys.addAll(AuthState.normalizeVariables(
+                                                Map.of(rule.targetVariableName(), "")).keySet()));
+                                step.conditionActionRules().stream().filter(rule -> rule.enabled())
+                                        .flatMap(rule -> rule.actions().stream())
+                                        .filter(action -> action.enabled() && action.type() == StepActionType.TRIGGER_FLOW)
+                                        .forEach(action -> open.add(action.parameters().getOrDefault("flowId", "")));
+                            }));
+        }
+        return keys;
+    }
+
     /** Re-login is on, but no enabled failure rule judges target responses, so nothing ever starts it. */
     public static boolean reloginNeverTriggers(AuthRetryPolicy retry, List<dev.nquangit.corestra.auth.AuthFailureRule> rules) {
         return retry != null && retry != AuthRetryPolicy.NO_RETRY && rules.stream().noneMatch(rule -> rule.enabled()
@@ -177,7 +201,8 @@ public final class AuthProviderFlowAnalyzer {
                         Severity.ERROR,
                         label(purpose) + " Flow is required",
                         "The selected fallback or retry policy requires a " + label(purpose).toLowerCase(Locale.ROOT)
-                                + " flow."));
+                                + " flow." + (purpose != AuthFlowPurpose.LOGIN ? "" : " Pick one under Flows. If you log in by hand and take the"
+                                + " session from a request, set Fallback to 'Manual only' there and Failure & retry to 'No retry'.")));
             }
             return;
         }

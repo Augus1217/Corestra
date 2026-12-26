@@ -58,7 +58,7 @@ final class FlowToolbar extends JPanel {
     private final FlowWorkspaceController controller;
     private final AccessUiController accessController;
     final JButton runFlow = StyledButton.primary("▶ Run flow");
-    final JButton runStep = StyledButton.success("▶ Run step");
+    final JButton runStep = StyledButton.neutral("▶ Run step");
     final JButton runFromHere = StyledButton.neutral("Run from here");
     final JButton render = StyledButton.neutral("Render");
     final JButton stop = StyledButton.danger("■ Stop");
@@ -102,7 +102,8 @@ final class FlowToolbar extends JPanel {
 
         runStep.setToolTipText("Execute only the selected step (for debugging)");
         runFromHere.setToolTipText("Execute from the selected step to the end, reusing values extracted by the last run");
-        render.setToolTipText("Show the exact request Run step would send (target rule, session, SigV4), without sending it");
+        render.setToolTipText("Show the request this step builds (target rule, inject rules, SigV4), without sending it."
+                + " A Session Handler session that Run step adds when it sends is not shown");
         strict.setToolTipText("Strict inputs: refuse to start when a referenced variable has no value, and stop at the first "
                 + "inject rule that cannot be applied, instead of sending the request without it");
         strict.setOpaque(false);
@@ -120,13 +121,11 @@ final class FlowToolbar extends JPanel {
         render.addActionListener(e -> renderStep());
         context.addActionListener(e -> contextMenu().show(context, 0, context.getHeight()));
 
-        JPanel left = row();
-        if (collapse != null) { left.add(collapse); left.add(Box.createHorizontalStrut(6)); }
-        for (JComponent c : new JComponent[]{runFlow, runStep, runFromHere, render, stop, strict, context}) {
-            left.add(c); left.add(Box.createHorizontalStrut(4));
-        }
-        left.add(Box.createHorizontalStrut(4));
-        left.add(status);
+        // Wraps: Strict and the run context must stay in reach when Burp fills only half the screen.
+        JPanel left = new JPanel(new dev.nquangit.corestra.ui.component.WrapLayout(java.awt.FlowLayout.LEFT, 4, 2));
+        left.setOpaque(false);
+        if (collapse != null) left.add(collapse);
+        for (JComponent c : new JComponent[]{runFlow, runStep, runFromHere, render, stop, strict, context, status}) left.add(c);
         JPanel right = row();
         if (sendVia != null) { right.add(sendVia); right.add(Box.createHorizontalStrut(10)); }
         if (viewSwitch != null) right.add(viewSwitch);
@@ -200,7 +199,7 @@ final class FlowToolbar extends JPanel {
         return new RunFlowAction(engine, metadata);
     }
 
-    /** Renders the selected step as Run step would send it (session, target rule, SigV4), off the EDT, and shows it. */
+    /** Renders the selected step (target rule, inject rules, SigV4; no Session Handler session), off the EDT, and shows it. */
     private void renderStep() {
         FlowEngine engine = controller.flowEngine();
         FlowDefinition active = controller.activeFlow();
@@ -229,7 +228,8 @@ final class FlowToolbar extends JPanel {
                     text.setFont(new java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, text.getFont().getSize()));
                     text.setCaretPosition(0);
                     MessageDialogs.showMessageDialog(FlowToolbar.this, new JScrollPane(text),
-                            "Render · " + ChooserLabel.of(step.name()) + " (not sent)", JOptionPane.PLAIN_MESSAGE);
+                            "Render · " + ChooserLabel.of(step.name()) + " (not sent, Session Handler session not shown)",
+                            JOptionPane.PLAIN_MESSAGE);
                 } catch (Exception failure) {
                     Throwable cause = failure.getCause() == null ? failure : failure.getCause();
                     MessageDialogs.showMessageDialog(FlowToolbar.this, "Could not render this step: " + cause.getMessage(),

@@ -180,6 +180,28 @@ class AccessPlanRunnerTest {
     }
 
     @Test
+    void aStopPressedAsThePlanEndedDoesNotEndTheNextOne() {
+        QueueHttpClient httpClient = new QueueHttpClient(403, 403);
+        InMemoryAccessRepository repository = repository();
+        repository.saveTestCase(testCase("case-1", true, ExpectedResult.DENY, SetupConfig.none()));
+        AccessPlanRunner runner = runner(repository, httpClient);
+
+        runner.run(AccessPlanRunConfig.defaults(), new AccessPlanListener() {
+            @Override
+            public void onRowFinished(String testCaseId, AccessRunResult result, int index, int total) {
+                runner.requestStop();
+                runner.clearStopRequest();
+                assertTrue(runner.isStopRequested(), "a stop of the running plan stays");
+            }
+        });
+        runner.requestStop(); // the button is still on while the last results are stored
+        runner.clearStopRequest(); // what starting a plan does
+
+        assertFalse(runner.run(AccessPlanRunConfig.defaults(), null).stopped());
+        assertEquals(2, httpClient.count());
+    }
+
+    @Test
     void stopRequestedAfterFirstRowPreventsSecondRow() {
         QueueHttpClient httpClient = new QueueHttpClient(403, 403);
         InMemoryAccessRepository repository = repository();
@@ -360,6 +382,31 @@ class AccessPlanRunnerTest {
     }
 
     @Test
+    void stopDuringTheActorCheckLogsNobodyElseIn() {
+        QueueHttpClient client = new QueueHttpClient();
+        InMemoryAccessRepository repository = repository();
+        repository.saveAuthProvider(provider(""));
+        repository.saveAuthProfile(providerActor());
+        repository.saveAuthProfile(new AuthProfile("auth-3", "Carol", "user", "provider-1", Map.of(),
+                new AuthState(Map.of(), Map.of(), Map.of(), 0, 0), true));
+        repository.saveTestCase(testCase("case-1", true, ExpectedResult.DENY, SetupConfig.none(), "data-1", "auth-2"));
+        repository.saveTestCase(testCase("case-2", true, ExpectedResult.DENY, SetupConfig.none(), "data-1", "auth-3"));
+        List<String> logins = new ArrayList<>();
+        java.util.concurrent.atomic.AtomicReference<AccessPlanRunner> plan = new java.util.concurrent.atomic.AtomicReference<>();
+        plan.set(runner(repository, client, authManager(repository, (flowId, profile, provider, env, purpose, mode) -> {
+            logins.add(profile.id());
+            plan.get().requestStop();
+            return AuthFlowRunResult.notExecuted("login server down");
+        })));
+
+        AccessPlanSummary summary = plan.get().run(AccessPlanRunConfig.defaults(), null);
+
+        assertEquals(List.of("auth-2"), logins);
+        assertTrue(summary.stopped());
+        assertEquals(0, summary.attempted());
+    }
+
+    @Test
     void actorWhoseValidateFlowStillFailsAfterAFreshLoginIsNotRun() {
         QueueHttpClient client = new QueueHttpClient();
         InMemoryAccessRepository repository = repository();
@@ -425,6 +472,54 @@ class AccessPlanRunnerTest {
         assertEquals(Verdict.NOT_RUN, notRun.verdict());
         assertTrue(notRun.reason().contains("whoami failed even after a fresh login")
                 && notRun.reason().contains("no whoami success rule matched"), notRun.reason());
+    }
+
+    @Test
+    void aLoginBeforeThePassingValidateFlowIsStillAFreshLogin() {
+        QueueHttpClient client = new QueueHttpClient(401, 401, 401, 401);
+        InMemoryAccessRepository repository = repository();
+        repository.saveAuthProvider(new AuthProvider("provider-1", "Provider", "", true, "login-flow", "", "validate-flow",
+                List.of(), List.of(), List.of(), AuthFallbackPolicy.VALIDATE_THEN_REFRESH_THEN_LOGIN, AuthRetryPolicy.NO_RETRY)
+                .withWhoami(whoami(List.of())));
+        repository.saveTestCase(testCase("case-2", true, ExpectedResult.DENY, SetupConfig.none(), "data-1", "auth-2"));
+        List<String> runs = new ArrayList<>();
+        AuthFlowRunner flows = (flowId, profile, provider, env, purpose, mode) -> {
+            runs.add(purpose.name());
+            boolean ok = purpose == AuthFlowPurpose.LOGIN || !profile.state().variables().isEmpty();
+            return AuthFlowRunResult.executed(ok, "x", ok ? 200 : 401, ok ? Map.of("accessToken", "t") : Map.of(),
+                    "HTTP/1.1 200\r\n\r\n", List.of());
+        };
+        for (String expected : List.of("after a fresh login", "though the validate flow passed (so no login ran)")) {
+            repository.saveAuthProfile(expected.startsWith("after") ? providerActor() : new AuthProfile("auth-2", "Bob", "user", "provider-1",
+                    Map.of("username", "bob"), new AuthState(Map.of("accessToken", "t"), Map.of(), Map.of(), 9_000_000L, 1), true));
+            runs.clear();
+            runner(repository, client, authManager(repository, flows)).run(AccessPlanRunConfig.defaults(), null);
+            String reason = repository.resultHistory("case-2").stream().map(AccessTestResult::reason)
+                    .filter(text -> text.contains("whoami failed even " + expected)).findFirst().orElse(null);
+            assertTrue(reason != null, expected + " after " + runs + ": "
+                    + repository.resultHistory("case-2").stream().map(AccessTestResult::reason).toList());
+            assertEquals(expected.startsWith("after"), runs.contains("LOGIN"), runs.toString());
+        }
+    }
+
+    @Test
+    void whoamiOfASessionTakenByHandAsksForANewOneInsteadOfClaimingALogin() {
+        QueueHttpClient client = new QueueHttpClient(401);
+        InMemoryAccessRepository repository = repository();
+        repository.saveAuthProvider(new AuthProvider("provider-1", "Provider", "", true, "", "", "", List.of(), List.of(), List.of(),
+                AuthFallbackPolicy.MANUAL_ONLY, AuthRetryPolicy.NO_RETRY).withWhoami(whoami(List.of())));
+        repository.saveAuthProfile(new AuthProfile("auth-2", "Bob", "user", "provider-1", Map.of(),
+                new AuthState(Map.of("accessToken", "t"), Map.of(), Map.of(), 0, 1), true));
+        repository.saveTestCase(testCase("case-2", true, ExpectedResult.DENY, SetupConfig.none(), "data-1", "auth-2"));
+
+        runner(repository, client, authManager(repository, (flowId, profile, provider, env, purpose, mode) -> {
+            throw new AssertionError("no flow to run");
+        })).run(AccessPlanRunConfig.defaults(), null);
+
+        AccessTestResult notRun = repository.resultHistory("case-2").getFirst();
+        assertEquals(1, client.count(), notRun.reason());
+        assertEquals(Verdict.NOT_RUN, notRun.verdict());
+        assertTrue(!notRun.reason().contains("fresh login") && notRun.reason().contains("Take session"), notRun.reason());
     }
 
     private static dev.nquangit.corestra.auth.AuthWhoami whoami(List<AuthSuccessRule> rules) {

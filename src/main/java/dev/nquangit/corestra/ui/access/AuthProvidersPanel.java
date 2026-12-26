@@ -27,7 +27,10 @@ import dev.nquangit.corestra.ui.component.Drawer;
 import dev.nquangit.corestra.ui.component.EmptyHint;
 import dev.nquangit.corestra.ui.component.EnabledToggle;
 import dev.nquangit.corestra.ui.component.EnumLabels;
+import dev.nquangit.corestra.http.csrf.CsrfFields;
+import dev.nquangit.corestra.ui.component.ChipField;
 import dev.nquangit.corestra.ui.component.LiveTrafficPanel;
+import dev.nquangit.corestra.ui.component.SwitchBox;
 import dev.nquangit.corestra.ui.component.MenuGroup;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.RowActions;
@@ -210,7 +213,8 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
     }
 
     /** Saves {@code provider} with only Enabled changed; enabling is refused while its Flow Contract has errors (as the drawer). */
-    static AuthProvider saveEnabled(AccessUiController controller, AuthProvider provider, boolean enabled) {
+    static AuthProvider saveEnabled(AccessUiController controller, AuthProvider listed, boolean enabled) {
+        AuthProvider provider = controller.authProvider(listed.id()).orElse(listed); // the card may show an older record
         if (enabled && new AuthProviderFlowAnalyzer().analyze(provider, controller.flows()).hasErrors()) {
             throw new IllegalStateException("its Flow Contract has blocking errors (open it, see Contract)");
         }
@@ -240,7 +244,13 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
             return;
         }
         AuthProviderTemplateDialog.show(list, controller.urlFetcher()).ifPresent(result -> {
-            AuthProvider saved = saveTemplate(controller, result);
+            AuthProvider saved;
+            try {
+                saved = saveTemplate(controller, result);
+            } catch (IllegalArgumentException | IllegalStateException exception) {
+                MessageDialogs.showMessageDialog(this, exception.getMessage(), "Cannot create Auth Provider", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
             refresh();
             select(saved.id());
             openEditor(saved);
@@ -249,7 +259,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
 
     /** Adds the template's flows to Flowise, then saves its provider (a new id); logs what was created. */
     static AuthProvider saveTemplate(AccessUiController controller, dev.nquangit.corestra.auth.template.OAuthTemplates.Result result) {
-        result.flows().forEach(controller::addFlow);
+        controller.addFlows(result.flows());
         AuthProvider saved = controller.saveAuthProvider("", AuthProviderFormModel.from(result.provider()));
         dev.nquangit.corestra.diagnostics.CorestraLog.info(dev.nquangit.corestra.diagnostics.CorestraLog.Area.AUTH,
                 "Auth Providers", "Created Auth Provider '" + saved.name() + "' from a template with "
@@ -280,33 +290,38 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
         AuthProviderFormPanel form = new AuthProviderFormPanel(initial, controller.flows(),
                 controller.canUpdateFlows() ? controller::updateFlow : null);
         String[] savedId = {existing == null ? "" : existing.id()};
-        // Baseline = what is stored; for a new provider the form as opened, so closing it untouched creates nothing.
-        AuthProvider[] stored = {existing != null ? existing : snapshot(form, "")};
+        // Compared with the form as opened, so closing an untouched new provider creates nothing.
+        RecordBase<AuthProvider> base = new RecordBase<>("Auth Provider", AuthProvider.class,
+                provider -> controller.authProvider(provider.id()), existing, snapshot(form, savedId[0]));
         RecordDrawer[] drawer = new RecordDrawer[1];
         drawer[0] = new RecordDrawer(controller, () -> {
             AuthProvider now = snapshot(form, savedId[0]);
-            return now == null || !now.withArchived(stored[0].archived()).equals(stored[0]);
-        }, () -> {
+            return now == null || !now.equals(base.loaded());
+        }, anyway -> {
             try {
                 AuthProviderFlowAnalysis analysis = form.analysis();
                 if (analysis.hasErrors()) {
                     form.showContract();
                     return "the Flow Contract has blocking errors (see Contract)";
                 }
-                AuthProvider saved = controller.saveAuthProvider(savedId[0], form.toModel());
+                AuthProvider merged = base.merge(form.toModel().toAuthProvider(savedId[0].isEmpty() ? "new" : savedId[0]), anyway);
+                if (base.deleted()) savedId[0] = ""; // the user chose to save it as new
+                AuthProvider saved = controller.saveAuthProvider(savedId[0], AuthProviderFormModel.from(merged));
                 savedId[0] = saved.id();
-                stored[0] = saved;
+                base.saved(saved, snapshot(form, saved.id()));
                 form.saved(saved.id(), controller);
                 if (onSaved != null) onSaved.run();
                 return null;
             } catch (IllegalArgumentException | IllegalStateException exception) {
                 return exception.getMessage();
             }
-        }, form::setLocked);
+        }, form::setLocked).reloading(base, () -> controller.authProvider(savedId[0]).ifPresent(provider -> openEditor(anchor,
+                controller, provider, AuthProviderFormModel.from(provider), onSaved)
+                .select(RecordDrawer.shownSection(form.sections()))));
         form.testLogin(controller, savedId, () -> drawer[0].saveIfChanged(form.header()));
         form.checkWhoami(controller, savedId, () -> drawer[0].saveIfChanged(form.header()));
-        EnabledToggle.confirmUntick(form.enabled, () -> savedId[0].isEmpty() || !stored[0].enabled() ? null
-                : EnabledToggle.disableMessage("Auth Provider", stored[0].name(), disableConsequences(controller, savedId[0])));
+        EnabledToggle.confirmUntick(form.enabled, () -> savedId[0].isEmpty() || !base.stored().enabled() ? null
+                : EnabledToggle.disableMessage("Auth Provider", base.stored().name(), disableConsequences(controller, savedId[0])));
         int iconSize = Math.round(anchor.getFontMetrics(anchor.getFont()).getHeight() * 1.5f);
         Drawer.Spec spec = new Drawer.Spec(existing == null ? "New Auth Provider" : existing.name()).key("access.authProvider")
                 .icon(existing == null ? null : ProviderCardRenderer.kindIcon(existing, iconSize))
@@ -524,16 +539,18 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
         private final AuthOutcomeRulesTable keepAliveSuccessRules;
         private final AuthOutcomeRulesTable keepAliveExpiredRules;
         private final LiveExtractRulesTable liveExtractRules;
+        private final SwitchBox csrfOn = new SwitchBox("Keep CSRF tokens fresh");
+        private final ChipField csrfNames = ChipField.free("field or header name");
         private final JComponent noFailureRule = buildNoFailureRule();
         private final LiveTrafficPanel liveTraffic = new LiveTrafficPanel(this::refreshAnalysis);
         private final JPanel header = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         private final JComboBox<ProfileOption> testProfile = new JComboBox<>();
-        private final JButton testLogin = StyledButton.success("▶ Test login as…");
+        private final JButton testLogin = StyledButton.neutral("▶ Test login as…");
         private final JTextField whoamiTarget = new JTextField(28);
         private final JTextArea whoamiRequest = new JTextArea(6, 60);
         private final AuthOutcomeRulesTable whoamiRules;
         private final JComboBox<ProfileOption> whoamiProfile = new JComboBox<>();
-        private final JButton checkNow = StyledButton.success("▶ Check now");
+        private final JButton checkNow = StyledButton.neutral("▶ Check now");
         private final StatusPill whoamiPill = new StatusPill("not checked", UiPalette.Tone.MUTED);
         private final JTextArea whoamiBody = new JTextArea(6, 60);
         private final JButton more = StyledButton.icon("⋯", "More");
@@ -593,6 +610,8 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
             keepAliveExpiredRules = new AuthOutcomeRulesTable("Session Expired", initial.keepAlive().expiredRules(), false)
                     .caption("Session expired when any card matches (checked first; permits re-authentication)");
             liveExtractRules = new LiveExtractRulesTable(initial.liveExtractRules());
+            csrfOn.setSelected(initial.csrf().enabled());
+            csrfNames.setValues(initial.csrf().names());
             whoamiRules = new AuthOutcomeRulesTable("Whoami succeeded", initial.whoami() == null ? List.of()
                     : initial.whoami().successRules(), true).caption("Good when any card matches · no card = any 2xx status");
             whoamiTarget.setText(WhoamiRequestText.target(initial.whoami() == null ? null : initial.whoami().request()));
@@ -620,7 +639,27 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                     injectionRules.rules(),
                     successRules.successRules(),
                     failureRules.failureRules(), keepAliveConfig(), liveExtractRules.rules(), liveTraffic.policy(),
-                    whoamiCheck());
+                    whoamiCheck()).withCsrf(new CsrfFields(csrfOn.isSelected(), csrfNames.getValues()));
+        }
+
+        private JComponent buildCsrf() {
+            JButton common = StyledButton.neutral("Add common names");
+            common.addActionListener(event -> csrfNames.setValues(java.util.stream.Stream.concat(csrfNames.getValues().stream(),
+                    CsrfFields.COMMON.stream()).distinct().toList()));
+            return Section.stack(csrfOn,
+                    new WrappedText("Corestra reads tokens from the pages, headers and JSON this user's session receives (and the XSRF-TOKEN and csrftoken "
+                            + "cookies), and puts one into requests that already have one of these fields (query, form, JSON, multipart, "
+                            + "header). The CSRF cookie of the token's page goes with it. A received token that was not sent yet stays, "
+                            + "and a browser's request keeps any token this session received. Otherwise the form that posts to the same "
+                            + "path comes first, then the newest."),
+                    Section.of("Token fields", "One list for the whole app.", csrfNames),
+                    buttonRow(common),
+                    new WrappedText("Corestra never requests a page by itself: first open the page, or run the step that brings the token, with the "
+                            + "same user's session. Without a known token the field goes out as written and the Log says so. Any other value "
+                            + "in these fields is replaced, Intruder and Scanner payloads included. To send your own (a wrong or another "
+                            + "user's token), add the request header " + dev.nquangit.corestra.session.SessionCsrf.KEEP_HEADER + ": keep; an "
+                            + "empty value always stays. Works in live traffic and Manual Testing, not in Access Testing, Flowise, Auto Trigger "
+                            + "steps or Shadow replay."));
         }
 
         /** The whoami check the page describes, or null when its request is empty. */
@@ -873,7 +912,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
 
             JComponent general = page(Section.stack(Section.of("General", null,
                     RecordDrawer.form("Name", name, "Description", description))), null);
-            JComponent flowsPage = page(Section.stack(Section.of("Flows", "Flows come from Flowise. Only the login flow is required.",
+            JComponent flowsPage = page(Section.stack(Section.of("Flows", "Flows come from Flowise. Only the login flow is required; with Fallback 'Manual only' not even that.",
                             RecordDrawer.form("Login flow", loginFlow, "Refresh flow", refreshFlow,
                                     "Validate flow", validateFlow, "Keep-alive flow", keepAliveFlow,
                                     "Fallback", fallbackPolicy)),
@@ -901,6 +940,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
             liveScroll.getVerticalScrollBar().setUnitIncrement(16);
             JComponent relogin = page(noFailureRule, liveScroll);
             JComponent liveExtract = page(null, liveExtractRules);
+            JComponent csrf = page(null, buildCsrf());
             JComponent contract = page(null, buildContract());
             JComponent whoami = page(null, buildWhoami());
 
@@ -919,6 +959,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                         case RESEND -> "on";
                     }, relogin),
                     new Drawer.Section("Live traffic", "Live extract", () -> count(liveExtractRules.rules().size()), liveExtract),
+                    new Drawer.Section("Live traffic", "CSRF tokens", () -> csrfOn.isSelected() ? "on" : null, csrf),
                     new Drawer.Section("Check", "Whoami", () -> whoamiRequest.getText().isBlank() ? null : "on", whoami),
                     new Drawer.Section("Check", "Contract",() -> contractPill.getText().equals("contract OK") ? "OK"
                             : contractPill.getText(), contract));
@@ -939,6 +980,13 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
             panel.add(Section.header(title, null), BorderLayout.NORTH);
             panel.add(content, BorderLayout.CENTER);
             return panel;
+        }
+
+        private static JComponent buttonRow(JButton button) {
+            JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+            row.setOpaque(false);
+            row.add(button);
+            return row;
         }
 
         private static JComponent withUnit(JComponent field, String unit) {
@@ -1048,6 +1096,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                 rules.addChangeListener(rules == failureRules ? this::refreshAnalysis : this::refreshBadges);
             }
             liveExtractRules.addChangeListener(this::refreshBadges);
+            csrfOn.addActionListener(event -> refreshBadges());
         }
 
         private AuthRetryPolicy retryWhenTurnedOn() {

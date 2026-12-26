@@ -29,12 +29,40 @@ class SessionDecisionsPanelTest {
         assertEquals(3, panel[0].rowCount());
         assertEquals("GET /a3", panel[0].cell(0, 2));
         assertEquals("Alice ⇄ Bob", panel[0].cell(1, 3));
-        assertEquals("sent with session · session lost, re-login, resent", panel[0].cell(1, 5));
+        assertEquals("sent with session · 1 not applied · session lost, re-login, resent", panel[0].cell(1, 5));
+        assertEquals("2+", SessionDecisionsPanel.skippedCount(java.util.List.of("a", "b", "… and 980 more sent as written")));
         SwingUtilities.invokeAndWait(() -> panel[0].setFilter("Bob"));
         assertEquals(1, panel[0].rowCount());
         SwingUtilities.invokeAndWait(() -> panel[0].setFilter(SessionDecisionsPanel.NONE));
         assertEquals("none", panel[0].cell(0, 3));
         panel[0].close();
+    }
+
+    @Test
+    void steadyTrafficDoesNotPutTheRefreshOff() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
+        SessionDecisions log = new SessionDecisions();
+        SessionDecisionsPanel[] panel = new SessionDecisionsPanel[1];
+        javax.swing.JFrame[] frame = new javax.swing.JFrame[1];
+        SwingUtilities.invokeAndWait(() -> {
+            panel[0] = new SessionDecisionsPanel(log, null);
+            frame[0] = new javax.swing.JFrame();
+            frame[0].add(panel[0]);
+            frame[0].pack();
+            frame[0].setVisible(true);
+        });
+        try {
+            int[] rows = new int[1];
+            for (int i = 1; i <= 300 && rows[0] == 0; i++) {
+                log.record(decision(i, "Alice", null));
+                Thread.sleep(10);
+                SwingUtilities.invokeAndWait(() -> rows[0] = panel[0].rowCount());
+            }
+            assertTrue(rows[0] > 0, "refreshed while requests kept coming");
+        } finally {
+            panel[0].close();
+            SwingUtilities.invokeAndWait(frame[0]::dispose);
+        }
     }
 
     @Test

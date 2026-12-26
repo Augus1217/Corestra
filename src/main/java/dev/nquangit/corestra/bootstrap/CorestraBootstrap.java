@@ -103,6 +103,7 @@ public final class CorestraBootstrap {
         String logLevelPref = dev.nquangit.corestra.config.CorestraSettingsKeys.LOG_LEVEL_PREFERENCE;
         errorLog.setRecordLevel(recordLevel(api.persistence().preferences().getString(logLevelPref)));
         CorestraLog.install(errorLog);
+        dev.nquangit.corestra.ui.ThemeCoordinator.loadUiClasses(); // before any Corestra component is built
         // Persistence layer
         FlowSerializer serializer = new FlowSerializer();
         PersistenceMigrationService migration = new PersistenceMigrationService();
@@ -256,7 +257,7 @@ public final class CorestraBootstrap {
                 accessRepository,
                 authManager,
                 new AuthInjectionRuleRenderer());
-        // {{profile.<name>.<key>}}: Flowise and Manual Testing always, live traffic by Project > Profile variables.
+        // {{profile.<name>.<key>}}: Flowise and Manual Testing always, live traffic by Project > Variables.
         dev.nquangit.corestra.http.transform.ProfileValues.install(() -> dev.nquangit.corestra.integration.ProfileVariableSource.of(
                 accessRepository.authProfiles(), accessRepository.dataProfiles(), sessionManager.profiles(),
                 profile -> !accessRepository.archivedReason(profile).isEmpty()));
@@ -343,7 +344,7 @@ public final class CorestraBootstrap {
                 controller::updateFlow);
         accessUiController.setRequestPreparer(raceRequestPreparer); // Send to Repeater as …: render only, no TOTP wait
         accessUiController.setThrottle(hostThrottle::status, () -> settingsRepo.load().throttle());
-        accessUiController.setFlowAdder(controller::addFlow); // Auth Provider templates add their flows to Flowise
+        accessUiController.setFlowAdder(controller::addFlows); // Auth Provider templates add their flows to Flowise
         MontoyaHttpClient discoveryClient = new MontoyaHttpClient(api, trafficOrigin);
         accessUiController.setUrlFetcher(url -> {
             var response = discoveryClient.send(burp.api.montoya.http.message.requests.HttpRequest.httpRequestFromUrl(url));
@@ -376,7 +377,9 @@ public final class CorestraBootstrap {
                 .createLinkedProfile(profile.id(), profile.name(), profile.anonymous())
                 .ifPresent(created -> javax.swing.SwingUtilities.invokeLater(sessionHandlerPanel::refreshProfiles)));
         // Renaming the actor renames its linked Session profile and X-Corestra-User rule while they are still generated.
-        accessUiController.setAuthProfileRenamedListener((before, after) -> {
+        // Values typed in the drawer are another session, as in Session Handler > State.
+        accessUiController.setAuthProfileEditedListener((before, after) -> {
+            if (!before.state().equals(after.state())) sessionManager.linkedStateEdited(after.id());
             if (sessionManager.renameLinkedProfile(after.id(), before.name(), after.name())) {
                 javax.swing.SwingUtilities.invokeLater(sessionHandlerPanel::refreshProfiles);
             }
@@ -438,6 +441,7 @@ public final class CorestraBootstrap {
         manualPanel.setThrottleStatus(hostThrottle::status);
         sessionManager.addProfileChangeListener(event -> manualPanel.authStateChanged());
         registry.registerCloseable(manualPanel);
+        var globalRetryPanel = new dev.nquangit.corestra.ui.retry.GlobalRetryPanel(settingsRepo);
         ProjectPanel projectPanel = new ProjectPanel(controller, metadataRepo, projectSerializer,
                 settingsRepo, accessRepository, sessionProfileRepository, () -> {
                     accessUiController.ensureAnonymousProfiles(); // an imported provider may come without its own
@@ -445,14 +449,14 @@ public final class CorestraBootstrap {
                     accessTestingPanel.refreshUi();
                     authenticationPanel.refreshUi();
                     sessionHandlerPanel.refreshProfiles();
+                    globalRetryPanel.reloadIfChanged();
                 }, new ProjectDataMaintenanceService(api.persistence()), () -> {
                     if (accessUiController.isPlanRunning()) {
                         throw new IllegalStateException("Stop the active Access Testing plan before cleaning project data");
                     }
                     manualPanel.assertIdle();
-                    sessionManager.clearAllProfiles();
-                    manualPanel.clearWorkspace();
                 }, sessionSchedulerService);
+        projectPanel.configureCleanup(sessionManager::clearAllProfiles, manualPanel::clearWorkspace);
         projectPanel.configureManualWorkspace(manualController, () -> {
             if (accessUiController.isPlanRunning()) {
                 throw new IllegalStateException("Stop the active Access Testing plan before importing project data");
@@ -537,7 +541,7 @@ public final class CorestraBootstrap {
         projectPanel.configureWatches(watchRepository);
         rootPanel.installWatch(watchPanel, api);
         watchPanel.setPollingListener(note -> rootPanel.viewRail().setAlert("Watch", note));
-        rootPanel.installGlobalRetry(new dev.nquangit.corestra.ui.retry.GlobalRetryPanel(settingsRepo), api);
+        rootPanel.installGlobalRetry(globalRetryPanel, api);
         var logPanel = new dev.nquangit.corestra.ui.log.LogPanel(errorLog,
                 level -> api.persistence().preferences().setString(logLevelPref, level.name()));
         registry.registerCloseable(logPanel);
@@ -633,7 +637,7 @@ public final class CorestraBootstrap {
         // Hotkeys + context menu share one send path; hotkeys live in Burp preferences (all projects).
         var flowSender = new dev.nquangit.corestra.actions.FlowSender(controller, manualController,
                 manualPanel::assertIdle, rootPanel::showManualTesting, () -> settingsRepo.load().manualFlowGroups(),
-                groups -> settingsRepo.save(settingsRepo.load().withManualFlowGroups(groups)));
+                groups -> settingsRepo.save(settingsRepo.load().withManualFlowGroups(groups)), () -> api.proxy().history());
         java.util.function.Supplier<java.util.List<dev.nquangit.corestra.session.SessionHeaderChoice>> sessionHeaders =
                 () -> dev.nquangit.corestra.session.SessionHeaderChoices.from(
                         settingsRepo.load().sessionSelection(), sessionManager.profilesAnonymousLast());
@@ -681,6 +685,9 @@ public final class CorestraBootstrap {
                 hotkeys::current, sessionHeaders, sessionManager::profilesAnonymousLast, sessionManager::authProfilesInUse,
                 sessionManager::requestTemplateValues);
         contextMenu.setActorTests(actorTests);
+        contextMenu.setTakeSession(new dev.nquangit.corestra.ui.session.TakeSessionDialog(sessionManager, authManager,
+                accessUiController::activeAuthProfiles, accessUiController::authProvider, controller::flows,
+                authenticationPanel::authStateChanged));
         api.userInterface().registerContextMenuItemsProvider(contextMenu);
 
         // Session-handling integration: run opted-in prerequisite flows before Burp's request.
@@ -716,8 +723,9 @@ public final class CorestraBootstrap {
         sessionsPanel.setProfileVariables(profileVariables, () -> {
             if (rootPanel.viewRail().shown("Sessions")) rootPanel.viewRail().toggle("Sessions");
             rootPanel.showTab("Project");
-            projectPanel.showPage("Profile variables");
-        });
+            projectPanel.showPage("Variables");
+        }, projectPanel::reloadVariables);
+        projectPanel.setVariablesListener(sessionsPanel::refresh);
         // "Use for live traffic…" (Auth Profile menu/drawer, Sessions view rows): enable, scope, default 401/403, test send.
         var liveTrafficDialog = new dev.nquangit.corestra.ui.session.LiveTrafficDialog(sessionManager,
                 accessUiController::authProvider, accessUiController::addDefaultFailureRules,
@@ -774,6 +782,7 @@ public final class CorestraBootstrap {
         registry.registerCloseable(() -> liveSockets.forEach(dev.nquangit.corestra.websocket.ActorSockets::close));
         contextMenu.setWebSocketActors((upgrade, anchor) -> javax.swing.SwingUtilities.invokeLater(() -> {
             var sockets = new dev.nquangit.corestra.websocket.ActorSockets(actorPreparer, webSocketConnector,
+                    new dev.nquangit.corestra.websocket.ActorMessages(accessRepository, Clock.systemUTC()),
                     id -> accessRepository.authProfile(id).map(dev.nquangit.corestra.auth.AuthProfile::name).orElse(null),
                     Clock.systemUTC());
             var service = upgrade.httpService();
@@ -818,6 +827,7 @@ public final class CorestraBootstrap {
         rootPanel.installShadow(shadowPanel, api);
 
         registry.registerCloseable(prompts);
+        registry.registerCloseable(dev.nquangit.corestra.diagnostics.UiWatchdog.start());
         return registry;
     }
 

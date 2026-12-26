@@ -102,6 +102,7 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
     private final JTextField proxyPortField = new JTextField();
     private boolean refreshingSettingsControls;
     private ProfileVariablesPage profileVariablesPage;
+    private Runnable variablesChanged = () -> { };
     private List<FlowDefinition> countedFlows;
     private javax.swing.SwingWorker<StoredState, Void> usageWorker;
 
@@ -246,10 +247,11 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
                         + " Races keep only the concurrency limit. 0 = no limit.", buildThrottleSection()));
         sidebar.addPage(PROJECT_GROUP, "Sending & evidence", "How Corestra sends requests, and what it copies to Burp Organizer",
                 sending, false);
-        sidebar.addPage(PROJECT_GROUP, ProfileVariablesPage.NAME, "Read a named profile's values in any request with {{profile.<name>.<key>}}",
+        sidebar.addPage(PROJECT_GROUP, ProfileVariablesPage.NAME, "Where {{variables}} are rendered in live traffic: Proxy, Repeater, Intruder",
                 profileVariablesPage = new ProfileVariablesPage(settingsRepo, () -> {
                     currentSettings = settingsRepo.load();
                     touchProject();
+                    variablesChanged.run();
                 }), false);
         sidebar.addPage(PROJECT_GROUP, "Import / Export", "Move projects and flows between Burp projects", buildTransferSection(), false);
         sidebar.addPage(PROJECT_GROUP, "Transform groups", "Named transform chains reused in any rule with group:NAME",
@@ -269,6 +271,16 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
     /** Shows settings page {@code name}. */
     public void showPage(String name) {
         sidebar.show(name);
+    }
+
+    /** Shows what the Sessions view's "Variables in Proxy" switch saved. */
+    public void reloadVariables() {
+        profileVariablesPage.reload();
+    }
+
+    /** {@code listener} runs after the Variables page saved. */
+    public void setVariablesListener(Runnable listener) {
+        variablesChanged = Objects.requireNonNull(listener, "listener");
     }
 
     /** Every settings page name, in sidebar order (command palette). */
@@ -378,7 +390,7 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
 
     private JPanel buildTransferSection() {
         StyledButton importProjectBtn = StyledButton.primary("Import Project");
-        StyledButton exportProjectBtn = StyledButton.success("Export Project");
+        StyledButton exportProjectBtn = StyledButton.neutral("Export Project");
         StyledButton importFlowsBtn   = StyledButton.neutral("Import Flow(s)");
         StyledButton exportFlowsBtn   = StyledButton.neutral("Export Flow(s)");
 
@@ -777,19 +789,56 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
             refreshProjectDataUsage();
             return;
         }
+        cleanProjectData();
+    }
+
+    /** Idle checks, sessions (off the EDT: they wait for running logins), flows, then the stored documents. */
+    void cleanProjectData() {
+        cleanButton.setEnabled(false);
         try {
-            // Idle checks and the flow list (its listeners update Swing) stay on the EDT.
             beforeProjectDataClear.run();
+        } catch (RuntimeException exception) {
+            cleanupFailed(exception.getMessage());
+            return;
+        }
+        storageUsageLabel.setText("Deleting Corestra data…");
+        new javax.swing.SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() {
+                clearSessions.run();
+                return null;
+            }
+            @Override protected void done() {
+                try {
+                    get();
+                } catch (Exception exception) {
+                    cleanupFailed((exception.getCause() == null ? exception : exception.getCause()).getMessage());
+                    return;
+                }
+                clearFlowsAndDocuments();
+            }
+        }.execute();
+    }
+
+    private void cleanupFailed(String reason) {
+        cleanButton.setEnabled(true);
+        showError("Cleanup failed: " + reason);
+        refreshProjectDataUsage();
+    }
+
+    private void clearFlowsAndDocuments() {
+        if (closed) return;
+        try {
+            beforeProjectDataClear.run(); // a run may have started while the sessions waited for a login
+            clearManual.run();
+            // The flow list's listeners update Swing: on the EDT.
             for (FlowDefinition flow : new ArrayList<>(controller.flows())) {
                 controller.removeFlow(flow);
             }
         } catch (RuntimeException exception) {
-            cleanButton.setEnabled(true);
-            showError("Cleanup failed: " + exception.getMessage());
-            refreshProjectDataUsage();
+            cleanupFailed(exception.getMessage() + "\n\nSession Handler profiles are already deleted."
+                    + " Clean again to delete the rest.");
             return;
         }
-        storageUsageLabel.setText("Deleting Corestra data…");
         new javax.swing.SwingWorker<Void, Void>() {
             @Override protected Void doInBackground() {
                 accessRepository.replaceWith(AccessWorkspaceDocument.empty());
@@ -824,6 +873,15 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
     }
 
     // ── Export project ────────────────────────────────────────────────────────
+
+    private Runnable clearSessions = () -> { };
+    private Runnable clearManual = () -> { };
+
+    /** Runtime data the cleanup clears first: {@code sessions} runs off the EDT, then {@code manual} on it. */
+    public void configureCleanup(Runnable sessions, Runnable manual) {
+        clearSessions = Objects.requireNonNull(sessions, "sessions");
+        clearManual = Objects.requireNonNull(manual, "manual");
+    }
 
     private FlowWorkspaceController manualController;
     private Runnable manualIdleCheck = () -> { };

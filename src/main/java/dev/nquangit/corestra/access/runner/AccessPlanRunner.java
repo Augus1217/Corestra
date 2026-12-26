@@ -148,6 +148,11 @@ public final class AccessPlanRunner {
         stopRequested.set(true);
     }
 
+    /** Forgets a stop pressed as the last plan ended, so it cannot end the next one; no effect while a plan runs. */
+    public void clearStopRequest() {
+        if (!running.get()) stopRequested.set(false);
+    }
+
     /**
      * Returns whether a stop was requested.
      *
@@ -172,7 +177,7 @@ public final class AccessPlanRunner {
             AccessWorkspace snapshot,
             AccessPlanRunConfig config,
             AccessPlanListener listener) {
-        Map<String, String> unusable = singleRunner.unusableActors(rows, snapshot, config.env(), config.renderMode());
+        Map<String, String> unusable = singleRunner.unusableActors(rows, snapshot, config.env(), config.renderMode(), stopRequested::get);
         Map<String, String> byName = new LinkedHashMap<>();
         unusable.forEach((actorId, problem) -> {
             String name = actorName(snapshot, actorId);

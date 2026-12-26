@@ -102,7 +102,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
             "Remove actor", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION;
     /** Saves the request when focus leaves the request editor or Target origin; removed on close. */
     private final java.beans.PropertyChangeListener focusSaver = e -> focusMoved((Component) e.getOldValue(), (Component) e.getNewValue());
-    private final JTextField status = new JTextField("Copy a Flowise flow or create a manual flow. Requests are sent only by Run buttons.");
+    private final JTextField status = new JTextField("Requests are sent only by Run buttons.");
     private final DefaultTableModel variables = new DefaultTableModel(new String[]{"Variable", "Value"}, 0);
     private final JTable variableTable = new JTable(variables);
     private ManualVariablesView variablesView;
@@ -137,7 +137,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     private final List<Runnable> keyHints = new ArrayList<>();
     private final Runnable keyHintRefresh = () -> SwingUtilities.invokeLater(() -> keyHints.forEach(Runnable::run));
     private volatile boolean running, closed;
-    private boolean refreshing;
+    private boolean refreshing, committing;
     private String displayedFlow, displayedStep;
     private StoredRequestTemplate displayedTemplate;
     private final StepListPanel steps;
@@ -416,7 +416,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         runStop.setIcon(running ? (stopping ? null : RunIcon.STOP) : RunIcon.PLAY);
         Dimension pref = runStop.getPreferredSize();
         runStop.setPreferredSize(new Dimension(Math.max(width, pref.width), pref.height)); // the bar never jumps
-        runStop.setDanger(running);
+        runStop.setRunning(running);
         runStop.setEnabled(!stopping);
         String tip = running ? "Stop the run (a request already sent cannot be recalled)" + dev.nquangit.corestra.actions.Hotkeys.hint(HotkeyAction.MANUAL_CANCEL)
                 : "Run the selected request" + dev.nquangit.corestra.actions.Hotkeys.hint(HotkeyAction.MANUAL_RUN_SELECTED);
@@ -762,7 +762,9 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         settingsRepo.save(settingsRepo.load().withManualFlowGroups(FlowGroups.add(groups, new FlowGroup(UUID.randomUUID().toString(), name,
                 group.color(), false, copy.flows().stream().map(FlowDefinition::id).toList()))));
         List<FlowDefinition> combined = new ArrayList<>(controller.flows()); combined.addAll(copy.flows());
-        controller.replaceAll(combined); controller.setActiveFlow(copy.flows().getFirst());
+        try { controller.replaceAll(combined); }
+        catch (RuntimeException refused) { settingsRepo.save(settingsRepo.load().withManualFlowGroups(groups)); throw refused; } // no group without its flows
+        controller.setActiveFlow(copy.flows().getFirst());
         status("Copied group ‘" + name + "’: " + copy.flows().size() + " manual flow(s); " + copy.notices().size() + " injection rule(s) retained in Rules, "
                 + copy.inlined().size() + " static one(s) inlined. Nothing was sent.");
         showRetained(copy);
@@ -832,7 +834,6 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     private void deleteDraft(FlowDefinition flow) {
         var f = current(flow).orElse(null); if (f == null) return;
         if (MessageDialogs.showConfirmDialog(this, "Delete manual flow ‘" + f.name() + "’?", "Delete manual flow", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION) {
-            if (f.id().equals(displayedFlow)) { displayedFlow = null; displayedStep = null; }
             controller.removeFlow(f);
         }
     }
@@ -859,9 +860,11 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
             var updated = step.withRequestTemplate(template);
             // Set first: the refresh that updateSteps triggers must not rewrite the editor (caret, undo history).
             displayedTemplate = template;
+            committing = true;
             if (!updated.equals(step)) updateSteps(flow, flow.steps().stream().map(s -> s.id().equals(updated.id()) ? updated : s).toList());
             return true;
         } catch (RuntimeException e) { displayedTemplate = previous; status("Template not saved: " + e.getMessage()); if (show) error(e); return false; }
+        finally { committing = false; }
     }
 
     private Map<String, String> editedVariables() {
@@ -1143,7 +1146,8 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
                     var old = controller.flows().stream().filter(f -> f.id().equals(displayedFlow)).findFirst().orElse(null);
                     if (old != null) { controller.setActiveFlow(old); old.steps().stream().filter(s -> s.id().equals(displayedStep)).findFirst().ifPresent(controller::setSelectedStep); return; }
                 }
-                if (!Objects.equals(displayedFlow, nextFlow)) stashDisplayedLane();
+                String shown = displayedFlow;
+                if (!shown.equals(nextFlow) && controller.flows().stream().anyMatch(f -> f.id().equals(shown))) stashDisplayedLane();
             }
             active = controller.activeFlow(); selected = controller.selectedStep();
             if (!Objects.equals(displayedFlow, nextFlow)) {
@@ -1153,7 +1157,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
             }
             displayedFlow = nextFlow; displayedStep = nextStep;
             if (selected == null) { request.setRequest(HttpRequest.httpRequest("")); response.setResponse(HttpResponse.httpResponse("")); displayedTemplate = null; target.setText(""); }
-            else if (changed || !Objects.equals(displayedTemplate, selected.requestTemplate())) {
+            else if (changed || !committing && !Objects.equals(displayedTemplate, selected.requestTemplate())) { // a failed save keeps the typed text
                 request.setRequest(HttpRequest.httpRequest(ManualRequestCodec.format(selected.requestTemplate())));
                 displayedTemplate = selected.requestTemplate(); target.setText(ManualRequestCodec.origin(displayedTemplate));
             }

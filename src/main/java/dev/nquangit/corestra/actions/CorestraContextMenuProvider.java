@@ -59,6 +59,13 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
         webSocketActors = opener;
     }
 
+    private volatile dev.nquangit.corestra.ui.session.TakeSessionDialog takeSession;
+
+    /** Enables "Take session for ▸ user" on one HTTP request. */
+    public void setTakeSession(dev.nquangit.corestra.ui.session.TakeSessionDialog dialog) {
+        takeSession = dialog;
+    }
+
     /** WebSocket history / WebSocket editors: "Open this WebSocket as actors…" on the socket's upgrade request. */
     @Override
     public List<Component> provideMenuItems(burp.api.montoya.ui.contextmenu.WebSocketContextMenuEvent event) {
@@ -164,14 +171,19 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
 
         if (accessController != null) {
             JMenuItem addToTemplates = new JMenuItem("Add to Access Templates");
-            addToTemplates.addActionListener(e -> addToAccessTemplates(pairs));
+            addToTemplates.addActionListener(e -> sender.inSentOrder(pairs, this::addToAccessTemplates));
             root.add(addToTemplates);
             if (actorTests != null) {
                 JMenuItem testAs = new JMenuItem(dev.nquangit.corestra.ui.access.ActorTestShortcut.TITLE);
                 testAs.setToolTipText(Tooltips.text("Owner vs others: Matrix rows for the actors you pick, run now,"
                         + " results in a drawer in Access Testing"));
-                testAs.addActionListener(e -> actorTests.testCaptured(pairs.stream()
-                        .map(pair -> CaptureRequestIntoFlowAction.toTemplate(pair.request())).toList(), anchor));
+                testAs.addActionListener(e -> sender.inSentOrder(pairs, order -> {
+                    if (!order.note().isEmpty()) {
+                        Toast.warn(anchor, order.note());
+                    }
+                    actorTests.testCaptured(order.pairs().stream()
+                            .map(pair -> CaptureRequestIntoFlowAction.toTemplate(pair.request())).toList(), anchor);
+                }));
                 root.add(testAs);
             }
             var webSockets = webSocketActors;
@@ -224,6 +236,9 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
             event.messageEditorRequestResponse().ifPresent(editor -> root.add(insertVariableMenu(editor, anchor,
                     keys.insertVariable())));
         }
+        if (takeSession != null) {
+            root.add(takeSessionMenu(takeSession, pairs, anchor));
+        }
         if (authProfiles != null) {
             root.add(totpMenu(anchor, keys.totpCodes()));
         }
@@ -269,6 +284,29 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
                 + dev.nquangit.corestra.ui.component.ChooserPopup.clip(variable.detail(), 60));
         item.addActionListener(e -> InsertVariableAction.insert(target, variable.placeholder(), anchor));
         return item;
+    }
+
+    /** "Take session for ▸ user"; disabled with the reason when there is no single request or nobody to take it for. */
+    static JMenuItem takeSessionMenu(dev.nquangit.corestra.ui.session.TakeSessionDialog dialog, List<HttpRequestResponse> pairs,
+                                     Component anchor) {
+        String title = dev.nquangit.corestra.ui.session.TakeSessionDialog.TITLE;
+        var choices = dialog.choices();
+        String problem = pairs.size() != 1 ? "Select one request: a session is read from a single request"
+                : choices.isEmpty() ? "No Auth Profile to store it in: add one under Authentication > Auth Profiles, with an enabled Auth Provider"
+                : "";
+        if (!problem.isEmpty()) {
+            JMenuItem none = new JMenuItem(title + (pairs.size() != 1 ? "  (select one request)" : "  (no Auth Profiles)"));
+            none.setEnabled(false);
+            none.setToolTipText(Tooltips.text(problem));
+            return none;
+        }
+        JMenu menu = new JMenu(title);
+        for (var choice : choices) {
+            JMenuItem item = new JMenuItem(dev.nquangit.corestra.ui.component.ChooserPopup.clip(choice.label(), 80));
+            item.addActionListener(e -> dialog.open(choice.authProfileId(), pairs.getFirst().request(), anchor));
+            menu.add(item);
+        }
+        return menu;
     }
 
     private JMenuItem totpMenu(Component anchor, String hotkey) {
@@ -367,9 +405,9 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
         return menu;
     }
 
-    private void addToAccessTemplates(List<HttpRequestResponse> pairs) {
+    private void addToAccessTemplates(SentOrder order) {
         int created = 0;
-        for (HttpRequestResponse pair : pairs) {
+        for (HttpRequestResponse pair : order.pairs()) {
             StoredRequestTemplate request = CaptureRequestIntoFlowAction.toTemplate(pair.request());
             AccessRequestTemplate template = accessController.saveCapturedRequestTemplate(
                     request.method() + " " + request.pathAndQuery(),
@@ -381,7 +419,8 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
         }
         MessageDialogs.showMessageDialog(
                 null,
-                "Created " + created + " disabled Access Template" + (created == 1 ? "." : "s."),
+                "Created " + created + " disabled Access Template" + (created == 1 ? "." : "s.")
+                        + (order.note().isEmpty() ? "" : "\n\n" + order.note()),
                 "Corestra Access Templates",
                 JOptionPane.INFORMATION_MESSAGE);
     }

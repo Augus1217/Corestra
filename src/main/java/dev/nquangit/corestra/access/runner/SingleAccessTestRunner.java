@@ -7,6 +7,7 @@ import dev.nquangit.corestra.auth.AuthProvider;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.diagnostics.LogTrace;
 import dev.nquangit.corestra.auth.runtime.AuthEnsureResult;
+import dev.nquangit.corestra.auth.runtime.AuthEnsureStatus;
 import dev.nquangit.corestra.auth.runtime.AuthFlowPurpose;
 import dev.nquangit.corestra.auth.runtime.AuthManager;
 import dev.nquangit.corestra.access.data.DataProfile;
@@ -946,13 +947,15 @@ public final class SingleAccessTestRunner {
      * runs the provider's validate flow when it has one, logging in again once when validation fails. Anonymous and
      * manual actors are not checked, nor anything when this runner has no auth manager.
      *
+     * @param stopped ends the check before the next actor, so a stopped plan logs nobody else in
      * @return actor id → why it cannot be used, in row order; empty when every checked actor is usable
      */
     public Map<String, String> unusableActors(
             List<AccessTestCase> rows,
             AccessWorkspace workspace,
             Map<String, String> env,
-            RenderMode renderMode) {
+            RenderMode renderMode,
+            java.util.function.BooleanSupplier stopped) {
         Map<String, String> unusable = new java.util.LinkedHashMap<>();
         if (authManager == null) {
             return unusable;
@@ -962,7 +965,7 @@ public final class SingleAccessTestRunner {
         rows.forEach(row -> environmentByActor.putIfAbsent(row.target().targetAuthProfileId(), row.target().environmentId()));
         environmentByActor.forEach((actorId, environmentId) -> {
             AuthProfile actor = workspace.authProfiles().get(actorId);
-            if (actor != null && !actor.manualAuth() && workspace.archivedReason(actorId).isEmpty()) {
+            if (!stopped.getAsBoolean() && actor != null && !actor.manualAuth() && workspace.archivedReason(actorId).isEmpty()) {
                 actorProblem(actor, RunnerSupport.providerFor(actor, workspace), environmentId,
                         Objects.requireNonNullElse(env, Map.of()), mode)
                         .ifPresent(problem -> unusable.put(actorId, problem));
@@ -1024,6 +1027,19 @@ public final class SingleAccessTestRunner {
         return whoami(actor, provider, env, RenderMode.STRICT);
     }
 
+    /** Why {@code relogin} ran no login, or empty when one ran. */
+    private Optional<String> noLogin(String actorId, AuthEnsureResult relogin) {
+        if (relogin.status() == AuthEnsureStatus.MANUAL) return Optional.of(authManager.takeAgainHint(actorId).orElse(relogin.reason()));
+        return relogin.status() == AuthEnsureStatus.SKIPPED ? Optional.of(relogin.reason()) : Optional.empty();
+    }
+
+    /** {@code ensured} may have logged in already; then {@code relogin} can be a validate flow that passed. */
+    private static String afterRelogin(AuthEnsureResult ensured, AuthEnsureResult relogin) {
+        return java.util.stream.Stream.of(ensured, relogin).map(AuthEnsureResult::status)
+                .anyMatch(status -> status == AuthEnsureStatus.LOGGED_IN || status == AuthEnsureStatus.REFRESHED)
+                ? "after a fresh login" : "though the validate flow passed (so no login ran)";
+    }
+
     private Optional<String> actorProblem(AuthProfile actor, AuthProvider provider, String environmentId,
                                           Map<String, String> env, RenderMode mode) {
         String actorId = actor.id();
@@ -1039,8 +1055,10 @@ public final class SingleAccessTestRunner {
                 if (relogin.failed()) {
                     return Optional.of("whoami failed (" + first.reason() + ") and logging in again failed: " + relogin.reason());
                 }
+                Optional<String> noLogin = noLogin(actorId, relogin);
+                if (noLogin.isPresent()) return Optional.of("whoami failed: " + first.reason() + ". " + noLogin.get());
                 WhoamiResult again = whoami(relogin.updatedProfile().orElse(actor), provider, env, mode);
-                return again.ok() ? Optional.empty() : Optional.of("whoami failed even after a fresh login: " + again.reason());
+                return again.ok() ? Optional.empty() : Optional.of("whoami failed even " + afterRelogin(ensured, relogin) + ": " + again.reason());
             }
             if (authManager.runProblem(actorId, AuthFlowPurpose.VALIDATE).isPresent()
                     || !authManager.run(actorId, AuthFlowPurpose.VALIDATE).failed()) {
@@ -1050,9 +1068,11 @@ public final class SingleAccessTestRunner {
             if (relogin.failed()) {
                 return Optional.of("validation failed and logging in again failed: " + relogin.reason());
             }
+            Optional<String> noLogin = noLogin(actorId, relogin);
+            if (noLogin.isPresent()) return Optional.of("validation failed. " + noLogin.get());
             AuthEnsureResult validated = authManager.run(actorId, AuthFlowPurpose.VALIDATE);
             return validated.failed()
-                    ? Optional.of("validation failed even after a fresh login: " + validated.reason())
+                    ? Optional.of("validation failed even " + afterRelogin(ensured, relogin) + ": " + validated.reason())
                     : Optional.empty();
         } catch (RuntimeException failure) {
             return Optional.of("check failed: " + failure.getMessage());

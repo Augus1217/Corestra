@@ -48,6 +48,9 @@ Auth Provider, Auth Profile, **⚙ Flow settings** của Flowise và các trình
 mở thành panel đè lên bên phải tab thay vì dialog (hiện đủ độ rộng ngay, không có hiệu ứng trượt):
 
 - Đóng drawer (Close hoặc Esc) là **lưu**; **Ctrl+S** lưu ngay mà không đóng.
+- Trong lúc bạn mở một record mà nó bị đổi ở nơi khác (login mới, import, danh sách), Corestra chỉ ghi những ô **bạn đã sửa** lên bản
+  mới nhất. Nếu cùng một ô bị đổi ở cả hai nơi, hoặc record đã bị xoá, nó hỏi bạn thay vì tự ghi đè.
+- Dialog có ô nhập (OK/Cancel): Esc hoặc ✕ sẽ hỏi trước khi bỏ nội dung bạn vừa nhập; **Cancel** bỏ ngay.
 - Bản ghi chưa hợp lệ (ví dụ Flow Contract còn lỗi) sẽ hỏi **Discard and close** hoặc
   **Keep editing**.
 - Menu bên trái là các mục; huy hiệu cạnh mục cho biết số lỗi/số rule.
@@ -79,8 +82,9 @@ mở thành panel đè lên bên phải tab thay vì dialog (hiện đủ độ 
 - Toolbar: **▶ Run flow**, **▶ Run step**, **Run from here**, **Render**, **■ Stop**, **Strict**, **Context ▾**
   (Auth Profile, Data Profile, Custom variables… cho lần chạy bấm tay), rồi trạng thái chạy. Step lỗi: bấm
   vào trạng thái để chọn step đó. Không còn tab Execution và Notes.
-- **Run step** và **Run from here** dùng lại giá trị mà lần chạy trước của flow để lại. **Render** hiện đúng
-  request mà Run step sẽ gửi (target rule, session, SigV4) nhưng không gửi. **Strict**: không chạy khi còn
+- **Run step** và **Run from here** dùng lại giá trị mà lần chạy trước của flow để lại. **Render** hiện
+  request mà step tạo ra (target rule, inject rule, SigV4) nhưng không gửi. Session của Session Handler chỉ được
+  thêm lúc Run step gửi thật nên Render không hiện; xem request đã gửi trong Flow Log. **Strict**: không chạy khi còn
   biến được tham chiếu mà chưa có giá trị, và dừng ở inject rule đầu tiên không áp được thay vì gửi thiếu.
   **■ Stop** không gửi thêm step nào; nút Run chỉ bật lại khi request đang bay đã xong. Flow chưa có step bật
   thì Run flow bị tắt; flow rỗng hướng dẫn capture (chuột phải › Extensions › Corestra › Add to Corestra Flow,
@@ -128,8 +132,7 @@ bằng bản xem chỉ đọc của cùng message:
 
 - Bảng trống hiện gợi ý và nút làm ngay (ví dụ **+ Add extract rule**, **Auto extract**); chuột
   phải vẫn mở menu đầy đủ.
-- Menu chuột phải nhóm theo màu: tạo (xanh dương), sửa, clipboard (tím), chạy (xanh lá), gợi ý
-  (vàng), xóa (đỏ).
+- Menu chuột phải chia nhóm bằng đường kẻ: tạo, sửa, clipboard, chạy, gợi ý, xóa. Chỉ xóa có chữ đỏ.
 - Thông báo ngắn (Saved, Copied…) hiện ở góc dưới phải và tự ẩn.
 - Dialog giữ kích thước bạn kéo; lần mở sau nhớ lại kích thước đó.
 

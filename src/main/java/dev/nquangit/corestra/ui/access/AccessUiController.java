@@ -3,6 +3,7 @@ package dev.nquangit.corestra.ui.access;
 import dev.nquangit.corestra.auth.AuthProfile;
 import dev.nquangit.corestra.auth.AuthProvider;
 import dev.nquangit.corestra.auth.AuthState;
+import dev.nquangit.corestra.auth.runtime.AuthManager;
 import dev.nquangit.corestra.access.data.DataProfile;
 import dev.nquangit.corestra.access.dependency.SetupSuggestionEngine;
 import dev.nquangit.corestra.access.dependency.SetupSuggestionResult;
@@ -108,11 +109,11 @@ public final class AccessUiController {
     private final AccessTemplateImportService importService;
     private final Supplier<List<FlowDefinition>> flowSupplier;
     private final Consumer<FlowDefinition> flowUpdater;
-    private volatile Consumer<FlowDefinition> flowAdder;
+    private volatile Consumer<List<FlowDefinition>> flowAdder;
     private volatile java.util.function.Function<String, String> urlFetcher;
     private final FlowTargetHasher flowTargetHasher = new FlowTargetHasher();
     private volatile Consumer<AuthProfile> authProfileCreatedListener = ignored -> { };
-    private volatile java.util.function.BiConsumer<AuthProfile, AuthProfile> authProfileRenamedListener = (before, after) -> { };
+    private volatile java.util.function.BiConsumer<AuthProfile, AuthProfile> authProfileEditedListener = (before, after) -> { };
     private volatile Consumer<String> authProfileDeletedListener = ignored -> { };
 
     /**
@@ -474,8 +475,8 @@ public final class AccessUiController {
         return runner.checkWhoami(profileId, provider, repository.snapshot(), Map.of());
     }
 
-    /** Installs how a new Flowise flow is added (bootstrap: the Flowise controller); null = templates unavailable. */
-    public void setFlowAdder(Consumer<FlowDefinition> adder) {
+    /** Installs how new Flowise flows are added, all or none (bootstrap: the Flowise controller); null = templates unavailable. */
+    public void setFlowAdder(Consumer<List<FlowDefinition>> adder) {
         this.flowAdder = adder;
     }
 
@@ -484,11 +485,11 @@ public final class AccessUiController {
         return flowAdder != null;
     }
 
-    /** Adds a new flow to Flowise. */
-    public void addFlow(FlowDefinition flow) {
+    /** Adds new flows to Flowise in one save. */
+    public void addFlows(List<FlowDefinition> flows) {
         ensureEditable();
         if (flowAdder == null) throw new IllegalStateException("Flowise is not available in this UI context");
-        flowAdder.accept(Objects.requireNonNull(flow, "flow"));
+        flowAdder.accept(List.copyOf(flows));
     }
 
     /** Installs the one-shot GET used by OIDC discovery (url → response body); null = discovery unavailable. */
@@ -628,6 +629,7 @@ public final class AccessUiController {
     public AuthProvider saveAuthProvider(String existingId, AuthProviderFormModel form) {
         ensureEditable();
         Objects.requireNonNull(form, "form");
+        requireStored(existingId, repository::authProvider, "Auth Provider");
         String id = normalizeExistingOrNew(existingId, "provider");
         AuthProvider provider = form.toAuthProvider(id)
                 .withArchived(repository.authProvider(id).map(AuthProvider::archived).orElse(false)); // not a form field
@@ -685,7 +687,7 @@ public final class AccessUiController {
                 existing.credentials(), existing.state(), existing.enabled(), existing.totpReuse());
         repository.saveAuthProfile(renamed);
         try {
-            authProfileRenamedListener.accept(existing, renamed);
+            authProfileEditedListener.accept(existing, renamed);
         } catch (RuntimeException ignored) {
             // The rename is saved; a failing follow-up must not report the save as failed.
         }
@@ -729,21 +731,44 @@ public final class AccessUiController {
     public AuthProfile saveAuthProfile(String existingId, AuthProfileFormModel form) {
         ensureEditable();
         Objects.requireNonNull(form, "form");
+        requireStored(existingId, repository::authProfile, "Auth Profile");
         String id = normalizeExistingOrNew(existingId, "auth");
         Optional<AuthProfile> previous = repository.authProfile(id);
         previous.ifPresent(profile -> requireNotAnonymous(profile, "edited"));
-        AuthProfile profile = form.toAuthProfile(id)
+        AuthProfile typed = form.toAuthProfile(id)
                 .withArchived(previous.map(AuthProfile::archived).orElse(false)); // not a form field
+        AuthProfile profile = previous.isPresent() || typed.state().expiresAtEpochMillis() == 0L
+                ? withExpiryOfItsValues(previous.map(AuthProfile::state).orElse(AuthState.empty()), typed) : typed;
         repository.saveAuthProfile(profile);
+        boolean newValues = previous.isEmpty() || !sameValues(previous.get().state(), profile.state());
+        if (newValues) AuthManager.warnEndedJwt(profile.name(), profile.state(), repository.authProvider(profile.providerId()).orElse(null), System.currentTimeMillis());
         if (previous.isEmpty()) notifyAuthProfileCreated(profile);
-        else if (!previous.get().name().equals(profile.name())) {
+        else if (newValues || !previous.get().name().equals(profile.name())) {
             try {
-                authProfileRenamedListener.accept(previous.get(), profile);
+                authProfileEditedListener.accept(previous.get(), profile);
             } catch (RuntimeException ignored) {
                 // The Auth Profile is already saved; a failing follow-up must not report the save as failed.
             }
         }
         return profile;
+    }
+
+    /** {@link AuthManager#endedJwtNote} for a stored profile. */
+    Optional<String> endedJwtNote(AuthProfile profile) {
+        return AuthManager.endedJwtNote(profile.state(), repository.authProvider(profile.providerId()).orElse(null), System.currentTimeMillis());
+    }
+
+    private static boolean sameValues(AuthState a, AuthState b) {
+        return a.variables().equals(b.variables()) && a.headers().equals(b.headers()) && a.cookies().equals(b.cookies());
+    }
+
+    /** The form shows no expiry, so the one it carries is never the user's choice. */
+    private AuthProfile withExpiryOfItsValues(AuthState old, AuthProfile typed) {
+        AuthState state = typed.state();
+        long expiry = AuthManager.editedExpiry(old, state, repository.authProvider(typed.providerId()).orElse(null), System.currentTimeMillis());
+        return expiry == state.expiresAtEpochMillis() ? typed : new AuthProfile(typed.id(), typed.name(), typed.role(), typed.providerId(),
+                typed.credentials(), new AuthState(state.variables(), state.headers(), state.cookies(), expiry, state.lastUpdatedAtEpochMillis()),
+                typed.enabled(), typed.totpReuse(), typed.archived());
     }
 
     /**
@@ -754,9 +779,9 @@ public final class AccessUiController {
         authProfileCreatedListener = Objects.requireNonNull(listener, "listener");
     }
 
-    /** Sets the callback run after a form save renames an existing Auth Profile (before, after). */
-    public void setAuthProfileRenamedListener(java.util.function.BiConsumer<AuthProfile, AuthProfile> listener) {
-        authProfileRenamedListener = Objects.requireNonNull(listener, "listener");
+    /** Sets the callback run after a form save renames an existing Auth Profile or changes its session values (before, after). */
+    public void setAuthProfileEditedListener(java.util.function.BiConsumer<AuthProfile, AuthProfile> listener) {
+        authProfileEditedListener = Objects.requireNonNull(listener, "listener");
     }
 
     private void notifyAuthProfileCreated(AuthProfile profile) {
@@ -1625,7 +1650,7 @@ public final class AccessUiController {
                 Duplicates.copyName(p.name(), repository.authProviders().stream().map(AuthProvider::name).toList()),
                 p.description(), p.enabled(), p.loginFlowId(), p.refreshFlowId(), p.validateFlowId(),
                 p.injectionRules(), p.successRules(), p.failureRules(), p.fallbackPolicy(), p.targetRetryPolicy(),
-                p.stateTtlSeconds(), p.keepAlive(), p.liveExtractRules(), p.liveResend(), p.whoami());
+                p.stateTtlSeconds(), p.keepAlive(), p.liveExtractRules(), p.liveResend(), p.whoami()).withCsrf(p.csrf());
         repository.insertAuthProviderAfter(p.id(), copy);
         ensureAnonymousProfile(copy);
         return copy;
@@ -2259,6 +2284,13 @@ public final class AccessUiController {
         }
     }
 
+    /** Call when the user starts a plan, before its worker runs: a stop meant for the last plan must not end this one. */
+    public void clearPlanStop() {
+        if (planRunner != null) {
+            planRunner.clearStopRequest();
+        }
+    }
+
     /**
      * Returns whether a plan is currently running.
      *
@@ -2822,6 +2854,13 @@ public final class AccessUiController {
                 original.enabled(),
                 status,
                 lastRunAtEpochMillis);
+    }
+
+    /** An edit of a record deleted meanwhile must not store it again under its old id. */
+    private static void requireStored(String existingId, java.util.function.Function<String, ? extends Optional<?>> find, String kind) {
+        if (existingId != null && !existingId.isBlank() && find.apply(existingId.strip()).isEmpty()) {
+            throw new IllegalArgumentException("This " + kind + " was deleted");
+        }
     }
 
     private String normalizeExistingOrNew(String existingId, String prefix) {

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Removes identity material that was captured together with a request before an actor's own
@@ -62,6 +63,9 @@ public final class IdentityScrubber {
             "session", "sessionid", "sess", "sid", "jsessionid", "phpsessid", "auth", "authtoken", "token",
             "accesstoken", "refreshtoken", "idtoken", "jwt", "remember", "rememberme", "login", "identity",
             "access", "refresh", "bearer");
+    /** Login cookies of common platforms that hold none of those words; the number is a chunk of a long cookie. */
+    private static final Pattern PLATFORM_LOGIN_COOKIE = Pattern.compile("\\.aspxauth|\\.aspnetcore\\.cookies(c\\d+)?"
+            + "|\\.aspnet\\.applicationcookie(c\\d+)?|fedauth\\d*|rtfa|ltpatoken2?|mysapsso2|wordpress_(logged_in|sec)_.+");
 
     private final Set<String> headerNames;
     private final Set<String> queryParameterNames;
@@ -70,6 +74,7 @@ public final class IdentityScrubber {
     private final Set<String> extraHeaders;
     private final Set<String> extraQuery;
     private final Set<String> extraCookies;
+    private final boolean wellKnown;
 
     /**
      * Creates a scrubber with the default names only.
@@ -89,12 +94,23 @@ public final class IdentityScrubber {
             Set<String> extraHeaderNames,
             Set<String> extraQueryParameterNames,
             Set<String> extraCookieNames) {
+        this(extraHeaderNames, extraQueryParameterNames, extraCookieNames, true);
+    }
+
+    /** A scrubber that removes exactly these names, not the well-known identity names. */
+    public static IdentityScrubber only(Set<String> headerNames, Set<String> queryParameterNames, Set<String> cookieNames) {
+        return new IdentityScrubber(headerNames, queryParameterNames, cookieNames, false);
+    }
+
+    private IdentityScrubber(Set<String> extraHeaderNames, Set<String> extraQueryParameterNames, Set<String> extraCookieNames,
+                             boolean wellKnown) {
+        this.wellKnown = wellKnown;
         this.extraHeaders = lowerCaseUnion(Set.of(), extraHeaderNames);
         this.extraQuery = lowerCaseUnion(Set.of(), extraQueryParameterNames);
         this.extraCookies = lowerCaseUnion(Set.of(), extraCookieNames);
-        this.headerNames = lowerCaseUnion(DEFAULT_HEADERS, extraHeaderNames);
-        this.queryParameterNames = lowerCaseUnion(DEFAULT_QUERY_PARAMETERS, extraQueryParameterNames);
-        this.bodyFieldNames = lowerCaseUnion(DEFAULT_BODY_FIELDS, extraQueryParameterNames);
+        this.headerNames = lowerCaseUnion(wellKnown ? DEFAULT_HEADERS : Set.of(), extraHeaderNames);
+        this.queryParameterNames = lowerCaseUnion(wellKnown ? DEFAULT_QUERY_PARAMETERS : Set.of(), extraQueryParameterNames);
+        this.bodyFieldNames = wellKnown ? lowerCaseUnion(DEFAULT_BODY_FIELDS, extraQueryParameterNames) : Set.of();
         this.cookieNames = extraCookies;
     }
 
@@ -102,7 +118,7 @@ public final class IdentityScrubber {
     public String config() {
         return "header=" + String.join(",", new java.util.TreeSet<>(extraHeaders))
                 + "\nquery=" + String.join(",", new java.util.TreeSet<>(extraQuery))
-                + "\ncookie=" + String.join(",", new java.util.TreeSet<>(extraCookies));
+                + "\ncookie=" + String.join(",", new java.util.TreeSet<>(extraCookies)) + (wellKnown ? "" : "\nonly=names");
     }
 
     /** Reads {@link #config()}; unknown lines are ignored, so a blank value means the default names only. */
@@ -116,7 +132,7 @@ public final class IdentityScrubber {
             names.put(line.substring(0, equals).strip().toLowerCase(Locale.ROOT), values);
         }
         return new IdentityScrubber(names.getOrDefault("header", Set.of()), names.getOrDefault("query", Set.of()),
-                names.getOrDefault("cookie", Set.of()));
+                names.getOrDefault("cookie", Set.of()), !names.containsKey("only"));
     }
 
     /** One line per kind of what is removed, for people (Anonymous profile drawers). */
@@ -126,7 +142,9 @@ public final class IdentityScrubber {
                 "Query parameters: " + String.join(", ", new java.util.TreeSet<>(queryParameterNames)),
                 "Body fields: " + String.join(", ", new java.util.TreeSet<>(bodyFieldNames)),
                 "Cookies: " + (extraCookies.isEmpty() ? "" : String.join(", ", new java.util.TreeSet<>(extraCookies)) + ", plus ")
-                        + "any named like session, sid, token, auth, jwt, remember, login (CSRF/XSRF cookies are kept)");
+                        + "any named like session, sid, token, auth, jwt, remember, login, and the login cookies of ASP.NET (.ASPXAUTH,"
+                        + " .AspNetCore.Cookies, .AspNet.ApplicationCookie), SharePoint/WIF (FedAuth, rtFa), WebSphere (LtpaToken),"
+                        + " SAP (MYSAPSSO2) and WordPress (wordpress_logged_in_*, wordpress_sec_*) (CSRF/XSRF cookies are kept)");
     }
 
     /** A live request without identity material: its request line (query), header lines and body. */
@@ -320,7 +338,8 @@ public final class IdentityScrubber {
     /**
      * Returns whether a cookie name carries identity: one of the actor's own auth cookie names or a
      * name made of session/auth words ({@code session}, {@code JSESSIONID}, {@code remember_me},
-     * {@code access_token}). CSRF/XSRF cookies are never treated as identity.
+     * {@code access_token}), or a platform's login cookie ({@code .ASPXAUTH}, {@code FedAuth}). CSRF/XSRF cookies are
+     * never treated as identity.
      *
      * @param name cookie name
      * @return true when the captured value must not be sent as another actor
@@ -330,11 +349,12 @@ public final class IdentityScrubber {
         if (cookieNames.contains(lower)) {
             return true;
         }
-        if (lower.contains("csrf") || lower.contains("xsrf")) {
+        if (!wellKnown || lower.contains("csrf") || lower.contains("xsrf")) {
             return false;
         }
         String compact = lower.replaceAll("[^a-z0-9]", "");
-        if (IDENTITY_COOKIE_WORDS.contains(compact) || compact.contains("session")) {
+        if (IDENTITY_COOKIE_WORDS.contains(compact) || compact.contains("session")
+                || PLATFORM_LOGIN_COOKIE.matcher(lower).matches()) {
             return true;
         }
         for (String word : lower.split("[^a-z0-9]+")) {

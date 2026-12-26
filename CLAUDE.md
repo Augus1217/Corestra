@@ -89,11 +89,12 @@ Corestra is shown, opens top-centre; also the search button at the top of the ra
   enabled, scope BURP_TARGET_SCOPE | HOST `(?i)^(?:…)$` | generated header; tools kept), `AccessUiController.addDefaultFailureRules`
   (`AuthFailureRule.defaultSessionLost` 401/403, only when none), test send = `CorestraSessionHttpHandler.probe` (resend transport).
   Linked profile whose Auth Profile or Auth Provider is off (`SessionManager.offProblem`): not ready, no rules, no login, no backoff
-  (scheduler skips it too); Flowise sends go out without a session + WARN.
+  (scheduler skips it too); Flowise sends go out without a session + WARN, but stop when `X-Corestra-User` names the user.
   Fail-closed: `SessionInjectionPlan.notReady` (login failed / backing off with an expired session / rule without value,
   profiles with authentication only) → `LiveResendPolicy.notReady` BLOCK (default, `RequestToBeSentAction.spoof` 503
   "Corestra: session … not ready") | DROP | SEND. An `X-Corestra-User` no enabled profile matches never falls back to
-  General (`select` → none, `unmatchedActorProblem` → 503 + WARN; disabled profile → `requestedWhileOff` "Enable" offer).
+  General (`select` → none, `unmatchedActorProblem` → 503 + WARN; disabled profile → `requestedWhileOff` "Enable" offer). Flowise
+  (`SessionAwareHttpClient`) and Manual SCOPED sends call `requireNoUnmatchedActor` when `selectProfile` is empty → `SessionBindingException`: nothing sent, the flow ends.
   `LiveResendPolicy.stripCapturedIdentity` (provider) prepends `AuthInjectionRuleRenderer.stripCapturedIdentityRule`.
   `CorestraSessionHttpHandler.stripActorHeader` removes every copy of it and of `X-PwnFox-Color` (also `RoutingHttpClient`).
   PwnFox: `SessionSelectionConfig.pwnFoxColours` (colour → Auth Profile id, `ui.session.PwnFoxColoursDialog`); the live handler
@@ -115,6 +116,12 @@ Corestra is shown, opens top-centre; also the search button at the top of the ra
   (INFO) and why it skipped (DEBUG), not only failures; no input-validation dialogs. Text shows names, never ids.
   `SessionManager.lastAuthChange(profileId)` (`AuthChangeCause`) is recorded at every generation advance; binding errors name it.
   `RowActions.shownAs(Supplier)` = menu label computed when the menu opens.
+- `diagnostics.UiWatchdog` (daemon thread, started last in bootstrap): an empty event every 250 ms; not run after 500 ms → EDT stack
+  sampled (100 ms, ≤ 20) → one WARN "UI blocked 1.6 s · Class.method (File:line)" (DEBUG "not by Corestra"), "still blocked" once at 10 s,
+  repeats of one method grouped per minute; machine sleep / JVM pause subtracted.
+- `diagnostics.UiThreadGuard.check(what)` at every network exit (`CorestraTrafficOrigin.send`, proxy pipeline, watch probe, WebSocket
+  message): on the EDT = ERROR once per caller, the send goes on; under Surefire (`corestra.strictUiThread`, `pom.xml`) = `AssertionError`.
+  A new sender that bypasses `CorestraTrafficOrigin` must call it.
 
 ## Wiring (read `bootstrap/CorestraBootstrap.java` first)
 
@@ -190,6 +197,16 @@ everything and registers tabs, context menus, the session-handling action and HT
 - Auto Trigger session source: `StepTriggerRule.sessionProviderId` (blank = the applied Session profile, `inheritsProfileSession()`); set = the
   request's own session, read by `integration.RequestSessionCapture` (provider injection rules run backwards: values + `auth.*` variables, every
   missing field in one `SessionBindingException`) and pinned by `SessionFlowBindingService.bindRequestSession` (rules with values in run metadata, no `SessionManager`).
+- **Take session for ▸ user** (Burp menu, one HTTP request; `ui.session.TakeSessionDialog`, `CorestraContextMenuProvider.setTakeSession`): `integration.SessionTake.read`
+  = `RequestSessionCapture.field` per enabled provider rule + the headers/cookies the profile stores → values (new/current/read from), `problems` (any = nothing
+  stored: missing field, other shape, two values, a `{{placeholder}}`, a rule without a way back whose `auth.*` value is not stored), warnings (another profile's value or `credentials.*`,
+  another user named by `X-Corestra-User`/PwnFox (`SessionManager.otherUserNamed`), a field only live extract brings (`neverLogsIn`: only `AuthManager.csrfToken`, by variable name or rule target, else a problem), expired JWT, same values, TTL 0), notes; one confirm (read again on OK, shown again when it changed) → `SessionManager.takeSession` → `AuthManager.takeSession` (counts as a login: epoch + generation advance, backoff/health
+  cleared, live-extract values dropped (`neverLogsIn`: only `csrfToken` ones), the rest kept). `AuthManager.neverLogsIn(provider)` (no login or refresh flow and no keep-alive or validate the policy
+  runs): the provider TTL is not applied (JWT `exp` or 0 = until replaced), stored values are used without a login; a JWT the rules send past its `exp` = `takeAgainProblem`
+  (stops, no login try, no backoff), any other passed expiry is sent with one WARN (`sentPastExpiry`/`warnPastExpiry`); a matched failure rule warns once per session (state kept: a 401 may be a correct denial), Access rows
+  skip the auth retry. `usedUntilReplaced` (`!renews`, also with a login flow the policy never runs) = sent while a failed re-login backs off. `policyRunsNothing` = SKIPPED, no generation advance. Hand edits that
+  leave the expiry alone get the new values' one (`editedExpiry`, State tab; the Auth Profile drawer shows no expiry, so always there); the JWTs sent unchanged = expiry kept; a pasted JWT that has ended stores 0 and says so (`endedJwtNote`: toast/status line + WARN; pills "JWT ended": never for a JWT no enabled rule sends or a provider that renews; Session pills also not for a user who is off, which reads "user or provider off"; manual Auth Profiles always read "Manual"). `SessionQuickPanel.status(sessions, profile, now)` = the one session pill (Sessions rows, Session Handler list and pill): disabled > user off > login health > stored state.
+  Not covered: `TriggerInputService` drops any expired state, Access sends a manual profile without `ensureAuth`.
 - **Shadow replay** (`shadow`, rail view `ui.shadow.ShadowPanel`, Autorize-style, off by default, settings `ProjectSettings.shadow`
   = `ShadowConfig`): `ShadowHttpHandler` is registered **last** among live handlers (notes chosen-tool message ids on the request
   side, skips Corestra-origin; response side → `ShadowDecider.skipReason` (tool, method, Burp scope or host list, static assets)
@@ -206,6 +223,12 @@ everything and registers tabs, context menus, the session-handling action and HT
   `api.websockets().createWebSocket(HttpRequest)` (whole request: custom headers OK) inside `CorestraTrafficOrigin.send` (Burp runs the upgrade through the HTTP handlers, so it must be Corestra-origin); close = `ExtensionWebSocket.close()`; Send to all = text message to every open
   socket; per-actor log (2,000 msgs, 64 K chars, binary as hex; `Direction.NOTE` lines, kept over Reconnect), memory only; `inUse()` = dirty, so a click outside stashes the drawer; close = sockets closed. Montoya registers the
   message handler after the socket exists (a message pushed in that instant can be missed). Log area `WEBSOCKET`.
+  Placeholders in a message are filled per actor at send time by `websocket.ActorMessages` (`ActorSockets.Renderer`; the actor's own Auth Profile
+  values `ProfileVariableSource.values`, never a bound session's; `{{auth/credentials/totp:/runtime/profile}}` + pipes via `RequestTemplateRenderer`;
+  no login; no placeholder of ours = same text; one pass `renderAll` (keys may hold spaces/accents; live HTTP patterns do not), a stored value is never read as a placeholder). First fill collects the TOTP secrets
+  without reserving (a refused message uses up no code), then they are reserved once each and the values read again; missing/blank value, failed transform or
+  `RequestTemplateRenderer.malformed` → that socket is skipped with a NOTE "not sent: …" + WARN, the others go out; expired login, or a JSON message that a value made invalid (names `| jsonEscape`) = NOTE, still sent.
+  Every lane left out gets such a NOTE. `send` returns `Sent(to, notTo)`, shown on the status line under the box; one send at a time, Reconnect waits for it. "Insert variable…" = `InsertVariableAction.choose(JTextComponent, …)`.
 - `GlobalRetryHttpHandler` (**Global Retry** rail view, `ui.retry.GlobalRetryPanel`; ordered profiles (tab strip `ui.component.RecordTabs`, leftmost first; empty → `EmptyStateCard`; explicit Save) → rules → AND/OR condition groups in `ProjectSettings.retry`, `http.retry`) is registered first among live
   handlers: host cooldown before session injection; retryable responses are resent
   (Corestra-origin) and replaced before Session Handler / Auto Trigger see them.
@@ -264,7 +287,8 @@ Immutable, Jackson-annotated. Rebuild the whole chain on change:
   Watch collections, Manual ignore rules (`ManualIgnoreRules.select` → per-body `Selected`), Auto Trigger
   `MatchType.JSON_PATH`, Session scope `SessionCriterionType.JSON_PATH`. Don't add another JSON path walker.
 - `integration.HttpRequestMutationAdapter` edits only header names whose values changed (never remove-all/re-add:
-  that also re-added Host, which Burp maps to `:authority` on HTTP/2). Test fakes must honour `withRemovedHeaders(list)`
+  that also re-added Host, which Burp maps to `:authority` on HTTP/2). A non-ASCII body whose text is one char per byte goes back
+  as Latin-1 bytes (binary uploads stay intact). Test fakes must honour `withRemovedHeaders(list)`
   and `withUpdatedHeader`.
 - Debug response headers (`integration.ResponseDebugHeaders`, pref `corestra.debug.responseHeaders`, default off, Project >
   General): `CorestraSessionHttpHandler` notes profile/bind/rules per messageId and adds `X-Corestra-Session[-Bound|-Detail]`
@@ -276,12 +300,25 @@ Immutable, Jackson-annotated. Rebuild the whole chain on change:
 - Capture (`CaptureRequestIntoFlowAction.toTemplate`): refuses a request without a target host (no `example.com` fallback);
   stores `StoredRequestTemplate.httpVersion` (written only when not HTTP/1.1) and `bodyBase64` (only when the body is not
   plain UTF-8 text); `StepExecutor` puts the version on the request line and sends the raw bytes while the rendered body
-  equals `body()`. Rebuild templates with `template.with(...)` to keep both. Multi-request capture
-  (`FlowSender.collect`) sorts by `timingData().timeRequestSent()` when every entry has it.
+  equals `body()`. Rebuild templates with `template.with(...)` to keep both. Multi-request capture:
+  `FlowSender.collect` keeps the listed order (it runs on every menu opening); once a destination is picked,
+  `FlowSender.inSentOrder` (off the EDT, used by every action on several requests) hands over a `SentOrder`: by
+  `timingData().timeRequestSent()` when every entry has it, else (Burp gives Proxy history selections none) by the `id()` of the
+  `api.proxy().history()` entry with the same target + request + response. No match, or an unselected identical pair sent between them = kept as
+  listed; `SentOrder.note()` says so to the user (summary dialog or toast, plus WARN).
 - Host: capture keeps a Host line only when it differs from the service authority (virtual host); every request builder
   adds `Host: authority` only when the template has none; proxy pipeline sends the request's own Host.
 - User regexes on live paths (Auto Trigger criteria, `RegexExtractor`, regex inject rules) go through `http.Regexes`:
   `compile` (cached) and `bounded(text)` (stops with `Regexes.Timeout` after 2 s or on interrupt = no match / skipped rule).
+- Rolling tokens: `SessionInjectionPlan.liveUpdates` (counted by `SessionManager.applyExtractionRules`) lets
+  `SessionInjectionFingerprint.sameSession` accept values live extraction replaced within the same generation + auth revision; compare
+  fingerprints only with it, never `equals`. A new session token (`AuthProviderFlowAnalyzer.loginOutputs` ∩ injected) restarts the
+  provider TTL (`rolledExpiry`; linked only, TTL 0 unchanged). LOGIN drops `AuthProvider.liveExtractKeys()` it did not return
+  (`AuthManager.withoutLiveValues`); a rule waiting for such a value (`awaitsLiveValue`) is rendered as `removeTargetRule`
+  (`IdentityScrubber.only`), not "not ready". LOGIN/REFRESH inputs omit `FlowInputValidator.producedBeforeUse`. A live resend starts from
+  `CorestraSessionHttpHandler.BeforeSession` (parts other handlers changed are kept).
+- Response cookies: `ExtractionService.setCookieLine` (last live `Set-Cookie`, deletions per Domain+Path, judged at the response's
+  `Date`) is the only picker; highlight and suggestions use it.
 - `HttpMessageSnapshot.regexInput(source)` is the single source of truth for the text a regex
   searches; `ExtractionService` and `RegexSuggestionService` must both use it.
 - Build snapshots from Montoya messages with `integration.HttpMessageSnapshots` so every path
@@ -329,8 +366,10 @@ Immutable, Jackson-annotated. Rebuild the whole chain on change:
   `FlowInputValidator.profileKeys` lists them and `StepExecutor` checks before sending, only on engines with `FlowEngine.setProfileVariables(true)`
   (Flowise, Manual; not `accessFlowEngine`). Live traffic: `integration.ProfileVariableFill`, called by `CorestraSessionHttpHandler` before the session's
   rules, also without a matching profile (values from it in `decision.request`); `ProjectSettings.profileVariables` = `ProfileVariableConfig` (Repeater,
-  Intruder on; Proxy off and always limited to Burp scope or a host list; Replace import turns Proxy off); `%7B%7B…%7D%7D` in paths and forms via
-  `RequestTemplateRenderer.renderEncodedProfiles`; problem = 503. UI: Project > Profile variables (`ProfileVariablesPage`), Sessions view quick switch + "Proxy saw …" note.
+  Intruder on; Proxy off and always limited to Burp scope or a host list; Replace import turns Proxy off). `proxy` is the master switch
+  of every variable in Proxy traffic: the session's own (`renderTemplates` asks `ProfileVariableFill.leftOut`, null = render) follow it too, narrowed by
+  `proxyVariables` (kinds PROFILE/CREDENTIALS/AUTH/SESSION/RUNTIME, absent = all; `profile.x.credentials.y` needs both); `%7B%7B…%7D%7D` in paths and forms via
+  `RequestTemplateRenderer.renderEncodedProfiles` (the session's own variables: Proxy only, `renderEncoded`); problem = 503. UI: Project > Variables (`ProfileVariablesPage`), Sessions view quick switch + "Proxy saw …" note.
 - Pipe transforms `{{key | t1 | t2:arg}}` (`http.transform.PlaceholderPipe`: parse with `\|` escape, args keep spaces;
   apply via `ValueTransformService`, errors name the key only) in all four renderers: session `RequestTemplateRenderer`
   (failure → unresolved), `InjectValueTemplate` (rename keeps the pipe suffix), `ManualRequestTemplate`, Access
@@ -371,6 +410,15 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   JSON leaf, path segment) and proposes extract+inject pairs; new extractors are re-verified with
   `ExtractionService`. `CorrelationApplier` applies them immutably. Used by Flowise "Suggest".
   Earlier steps' *requests* are also sources (REQUEST-side extractors; response sources win).
+  Page values (`pageValues`, ranked after JSON/header/cookie, before requests): HTML `<input>`/`<meta>` and form `action`
+  parameters (`HtmlFields`, one forward pass, first 2 MB), `Location` query/fragment parameters, cookies read with `urldecode`. Only values the target
+  request sends are looked at, up to 256 K chars (SAMLResponse, `__VIEWSTATE`; other sources stay 4,096). Output = ordinary
+  REGEX rules keyed on the field name (group 2 + `htmlDecode`), read only inside its form when several forms use the name with
+  different values: first of action path/id/name that no other such form has, else no proposal. Keep those patterns linear: `[^<>]` per tag, possessive walk through a form. LOW (`doubt`, named in the reason) = no digit +
+  short or single-case (constant), digits only from the page itself (row ids; a redirect parameter of the same name is fine), or under another
+  name anything below HIGH (decoded cookies excepted; also when reusing a page extractor). A LOW page value never replaces a request source. A page that echoes a sent value never replaces the
+  request source. A re-read field (`__VIEWSTATE2`) and a cookie issued again are not conflicts, and in Suggest a value held by a later
+  response beats a [NAME] match on another variable, a field with an enabled inject rule gets no [NAME] match; a [NAME] match on a page extractor is unticked when a later response holds the value sent (`newerResponse`, UpdatePanel).
   `intel.flow.FlowRuleAutoApplier` (analyze → Plan with conflicts; apply) drives multi-request capture
   auto-apply and `ui.flowise.FlowRuleAnalysisAction` ("Analyze & apply rules…", confirms conflicts).
 - `intel.access`: `ObjectIdentifierDetector`, `OperationClassifier`, `AccessInsightService`
@@ -424,7 +472,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   delete or duplicate, always "ready" (no state); ⇄ bind another profile to it to strip that traffic. Sending as it = one
   `InjectRule.Target.REQUEST_STRIP_IDENTITY` rule (`AuthInjectionRuleRenderer.anonymousRule`, value =
   `http.inject.IdentityScrubber.config()`: provider header/query/cookie names + SigV4 headers, plus the default identity
-  names). `IdentityScrubber` (was access `CapturedIdentityScrubber`) is shared: Access runs use
+  names, `PLATFORM_LOGIN_COOKIE` = ASP.NET/SharePoint/WebSphere/SAP/WordPress login cookies). `IdentityScrubber` (was access `CapturedIdentityScrubber`) is shared: Access runs use
   `AuthInjectionRuleRenderer.identityScrubber(profile, provider)`; `Target.editable()` hides the generated target from editors.
 - Archive (Auth Provider / Auth Profile): `archived` is stored only on the item the user archived (`withArchived`, JSON only when true),
   separate from `enabled`; everything below it is computed: `AuthStore`/`AccessWorkspace.archivedReason` (profile, else its provider, Anonymous
@@ -459,6 +507,23 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   `AuthInjectionRuleRenderer.renderSigV4Config`; Session Handler → `REQUEST_AWS_SIGV4` rule, Access runs →
   `AuthProviderRequestApplier.sign` after actor auth) and `AuthProvider.liveExtractRules` (tab "Live extract"; run in
   `SessionManager.applyExtractionRules` for linked profiles, listed by `liveExtractionRules(profileId, tool)`; not in Access runs).
+- CSRF tokens by live extract: `AuthProvider.csrf` = `http.csrf.CsrfFields` (switch + field names, absent = off with `COMMON`; `ALSO` = alias
+  names a token is published under, `COOKIE` = its double-submit cookie; keep it in every provider/form-model copy, `withCsrf`), drawer
+  Live traffic > CSRF tokens. `http.csrf.CsrfTokens` (sends nothing): `learn` (HTML input/meta, JSON, headers, Set-Cookie), `apply` (query, form,
+  JSON, multipart, header; only fields already there). `session.SessionCsrf` (`SessionManager.csrf()`) holds one per Session profile (bind =
+  target) and auth generation, keyed by host, runtime only. Live order (`CorestraSessionHttpHandler`, also resend and `probe`): `{{profile.*}}` →
+  CSRF (a value with `{{` stays) → `{{…}}` → injection rules (win on the same field). `ManualSessionHttpClient`: rendered template → CSRF →
+  session; not with `SEND_EXACT` or mode NONE. Pick (`use`/`newest`): received and unsent value stays (Proxy: any
+  received value) → form posting to this path (best: same query, `_method`) → page token (meta/header/JSON) → other form (not Proxy, not
+  `perForm`) → cookie; newest within each; a value seen in two places = one token per session → the newest wins. `perForm` = different tokens
+  of one name on one page, or an old value received again after another (`reusable`: a sent value then stays until its own page has a new one;
+  `Issued.again` = the same for one value its page still showed after it was sent). A Proxy request's unknown query token stays (links' own tokens are not read).
+  Only from the request's own host:port (`CsrfTokens.host`); values must be printable ASCII without `{{` (templates are rendered after). A
+  replaced field also replaces the CSRF cookies its page had (`pairedCookie`; never added). Blank, or several different values = left (`kept`).
+  Fields and cookies an OVERWRITE injection rule targets are left to it. Request header `X-Corestra-Csrf: keep` (`SessionCsrf.KEEP_HEADER`,
+  stripped with `X-Corestra-User`) = send as written; responses get `X-Corestra-Csrf: <SessionCsrf.shown>` (Repeater, Intruder, Manual: all
+  notes; Proxy: replaced only; Scanner none; the target's own copy is removed). Learned after the failure rules. `apply(…, sending=false)` (Manual render) uses up no token and logs
+  nothing. Compressed bodies are read through `http.extract.ContentDecoding`. Replaced = INFO + `decision.rules`; already sent, nothing newer = `kept`, DEBUG + `decision.rules`; no token = sent as written, WARN + `decision.skipped`. Not Flowise, Auto Trigger steps, Access, Shadow, WebSocket, standalone.
 - Auth success/failure/keep-alive rules (Auth Provider, Session Handler standalone): `auth.runtime.AuthRuleMatcher` is the
   only matcher (login/refresh/validate via `AuthRuleEvaluator.firstMatch`, keep-alive, `TargetAuthFailureDetector`). It maps each rule
   to a Global Retry `RetryCondition` (`RetryRuleEvaluator`, `matchesValues` for `VARIABLE`). `AuthRuleOptions` (operator, group 0 = alone /
@@ -472,6 +537,19 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
 
 - `FlowWorkspaceController` owns active flow / selected step / results; publish via its listeners. `addSelectionVeto` checks run
   before `setActiveFlow`/`setSelectedStep`/`selectFlowSettings` (both return false when refused; the inline rule editor asks there).
+  It stores first, then changes memory, then notifies (one failing listener does not stop the others). A refused save logs, shows a toast
+  and throws `IllegalStateException`: editors catch it and stay open, switches go back to the stored value.
+  Several flows or steps go in one save (`addFlows`, `CaptureRequestIntoFlowAction.captureAll`), never one save per item.
+- `FlowTabsPanel` rebuilds only when `shown(layout)` changes and `StepListPanel` replaces only changed rows: anything new painted on a tab
+  or a row must be added to `shown` / `rowChanged`. Tab and group menus are built when opened.
+- **State rules**: a form writes only what the user changed, on top of the record stored now; store first, then move the baseline.
+  Session Handler: one `FormField` per form part (a new field needs one in `formFields` and its line in `saveProfileFromUi`).
+  `RecordDrawer` saves through `RecordBase.merge`; the same field changed on both sides, or a deleted record, throws `ChangedElsewhere`
+  (asked on Ctrl+S/Close, kept with a toast on hide). `saveAuthProvider`/`saveAuthProfile` refuse an id that is no longer stored.
+  `AccessDrawers.editor(…, stored, save, …)`, Watch and Global Retry ask before replacing a record changed elsewhere.
+  `MatrixPanel.busy()` is the only source of run state: one plan, race or row at a time.
+- **Speed rules**: event coalescers use `Timer.start()`, never `restart()` (steady events would starve them); a hidden view updates only its
+  rail note; fill a shown list with `addAll`, never `addElement` in a loop. Danger Zone clean: `ProjectPanel.configureCleanup` (sessions off the EDT).
 - Flowise layout (`FlowWorkspacePanel`): toolbar (`FlowToolbar`: runs report live step state to the step rows through
   `ManualRunProgress`; the run status names the outcome and a click selects the failed step) over a left column (~450 px,
   `StableSidebarSplitPane`, « hides it) = timeline step rows (`StepListPanel.StepRow`, shared with Manual Testing: `StepMarker` =
@@ -505,7 +583,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   bring it to front); title "Corestra · flow › Step n: name"; the column shows the steps + "Bring back · Focus" bar; X/Esc/
   Bring back dock with tab, divider and mode kept. Bounds in pref `corestra.detailWindow.bounds`, `PopOutWindow.place`
   clamps to connected screens (gone screen → centred on Burp's). Disposed on removal and unload (`disposeAll`).
-- Flowise toolbar extras: **Render** (selected step with `StepExecutor.RENDER_ONLY_STEP`, shown in a read-only dialog; the
+- Flowise toolbar extras: **Render** (selected step with `StepExecutor.RENDER_ONLY_STEP`, shown in a read-only dialog, without the Session Handler session: unbound runs get it in `send`; the
   bootstrap's failed-run log skips RENDERED results; Flow Log shows them as "RENDERED (not sent)", `FlowLogPanel.outcome`), **Strict** (runs with
   `FlowInputValidator.REQUIRE_INPUTS`; Run Context pre-check = `FlowRunContext.missingVariables(..., true)`, every referenced key;
   on/off remembered per flow, runtime only, like Highlight). Run step carries the last run's values
@@ -534,7 +612,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   `ui.access.DisableConsequences`; drawers keep one header Enabled checkbox, `confirmUntick`).
 - Authentication lists are painted JLists, not tables: Auth Providers = card grid (`HORIZONTAL_WRAP`, `ui.access.ProviderCardRenderer`:
   kind glyph inferred from injection rules, Login/Refresh/Validate/Keep-alive chips, Health pill, rule counts, "Used by" avatars);
-  Auth Profiles = groups by provider, foldable (heading click; folded = valid/expired pills), two layouts switched by the ☰/▦
+  Auth Profiles = groups by provider, foldable (heading click; folded = valid/expired/JWT ended pills), two layouts switched by the ☰/▦
   button on the sub-tab strip, last used kept in pref `corestra.authProfiles.layout` (absent = cards), folds in
   `corestra.authProfiles.collapsed`: rows (one JList, `ProfileRows.rows` header items, `ProfileRows.SelectionModel` skips
   headers, zebra) and cards (`ProfileCardGroups`: per group a heading strip + its own
@@ -562,8 +640,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   manual flows use `FlowGroups.displayName(flow, manualGroups)` (`FlowSender.label`). Flowise group label: Copy group to Manual Testing.
 - Table copy: `RowActions.copy` (Ctrl+C, usually the `{{placeholder}}`) / `copyValue` (Ctrl+Shift+C); replaces
   JTable copy/cut so raw cells (secrets) never reach the clipboard. Feedback via `ui.component.Toast`.
-- Context menus: every item has a `ui.component.MenuGroup` (CREATE blue, EDIT plain, CLIPBOARD purple, RUN green,
-  SUGGEST amber, DELETE red + light red background); `MenuGroup.popup` sorts by group and inserts separators (no titles).
+- Context menus: every item has a `ui.component.MenuGroup` (CREATE, EDIT, CLIPBOARD, RUN, SUGGEST, DELETE; normal
+  menu text, only DELETE is red); `MenuGroup.popup` sorts by group and inserts separators (no titles).
   `RowActions` defaults: `add` CREATE, `edit`/`item` EDIT ("Duplicate…" → CREATE), `copy*` CLIPBOARD, `remove`/`clearAll`
   DELETE; override with `.group(...)` after the item. `add(label, key, action)` binds a key that works without a selection.
   `StepListPanel` menus use `MenuGroup` directly (`addRowAction(label, group, action)`).
@@ -594,8 +672,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   → `ui.access.AuthProviderEditor.createFromFlow` (flow preselected as login flow; Access `TemplateRenderer` keeps a lone `}}` literal); the marker is stripped in `RoutingHttpClient` and
   `CorestraSessionHttpHandler` so it never reaches the target.
 - UI kit (`ui.component`, gallery `ComponentGalleryMain` / `UiKitDemoMain` in test sources): colours only via `UiPalette`
-  (accent, `Tone` OK/BAD/WARN/INFO/MUTED, surfaces) or `UiTheme.pick`; lines in borders via `ThemeBorder` (colour read per paint; `BorderFactory` matte/line borders keep the old theme's colour); `StyledButton.primary` (filled orange, one per screen),
-  `neutral`/`success`/`danger` (bordered), `ghost`, `icon`; `Section`, `SegmentedControl`, `StatusPill`, `Toast` (stacked,
+  (`accentFill` = orange under white text, `accent` = orange line "you are here", blue = chosen/on/focused: `switchOn`, `selectionBar`; `Tone` = results only, `muted`, `disabled`, surfaces; `UiPolishTest` checks 4.5:1) or `UiTheme.pick`; lines in borders via `ThemeBorder` (colour read per paint; `BorderFactory` matte/line borders keep the old theme's colour); `StyledButton.primary` (filled orange, the only bold button, one per screen),
+  `neutral`/`danger` (bordered; danger = loss of data, Stop is neutral), `ghost`, `icon`; `Section`, `SegmentedControl`, `StatusPill`, `Toast` (stacked,
   bottom-right), `TableHeaderBar` (`RowActions.install().headerBar(title)`), `EnumLabels` (never show raw enum names),
   `ChipField`/`ChipValues`, `RegexField` (+ `RegexTester`), `ConditionGroups` (OR of AND cards; Global Retry, auth outcome rules).
   `EmptyHint.wrap(table, hint, actions…)` = hint + up to 3 buttons below the header; it replaces the table's own painted hint.
@@ -607,11 +685,12 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   (centred block, guidance ≤ 620 px).
 - Overlays: `Drawer.open(anchor, Spec)` → `Handle` inside the root `OverlayHost` (one drawer on screen, one stash per key aside, hidden while another
   root tab is shown unless `Spec.global`, Esc/Close run the close veto). Nav: category titles are muted with a rule, items indented with hover; badges are coloured by text (`Drawer.badgeTone`: error red, warning amber, on/OK green). Record editors use `ui.access.RecordDrawer` (Auth Provider/Profile:
-  save on close, Ctrl+S `DRAWER_SAVE`, invalid → "Discard and close / Keep editing"); Access setup uses `AccessDrawers`.
+  save on close, Ctrl+S `DRAWER_SAVE` via `Spec.onSave` (works wherever the focus is in the drawer, header included), invalid → "Discard and close / Keep editing"); Access setup uses `AccessDrawers`.
   Flowise ⚙ Flow settings opens as a drawer (`showFlowSettings`); the Flowise request template stays read-only (steps come
   from capture, `AddStepActions` paste raw / Proxy history). Flowise toolbar = `ui.flowise.FlowToolbar`.
 - **One save model for drawer content**: a view with an explicit save implements `ui.component.UnsavedChanges`
-  (`hasUnsavedChanges()` side-effect free, polled every 500 ms while shown; `saveChanges()` = its Save). `Drawer` then
+  (`hasUnsavedChanges()` side-effect free, polled every 500 ms while shown: read open cells with `AccessTables.liveValue`, half-typed
+  numbers with `UnsavedChanges.typing`; `saveChanges()` = its Save). `Drawer` then
   stashes instead of closing on click-outside/Esc, shows a "Not saved" header pill and binds `DRAWER_SAVE` (Ctrl+S) to
   `saveChanges()` (action enabled only while something is unsaved). Global Retry adopts it; a new drawer view never adds
   its own Ctrl+S or pill. `OverlayHost.disposeAll` (unload, via `CorestraRootPanel.closeDrawers`) closes every drawer unasked.
@@ -636,7 +715,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   last live request context per watch (`watch.WatchProbeContexts`); `WatchSnapshot.probeBody` is capped at 256 KB.
 - Form dialogs: `ui.component.FormDialogs.showForm` (resizable, screen-bounded, commits cell edits, never shrinks a size the
   user chose; pass a `sizeKey` to remember it in pref `corestra.dialog.size.<key>`,
-  `autoFit` refits when fields show/hide: height follows content, width only grows),
+  `autoFit` refits when fields show/hide: height follows content, width only grows; Esc/✕ ask when an input changed since the form
+  first opened: wrap pick-only forms in `FormDialogs.pickOnly`, call `markChanged` on a form rebuilt with the user's edits),
   compact multi-field rows; target a ~1280x720 Burp window. Never show UUIDs: show names, and
   disambiguate duplicates with a position/suffix (`util.UniqueLabels`, `EmptyHint` for empty tables; `FlowLabels` for step positions).
 - Message/confirm/input dialogs: `ui.component.MessageDialogs.show*` (same signatures as `JOptionPane.show*`), never
@@ -664,7 +744,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   (`RuleEditorPage.state` snapshot) ask Save / Discard / Keep editing on ← Rules/Esc, another step/flow (Keep re-selects it)
   or another detail tab; `HotkeyAction.RULE_EDITOR_SAVE` (Ctrl+S). Manual Testing uses the same page (`useInlineEditor`, detail-tab veto). Flow settings shared rules: `FlowSettingsPanel.RulesHost` (same page and questions, flow-change veto) implements `UnsavedChanges`, so the drawer stashes, shows "Not saved" and saves on Ctrl+S. `RuleSummaryPanel`'s dialog path (without `useInlineEditor`) has no production caller left.
 - No HTML in Swing text (`<html>` labels render badly in Burp); use `WrappedText` for multi-line guidance.
-- Use Burp-native editors, `StyledButton.primary/success/danger/neutral`, `UiTheme.pick(light, dark)`.
+- Use Burp-native editors, `StyledButton.primary/danger/neutral`, `UiTheme.pick(light, dark)`.
 - Network work off the EDT (`SwingWorker`); no business logic in Swing listeners.
 
 ## Persistence (`persistence`, `access.persistence`)
