@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -210,6 +211,44 @@ class ScenariosPanelTest {
         Thread.sleep(200);
         assertEquals(4, calls.get(), "the second scenario of the batch was not started");
         panel.close();
+    }
+
+    /** What an earlier run found is never lost to a run that was stopped, or to Corestra being closed during one. */
+    @Test
+    void anUnfinishedRunKeepsTheEarlierRowsAndIsStoredWhenThePanelCloses() throws Exception {
+        ScenarioFolder files = new ScenarioFolder(folder);
+        Scenario twice = calling("one", "One").withRun(List.of(Scenario.Block.vary("n", "1, 2", List.of(Scenario.Block.call("act", Scenario.Who.OTHER, Map.of())))));
+        ScenarioFolder.Entry entry = files.save(null, twice, false);
+        var step = new dev.nquangit.corestra.flow.FlowStep("s1", "Act", true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("GET", "https", "example.test", 443, "/", List.of(), ""),
+                List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("f", "Act", "", true, List.of(step), null, null, null);
+        MemoryProject project = new MemoryProject();
+        project.setup = ScenarioSetup.empty().withFunctions(Map.of("act", new ScenarioSetup.Passed("fn", Map.of()))).withPeople("", "bob");
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.of(new ProjectFunction("fn", "Act", "f", Map.of(), Map.of())), id -> Optional.of(flow));
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        FlowCaller caller = (sent, profile, variables) -> {
+            if (calls.incrementAndGet() == 4) try { new java.util.concurrent.CountDownLatch(1).await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            return new FlowCaller.Called(List.of(), Map.of(), "no answer");
+        };
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> ref.set(new ScenariosPanel(project, planner, new ScenarioRunner(planner, caller),
+                new ScenarioFlows(() -> List.of(flow), List::of, List::of), () -> List.of(new ScenariosPanel.Person("bob", "Bob")), () -> folder, ignored -> { }, null)));
+        ScenariosPanel panel = ref.get();
+        until(() -> panel.scenarioForTest().functions().size() == 1);
+        SwingUtilities.invokeAndWait(() -> panel.startBatch(List.of(entry)));
+        until(() -> project.runs.containsKey("one"));
+        assertEquals(2, project.runs.get("one").rows().size());
+        long first = project.runs.get("one").at();
+
+        SwingUtilities.invokeAndWait(() -> panel.startBatch(List.of(entry)));
+        until(() -> calls.get() == 4);
+        SwingUtilities.invokeAndWait(panel::close);
+        ScenarioRun kept = project.runs.get("one");
+        assertTrue(kept.at() >= first);
+        assertEquals(ScenarioRunner.End.STOPPED, kept.summary().end());
+        assertEquals(List.of("n = 1", "n = 2"), kept.rows().stream().map(dev.nquangit.corestra.scenario.ScenarioResult::label).toList());
+        assertEquals(List.of(false, true), kept.rows().stream().map(ScenarioRun::earlier).toList());
+        assertTrue(kept.summary().warnings().getLast().contains("did not reach 1 case"), kept.summary().toString());
     }
 
     @Test

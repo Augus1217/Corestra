@@ -26,6 +26,7 @@ import javax.swing.ListSelectionModel;
 import java.awt.Component;
 import java.awt.Font;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** The requests of one call or case: a list, and the request and response of the selected one. */
@@ -37,6 +38,8 @@ final class SentView {
     private final MessageView request;
     private final MessageView response;
     private final Supplier<String> caption;
+    /** Asks what the answer of a request means; null = not offered. */
+    Consumer<ScenarioResult.Sent> meaning;
 
     /** @param caption name of the Repeater tab a request is sent to */
     SentView(MontoyaApi api, Supplier<String> caption) {
@@ -49,7 +52,9 @@ final class SentView {
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(new Renderer());
         list.addListSelectionListener(event -> { if (!event.getValueIsAdjusting()) showSelected(); });
-        RowActions.on(list).item("Send to Repeater", this::sendToRepeater).group(MenuGroup.RUN).install();
+        RowActions.on(list).item("Send to Repeater", this::sendToRepeater).group(MenuGroup.RUN)
+                .item("What does this answer mean?…", () -> meaning.accept(list.getSelectedValue())).group(MenuGroup.EDIT)
+                .hiddenWhen(() -> meaning == null || list.getSelectedValue() == null || list.getSelectedValue().status() <= 0).install();
     }
 
     void show(List<ScenarioResult.Sent> sent, int focus) {
@@ -80,7 +85,7 @@ final class SentView {
         @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
             ScenarioResult.Sent sent = (ScenarioResult.Sent) value;
             String status = sent.status() > 0 ? String.valueOf(sent.status()) : sent.request().isBlank() && !sent.dropped() ? "not sent" : "no answer";
-            JLabel label = (JLabel) super.getListCellRendererComponent(list, (index + 1) + ". " + sent.step() + " · " + sent.who() + " · " + status
+            JLabel label = (JLabel) super.getListCellRendererComponent(list, (index + 1) + ". " + sent.step() + " · " + sent.who() + " · " + status + (sent.answer().isBlank() ? "" : " · " + sent.answer())
                     + (sent.dropped() ? " · text not kept" : ""), index, selected, focus);
             label.setToolTipText(Tooltips.text(sent.problem()));
             return label;

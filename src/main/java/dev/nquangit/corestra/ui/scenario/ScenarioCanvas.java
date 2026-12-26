@@ -159,7 +159,7 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
         }
         content.add(section("Steps", "Run from top to bottom, once per case"));
         addBlocks(scenario.get().run(), List.of(), content);
-        content.add(section("Must always hold", "Checked after every case; a case that breaks one is proven"));
+        content.add(section("Must always hold", "Checked after every case; a case that breaks one is “Rule broken”"));
         List<Scenario.Rule> rules = scenario.get().rules();
         for (int i = 0; i < rules.size(); i++) {
             addGap(content, List.of(i), true);

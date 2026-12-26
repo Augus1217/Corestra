@@ -1003,12 +1003,12 @@ final class MatrixPanel extends JPanel implements AccessTabPanel {
             limitSuccesses.setSelected(oneTimeUse);
             maxSuccesses.setEnabled(oneTimeUse);
             limitSuccesses.addActionListener(event -> maxSuccesses.setEnabled(limitSuccesses.isSelected()));
-            limitSuccesses.setToolTipText("The race is Suspicious when more requests get a 2xx response than this "
+            limitSuccesses.setToolTipText("The race is Suspicious when more requests go through than this: a 2xx response, or what your answer rule for the host calls accepted "
                     + "(e.g. 1 for a one-time coupon), whatever each response's own verdict says");
             JPanel limit = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
             limit.add(limitSuccesses);
             limit.add(maxSuccesses);
-            limit.add(new JLabel("successful (2xx) request(s)"));
+            limit.add(new JLabel("successful request(s)"));
             scenarioMode.setSelectedItem(RaceScenarioMode.REUSE_SINGLE_SCENARIO);
             authMode.setSelectedItem(RaceAuthMode.ENSURE_AUTH_BEFORE_GATE);
             sendMode.setSelectedItem(RaceSendMode.SINGLE_PACKET);
@@ -1103,6 +1103,10 @@ final class MatrixPanel extends JPanel implements AccessTabPanel {
             text.append("2xx: ").append(result.twoXxCount())
                     .append("   4xx: ").append(result.fourXxCount())
                     .append("   5xx: ").append(result.fiveXxCount()).append('\n');
+            if (result.workerResults().stream().anyMatch(worker -> worker.answer().isPresent())) {
+                text.append("Accepted by the answer rule: ")
+                        .append(result.workerResults().stream().filter(dev.nquangit.corestra.access.race.RaceWorkerResult::accepted).count()).append('\n');
+            }
             text.append("Workers: ").append(result.workerResults().size()).append('\n');
             if (!result.warnings().isEmpty()) {
                 text.append('\n').append("Warnings").append('\n');

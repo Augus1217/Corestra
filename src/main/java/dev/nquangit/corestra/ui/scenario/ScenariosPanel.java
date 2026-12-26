@@ -164,6 +164,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private boolean saveFailed;
     private boolean running;
     private String runningOnly;
+    /** The scenario of the running or last run, and what was known of it before. */
+    private Scenario tested;
+    private ScenarioRun earlier;
     private boolean fillingPeople;
     private boolean closed;
     private long runButtonChangedAt;
@@ -187,7 +190,10 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         setupSave.setRepeats(false);
         drain.setRepeats(true);
         drain.start();
-        results = new ResultsView(api, this::runAgain, this::saveReport);
+        results = new ResultsView(api, this::runAgain, this::saveReport, new ResultsView.MustRefuse() {
+            @Override public boolean is(ScenarioResult row) { return setup.mustRefuse().contains(refusalKey(row)); }
+            @Override public void toggle(ScenarioResult row) { toggleMustRefuse(row); }
+        });
         plan = new ScenarioCanvas(() -> scenario, selected -> { if (selected != null) openEditor(selected); }, null);
         forms = new ScenarioForms(editor, () -> scenario, formActions());
         canvas = new ScenarioCanvas(() -> scenario, this::select, canvasActions());
@@ -233,6 +239,26 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             @Override public void componentShown(java.awt.event.ComponentEvent event) { projectChanged(); }
         });
         reloadFromDisk(null);
+    }
+
+    /** Lets the user say what the answers of a server mean, from any request shown here. */
+    public void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules) {
+        results.sent.meaning = sent -> {
+            if (dev.nquangit.corestra.ui.retry.AnswerRuleDialog.ask(this, rules, sent.request(), sent.status(), sent.response()))
+                Toast.show(this, UiPalette.Tone.INFO, "Answers are read this way from now on. The results on screen were judged before", "Run this case again", results::runAgain);
+        };
+        functionsView.sent.meaning = sent -> dev.nquangit.corestra.ui.retry.AnswerRuleDialog.ask(functionsView, rules, sent.request(), sent.status(), sent.response());
+    }
+
+    private static String refusalKey(ScenarioResult row) { return ScenarioSetup.refusalKey(row.cell(), ScenarioRun.label(row)); }
+
+    private void toggleMustRefuse(ScenarioResult row) {
+        if (running) { Toast.warn(this, "Wait for this run, or stop it first"); return; }
+        List<String> next = new ArrayList<>(setup.mustRefuse());
+        boolean on = !next.remove(refusalKey(row));
+        if (on) next.add(refusalKey(row));
+        changeSetup(setup.withMustRefuse(next));
+        Toast.show(this, UiPalette.Tone.INFO, on ? "From now on accepting this breaks a rule" : "Accepting this no longer breaks a rule", "Run this case again", results::runAgain);
     }
 
     /** Adds the project's functions as a view of this tab. */
@@ -969,13 +995,14 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         Scenario snapshot = scenario;
         ScenarioSetup setupSnapshot = setup;
         running = true;
+        tested = snapshot;
         runningOnly = only;
         progress = null;
         if (batch == null || batch.started == 1) runButtonChangedAt = System.currentTimeMillis(); // between two of a batch the button stays Stop
         run.setText("■ Stop");
         run.setDanger(true);
         if (only == null) {
-            ScenarioRun earlier = kept.remove(snapshot.id());
+            earlier = kept.get(snapshot.id()); // stays known until this run has ended
             results.begin(snapshot.name(), snapshot.about(), earlier == null ? Map.of() : earlier.known());
             matrix.results(List.of());
         }
@@ -989,7 +1016,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                         result -> runEvents.add(new RunEvent.Result(id, only == null ? result : new ScenarioResult(offset + result.number(), ScenarioRun.AGAIN + result.label(),
                                 result.cell(), result.verdict(), result.reasons(), result.values(), result.sent(), result.focus()))),
                         value -> runEvents.add(new RunEvent.Progress(id, value)));
-            } catch (RuntimeException failure) {
+            } catch (Throwable failure) { // whatever it was, the page must not stay on "Running"
                 summary = new ScenarioRunner.Summary(Thread.currentThread().isInterrupted() ? ScenarioRunner.End.STOPPED
                         : ScenarioRunner.End.FAILED, 0, 0, message(failure));
             }
@@ -1043,13 +1070,14 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             summary = new ScenarioRunner.Summary(whole.end(), whole.cases(), whole.requests(), whole.note(), List.copyOf(doubts));
         }
         long now = System.currentTimeMillis();
-        results.finish(summary, now);
         List<ScenarioResult> judged = results.rows().stream().filter(row -> !row.label().startsWith(ScenarioRun.AGAIN)).toList(); // a repeated case is not another finding
         long proven = count(judged, ScenarioResult.Verdict.PROVEN), check = count(judged, ScenarioResult.Verdict.CHECK), unanswered = count(judged, ScenarioResult.Verdict.NO_ANSWER);
-        ScenarioRun ended = new ScenarioRun(now, summary, results.rows(), results.before());
-        keep(scenario.id(), ended);
-        storeRun(scenario.id(), ended);
-        library.outcome(scenario.id(), outcome(ended));
+        ScenarioRun ended = ended(summary, now);
+        earlier = null;
+        results.finish(ended.summary(), now);
+        keep(tested.id(), ended);
+        storeRun(tested.id(), ended);
+        library.outcome(tested.id(), outcome(ended));
         String prefix = switch (summary.end()) {
             case DONE -> "Done";
             case STOPPED -> "Stopped";
@@ -1057,7 +1085,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             case FAILED -> "Failed";
         };
         String done = prefix + " · " + summary.cases() + (summary.cases() == 1 ? " case · " : " cases · ") + count(summary.requests()) + " · "
-                + proven + " proven, " + check + " to check" + (unanswered > 0 ? ", " + unanswered + " without a verdict" : "")
+                + proven + " broken, " + check + " to check" + (unanswered > 0 ? ", " + unanswered + " without a verdict" : "")
                 + (results.changed() > 0 ? " · " + results.changed() + " not as before" : "");
         if (runningOnly != null) done = (ofThisRun.end() == ScenarioRunner.End.DONE ? "Ran again" : "Ran again, not finished") + " · " + runningOnly + " · " + count(ofThisRun.requests())
                 + (results.rows().isEmpty() ? "" : " · " + ResultsView.verdict(results.rows().getLast().verdict()));
@@ -1066,8 +1094,21 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         status.setText(done);
         status.setIcon(new ToneDot(proven > 0 ? UiPalette.Tone.BAD : check + unanswered + summary.warnings().size() > 0 || summary.end() != ScenarioRunner.End.DONE ? UiPalette.Tone.WARN : UiPalette.Tone.OK));
         status.setToolTipText(Tooltips.text(done));
-        CorestraLog.info(CorestraLog.Area.SCENARIOS, scenario.name(), "Scenario run " + prefix.toLowerCase(), String.join("\n", java.util.stream.Stream.concat(java.util.stream.Stream.of(summary.note()), summary.warnings().stream()).filter(line -> !line.isBlank()).toList()));
+        CorestraLog.info(CorestraLog.Area.SCENARIOS, tested.name(), "Scenario run " + prefix.toLowerCase(), String.join("\n", java.util.stream.Stream.concat(java.util.stream.Stream.of(summary.note()), summary.warnings().stream()).filter(line -> !line.isBlank()).toList()));
         if (batch != null) nextOfBatch();
+    }
+
+    /** The run as it is kept: one that ended early keeps the earlier rows of the cases it did not reach. */
+    private ScenarioRun ended(ScenarioRunner.Summary summary, long now) {
+        ScenarioRun run = new ScenarioRun(now, summary, results.rows(), results.before());
+        if (runningOnly != null || summary.end() == ScenarioRunner.End.DONE || earlier == null) return run;
+        ScenarioRun whole = run.over(earlier, java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(earlier.at()).atZone(java.time.ZoneId.systemDefault())));
+        int left = whole.rows().size() - run.rows().size();
+        if (left == 0) return run;
+        List<String> said = new ArrayList<>(summary.warnings());
+        said.add("This run did not reach " + left + (left == 1 ? " case; its row is" : " cases; their rows are") + " from an earlier run");
+        results.replaceRows(whole.rows());
+        return new ScenarioRun(now, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), said), whole.rows(), run.before());
     }
 
     private static long count(List<ScenarioResult> rows, ScenarioResult.Verdict verdict) { return rows.stream().filter(row -> row.verdict() == verdict).count(); }
@@ -1076,7 +1117,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     static ScenarioLibrary.Outcome outcome(ScenarioRun run) {
         List<ScenarioResult> judged = run.rows().stream().filter(row -> !row.label().startsWith(ScenarioRun.AGAIN)).toList();
         long proven = count(judged, ScenarioResult.Verdict.PROVEN), check = count(judged, ScenarioResult.Verdict.CHECK);
-        return proven > 0 ? new ScenarioLibrary.Outcome(proven + " proven", UiPalette.Tone.BAD)
+        return proven > 0 ? new ScenarioLibrary.Outcome(proven + " broken", UiPalette.Tone.BAD)
                 : check > 0 ? new ScenarioLibrary.Outcome(check + " to check", UiPalette.Tone.WARN)
                 : count(judged, ScenarioResult.Verdict.NO_ANSWER) > 0 ? new ScenarioLibrary.Outcome("No verdict", UiPalette.Tone.WARN)
                 : !run.summary().warnings().isEmpty() ? new ScenarioLibrary.Outcome("In doubt", UiPalette.Tone.WARN)
@@ -1155,7 +1196,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         CorestraLog.info(CorestraLog.Area.SCENARIOS, "Scenarios", text, String.join("\n", lines));
     }
 
-    /** 2 = something proven, 1 = something to check, 0 = neither. */
+    /** 2 = a rule broken, 1 = something to check, 0 = neither. */
     private int found(ScenarioFolder.Entry tested) {
         List<ScenarioResult> rows = kept.get(tested.scenario().id()).rows();
         return count(rows, ScenarioResult.Verdict.PROVEN) > 0 ? 2 : count(rows, ScenarioResult.Verdict.CHECK) > 0 ? 1 : 0;
@@ -1224,6 +1265,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                     ScenarioFolder.Entry made = source.create(copy, group);
                     SwingUtilities.invokeLater(() -> {
                         if (closed || source != folder) return;
+                        replaceEntry(made);
                         flushThen(() -> { // something may have been typed meanwhile
                             open(made, copy);
                             replaceEntry(made);
@@ -1486,6 +1528,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
 
     /** Scenarios whose stored run was looked up; used on the background thread only. */
     private final java.util.Set<String> restored = new java.util.HashSet<>();
+    /** The file the last save wrote, and its folder; used on the background thread only. */
+    private ScenarioFolder.Entry written;
+    private ScenarioFolder writtenTo;
 
     private void reloadFromDisk(String preferId) {
         long generation = loadGeneration.incrementAndGet();
@@ -1493,6 +1538,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         ScenarioFolder source = folder;
         background.execute(() -> {
             try {
+                written = null;
                 List<ScenarioFolder.Entry> loaded = source.list();
                 Map<String, ScenarioRun> stored = new LinkedHashMap<>();
                 for (ScenarioFolder.Entry each : loaded) if (each.scenario() != null && restored.add(each.scenario().id()))
@@ -1502,6 +1548,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                     stored.forEach((id, earlier) -> { if (!kept.containsKey(id)) { keep(id, earlier); library.outcome(id, outcome(earlier)); } });
                     if (source != folder || generation != loadGeneration.get()) return;
                     entries = List.copyOf(loaded);
+                    if (running) { library.show(entries, entry); return; } // the open one stays while it runs
                     ScenarioFolder.Entry chosen = entries.stream().filter(candidate -> candidate.scenario() != null
                             && Objects.equals(candidate.scenario().id(), preferId)).findFirst()
                             .orElseGet(() -> entries.stream().filter(candidate -> candidate.scenario() != null).min(java.util.Comparator.comparing(ScenarioFolder.Entry::bundled)).orElse(null)); // their own before a template
@@ -1518,34 +1565,42 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         });
     }
 
+    /** What followed a save may be too late: a run that started meanwhile owns the page. */
+    private void ifIdle(Runnable after) {
+        if (running) Toast.warn(this, "A run has started meanwhile, so nothing was opened or changed. Stop it or wait, then try again");
+        else after.run();
+    }
+
     private void saveAsync(boolean overwrite, Runnable after) {
         autosave.stop();
         if (!dirty || bundled()) {
-            if (after != null) after.run();
+            if (after != null) ifIdle(after);
             return;
         }
         Scenario snapshot = scenario;
         ScenarioFolder.Entry previous = entry;
         ScenarioFolder source = folder;
         background.execute(() -> {
+            // Another save may have written the file since this one was asked for: that is no change from outside.
+            ScenarioFolder.Entry base = written != null && written.scenario().id().equals(snapshot.id()) && writtenTo == source ? written : previous;
             try {
-                ScenarioFolder.Entry saved = source.save(previous, snapshot, overwrite);
+                ScenarioFolder.Entry saved = source.save(base, snapshot, overwrite);
+                written = saved; writtenTo = source;
                 SwingUtilities.invokeLater(() -> {
                     if (closed) return;
-                    if (scenario == snapshot && source == folder) {
-                        entry = saved;
-                        dirty = false;
-                        saveFailed = false;
+                    if (source == folder) {
+                        if (scenario.id().equals(snapshot.id())) entry = saved;
+                        if (scenario == snapshot) { dirty = false; saveFailed = false; }
                         replaceEntry(saved);
                         updateStatus();
                     }
                     if (after != null) {
-                        if (scenario == snapshot) after.run();
+                        if (scenario == snapshot) ifIdle(after);
                         else saveAsync(false, after);
                     }
                 });
             } catch (ScenarioFolder.Changed changed) {
-                handleChanged(snapshot, previous, source, after);
+                handleChanged(snapshot, base, source, after);
             } catch (IOException | RuntimeException failure) {
                 SwingUtilities.invokeLater(() -> {
                     if (closed) return;
@@ -1580,9 +1635,10 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         if (choice.get() == 0) {
             try {
                 ScenarioFolder.Entry saved = source.save(previous, snapshot, true);
+                written = saved; writtenTo = source;
                 SwingUtilities.invokeLater(() -> {
                     if (scenario == snapshot && source == folder) { entry = saved; dirty = false; saveFailed = false; replaceEntry(saved); updateStatus(); }
-                    if (after != null) after.run();
+                    if (after != null) ifIdle(after);
                 });
             } catch (IOException | RuntimeException failure) {
                 SwingUtilities.invokeLater(() -> {
@@ -1593,6 +1649,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             }
         } else {
             try {
+                written = null;
                 List<ScenarioFolder.Entry> loaded = source.list();
                 SwingUtilities.invokeLater(() -> {
                     if (source != folder) return;
@@ -1680,6 +1737,18 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         if (closed) return;
         closed = true;
         stopRun();
+        if (running) { // what it found so far is stored; its thread has nobody to report to any more
+            drainRunEvents(null);
+            ScenarioRunner.Summary so = runningOnly != null && results.summary() != null ? results.summary()
+                    : new ScenarioRunner.Summary(ScenarioRunner.End.STOPPED, results.rows().size(), progress == null ? 0 : progress.requests(), "Corestra was closed during this run");
+            if (running && !results.rows().isEmpty()) {
+                ScenarioRun unfinished = ended(so, System.currentTimeMillis());
+                background.execute(() -> {
+                    try { project.saveRun(tested.id(), unfinished); }
+                    catch (RuntimeException failure) { CorestraLog.report(CorestraLog.Area.SCENARIOS, tested.name(), "Could not store the unfinished run: " + message(failure)); }
+                });
+            }
+        }
         autosave.stop();
         setupSave.stop();
         drain.stop();

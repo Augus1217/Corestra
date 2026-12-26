@@ -16,15 +16,26 @@ public record ScenarioResult(int number, String label, String cell, Verdict verd
                              List<Value> values, List<Sent> sent, int focus) {
     public ScenarioResult { reasons = List.copyOf(reasons); values = List.copyOf(values); sent = List.copyOf(sent); }
 
-    /** PROVEN = a value broke a rule; CHECK = a person was not refused, look at the response; NO_ANSWER = could not run or read. */
+    /** PROVEN = a rule was broken; CHECK = accepted where a person has to say whether that is right; NO_ANSWER = could not run, read or tell. */
     public enum Verdict {
-        PROVEN("Proven"), CHECK("Check"), NO_ANSWER("No verdict"), OK("OK");
+        PROVEN("Rule broken"), CHECK("Check"), NO_ANSWER("No verdict"), OK("OK");
         public final String words;
         Verdict(String words) { this.words = words; }
     }
 
     public record Value(String label, String before, String after) { }
 
-    /** One request to {@code origin} (scheme://host:port); texts are blank when dropped to save memory ({@code dropped}) or when it was not sent ({@code problem}). */
-    public record Sent(String step, String who, int status, String request, String response, String problem, boolean dropped, String origin) { }
+    /**
+     * One request to {@code origin} (scheme://host:port); texts are blank when dropped to save memory ({@code dropped}) or when it was not sent ({@code problem}).
+     *
+     * @param answer how the answer was understood, e.g. "refused: 200, E409 Duplicate request"; blank when there was none
+     */
+    public record Sent(String step, String who, int status, String request, String response, String problem, boolean dropped, String origin, String answer) {
+        public Sent { answer = answer == null ? "" : answer; } // runs stored before answers were read
+        public Sent(String step, String who, int status, String request, String response, String problem, boolean dropped, String origin) {
+            this(step, who, status, request, response, problem, dropped, origin, "");
+        }
+        /** The same request without its texts. */
+        Sent bare() { return new Sent(step, who, status, "", "", problem, true, origin, answer); }
+    }
 }

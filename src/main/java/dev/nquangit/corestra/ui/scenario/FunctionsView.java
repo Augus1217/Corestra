@@ -56,7 +56,7 @@ final class FunctionsView extends JPanel {
     private final WrappedText outcome = new WrappedText("", 320);
     private final Map<String, JTextField> fields = new LinkedHashMap<>();
     private final Map<String, Map<String, String>> lastArguments = new HashMap<>();
-    private final SentView sent;
+    final SentView sent;
     private ProjectFunction shown;
     private boolean filling;
     private Thread trying;

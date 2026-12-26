@@ -128,7 +128,8 @@ final class RetryConditionEditor extends JPanel {
     }
 
     private void refreshError() {
-        String problem = draft.error();
+        // Nothing typed yet is not an error: saving names what is missing.
+        String problem = draft.selector().isBlank() && draft.value().isBlank() ? null : draft.error();
         error.setText(problem == null ? "" : problem);
         error.setVisible(problem != null);
         revalidate();

@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.shadow;
 
 import dev.nquangit.corestra.diagnostics.CorestraLog;
+import dev.nquangit.corestra.http.answer.AnswerRules;
 
 import java.time.Clock;
 import java.util.ArrayList;
@@ -57,6 +58,7 @@ public final class ShadowEngine implements AutoCloseable {
     private final AtomicLong dropped = new AtomicLong();
     private final Map<String, Long> nextSendAt = new HashMap<>();
     private final Object pauseLock = new Object();
+    private volatile Supplier<AnswerRules> answers = () -> AnswerRules.NONE;
     private volatile boolean paused;
     private volatile boolean closed;
 
@@ -156,8 +158,18 @@ public final class ShadowEngine implements AutoCloseable {
         if (response == null || response.length == 0) return failed(pending, prepared, "no response");
         ShadowStore.Marker marker = ShadowStore.compare(originalResponse, response, config.get().comparison());
         return new ShadowStore.Result(pending.actorId(), pending.actorName(), marker,
-                ShadowStore.Message.of(prepared.raw(), response), null);
+                ShadowStore.Message.of(prepared.raw(), response), null, words(prepared.raw(), response));
     }
+
+    /** What the answer rule for this request says, "" when none covers it. */
+    private String words(byte[] request, byte[] response) {
+        var answer = answers.get().read(new String(request, java.nio.charset.StandardCharsets.UTF_8), ShadowStore.status(response),
+                new String(response, java.nio.charset.StandardCharsets.UTF_8));
+        return answer.ruled() ? answer.words() : "";
+    }
+
+    /** What the answers of each host mean; shown beside the marker, never a verdict. */
+    public void setAnswerRules(Supplier<AnswerRules> rules) { answers = Objects.requireNonNull(rules); }
 
     private static ShadowStore.Result failed(ShadowStore.Result pending, ShadowRequest prepared, String reason) {
         return new ShadowStore.Result(pending.actorId(), pending.actorName(), ShadowStore.Marker.FAILED,

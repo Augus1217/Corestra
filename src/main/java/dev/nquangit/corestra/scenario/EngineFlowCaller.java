@@ -27,9 +27,16 @@ public final class EngineFlowCaller implements FlowCaller {
     private final FlowEngine engine;
     private final ManualSessionHttpClient transport;
     private final Predicate<String> manual;
+    private final Function<String, String> renew;
 
     /** @param manual whether the flow with this id comes from Manual Testing, so {@code {{name}}} in its requests is filled in */
     public EngineFlowCaller(FlowEngine engine, ManualSessionHttpClient transport, Predicate<String> manual) {
+        this(engine, transport, manual, id -> "it cannot sign in by itself");
+    }
+
+    /** @param renew signs a Session profile in again: blank = done, else why it could not */
+    public EngineFlowCaller(FlowEngine engine, ManualSessionHttpClient transport, Predicate<String> manual, Function<String, String> renew) {
+        this.renew = Objects.requireNonNull(renew);
         this.manual = Objects.requireNonNull(manual);
         this.engine = Objects.requireNonNull(engine); this.transport = Objects.requireNonNull(transport);
     }
@@ -48,6 +55,8 @@ public final class EngineFlowCaller implements FlowCaller {
     static String origin(dev.nquangit.corestra.flow.StoredRequestTemplate template) {
         try { return ManualRequestCodec.origin(template); } catch (IllegalArgumentException templated) { return ""; }
     }
+
+    @Override public String renew(String sessionProfileId) { return renew.apply(sessionProfileId); }
 
     @Override public Called call(FlowDefinition flow, String sessionProfileId, Map<String, String> variables) {
         String profile = Objects.requireNonNullElse(sessionProfileId, "");

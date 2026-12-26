@@ -759,6 +759,7 @@ public final class RaceRunner implements AutoCloseable {
             int statusCode = response.statusCode();
             EvaluationResult evaluation = evaluator.evaluate(
                     target.testCase().expected(),
+                    prepared.rawRequest(),
                     statusCode,
                     rawResponse,
                     evaluationProfile(target.testCase(), target.workspace()).orElse(null));
@@ -777,7 +778,8 @@ public final class RaceRunner implements AutoCloseable {
                     workerStarted,
                     releasedAt,
                     finishedAt,
-                    resultWarnings);
+                    resultWarnings)
+                    .withAnswer(evaluator.answer(prepared.rawRequest(), statusCode, rawResponse).orElse(null));
         } catch (RuntimeException exception) {
             long finishedAt = Math.max(clock.millis(), workerStarted);
             String reason = "Race worker request failed: " + exception.getMessage();

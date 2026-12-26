@@ -15,9 +15,10 @@ import java.util.Map;
  * @param maxRequests  a run stops at this many requests
  * @param waitMillis   wait before values are read after a case
  * @param before       project function that puts things back before every case (no parameters); blank = none
+ * @param mustRefuse   changes the user says the server must refuse ({@link #refusalKey}): accepting one breaks a rule
  */
 public record ScenarioSetup(Map<String, Passed> functions, Map<String, String> inputs, String me, String other,
-                            List<String> skippedCells, int maxRequests, int waitMillis, String before) {
+                            List<String> skippedCells, int maxRequests, int waitMillis, String before, List<String> mustRefuse) {
     public static final int DEFAULT_MAX_REQUESTS = 500;
 
     public ScenarioSetup {
@@ -28,7 +29,15 @@ public record ScenarioSetup(Map<String, Passed> functions, Map<String, String> i
         maxRequests = maxRequests <= 0 ? DEFAULT_MAX_REQUESTS : Math.min(maxRequests, 20_000);
         waitMillis = Math.clamp(waitMillis, 0, 60_000);
         before = before == null ? "" : before;
+        mustRefuse = mustRefuse == null ? List.of() : List.copyOf(mustRefuse);
     }
+
+    public ScenarioSetup(Map<String, Passed> functions, Map<String, String> inputs, String me, String other, List<String> skippedCells, int maxRequests, int waitMillis, String before) {
+        this(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, List.of());
+    }
+
+    /** The entry of {@link #mustRefuse} for a case: its change of a step, or the case itself where no step is changed. */
+    public static String refusalKey(String cell, String label) { return cell.isBlank() ? "CASE:" + label : cell; }
 
     /** {@code names}: scenario parameter/result name → name in the project function, only where they differ. */
     public record Passed(String functionId, Map<String, String> names) {
@@ -37,10 +46,11 @@ public record ScenarioSetup(Map<String, Passed> functions, Map<String, String> i
     }
 
     public static ScenarioSetup empty() { return new ScenarioSetup(null, null, "", "", null, 0, 0, ""); }
-    public ScenarioSetup withFunctions(Map<String, Passed> value) { return new ScenarioSetup(value, inputs, me, other, skippedCells, maxRequests, waitMillis, before); }
-    public ScenarioSetup withInputs(Map<String, String> value) { return new ScenarioSetup(functions, value, me, other, skippedCells, maxRequests, waitMillis, before); }
-    public ScenarioSetup withPeople(String me, String other) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before); }
-    public ScenarioSetup withSkippedCells(List<String> value) { return new ScenarioSetup(functions, inputs, me, other, value, maxRequests, waitMillis, before); }
-    public ScenarioSetup withBefore(String functionId) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, functionId); }
-    public ScenarioSetup withLimits(int maxRequests, int waitMillis) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before); }
+    public ScenarioSetup withFunctions(Map<String, Passed> value) { return new ScenarioSetup(value, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse); }
+    public ScenarioSetup withInputs(Map<String, String> value) { return new ScenarioSetup(functions, value, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse); }
+    public ScenarioSetup withPeople(String me, String other) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse); }
+    public ScenarioSetup withSkippedCells(List<String> value) { return new ScenarioSetup(functions, inputs, me, other, value, maxRequests, waitMillis, before, mustRefuse); }
+    public ScenarioSetup withBefore(String functionId) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, functionId, mustRefuse); }
+    public ScenarioSetup withMustRefuse(List<String> value) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, value); }
+    public ScenarioSetup withLimits(int maxRequests, int waitMillis) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse); }
 }

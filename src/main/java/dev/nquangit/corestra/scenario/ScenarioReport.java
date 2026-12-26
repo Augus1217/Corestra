@@ -21,7 +21,7 @@ public final class ScenarioReport {
         out.append("| # | Case | Result | What happened |\n|---|---|---|---|\n");
         for (ScenarioResult row : rows) out.append("| ").append(row.number()).append(" | ").append(cell(row.label())).append(" | ").append(row.verdict().words)
                 .append(" | ").append(cell(String.join("; ", row.reasons()))).append(" |\n");
-        rows.stream().filter(row -> row.verdict() != ScenarioResult.Verdict.OK).sorted(java.util.Comparator.comparing(ScenarioResult::verdict)) // proven first
+        rows.stream().filter(row -> row.verdict() != ScenarioResult.Verdict.OK).sorted(java.util.Comparator.comparing(ScenarioResult::verdict)) // broken rules first
                 .forEach(row -> out.append('\n').append(result(row)));
         return out.toString();
     }

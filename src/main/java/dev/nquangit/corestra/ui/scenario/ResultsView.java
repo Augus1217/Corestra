@@ -62,7 +62,7 @@ final class ResultsView extends JPanel {
     private enum Show { ALL, FINDINGS, CHANGED }
     private final SegmentedControl<Show> filter = new SegmentedControl<Show>()
             .addSegment(Show.ALL, "All", "Every case")
-            .addSegment(Show.FINDINGS, "Findings", "Proven, check and no-verdict cases")
+            .addSegment(Show.FINDINGS, "Findings", "Every case that is not OK")
             .addSegment(Show.CHANGED, "Changed", "Cases whose result is not the one they had before this run");
     private final JLabel when = new JLabel();
     private Map<String, ScenarioResult.Verdict> before = Map.of();
@@ -71,7 +71,7 @@ final class ResultsView extends JPanel {
     private final WrappedText reasons = new WrappedText("", 380);
     private final ValuesModel valuesModel = new ValuesModel();
     private final JTable values = new JTable(valuesModel);
-    private final SentView sent;
+    final SentView sent;
     private Integer selectedNumber;
     private boolean userPicked;
     private boolean refreshing;
@@ -89,9 +89,14 @@ final class ResultsView extends JPanel {
     private final MontoyaApi api;
     private final javax.swing.JButton save = StyledButton.ghost("Save report…");
 
+    /** Whether the user said the server must refuse this case, and the switch for it. */
+    interface MustRefuse { boolean is(ScenarioResult row); void toggle(ScenarioResult row); }
+    private final MustRefuse mustRefuse;
+
     /** @param again runs the case with this label once more; @param saveReport writes the rows on screen to a file */
-    ResultsView(MontoyaApi api, Consumer<String> again, Runnable saveReport) {
+    ResultsView(MontoyaApi api, Consumer<String> again, Runnable saveReport, MustRefuse mustRefuse) {
         super(new BorderLayout());
+        this.mustRefuse = mustRefuse;
         this.api = api;
         save.setToolTipText("Every case, and the requests of all but the OK ones, as a Markdown file. The Burp project keeps the last run of each scenario, with requests for findings only.");
         save.addActionListener(event -> saveReport.run());
@@ -140,6 +145,14 @@ final class ResultsView extends JPanel {
     }
 
     ScenarioRunner.Summary summary() { return summary; }
+
+    /** The rows of a run that ended early, with those of the run before it for the cases it did not reach. */
+    void replaceRows(List<ScenarioResult> rows) {
+        all.clear();
+        all.addAll(rows);
+        refreshRows(false);
+        showDetail();
+    }
 
     /** Shows the rows of an earlier run again. */
     void restore(String scenarioName, String about, ScenarioRun run) {
@@ -220,7 +233,7 @@ final class ResultsView extends JPanel {
         return empty;
     }
 
-    private void runAgain() {
+    void runAgain() {
         ScenarioResult row = selected();
         if (row != null) again.accept(label(row));
     }
@@ -340,6 +353,9 @@ final class ResultsView extends JPanel {
         });
         RowActions.on(table)
                 .item("Run this case again", this::runAgain).group(MenuGroup.RUN)
+                .item("This must be refused", () -> mustRefuse.toggle(selected())).group(MenuGroup.EDIT)
+                .shownAs(() -> selected() != null && mustRefuse.is(selected()) ? "Accepting this is allowed" : "This must be refused")
+                .hiddenWhen(() -> selected() == null || label(selected()).endsWith(ScenarioRunner.NORMAL))
                 .item("Send to Repeater", sent::sendToRepeater).group(MenuGroup.RUN)
                 .item("Add to Organizer", this::addToOrganizer).group(MenuGroup.RUN)
                 .item("Create Burp issue…", this::createIssue).group(MenuGroup.RUN).hiddenWhen(() -> selected() == null

@@ -14,7 +14,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RetestTest {
     private static RetestEntry entry(String row, Verdict verdict, int status, String owner) {
-        return new RetestEntry(row, "Row " + row, "result-" + row, verdict, status, owner);
+        return new RetestEntry(row, "Row " + row, "result-" + row, verdict, status, owner, "");
+    }
+
+    @Test
+    void aChangedAnswerRuleIsNamed() {
+        RetestEntry before = entry("a", Verdict.SUSPICIOUS, 200, ""), after = new RetestEntry("a", "Row a", "r2", Verdict.OK, 200, "", "1f");
+        assertTrue(RetestComparison.ruleChanged(before, after));
+        assertTrue(RetestComparison.outcomeMarkdown(before, after, "today").contains("answer rule changed"));
+        assertTrue(!RetestComparison.outcomeMarkdown(before, entry("a", Verdict.OK, 403, ""), "today").contains("answer rule"));
     }
 
     @Test

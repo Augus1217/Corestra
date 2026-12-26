@@ -32,8 +32,8 @@ class RetestActionsTest {
         List<RetestEntry> entries = new AccessUiController(repository).retestEntries(DiffIgnoreRules.builtIn());
 
         assertEquals(List.of(
-                new RetestEntry("owner", "owner", "result-owner", Verdict.OK, 200, ""),
-                new RetestEntry("attacker", "attacker", "result-attacker", Verdict.SUSPICIOUS, 200, "differs in 1 field")), entries);
+                new RetestEntry("owner", "owner", "result-owner", Verdict.OK, 200, "", ""),
+                new RetestEntry("attacker", "attacker", "result-attacker", Verdict.SUSPICIOUS, 200, "differs in 1 field", "")), entries);
     }
 
     @Test
@@ -58,11 +58,11 @@ class RetestActionsTest {
 
     @Test
     void summaryCountsOutcomesAndSkippedRows() {
-        RetestEntry before = new RetestEntry("a", "a", "r1", Verdict.SUSPICIOUS, 200, "");
+        RetestEntry before = new RetestEntry("a", "a", "r1", Verdict.SUSPICIOUS, 200, "", "");
         RetestBaseline baseline = new RetestBaseline("b", "Before", 1L,
-                List.of(before, new RetestEntry("b", "b", "r2", Verdict.OK, 403, ""), new RetestEntry("gone", "gone", "r3", Verdict.OK, 403, "")));
+                List.of(before, new RetestEntry("b", "b", "r2", Verdict.OK, 403, "", ""), new RetestEntry("gone", "gone", "r3", Verdict.OK, 403, "", "")));
         List<RetestComparison.Change> changes = List.of(new RetestComparison.Change(before,
-                new RetestEntry("a", "a", "r4", Verdict.OK, 403, ""), RetestComparison.Kind.FIXED));
+                new RetestEntry("a", "a", "r4", Verdict.OK, 403, "", ""), RetestComparison.Kind.FIXED));
 
         assertEquals("2 rows rerun · 1 fixed · 0 regressed · 0 changed · 1 unchanged · 1 deleted rows skipped",
                 RetestActions.summary(baseline, 2, changes));

@@ -370,7 +370,8 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         actorRequest.show(message == null ? null : message.request(), true);
         actorResponse.show(message == null ? null : message.response(), false);
         detailNote.setText(result == null ? " " : result.error() != null ? result.marker() + ": " + result.error()
-                : result.marker() + (message != null && message.cut() ? " · body cut at 256 KB" : ""));
+                : result.marker() + (message != null && message.cut() ? " · body cut at 256 KB" : "")
+                + (result.answer().isEmpty() ? "" : " · " + result.answer()));
     }
 
     private void sendToRepeater() {
@@ -493,7 +494,8 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
             pill.setText(text(result));
             pill.setTone(tone(result.marker()));
             pill.setToolTipText(dev.nquangit.corestra.ui.component.Tooltips.text(result.actorName() + ": "
-                    + result.marker() + (result.error() == null ? "" : " (" + result.error() + ")")));
+                    + result.marker() + (result.error() == null ? "" : " (" + result.error() + ")")
+                    + (result.answer().isEmpty() ? "" : " · " + result.answer())));
             return pill;
         }
 
@@ -503,7 +505,8 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
             return switch (result.marker()) {
                 case PENDING -> "… Pending";
                 case FAILED -> "! Not sent";
-                default -> result.marker().symbol() + " " + message.status() + " · " + message.length();
+                default -> result.marker().symbol() + " " + message.status() + " · " + message.length()
+                        + (result.answer().isEmpty() ? "" : " · " + result.answer().split(":", 2)[0]);
             };
         }
 

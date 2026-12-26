@@ -29,6 +29,33 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
     /** The name of the case, also for a row that was run again. */
     public static String label(ScenarioResult row) { return row.label().startsWith(AGAIN) ? row.label().substring(AGAIN.length()) : row.label(); }
 
+    private static final String EARLIER = "Not reached in the last run; this is from ", UNFINISHED = "Not finished in the last run; this is from ";
+
+    /**
+     * This run, which did not finish, with the rows of {@code earlier} for the cases it did not reach, or did not finish while
+     * the earlier one gave them a verdict: stopping a run must not lose what an earlier one found.
+     *
+     * @param when how to name the time of the earlier run
+     */
+    public ScenarioRun over(ScenarioRun earlier, String when) {
+        java.util.Map<String, Boolean> reached = rows.stream().collect(java.util.stream.Collectors.toMap(ScenarioRun::label, row -> !partial(row), Boolean::logicalOr));
+        List<ScenarioResult> all = new ArrayList<>(rows);
+        int number = rows.stream().mapToInt(ScenarioResult::number).max().orElse(0);
+        for (ScenarioResult row : earlier.rows) {
+            Boolean finished = reached.get(label(row));
+            if (finished != null && (finished || row.verdict() == ScenarioResult.Verdict.NO_ANSWER)) continue;
+            List<String> reasons = new ArrayList<>(row.reasons());
+            if (!earlier(row)) reasons.add((finished == null ? EARLIER : UNFINISHED) + when);
+            all.add(new ScenarioResult(++number, row.label(), row.cell(), row.verdict(), reasons, row.values(), row.sent(), row.focus()));
+        }
+        return new ScenarioRun(at, summary, all, before);
+    }
+
+    /** Whether the row comes from a run before the last one. */
+    public static boolean earlier(ScenarioResult row) { return !row.reasons().isEmpty() && (row.reasons().getLast().startsWith(EARLIER) || row.reasons().getLast().startsWith(UNFINISHED)); }
+
+    private static boolean partial(ScenarioResult row) { return !row.reasons().isEmpty() && row.reasons().getFirst().contains(ScenarioRunner.MIDDLE); }
+
     /** What is known of each case after this run. A case that got no verdict this time keeps the one it had. */
     public Map<String, ScenarioResult.Verdict> known() {
         Map<String, ScenarioResult.Verdict> known = new LinkedHashMap<>(before.size() > ScenarioPlanner.MAX_CASES ? Map.of() : before); // renamed cases do not pile up
@@ -64,7 +91,7 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
     public long textSize() { return rows.stream().flatMap(row -> row.sent().stream()).mapToLong(sent -> sent.request().length() + (long) sent.response().length()).sum(); }
 
     private static ScenarioResult.Sent bare(ScenarioResult.Sent sent) {
-        return sent.request().isEmpty() && sent.response().isEmpty() ? sent : new ScenarioResult.Sent(sent.step(), sent.who(), sent.status(), "", "", sent.problem(), true, sent.origin());
+        return sent.request().isEmpty() && sent.response().isEmpty() ? sent : sent.bare();
     }
     private static ScenarioResult with(ScenarioResult row, List<ScenarioResult.Sent> sent) { return new ScenarioResult(row.number(), row.label(), row.cell(), row.verdict(), row.reasons(), row.values(), sent, row.focus()); }
 }

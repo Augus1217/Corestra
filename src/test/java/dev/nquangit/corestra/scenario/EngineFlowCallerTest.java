@@ -52,6 +52,7 @@ class EngineFlowCallerTest {
         ScenarioFlows flows = new ScenarioFlows(List::of, () -> List.of(PAY), List::of);
         runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(id.equals("pay") ? PAY_ORDER : null), flows::resolve),
                 new EngineFlowCaller(new FlowEngine(extraction, injection, transport), transport, flows::manual));
+        runner.lateMillis = 0;
     }
     @AfterEach void restore() { ObjectFactoryLocator.FACTORY = old; }
 

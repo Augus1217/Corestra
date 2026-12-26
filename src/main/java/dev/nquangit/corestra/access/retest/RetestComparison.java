@@ -70,6 +70,11 @@ public final class RetestComparison {
         return Character.toUpperCase(text.charAt(0)) + text.substring(1);
     }
 
+    /** Whether another answer rule (or none) judged the row now, so the difference may not come from the server. */
+    public static boolean ruleChanged(RetestEntry before, RetestEntry after) {
+        return !before.answerRule().equals(after.answerRule());
+    }
+
     /** One side for tables: "Suspicious · 200 · differs in 2 fields". */
     public static String describe(RetestEntry entry) {
         return label(entry.verdict()) + " · " + (entry.status() < 0 ? "no response" : entry.status())
@@ -84,7 +89,8 @@ public final class RetestComparison {
                 + "- Status: " + (before.status() < 0 ? "no response" : before.status()) + " → "
                 + (after.status() < 0 ? "no response" : after.status()) + "\n"
                 + (before.ownerSummary().isBlank() && after.ownerSummary().isBlank() ? ""
-                : "- Vs owner: " + blank(before.ownerSummary()) + " → " + blank(after.ownerSummary()) + "\n");
+                : "- Vs owner: " + blank(before.ownerSummary()) + " → " + blank(after.ownerSummary()) + "\n")
+                + (ruleChanged(before, after) ? "- The answer rule changed in between, so the difference may come from the rule, not the server\n" : "");
     }
 
     private static String blank(String text) { return text.isBlank() ? "not compared" : text; }

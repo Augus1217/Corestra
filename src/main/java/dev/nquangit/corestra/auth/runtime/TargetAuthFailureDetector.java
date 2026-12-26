@@ -55,4 +55,11 @@ public final class TargetAuthFailureDetector {
                 new dev.nquangit.corestra.auth.runtime.AuthRuleMatcher.Subject(statusCode, rawResponse, java.util.Map.of()),
                 new java.util.ArrayList<>());
     }
+
+    /** The rules that read more than the status: an AND group stays whole, or goes when all it reads is the status. */
+    public static java.util.List<AuthFailureRule> beyondStatus(java.util.List<AuthFailureRule> rules) {
+        return rules.stream().filter(rule -> rule.type() != dev.nquangit.corestra.auth.AuthRuleType.STATUS_CODE
+                || rule.options().group() != 0 && rules.stream().anyMatch(other -> other.enabled() && other.options().group() == rule.options().group()
+                && other.options().appliesTo() != dev.nquangit.corestra.auth.AuthRuleScope.AUTH_FLOW && other.type() != dev.nquangit.corestra.auth.AuthRuleType.STATUS_CODE)).toList();
+    }
 }

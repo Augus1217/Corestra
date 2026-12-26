@@ -301,11 +301,12 @@ public final class CorestraBootstrap {
                 accessStoreFactory,
                 new ManualAuthApplier(raceTemplateRenderer),
                 requestAdapter);
+        var answerRules = new dev.nquangit.corestra.http.answer.AnswerRules.Store(api.persistence().extensionData());
         SingleAccessTestRunner accessRunner = new SingleAccessTestRunner(
                 accessRequestTemplateRenderer,
                 accessStoreFactory,
                 throttledAccessHttpClient,
-                new BasicResultEvaluator(),
+                new BasicResultEvaluator(answerRules::rules),
                 redactionService,
                 new ManualAuthApplier(accessTemplateRenderer),
                 requestAdapter,
@@ -319,7 +320,7 @@ public final class CorestraBootstrap {
                 raceRequestPreparer,
                 requestAdapter,
                 throttledRaceHttpClient,
-                new BasicResultEvaluator(),
+                new BasicResultEvaluator(answerRules::rules),
                 redactionService,
                 new dev.nquangit.corestra.access.id.UuidAccessIdGenerator(),
                 accessRunner,
@@ -344,6 +345,7 @@ public final class CorestraBootstrap {
                 flowRepository::loadAll,
                 raceRunner,
                 controller::updateFlow);
+        accessUiController.setAnswerRules(answerRules);
         accessUiController.setRequestPreparer(raceRequestPreparer); // Send to Repeater as …: render only, no TOTP wait
         accessUiController.setThrottle(hostThrottle::status, () -> settingsRepo.load().throttle());
         accessUiController.setFlowAdder(controller::addFlows); // Auth Provider templates add their flows to Flowise
@@ -514,7 +516,8 @@ public final class CorestraBootstrap {
         String scenarioFolderPref = "corestra.scenarios.folder";
         var scenariosPanel = new dev.nquangit.corestra.ui.scenario.ScenariosPanel(scenarioProject, scenarioPlanner,
                 new dev.nquangit.corestra.scenario.ScenarioRunner(scenarioPlanner,
-                        new dev.nquangit.corestra.scenario.EngineFlowCaller(scenarioEngine, scenarioTransport, scenarioFlows::manual)),
+                        new dev.nquangit.corestra.scenario.EngineFlowCaller(scenarioEngine, scenarioTransport, scenarioFlows::manual, sessionManager::signInAgain),
+                        (profileId, record) -> sessionManager.answer(profileId, answerRules.rules(), record.renderedRequest(), record.responseStatusCode(), record.receivedResponse())),
                 scenarioFlows,
                 () -> sessionManager.profilesAnonymousLast().stream()
                         .map(profile -> new dev.nquangit.corestra.ui.scenario.ScenariosPanel.Person(profile.id(), profile.displayName())).toList(),
@@ -524,6 +527,7 @@ public final class CorestraBootstrap {
                             ? java.nio.file.Path.of(System.getProperty("user.home"), "Corestra", "scenarios") : java.nio.file.Path.of(folder);
                 },
                 folder -> api.persistence().preferences().setString(scenarioFolderPref, folder.toString()), api);
+        scenariosPanel.setAnswerRules(answerRules);
         registry.registerCloseable(scenariosPanel);
         rootPanel.installScenarios(scenariosPanel, api);
 
@@ -817,6 +821,7 @@ public final class CorestraBootstrap {
                         new ActorIsolatedHttpClient(new MontoyaHttpClient(api, trafficOrigin))),
                 shadowStore, id -> accessRepository.authProfile(id).map(dev.nquangit.corestra.auth.AuthProfile::name).orElse(null),
                 Clock.systemUTC(), Thread::sleep);
+        shadowEngine.setAnswerRules(answerRules::rules);
         registry.registerCloseable(shadowEngine);
         api.http().registerHttpHandler(new dev.nquangit.corestra.shadow.ShadowHttpHandler(shadowConfig,
                 url -> api.scope().isInScope(url), trafficOrigin, shadowEngine,

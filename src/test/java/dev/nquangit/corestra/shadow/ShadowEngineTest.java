@@ -59,6 +59,20 @@ class ShadowEngineTest {
     }
 
     @Test
+    void anAnswerRuleAddsItsWordAndNothingElse() throws Exception {
+        engine((actor, original) -> as(actor, original), request -> response(200, "{\"code\":\"E1\"}"));
+        var refused = List.of(new dev.nquangit.corestra.http.retry.RetryCondition(true, 1, dev.nquangit.corestra.http.retry.RetryConditionSource.RESPONSE_JSON_PATH, "code",
+                dev.nquangit.corestra.flow.control.StepConditionOperator.EQUALS, "E1", false, false));
+        String host = dev.nquangit.corestra.http.answer.AnswerRules.host(new String(get("/users/1").raw(), java.nio.charset.StandardCharsets.UTF_8));
+        engine.setAnswerRules(() -> new dev.nquangit.corestra.http.answer.AnswerRules(List.of(new dev.nquangit.corestra.http.answer.AnswerRules.Rule(host, "", "", List.of(), refused))));
+        engine.submit(get("/users/1"), response(200, "{\"id\":1}"));
+        awaitIdle();
+        ShadowStore.Result alice = store.rows().getFirst().results().get("alice");
+        assertEquals(ShadowStore.Marker.SAME_STATUS, alice.marker());
+        assertEquals("refused: E1", alice.answer());
+    }
+
+    @Test
     void replaysAsEveryActorAndMarksEachAgainstTheOriginal() throws Exception {
         engine((actor, original) -> as(actor, original), request -> {
             String actor = request.header("X-Actor");

@@ -68,7 +68,9 @@ public final class ShadowStore {
     }
 
     /** One actor's replay. {@code message} is null when nothing was sent; {@code error} says why. */
-    public record Result(String actorId, String actorName, Marker marker, Message message, String error) { }
+    public record Result(String actorId, String actorName, Marker marker, Message message, String error, String answer) {
+        public Result(String actorId, String actorName, Marker marker, Message message, String error) { this(actorId, actorName, marker, message, error, ""); }
+    }
 
     /** One original request and its replays, by actor id in column order. */
     public record Row(long id, long time, String method, String url, boolean secure, String host, int port, Message original,

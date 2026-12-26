@@ -42,6 +42,13 @@ public final class ScenarioPlanner {
         this.functions = functions; this.flows = flows; this.manual = manual;
     }
 
+    /** The same planner for one run: a function or flow is read once and stays as it was, whatever is edited meanwhile. */
+    ScenarioPlanner frozen() {
+        Map<String, Optional<ProjectFunction>> knownFunctions = new java.util.concurrent.ConcurrentHashMap<>();
+        Map<String, Optional<FlowDefinition>> knownFlows = new java.util.concurrent.ConcurrentHashMap<>();
+        return new ScenarioPlanner(id -> knownFunctions.computeIfAbsent(id, functions), id -> knownFlows.computeIfAbsent(id, flows), manual);
+    }
+
     /** Variables of the flow that neither it nor the given parameters fill in; empty when conditions may skip the step that needs one. */
     private List<String> unfilled(FlowDefinition flow, java.util.stream.Stream<ProjectFunction.Slot> given) {
         if (FlowStepEffective.materialize(flow).steps().stream().anyMatch(step -> !step.preconditions().isEmpty() || !step.conditionActionRules().isEmpty())) return List.of();
@@ -123,10 +130,10 @@ public final class ScenarioPlanner {
             if (orderCases == 0) out.add("Every order needs a value that no step gives");
         }
         long cases = saturatingMultiply(combinations, Math.max(1, Math.max(mutationCases, orderCases)));
-        if (mutationCases > 0) cases++;
+        if (mutationCases > 0) cases = saturatingMultiply(combinations, mutationCases + 1); // a normal run for every value
         long reads = valueReadRequests(scenario, setup);
         long requests = hasMutation && mutationCases > 0
-                ? baseRequests + reads + saturatingMultiply(combinations, mutationRequests + mutationCases * reads)
+                ? saturatingMultiply(combinations, baseRequests + reads + mutationRequests + mutationCases * reads)
                 : orderCases > 0 ? saturatingMultiply(combinations, orderCases * (baseRequests + reads) + orderRequests)
                 : saturatingMultiply(combinations, baseRequests + reads);
         if (cases > MAX_CASES) out.add("Scenario makes more than 5000 cases");
@@ -437,6 +444,9 @@ public final class ScenarioPlanner {
         }
         for (String arg : rule.with().keySet()) if (!params.contains(arg)) out.add("Rule has unknown argument " + arg);
         rule.with().values().forEach(value -> templates(value, supplied, out));
+        Set<String> made = scenario.functions().stream().flatMap(fn -> fn.returns().stream().map(result -> fn.name() + "." + result)).collect(java.util.stream.Collectors.toSet());
+        if (rule.measure() == Scenario.Measure.CHANGE) rule.with().values().stream().flatMap(value -> TEMPLATE.matcher(value).results()).map(match -> match.group(1).strip()).filter(made::contains).findFirst()
+                .ifPresent(name -> out.add("A value read with {{" + name + "}} does not exist before the case, so it has no change: use “ends at”"));
         if (rule.againstNormal() && (!mutate || rule.measure() != Scenario.Measure.CHANGE))
             out.add("\"As in the normal run\" needs a Change the flow step");
         else if (!rule.againstNormal() && !hasTemplate(rule.than()) && decimal(rule.than()) == null)
@@ -537,7 +547,7 @@ public final class ScenarioPlanner {
         return !Set.of("GET", "HEAD", "OPTIONS").contains(step.requestTemplate().method().toUpperCase(java.util.Locale.ROOT));
     }
 
-    private static boolean usesAny(FlowStep step, Set<String> variables) {
+    static boolean usesAny(FlowStep step, Set<String> variables) {
         if (step.injectRules().stream().filter(r -> r.enabled()).flatMap(r -> r.referencedVariableKeys().stream()).anyMatch(variables::contains)) return true;
         return dev.nquangit.corestra.flow.ManualRequestTemplate.variableKeys(step.requestTemplate()).stream().anyMatch(variables::contains);
     }

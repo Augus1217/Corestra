@@ -199,7 +199,8 @@ final class RetestActions {
         };
         for (RetestComparison.Change change : changes) {
             model.addRow(new Object[]{change.after().rowName().isBlank() ? change.before().rowName() : change.after().rowName(),
-                    change.kind(), RetestComparison.describe(change.before()), RetestComparison.describe(change.after())});
+                    change.kind(), RetestComparison.describe(change.before()), RetestComparison.describe(change.after())
+                    + (RetestComparison.ruleChanged(change.before(), change.after()) ? " · answer rule changed" : "")});
         }
         JTable table = AccessTables.table(model, null);
         table.getColumnModel().getColumn(1).setCellRenderer(StatusPill.renderer(RetestActions::tone,
