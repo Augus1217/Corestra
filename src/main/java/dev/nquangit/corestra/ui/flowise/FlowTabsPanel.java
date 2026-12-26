@@ -1,5 +1,7 @@
 package dev.nquangit.corestra.ui.flowise;
 
+import dev.nquangit.corestra.auth.AuthProvider;
+import dev.nquangit.corestra.flow.control.StepActionType;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import burp.api.montoya.MontoyaApi;
@@ -19,6 +21,7 @@ import dev.nquangit.corestra.persistence.ProjectSettingsRepository;
 import dev.nquangit.corestra.ui.component.ChooserPopup;
 import dev.nquangit.corestra.ui.component.InlineEditor;
 import dev.nquangit.corestra.ui.component.MenuGroup;
+import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.UiTheme;
 import dev.nquangit.corestra.util.Duplicates;
 
@@ -200,7 +203,7 @@ public final class FlowTabsPanel extends JTabbedPane {
         this.settingsRepo = new ProjectSettingsRepository(api.persistence());
         this.selectorOnly = host != null;
         this.host = host != null ? host : new FlowiseHost();
-        if (selectorOnly) setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT); // one row, never wraps
+        setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT); // one row, never wraps
 
         // Small insets → visible gap between adjacent coloured boxes.
         putClientProperty("JTabbedPane.tabInsets", new Insets(3, 4, 3, 4));
@@ -287,7 +290,7 @@ public final class FlowTabsPanel extends JTabbedPane {
                         addTab(tab.flow().name(), panelCache.get(tab.flow().id()));
                         setTabComponentAt(i, buildFlowTabComponent(tab.flow(), tab.group()));
                     } else if (layout.get(i) instanceof FlowGroups.Label label) {
-                        addTab(label.group().name(), new JPanel());
+                        addTab(label.group().name(), new JPanel(new BorderLayout()));
                         setTabComponentAt(i, buildGroupLabel(label));
                     }
                 }
@@ -295,7 +298,7 @@ public final class FlowTabsPanel extends JTabbedPane {
                 // Keep the "+" pseudo-tab after all flow tabs.
                 // Using a MouseListener on the label directly because JLabel-as-tab-component intercepts
                 // mouse events before they reach the JTabbedPane's own selection mechanism.
-                addTab("", new JPanel());
+                addTab("", new JPanel(new BorderLayout())); // an empty flow layout is 10 px high
                 JLabel addLabel = new JLabel(" + ");
                 Font af = addLabel.getFont();
                 if (af != null) addLabel.setFont(af.deriveFont(Font.BOLD));
@@ -377,31 +380,24 @@ public final class FlowTabsPanel extends JTabbedPane {
         });
         close.addActionListener(e -> { if (host.canEdit()) host.delete(flow); });
 
-        // paintComponent paints background + border only — never touches child state.
+        boolean dot = group == null && name.getIcon() == null; // Manual Testing's icon already is a dot: the run state
         JPanel panel = new JPanel() {
             @Override
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-                boolean sel = isSelectedTabComponent(this);
-                int r = accent.getRed(), gr = accent.getGreen(), b = accent.getBlue();
-
-                // Background tint: stronger on active tab.
-                g2.setColor(new Color(r, gr, b, sel ? 40 : 18));
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
-
-                // Border: solid on active, lighter on inactive.
-                g2.setColor(new Color(r, gr, b, sel ? 210 : 110));
-                g2.setStroke(new BasicStroke(sel ? 1.5f : 1f));
-                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
+                // The flow's own colour is a dot, its group's a line along the top; the tab strip itself marks the open one.
+                g2.setColor(accent);
+                if (group != null) g2.fillRoundRect(0, 0, getWidth(), 3, 3, 3);
+                else if (dot) g2.fillOval(2, getHeight() / 2 - 3, 7, 7);
 
                 g2.dispose();
             }
         };
         panel.setOpaque(false);
         panel.setLayout(new BoxLayout(panel, BoxLayout.X_AXIS));
-        panel.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 6));
+        panel.setBorder(BorderFactory.createEmptyBorder(4, dot ? 14 : 4, 4, 4));
         panel.add(name);
         panel.add(close);
 
@@ -425,11 +421,6 @@ public final class FlowTabsPanel extends JTabbedPane {
             @Override public void mousePressed(MouseEvent e)  { if (e.isPopupTrigger()) menu.get().show(e.getComponent(), e.getX(), e.getY()); }
             @Override public void mouseReleased(MouseEvent e) { if (e.isPopupTrigger()) menu.get().show(e.getComponent(), e.getX(), e.getY()); }
         };
-    }
-
-    private boolean isSelectedTabComponent(Component comp) {
-        int sel = getSelectedIndex();
-        return sel >= 0 && sel < getTabCount() && getTabComponentAt(sel) == comp;
     }
 
     private static void installHandler(Component root, MouseAdapter h, Component excluded) {
@@ -490,6 +481,18 @@ public final class FlowTabsPanel extends JTabbedPane {
                         current.steps(), current.rules(), current.aggregation(), current.triggerConfig()))));
         toggle.item().setToolTipText("Disabled flows are skipped by session handling and auto-trigger");
         items.add(toggle);
+        MenuGroup.Entry mermaid = menuEntry(MenuGroup.CLIPBOARD, "Copy as Mermaid diagram", () -> currentFlow(flow).ifPresent(current -> {
+            try {
+                java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(FlowMermaid.of(current)), null);
+            } catch (IllegalStateException busy) { // Windows: another program holds the clipboard
+                dev.nquangit.corestra.ui.component.Toast.warn(this, "Not copied: another program is using the clipboard. Try again.");
+                return;
+            }
+            dev.nquangit.corestra.ui.component.Toast.info(this, "Copied a Mermaid sequence diagram of \"" + current.name() + "\"");
+        }));
+        mermaid.item().setToolTipText("Text of a sequence diagram for a report: requests, status codes and the names of the values passed on, not the values. Paths are copied as captured.");
+        mermaid.item().setEnabled(flow.steps().stream().anyMatch(step -> step.enabled()));
+        items.add(mermaid);
 
         if (manualTestingAction != null) {
             items.add(menuEntry(MenuGroup.CREATE, "Copy to Manual Testing", () -> controller.flows().stream()
@@ -902,29 +905,47 @@ public final class FlowTabsPanel extends JTabbedPane {
     }
 
     private void deleteFlow(FlowDefinition flow) {
-        int confirm = MessageDialogs.showConfirmDialog(
-                this, "Delete flow \"" + flow.name() + "\"?", "Delete Flow",
-                JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-        if (confirm == JOptionPane.YES_OPTION) controller.removeFlow(flow);
+        List<String> users = usersOf(flow.id());
+        String message = "Delete flow \"" + flow.name() + "\" and its " + flow.steps().size()
+                + (flow.steps().size() == 1 ? " step?" : " steps?") + (users.isEmpty() ? "" : "\n\nStops working without it:\n• " + String.join("\n• ", users));
+        if (MessageDialogs.confirm(this, message, "Delete flow", "Delete flow", "Keep")) controller.removeFlow(flow);
+    }
+
+    /** What runs this flow by id: other flows, Auth Providers, standalone Session profiles, Matrix setup and teardown. Access targets keep their own copy; what is off is left out. */
+    List<String> usersOf(String flowId) {
+        List<String> users = new ArrayList<>();
+        for (FlowDefinition other : controller.flows()) {
+            if (other.id().equals(flowId)) continue;
+            boolean runs = java.util.stream.Stream.concat(other.rules().sharedConditionActionRules().stream(),
+                            other.steps().stream().flatMap(step -> step.conditionActionRules().stream()))
+                    .filter(rule -> rule.enabled()).flatMap(rule -> rule.actions().stream())
+                    .anyMatch(action -> action.enabled() && action.type() == StepActionType.TRIGGER_FLOW && flowId.equals(action.parameters().get("flowId")));
+            if (runs) users.add("Flow \"" + other.name() + "\"");
+        }
+        if (accessController == null) return users;
+        for (AuthProvider provider : accessController.authProviders()) {
+            if (!provider.enabled()) continue;
+            List<String> jobs = new ArrayList<>();
+            if (flowId.equals(provider.loginFlowId())) jobs.add("login");
+            if (flowId.equals(provider.refreshFlowId())) jobs.add("refresh");
+            if (flowId.equals(provider.validateFlowId())) jobs.add("validate");
+            if (flowId.equals(provider.keepAlive().flowId())) jobs.add("keep-alive");
+            if (!jobs.isEmpty()) users.add("Auth Provider \"" + provider.name() + "\" (" + String.join(", ", jobs) + ")");
+        }
+        users.addAll(accessController.sessionFlowUsers(flowId));
+        List<String> rows = accessController.testCases().stream().filter(row -> row.enabled()
+                        && (row.setup().mode() == dev.nquangit.corestra.access.matrix.SetupMode.RUN_SETUP_FLOW && flowId.equals(row.setup().setupFlowId())
+                        || row.teardown().mode() != dev.nquangit.corestra.access.teardown.TeardownMode.NONE && flowId.equals(row.teardown().teardownFlowId())))
+                .map(row -> row.name()).toList();
+        if (!rows.isEmpty()) users.add((rows.size() == 1 ? "1 Matrix row" : rows.size() + " Matrix rows") + " (setup or teardown): "
+                + String.join(", ", rows.subList(0, Math.min(3, rows.size()))) + (rows.size() > 3 ? ", …" : ""));
+        return users;
     }
 
     private void addFlowAsAccessTarget(FlowDefinition flow) {
-        int confirm = MessageDialogs.showConfirmDialog(
-                this,
-                "Create a disabled Access flow target from \"" + flow.name() + "\"?\nNo HTTP request will be sent.",
-                "Add Flow as Access Target",
-                JOptionPane.OK_CANCEL_OPTION,
-                JOptionPane.QUESTION_MESSAGE);
-        if (confirm != JOptionPane.OK_OPTION) {
-            return;
-        }
         try {
             AccessFlowTarget target = accessController.createFlowTargetFromFlow(flow, "", List.of());
-            MessageDialogs.showMessageDialog(
-                    this,
-                    "Created disabled Access flow target:\n" + target.name(),
-                    "Flow Target Created",
-                    JOptionPane.INFORMATION_MESSAGE);
+            Toast.success(this, "Created Access flow target \"" + target.name() + "\" (off): Access Testing > Flow Targets");
         } catch (RuntimeException exception) {
             MessageDialogs.showMessageDialog(this, exception.getMessage(),
                     "Flow Target", JOptionPane.ERROR_MESSAGE);
@@ -944,11 +965,7 @@ public final class FlowTabsPanel extends JTabbedPane {
                     form.authProfileId(),
                     form.dataProfileId(),
                     form.expected());
-            MessageDialogs.showMessageDialog(
-                    this,
-                    "Created disabled Matrix row from flow target:\n" + target.name(),
-                    "Matrix Target Created",
-                    JOptionPane.INFORMATION_MESSAGE);
+            Toast.success(this, "Created Matrix row for \"" + target.name() + "\" (off): Access Testing > Matrix");
         } catch (RuntimeException exception) {
             MessageDialogs.showMessageDialog(this, exception.getMessage(),
                     "Matrix Target", JOptionPane.ERROR_MESSAGE);
@@ -956,22 +973,9 @@ public final class FlowTabsPanel extends JTabbedPane {
     }
 
     private void createTemplatesFromFlowSteps(FlowDefinition flow) {
-        int confirm = MessageDialogs.showConfirmDialog(
-                this,
-                "Create disabled Access Templates from enabled steps in \"" + flow.name() + "\"?\nNo HTTP request will be sent.",
-                "Create Templates from Flow Steps",
-                JOptionPane.OK_CANCEL_OPTION,
-                JOptionPane.QUESTION_MESSAGE);
-        if (confirm != JOptionPane.OK_OPTION) {
-            return;
-        }
         try {
             List<?> saved = accessController.createTemplatesFromFlowSteps(flow);
-            MessageDialogs.showMessageDialog(
-                    this,
-                    "Created or reused " + saved.size() + " Access Templates.",
-                    "Templates Created",
-                    JOptionPane.INFORMATION_MESSAGE);
+            Toast.success(this, "Created or reused " + saved.size() + " Access Templates (new ones are off): Access Testing > Templates");
         } catch (RuntimeException exception) {
             MessageDialogs.showMessageDialog(this, exception.getMessage(),
                     "Create Templates", JOptionPane.ERROR_MESSAGE);

@@ -900,6 +900,18 @@ public final class AccessUiController {
         sessionActions = Objects.requireNonNull(actions, "actions");
     }
 
+    private volatile java.util.function.Function<String, List<String>> sessionFlowUsers = ignored -> List.of();
+
+    /** Installs the lookup: flow id → the standalone Session profiles that log in with it. */
+    public void setSessionFlowUsers(java.util.function.Function<String, List<String>> lookup) {
+        sessionFlowUsers = Objects.requireNonNull(lookup, "lookup");
+    }
+
+    /** Standalone Session profiles that log in with flow {@code flowId}. */
+    public List<String> sessionFlowUsers(String flowId) {
+        return sessionFlowUsers.apply(flowId);
+    }
+
     private volatile java.util.function.Function<String, List<String>> linkedSessionNames = ignored -> List.of();
 
     /** Installs the lookup: Auth Profile id → names of the enabled Session Handler profiles linked to it. */
@@ -1607,6 +1619,55 @@ public final class AccessUiController {
     public boolean deleteTestCase(String id) {
         ensureEditable();
         return repository.deleteTestCase(id);
+    }
+
+    /**
+     * Undo of a deletion: stores the same records again, each at the place it had in {@code before} (the list before
+     * the deletion). Changes nothing when one of the ids exists again.
+     */
+    void restoreDeleted(List<?> before, List<?> deleted) {
+        ensureEditable();
+        List<String> stored = sameKind(deleted.getFirst()).stream().map(AccessUiController::recordId).toList();
+        if (deleted.stream().map(AccessUiController::recordId).anyMatch(stored::contains)) {
+            throw new IllegalArgumentException("it exists again; nothing was changed");
+        }
+        String previous = ""; // "" = first
+        for (Object record : before) {
+            String id = recordId(record);
+            if (deleted.contains(record)) {
+                switch (record) {
+                    case DataProfile d -> repository.insertDataProfileAfter(previous, d);
+                    case EvaluationProfile e -> repository.insertEvaluationProfileAfter(previous, e);
+                    case AccessRequestTemplate t -> repository.insertTemplateAfter(previous, t);
+                    case AccessFlowTarget f -> repository.insertFlowTargetAfter(previous, f);
+                    default -> repository.insertTestCaseAfter(previous, (AccessTestCase) record);
+                }
+                previous = id;
+            } else if (stored.contains(id)) {
+                previous = id;
+            }
+        }
+    }
+
+    /** The stored list {@code record} belongs to. */
+    List<?> sameKind(Object record) {
+        return switch (record) {
+            case DataProfile d -> dataProfiles();
+            case EvaluationProfile e -> evaluationProfiles();
+            case AccessRequestTemplate t -> templates();
+            case AccessFlowTarget f -> flowTargets();
+            default -> testCases();
+        };
+    }
+
+    static String recordId(Object record) {
+        return switch (record) {
+            case DataProfile d -> d.id();
+            case EvaluationProfile e -> e.id();
+            case AccessRequestTemplate t -> t.id();
+            case AccessFlowTarget f -> f.id();
+            default -> ((AccessTestCase) record).id();
+        };
     }
 
     /**

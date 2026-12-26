@@ -485,7 +485,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             ScenarioSetup.Passed passed = setup.functions().get(function.name());
             ProjectFunction bound = passed == null ? null : projectFunctions.get(passed.functionId());
             JButton button = bound == null ? StyledButton.neutral(function.name() + " → choose…")
-                    : flowIds.contains(bound.flowId()) ? StyledButton.success(function.name() + " → " + bound.name())
+                    : flowIds.contains(bound.flowId()) ? StyledButton.neutral(function.name() + " → " + bound.name())
                     : StyledButton.neutral(function.name() + " → " + bound.name() + " (flow missing)");
             if (bound == null || !flowIds.contains(bound.flowId())) button.setIcon(new ToneDot(UiPalette.Tone.WARN));
             button.setToolTipText(Tooltips.text(bound == null ? "Choose the project function for " + function.signature()
@@ -876,8 +876,8 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private void removeDeclaredFunction(String name) {
         boolean used = usesFunction(scenario.run(), name) || scenario.rules().stream().flatMap(rule -> rule.value().stream())
                 .anyMatch(term -> term.call().equals(name)) || setup.functions().containsKey(name);
-        if (used && MessageDialogs.showConfirmDialog(editor, "“" + name + "” is used by this scenario. Remove its declaration?",
-                "Remove function", javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
+        if (used && !MessageDialogs.confirm(editor, "“" + name + "” is used by this scenario. Remove its declaration?",
+                "Remove function", "Remove function", "Keep")) return;
         List<Scenario.Fn> functions = scenario.functions().stream().filter(function -> !function.name().equals(name)).toList();
         edit(scenario.withFunctions(functions), "functions", false);
     }
@@ -1323,8 +1323,8 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         if (running || chosen == null || chosen.bundled()) return;
         boolean open = chosen == entry;
         String name = open ? scenario.name() : String.valueOf(chosen.path().getFileName());
-        if (MessageDialogs.showConfirmDialog(this, "Delete “" + name + "” from the scenario folder?",
-                "Delete scenario", javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
+        if (!MessageDialogs.confirm(this, "Delete “" + name + "” from the scenario folder?",
+                "Delete scenario", "Delete scenario", "Keep")) return;
         ScenarioFolder.Entry target = open ? entry : chosen; // the open one may have been saved while the question was shown
         background.execute(() -> {
             try {
@@ -1396,8 +1396,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         chooser.setSelectedFile(new java.io.File(suggested));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return null;
         java.io.File file = chooser.getSelectedFile();
-        return file.exists() && MessageDialogs.showConfirmDialog(this, "Replace “" + file.getName() + "”?", title,
-                javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION ? null : file.toPath();
+        return file.exists() && !MessageDialogs.confirm(this, "Replace “" + file.getName() + "”?", title, "Replace file", "Cancel") ? null : file.toPath();
     }
 
     private void saveReport() {
@@ -1553,9 +1552,8 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                     saveFailed = true;
                     ioError("Could not save scenario", failure);
                     updateStatus();
-                    if (after != null && MessageDialogs.showConfirmDialog(this, "“" + snapshot.name()
-                            + "” could not be saved: " + message(failure) + "\nContinue without saving?", "Not saved",
-                            javax.swing.JOptionPane.OK_CANCEL_OPTION) == javax.swing.JOptionPane.OK_OPTION) after.run();
+                    if (after != null && MessageDialogs.confirm(this, "“" + snapshot.name()
+                            + "” could not be saved: " + message(failure) + "\nContinue without saving?", "Not saved", "Continue without saving", "Stay here")) after.run();
                 });
             }
         });

@@ -145,7 +145,7 @@ class RecordChangedElsewhereTest {
     }
 
     @Test
-    void theMatrixButtonsWrapSoThatStopStaysOnScreen() throws Exception {
+    void theMatrixButtonsWrapSoThatTheRunButtonStaysOnScreen() throws Exception {
         MatrixPanel matrix = edt(() -> {
             MatrixPanel created = new MatrixPanel(controller);
             tabs.setComponentAt(0, created);
@@ -158,9 +158,11 @@ class RecordChangedElsewhereTest {
         edt(() -> null);
         Thread.sleep(300); // the resize event and the second layout
         edt(() -> {
-            AbstractButton stop = find(matrix, AbstractButton.class, button -> String.valueOf(button.getText()).contains("Stop"));
-            assertEquals(new java.awt.Rectangle(stop.getSize()), stop.getVisibleRect());
-            assertTrue(stop.getWidth() > 0);
+            for (String text : List.of("▶ Start plan", "Copy summary")) { // Stop takes the place of Start plan
+                AbstractButton button = find(matrix, AbstractButton.class, b -> text.equals(b.getText()));
+                assertEquals(new java.awt.Rectangle(button.getSize()), button.getVisibleRect());
+                assertTrue(button.getWidth() > 0);
+            }
             return null;
         });
     }
@@ -284,7 +286,7 @@ class RecordChangedElsewhereTest {
         open(alice);
         type("Role", "auditor");
         controller.deleteAuthProfile(alice.id());
-        answers.add("Discard and close");
+        answers.add("Discard");
         assertTrue(edt(host::closeDrawer));
         assertEquals(List.of(), controller.authProfiles());
         assertEquals(1, asked.size());
@@ -440,6 +442,57 @@ class RecordChangedElsewhereTest {
         save();
         assertEquals("Mine", controller.dataProfiles().getFirst().name());
         assertFalse(edt(host::isDrawerOpen));
+    }
+
+    @Test
+    void closingAnEditedDrawerOffersSaveDiscardKeepEditing() throws Exception {
+        DataProfile data = controller.saveDataProfile("", new DataProfileFormModel("Alice data", "", true, Map.of("id", "1")));
+        DataProfilesPanel panel = edt(() -> {
+            DataProfilesPanel created = new DataProfilesPanel(controller);
+            tabs.setComponentAt(0, created);
+            created.showEditor(data);
+            return created;
+        });
+        type("Name", "Mine");
+        answers.add("Keep editing");
+        assertFalse(edt(host::closeDrawer));
+        assertFalse(edt(host::closeDrawer), "✕ on the question keeps editing too");
+        assertEquals("Mine", field("Name").getText());
+
+        type("Name", " ");
+        answers.add("Save");
+        assertFalse(edt(host::closeDrawer), "a refused save keeps the drawer and says why");
+        assertEquals("Alice data", controller.dataProfiles().getFirst().name());
+        type("Name", "Mine");
+        answers.add("Save");
+        assertTrue(edt(host::closeDrawer));
+        assertEquals("Mine", controller.dataProfiles().getFirst().name());
+
+        edt(() -> { panel.showEditor(controller.dataProfiles().getFirst()); return null; });
+        type("Name", "Again");
+        saveKey();
+        assertEquals("Again", controller.dataProfiles().getFirst().name(), "Ctrl+S saves");
+        assertFalse(edt(host::isDrawerOpen));
+        edt(() -> { panel.showEditor(controller.dataProfiles().getFirst()); return null; });
+        type("Name", "Dropped");
+        answers.add("Discard");
+        assertTrue(edt(host::closeDrawer));
+        assertEquals("Again", controller.dataProfiles().getFirst().name());
+    }
+
+    @Test
+    void aHalfTypedTtlIsAnUnsavedEditAndIsNeverDroppedSilently() throws Exception {
+        AuthProvider okta = provider("Okta", "");
+        open(okta);
+        JTextField ttl = edt(() -> ((javax.swing.JSpinner.DefaultEditor) find(host, javax.swing.JSpinner.class, any -> true).getEditor()).getTextField());
+        edt(() -> { ttl.setText("6x"); return null; });
+        answers.add("Keep editing");
+        assertFalse(edt(host::closeDrawer));
+        assertTrue(asked.getFirst().contains("6x"), asked.toString());
+        assertEquals("6x", ttl.getText());
+        edt(() -> { ttl.setText("60"); return null; });
+        assertTrue(edt(host::closeDrawer));
+        assertEquals(60L, stored(okta).stateTtlSeconds(), "typed but never confirmed with Enter");
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────

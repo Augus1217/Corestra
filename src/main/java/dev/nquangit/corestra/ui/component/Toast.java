@@ -69,24 +69,31 @@ public final class Toast {
 
     /**
      * Shows {@code text} in {@code tone}; with {@code actionLabel} and {@code action} it also shows a button (e.g.
-     * "Undo") that runs {@code action} on the EDT and closes the toast.
+     * "Undo") that runs {@code action} on the EDT and closes the toast. Run the result on the EDT to close it earlier.
      */
-    public static void show(Component anchor, Tone tone, String text, String actionLabel, Runnable action) {
-        if (GraphicsEnvironment.isHeadless()) return;
-        SwingUtilities.invokeLater(() -> open(anchor, tone == null ? Tone.INFO : tone, text == null ? "" : text,
-                actionLabel != null && action != null ? actionLabel : null, action));
+    public static Runnable show(Component anchor, Tone tone, String text, String actionLabel, Runnable action) {
+        if (GraphicsEnvironment.isHeadless()) return () -> { };
+        Shown shown = new Shown();
+        SwingUtilities.invokeLater(() -> {
+            if (!shown.closed) open(shown, anchor, tone == null ? Tone.INFO : tone, text == null ? "" : text,
+                    actionLabel != null && action != null ? actionLabel : null, action);
+        });
+        return () -> {
+            shown.closed = true;
+            dismiss(shown);
+        };
     }
 
     private static final class Shown {
         JWindow window;
         Timer timer;
         Component host;
+        boolean closed;
     }
 
-    private static void open(Component anchor, Tone tone, String text, String actionLabel, Runnable action) {
+    private static void open(Shown shown, Component anchor, Tone tone, String text, String actionLabel, Runnable action) {
         Component host = host(anchor);
         Window owner = host instanceof Window window ? window : host == null ? null : SwingUtilities.getWindowAncestor(host);
-        Shown shown = new Shown();
         shown.host = host;
         shown.window = new JWindow(owner);
         shown.window.setFocusableWindowState(false);
@@ -148,7 +155,8 @@ public final class Toast {
         shown.window.dispose();
     }
 
-    private static void relayout() {
+    /** Places the toasts again: one was added or removed, or a drawer opened under them. */
+    static void relayout() {
         List<Shown> items = STACK.items();
         if (items.isEmpty()) return;
         Rectangle host = bounds(items.getLast().host);
@@ -170,7 +178,11 @@ public final class Toast {
     }
 
     private static Rectangle bounds(Component host) {
-        if (host != null && host.isShowing()) return new Rectangle(host.getLocationOnScreen(), host.getSize());
+        if (host != null && host.isShowing()) {
+            int footer = host instanceof CorestraRootPanel root && root.drawerAnchor() instanceof OverlayHost overlay
+                    ? overlay.footerHeight() : 0;
+            return new Rectangle(host.getLocationOnScreen(), new Dimension(host.getWidth(), host.getHeight() - footer));
+        }
         return GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
     }
 

@@ -5,14 +5,13 @@ import dev.nquangit.corestra.access.evaluate.IndicatorType;
 import dev.nquangit.corestra.ui.component.BulkDelete;
 import dev.nquangit.corestra.ui.component.Drawer;
 import dev.nquangit.corestra.ui.component.EmptyHint;
-import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.Section;
+import dev.nquangit.corestra.ui.component.UndoSlot;
 
 import javax.swing.BorderFactory;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTable;
 import javax.swing.JTextField;
@@ -37,6 +36,7 @@ final class EvaluationProfilesPanel extends JPanel implements AccessTabPanel {
 
     private final AccessUiController controller;
     private final DefaultTableModel tableModel;
+    private final UndoSlot removed = new UndoSlot();
     private final JTable table;
 
     EvaluationProfilesPanel(AccessUiController controller) {
@@ -58,6 +58,7 @@ final class EvaluationProfilesPanel extends JPanel implements AccessTabPanel {
         this.table = AccessTables.table(tableModel, null);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.getColumnModel().removeColumn(table.getColumnModel().getColumn(6));
+        AccessTables.widths(table, 400, 80, 80, 80, 80, 90);
         var actions = RowActions.on(table)
                 .add("Add evaluation profile", () -> showEditor(null))
                 .edit(() -> selectedProfile().ifPresent(this::showEditor))
@@ -65,12 +66,14 @@ final class EvaluationProfilesPanel extends JPanel implements AccessTabPanel {
                         table, 6, "Evaluation Profile",
                         () -> controller.duplicateEvaluationProfile(profile.id()).id(), this::refresh)))
                 .remove("Delete", () -> selectedProfile().ifPresent(this::deleteProfile))
+                .undo(removed)
                 .clearAll("evaluation profiles", this::deleteAllProfiles)
                 .install();
 
-        add(actions.headerBar("Evaluation profiles"), BorderLayout.NORTH);
-        add(EmptyHint.wrap(table, "No evaluation profiles. They add allow/deny indicators and sensitive-field checks"
-                        + " to verdicts.", EmptyHint.action("+ Add evaluation profile", () -> showEditor(null))),
+        add(actions.headerBar("Evaluation profiles").addTrailing(AccessTables.filter(table, this, "Filter evaluation profiles")),
+                BorderLayout.NORTH);
+        add(AccessTables.filteredRows(table, EmptyHint.wrap(table, "No evaluation profiles. They add allow/deny indicators and sensitive-field checks"
+                        + " to verdicts.", EmptyHint.action("+ Add evaluation profile", () -> showEditor(null)))),
                 BorderLayout.CENTER);
         refresh();
     }
@@ -86,16 +89,7 @@ final class EvaluationProfilesPanel extends JPanel implements AccessTabPanel {
     }
 
     private void deleteProfile(EvaluationProfile profile) {
-        int result = MessageDialogs.showConfirmDialog(
-                this,
-                "Delete evaluation profile \"" + profile.name() + "\"?",
-                "Delete Evaluation Profile",
-                JOptionPane.OK_CANCEL_OPTION,
-                JOptionPane.WARNING_MESSAGE);
-        if (result == JOptionPane.OK_OPTION) {
-            controller.deleteEvaluationProfile(profile.id());
-            refresh();
-        }
+        Deletions.delete(table, 6, removed, controller, List.of(profile), this::refresh);
     }
 
     /** Clear all: deletes every profile like Delete does, skipping refused ones. */
@@ -121,17 +115,14 @@ final class EvaluationProfilesPanel extends JPanel implements AccessTabPanel {
     }
 
     private void refresh() {
-        tableModel.setRowCount(0);
-        for (EvaluationProfile profile : controller.evaluationProfiles()) {
-            tableModel.addRow(new Object[]{
-                    profile.name(),
-                    profile.allowIndicators().size(),
-                    profile.denyIndicators().size(),
-                    profile.sensitiveFieldRules().size(),
-                    profile.maskedFieldRules().size(),
-                    profile.enabled(),
-                    profile.id()});
-        }
+        AccessTables.sync(tableModel, 6, controller.evaluationProfiles().stream().map(profile -> new Object[]{
+                profile.name(),
+                profile.allowIndicators().size(),
+                profile.denyIndicators().size(),
+                profile.sensitiveFieldRules().size(),
+                profile.maskedFieldRules().size(),
+                profile.enabled(),
+                profile.id()}).toList());
     }
 
     /** The drawer form: General plus one structured rule table per list. */
@@ -160,8 +151,8 @@ final class EvaluationProfilesPanel extends JPanel implements AccessTabPanel {
             JPanel enabledBox = new JPanel(new BorderLayout());
             enabledBox.add(enabled, BorderLayout.WEST);
             return List.of(
-                    new Drawer.Section("General", null, page(Section.of("General", null,
-                            AccessUi.grid(1, "Name", name, "", enabledBox)))),
+                    new Drawer.Section("General", null, page(Section.stack(Section.of("General", null,
+                            AccessUi.grid(1, "Name", name, "", enabledBox))))),
                     new Drawer.Section("Indicators", "Allow", () -> count(allowIndicators), page(Section.of(
                             "Allow indicators", "A response matching these looks like access was granted.", allowIndicators))),
                     new Drawer.Section("Indicators", "Deny", () -> count(denyIndicators), page(Section.of(

@@ -1,6 +1,5 @@
 package dev.nquangit.corestra.ui.access;
 
-import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.util.UniqueLabels;
 
 import dev.nquangit.corestra.auth.AuthProfile;
@@ -10,11 +9,11 @@ import dev.nquangit.corestra.ui.component.EmptyHint;
 import dev.nquangit.corestra.ui.component.EnabledToggle;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.Section;
+import dev.nquangit.corestra.ui.component.UndoSlot;
 
 import javax.swing.BorderFactory;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTable;
 import javax.swing.JTextField;
@@ -26,6 +25,7 @@ import java.util.List;
 final class DataProfilesPanel extends JPanel implements AccessTabPanel {
     private final AccessUiController controller;
     private final DefaultTableModel tableModel;
+    private final UndoSlot removed = new UndoSlot();
     private final JTable table;
 
     DataProfilesPanel(AccessUiController controller) {
@@ -46,12 +46,14 @@ final class DataProfilesPanel extends JPanel implements AccessTabPanel {
         table = AccessTables.table(tableModel, null);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.getColumnModel().removeColumn(table.getColumnModel().getColumn(3));
+        AccessTables.widths(table, 400, 300, 90);
         var actions = RowActions.on(table)
                 .add("Add data profile", () -> showEditor(null))
                 .edit(() -> selectedProfile().ifPresent(this::showEditor))
                 .item("Duplicate", () -> duplicate(false))
                 .item("Duplicate as blank template", () -> duplicate(true))
                 .remove("Delete", () -> selectedProfile().ifPresent(this::deleteProfile))
+                .undo(removed)
                 .clearAll("data profiles", this::deleteAllProfiles)
                 .install();
 
@@ -62,9 +64,9 @@ final class DataProfilesPanel extends JPanel implements AccessTabPanel {
                                 enabled -> controller.saveDataProfile(profile.id(),
                                         DataProfileFormModel.from(profile).withEnabled(enabled)))),
                 this::refresh);
-        add(actions.headerBar("Data profiles"), BorderLayout.NORTH);
-        add(EmptyHint.wrap(table, "No data profiles. Each holds the object ids one actor owns ({{data.*}}).",
-                EmptyHint.action("+ Add data profile", () -> showEditor(null))), BorderLayout.CENTER);
+        add(actions.headerBar("Data profiles").addTrailing(AccessTables.filter(table, this, "Filter data profiles")), BorderLayout.NORTH);
+        add(AccessTables.filteredRows(table, EmptyHint.wrap(table, "No data profiles. Each holds the object ids one actor owns ({{data.*}}).",
+                EmptyHint.action("+ Add data profile", () -> showEditor(null)))), BorderLayout.CENTER);
         refresh();
     }
 
@@ -78,16 +80,7 @@ final class DataProfilesPanel extends JPanel implements AccessTabPanel {
     }
 
     private void deleteProfile(DataProfile profile) {
-        int result = MessageDialogs.showConfirmDialog(
-                this,
-                "Delete data profile \"" + profile.name() + "\"?",
-                "Delete Data Profile",
-                JOptionPane.OK_CANCEL_OPTION,
-                JOptionPane.WARNING_MESSAGE);
-        if (result == JOptionPane.OK_OPTION) {
-            controller.deleteDataProfile(profile.id());
-            refresh();
-        }
+        Deletions.delete(table, 3, removed, controller, List.of(profile), this::refresh);
     }
 
     private void duplicate(boolean blankValues) {
@@ -118,14 +111,11 @@ final class DataProfilesPanel extends JPanel implements AccessTabPanel {
     }
 
     private void refresh() {
-        tableModel.setRowCount(0);
-        for (DataProfile profile : controller.dataProfiles()) {
-            tableModel.addRow(new Object[]{
-                    profile.name(),
-                    ownerName(profile.ownerAuthProfileId()),
-                    profile.enabled(),
-                    profile.id()});
-        }
+        AccessTables.sync(tableModel, 3, controller.dataProfiles().stream().map(profile -> new Object[]{
+                profile.name(),
+                ownerName(profile.ownerAuthProfileId()),
+                profile.enabled(),
+                profile.id()}).toList());
     }
 
     private String ownerName(String id) {

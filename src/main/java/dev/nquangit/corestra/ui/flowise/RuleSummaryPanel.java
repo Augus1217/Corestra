@@ -21,6 +21,7 @@ import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.TableHeaderBar;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.UndoSlot;
 import dev.nquangit.corestra.ui.component.WrappedText;
 import dev.nquangit.corestra.flow.execution.ExecutionResult;
 import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
@@ -36,7 +37,6 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
-import javax.swing.SwingConstants;
 import javax.swing.table.DefaultTableModel;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
@@ -77,6 +77,8 @@ public final class RuleSummaryPanel extends JPanel {
     private final DefaultTableModel injectModel;
     private final JTable extractTable;
     private final JTable injectTable;
+    private final UndoSlot extractUndo = new UndoSlot();
+    private final UndoSlot injectUndo = new UndoSlot();
     private final TableHeaderBar extractHeader;
     private final TableHeaderBar injectHeader;
     final JSplitPane splitPane;
@@ -89,7 +91,7 @@ public final class RuleSummaryPanel extends JPanel {
     private boolean restoring;
     private String seenFlowId;
     private String seenStepId;
-    private Supplier<RuleEditSession.Leave> leaveAsker = this::askLeave;
+    private Supplier<RuleEditSession.Leave> leaveAsker = () -> RuleEditSession.Leave.ask(this, null);
 
     /**
      * Creates a rule summary panel wired to the supplied controller.
@@ -144,21 +146,29 @@ public final class RuleSummaryPanel extends JPanel {
                 .copy("Copy placeholder", row -> extractRuleAt(row).map(ExtractRule::targetVariableName)
                         .filter(name -> !name.isBlank()).map(name -> "{{" + name + "}}").orElse(null))
                 .copyValue("Copy selector", row -> extractRuleAt(row).map(ExtractRule::sourceSelector).orElse(""))
+                .item("Go to the step that uses it", () -> goToOther(selectedRule(extractTable)))
+                .shownAs(() -> "Go to " + dev.nquangit.corestra.ui.component.ChooserPopup.clip(otherStep(selectedRule(extractTable)), 40))
+                .hiddenWhen(() -> otherStep(selectedRule(extractTable)) == null)
                 .item("Enable / disable", () -> toggleSelected(true))
                 .item("Copy rule(s) to clipboard", dev.nquangit.corestra.actions.HotkeyAction.COPY_RULES, () -> copySelectedRules(true)).group(MenuGroup.CLIPBOARD)
                 .add("Paste rules", dev.nquangit.corestra.actions.HotkeyAction.PASTE_RULES, () -> pasteRules(true)).group(MenuGroup.CLIPBOARD)
                 .item("Copy rule(s) to steps…", () -> copySelectedToSteps(true)).group(MenuGroup.CLIPBOARD)
                 .item("Duplicate", () -> duplicateSelected(extractTable, true))
                 .remove(this::removeSelectedExtractRule)
-                .clearAll("extract rules", this::clearAllExtractRules).install();
+                .add("Clear all", this::clearAllExtractRules).group(MenuGroup.DELETE).hiddenWhen(() -> !hasOwnRules(true))
+                .undo(extractUndo).install();
         RowActions injectRows = RowActions.on(injectTable).add("Add inject rule", this::addInjectRule).edit(this::editSelectedInjectRule)
+                .item("Go to the step it comes from", () -> goToOther(selectedRule(injectTable)))
+                .shownAs(() -> "Go to " + dev.nquangit.corestra.ui.component.ChooserPopup.clip(otherStep(selectedRule(injectTable)), 40))
+                .hiddenWhen(() -> otherStep(selectedRule(injectTable)) == null)
                 .item("Enable / disable", () -> toggleSelected(false))
                 .item("Copy rule(s) to clipboard", dev.nquangit.corestra.actions.HotkeyAction.COPY_RULES, () -> copySelectedRules(false)).group(MenuGroup.CLIPBOARD)
                 .add("Paste rules", dev.nquangit.corestra.actions.HotkeyAction.PASTE_RULES, () -> pasteRules(false)).group(MenuGroup.CLIPBOARD)
                 .item("Copy rule(s) to steps…", () -> copySelectedToSteps(false)).group(MenuGroup.CLIPBOARD)
                 .item("Duplicate", () -> duplicateSelected(injectTable, false))
                 .remove(this::removeSelectedInjectRule)
-                .clearAll("inject rules", this::clearAllInjectRules).install();
+                .add("Clear all", this::clearAllInjectRules).group(MenuGroup.DELETE).hiddenWhen(() -> !hasOwnRules(false))
+                .undo(injectUndo).install();
 
         extractHeader = extractRows.headerBar("Extract");
         injectHeader = injectRows.headerBar("Inject");
@@ -395,7 +405,7 @@ public final class RuleSummaryPanel extends JPanel {
     }
 
     /** Every field of the rule (multi-line), plus what its pill means. */
-    private static String rowTooltip(Object value) {
+    private String rowTooltip(Object value) {
         if (!(value instanceof RuleRowRenderer.Row row)) return null;
         if (row.header()) return "Rules from ⚙ Flow settings that also run for this step; edit them there";
         String text = row.rule() instanceof ExtractRule extract ? RuleRowText.tooltip(extract)
@@ -403,7 +413,11 @@ public final class RuleSummaryPanel extends JPanel {
         if (row.shared() && !row.enabled()) text += "\nSkipped for this step: switch it on to apply it here";
         else if (row.overridden()) text += "\nOverridden: a rule of this step writes the same target";
         else if (row.shared()) text += "\nFrom ⚙ Flow settings (double-click to open them; untick to skip it on this step)";
-        if (!row.shared() && row.pill() != null) text += "\nLast run: " + row.pill();
+        List<String> others = otherSteps(row.rule()).stream().map(i -> ValueLinks.stepName(controller.activeFlow(), i)).toList();
+        boolean extracts = row.rule() instanceof ExtractRule;
+        if (!others.isEmpty()) text += (extracts ? "\nUsed by " : "\nFrom ") + String.join(", ", others.subList(0, Math.min(5, others.size())))
+                + (others.size() > 5 ? " and " + (others.size() - 5) + " more" : "");
+        if (extracts && !row.shared() && row.pill() != null) text += "\nLast run: " + row.pill();
         return text;
     }
 
@@ -536,16 +550,9 @@ public final class RuleSummaryPanel extends JPanel {
         switch (leaveAsker.get()) {
             case SAVE -> saveEditor();
             case DISCARD -> closeEditor();
-            case KEEP -> { }
+            case KEEP -> RuleEditSession.Leave.keepFocusIn(current, current::focusFirstField);
         }
         return page == null;
-    }
-
-    private RuleEditSession.Leave askLeave() {
-        Object[] options = {"Save", "Discard", "Keep editing"};
-        int choice = MessageDialogs.showOptionDialog(this, "This rule has unsaved changes.", "Unsaved rule",
-                JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
-        return choice == 0 ? RuleEditSession.Leave.SAVE : choice == 1 ? RuleEditSession.Leave.DISCARD : RuleEditSession.Leave.KEEP;
     }
 
     /** Replaces the Save / Discard / Keep editing question; for tests. */
@@ -590,8 +597,8 @@ public final class RuleSummaryPanel extends JPanel {
         }
         restoring = true;
         try {
-            if (controller.activeFlow() == null || !controller.activeFlow().id().equals(flow.id())) controller.setActiveFlow(flow);
-            controller.setSelectedStep(step);
+            if (controller.activeFlow() == null || !controller.activeFlow().id().equals(flow.id())) controller.setActiveFlow(flow, step);
+            else controller.setSelectedStep(step);
         } finally {
             restoring = false;
         }
@@ -639,8 +646,45 @@ public final class RuleSummaryPanel extends JPanel {
 
     private RuleRowRenderer.Row injectRow(FlowDefinition flow, FlowStep step, InjectRule rule) {
         List<String> missing = runHints && flow != null && rule.enabled() ? RuleRowText.missingVariables(flow, step, rule) : List.of();
-        return RuleRowRenderer.Row.of(rule, false, false, missing.isEmpty() ? null : "missing " + String.join(", ", missing),
-                UiPalette.Tone.WARN);
+        if (!missing.isEmpty()) return RuleRowRenderer.Row.of(rule, false, false, "missing " + String.join(", ", missing), UiPalette.Tone.WARN);
+        List<Integer> from = runHints ? otherSteps(rule) : List.of();
+        return RuleRowRenderer.Row.of(rule, false, false, from.isEmpty() ? null : "from step " + String.join(", ", from.stream().map(i -> "" + (i + 1)).toList()),
+                UiPalette.Tone.MUTED);
+    }
+
+    /** Steps the selected step's {@code rule} takes its values from (inject), or that read its value (extract); indexes, in order. */
+    private List<Integer> otherSteps(Object rule) {
+        FlowDefinition flow = controller.activeFlow();
+        FlowStep step = controller.selectedStep();
+        int index = flow == null || step == null ? -1 : flow.steps().stream().map(FlowStep::id).toList().indexOf(step.id());
+        if (index < 0) return List.of();
+        if (linkedFlow != flow) { // flows are immutable: the links change only with the flow
+            linkedFlow = flow;
+            graph = ValueGraph.of(flow);
+        }
+        if (rule instanceof InjectRule inject) return !inject.enabled() ? List.of() : graph.into(index).stream()
+                .filter(edge -> edge.from() >= 0 && ValueGraph.reads(inject).contains(edge.variable())).map(ValueGraph.Edge::from).distinct().sorted().toList();
+        return rule instanceof ExtractRule extract && extract.enabled() ? graph.outOf(index).stream()
+                .filter(edge -> edge.variable().equals(extract.targetVariableName())).map(ValueGraph.Edge::to).distinct().toList() : List.of();
+    }
+
+    private FlowDefinition linkedFlow;
+    private ValueGraph graph;
+
+    /** "step 6 · Transfer page"; {@code null} = there is no such step. */
+    private String otherStep(Object rule) {
+        List<Integer> steps = otherSteps(rule);
+        return steps.isEmpty() ? null : ValueLinks.stepName(controller.activeFlow(), steps.getFirst());
+    }
+
+    private void goToOther(Object rule) {
+        List<Integer> steps = otherSteps(rule);
+        if (!steps.isEmpty()) controller.setSelectedStep(controller.activeFlow().steps().get(steps.getFirst()));
+    }
+
+    private Object selectedRule(JTable table) {
+        int row = table.getSelectedRowCount() == 1 ? table.getSelectedRow() : -1;
+        return row >= 0 && table.getValueAt(row, 0) instanceof RuleRowRenderer.Row shown ? shown.rule() : null;
     }
 
     private static RuleRowRenderer.Row extractRow(ExtractRule rule, boolean shared, boolean overridden, StepExecutionRecord record) {
@@ -779,7 +823,7 @@ public final class RuleSummaryPanel extends JPanel {
     void clearAllExtractRules() {
         FlowStep step = controller.selectedStep();
         if (step == null || step.extractRules().isEmpty()) return;
-        saveStep(withExtractRules(step, List.of()));
+        removeRules(true, step, List.of());
     }
 
     private void duplicateSelected(JTable table, boolean extract) {
@@ -796,8 +840,23 @@ public final class RuleSummaryPanel extends JPanel {
         FlowStep step = controller.selectedStep();
         if (step == null || extractTable.getSelectedRowCount() == 0) return;
 
-        List<ExtractRule> updated = removeRows(step.extractRules(), extractTable.getSelectedRows());
-        saveStep(withExtractRules(step, updated));
+        removeRules(true, step, removeRows(step.extractRules(), extractTable.getSelectedRows()));
+    }
+
+    /** Saves {@code step} with only the rules {@code left} on one side and offers the undo. */
+    @SuppressWarnings("unchecked")
+    private void removeRules(boolean extract, FlowStep step, List<?> left) {
+        FlowDefinition before = controller.activeFlow();
+        int removed = (extract ? step.extractRules() : step.injectRules()).size() - left.size();
+        if (before == null || removed == 0) return; // only Flow settings rows were selected
+        saveStep(extract ? withExtractRules(step, (List<ExtractRule>) left) : withInjectRules(step, (List<InjectRule>) left));
+        RemovalUndo.offer(extract ? extractUndo : injectUndo, this, controller,
+                RemovalUndo.deleted(removed, extract ? "extract rule" : "inject rule", step.name()), before);
+    }
+
+    private boolean hasOwnRules(boolean extract) {
+        FlowStep step = controller.selectedStep();
+        return step != null && !(extract ? step.extractRules() : step.injectRules()).isEmpty();
     }
 
     // -------------------------------------------------------------------------
@@ -832,15 +891,14 @@ public final class RuleSummaryPanel extends JPanel {
     void clearAllInjectRules() {
         FlowStep step = controller.selectedStep();
         if (step == null || step.injectRules().isEmpty()) return;
-        saveStep(withInjectRules(step, List.of()));
+        removeRules(false, step, List.of());
     }
 
     private void removeSelectedInjectRule() {
         FlowStep step = controller.selectedStep();
         if (step == null || injectTable.getSelectedRowCount() == 0) return;
 
-        List<InjectRule> updated = removeRows(step.injectRules(), injectTable.getSelectedRows());
-        saveStep(withInjectRules(step, updated));
+        removeRules(false, step, removeRows(step.injectRules(), injectTable.getSelectedRows()));
     }
 
     private void suggestInjectRules() {

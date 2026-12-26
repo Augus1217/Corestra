@@ -23,9 +23,11 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.SwingWorker;
 import javax.swing.table.DefaultTableModel;
 import java.awt.BorderLayout;
@@ -46,6 +48,8 @@ import java.util.function.Supplier;
 final class RetestActions {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
 
+    private static final String HELP = "Save the results as a baseline, or rerun a baseline's rows and list what moved";
+
     private final AccessUiController controller;
     private final MontoyaApi api;
     private final Supplier<DiffIgnoreRules> rules;
@@ -53,14 +57,15 @@ final class RetestActions {
     /** Baselines when there is no Burp project (tests). */
     private final List<RetestBaseline> unsaved = new ArrayList<>();
     private final JButton button = StyledButton.neutral("Retest ▾");
-    private SwingWorker<?, ?> running;
+    /** Holds the one run slot; null in tests without a Matrix step. */
+    private MatrixPanel matrix;
 
     RetestActions(AccessUiController controller, MontoyaApi api, Supplier<DiffIgnoreRules> rules, Runnable refresh) {
         this.controller = controller;
         this.api = api;
         this.rules = rules;
         this.refresh = refresh;
-        button.setToolTipText("Save the results as a baseline, or rerun a baseline's rows and list what moved");
+        button.setToolTipText(HELP);
         button.addActionListener(event -> menu().show(button, 0, button.getHeight()));
     }
 
@@ -100,9 +105,15 @@ final class RetestActions {
             Toast.info(button, "No results yet: run Matrix rows first.");
             return;
         }
-        String name = MessageDialogs.showInputDialog(button, "Baseline name (" + entries.size() + " rows with results)",
-                "Before fix " + TIME.format(Instant.now()));
-        if (name == null || name.isBlank()) return;
+        JTextField field = new JTextField("Before fix " + TIME.format(Instant.now()), 30);
+        String[] options = {"Save baseline", "Cancel"};
+        if (MessageDialogs.showOptionDialog(button, new Object[]{"Baseline name (" + entries.size() + " rows with results)", field},
+                "Save results as baseline", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, options, options[0]) != 0) return;
+        String name = field.getText();
+        if (name.isBlank()) {
+            Toast.warn(button, "Baseline not saved: it needs a name");
+            return;
+        }
         RetestBaseline baseline = new RetestBaseline(UUID.randomUUID().toString(), name.strip(), System.currentTimeMillis(), entries);
         try {
             if (api == null) unsaved.add(baseline);
@@ -115,18 +126,33 @@ final class RetestActions {
         Toast.success(button, "Baseline “" + baseline.name() + "” saved");
     }
 
-    private boolean busy() {
-        if (running != null && !running.isDone()) { Toast.info(button, "A retest is already running."); return true; }
-        if (controller.isPlanRunning()) { Toast.info(button, "A plan is running; retest after it finishes."); return true; }
-        return false;
+    void setMatrix(MatrixPanel matrix) {
+        this.matrix = matrix;
+    }
+
+    /** Takes the run slot, or says what holds it. */
+    private boolean claim() {
+        String busy = matrix == null ? "" : matrix.claim("A retest is running.");
+        if (!busy.isEmpty()) {
+            Toast.info(button, busy);
+            return false;
+        }
+        button.setEnabled(false);
+        button.setToolTipText("A retest is running. Wait until it finishes.");
+        return true;
+    }
+
+    private void release() {
+        if (matrix != null) matrix.release();
+        button.setEnabled(true);
+        button.setToolTipText(HELP);
     }
 
     private void retest(RetestBaseline baseline) {
-        if (busy()) return;
-        button.setEnabled(false);
         DiffIgnoreRules current = rules.get();
+        if (!claim()) return;
         Toast.info(button, "Retesting " + baseline.entries().size() + " rows of “" + baseline.name() + "”…");
-        running = new SwingWorker<List<RetestEntry>, Void>() {
+        new SwingWorker<List<RetestEntry>, Void>() {
             @Override
             protected List<RetestEntry> doInBackground() {
                 Map<String, AccessTestResult> results = new LinkedHashMap<>();
@@ -142,7 +168,7 @@ final class RetestActions {
 
             @Override
             protected void done() {
-                button.setEnabled(true);
+                release();
                 refresh.run();
                 try {
                     List<RetestEntry> after = get();
@@ -155,8 +181,7 @@ final class RetestActions {
                     CorestraLog.warn(CorestraLog.Area.ACCESS, "Retest", "Retest of " + baseline.name() + " failed", CorestraLog.describe(failed));
                 }
             }
-        };
-        running.execute();
+        }.execute();
     }
 
     static String summary(RetestBaseline baseline, int rerun, List<RetestComparison.Change> changes) {
@@ -176,7 +201,7 @@ final class RetestActions {
             model.addRow(new Object[]{change.after().rowName().isBlank() ? change.before().rowName() : change.after().rowName(),
                     change.kind(), RetestComparison.describe(change.before()), RetestComparison.describe(change.after())});
         }
-        JTable table = new JTable(model);
+        JTable table = AccessTables.table(model, null);
         table.getColumnModel().getColumn(1).setCellRenderer(StatusPill.renderer(RetestActions::tone,
                 kind -> RetestComparison.label((RetestComparison.Kind) kind)));
         table.getColumnModel().getColumn(1).setMaxWidth(110);
@@ -203,15 +228,15 @@ final class RetestActions {
         JButton retest = StyledButton.neutral("Retest this finding");
         retest.setToolTipText("Rerun this result's row (after its owner row, so a broken owner keeps it in Review) and append the outcome to the draft (saved)");
         retest.addActionListener(event -> {
-            if (busy()) return;
             AccessTestResult original = controller.results().stream().filter(r -> r.id().equals(resultId)).findFirst()
                     .orElseGet(() -> controller.testCases().stream().flatMap(row -> controller.resultHistory(row.id()).stream())
                             .filter(r -> r.id().equals(resultId)).findFirst().orElse(null));
             if (original == null) { Toast.error(retest, "The result of this draft is gone."); return; }
-            retest.setEnabled(false);
             DiffIgnoreRules current = rules.get();
             RetestEntry before = controller.retestEntry(original, current);
-            running = new SwingWorker<RetestEntry, Void>() {
+            if (!claim()) return;
+            retest.setEnabled(false);
+            new SwingWorker<RetestEntry, Void>() {
                 @Override
                 protected RetestEntry doInBackground() {
                     // The owner (ALLOW) row runs first: a DENY "fixed" only counts while the owner still gets through.
@@ -228,6 +253,7 @@ final class RetestActions {
 
                 @Override
                 protected void done() {
+                    release();
                     retest.setEnabled(true);
                     refresh.run();
                     try {
@@ -241,8 +267,7 @@ final class RetestActions {
                         Toast.error(retest, "Retest failed: " + failed.getMessage());
                     }
                 }
-            };
-            running.execute();
+            }.execute();
         });
         return retest;
     }

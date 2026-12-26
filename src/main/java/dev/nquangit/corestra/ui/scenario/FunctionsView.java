@@ -17,7 +17,6 @@ import dev.nquangit.corestra.ui.component.WrappedText;
 import javax.swing.BorderFactory;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
@@ -146,8 +145,8 @@ final class FunctionsView extends JPanel {
         if (function == null) return;
         List<String> users = usedBy.apply(function.id());
         String consequence = users.isEmpty() ? "No scenario uses it." : "Used by " + String.join(", ", users) + ". They cannot run until you choose another function.";
-        if (MessageDialogs.showConfirmDialog(this, "Delete “" + function.name() + "”? " + consequence + " Its flow is kept.",
-                "Delete function", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+        if (!MessageDialogs.confirm(this, "Delete “" + function.name() + "”? " + consequence + " Its flow is kept.",
+                "Delete function", "Delete function", "Keep")) return;
         project.deleteFunction(function.id());
         refresh();
         changed.run();
