@@ -12,7 +12,7 @@ public interface ActorCsrf {
     /** Knows no tokens and judges nothing. */
     ActorCsrf NONE = new ActorCsrf() {
         @Override public Fit fit(String actorId, String host, MutableHttpRequest captured, MutableHttpRequest request) { return Fit.of(request); }
-        @Override public void received(Fit fit, List<String> headers, String body) { }
+        @Override public void received(Fit fit, int status, List<String> headers, String body) { }
     };
 
     /**
@@ -22,18 +22,18 @@ public interface ActorCsrf {
     Fit fit(String actorId, String host, MutableHttpRequest captured, MutableHttpRequest request);
 
     /** The answer to a request made by {@link #fit}: its tokens count as sent, those in the answer are remembered for the same login. */
-    void received(Fit fit, List<String> headers, String body);
+    void received(Fit fit, int status, List<String> headers, String body);
 
     /**
      * @param replaced   what was replaced, for people
-     * @param stale      why a refusal of this request does not prove anything about the actor's rights; blank = no CSRF field holds a
-     *                   value the actor's session never received
-     * @param spent      CSRF field whose token this session already sent once, which a one-time token does not survive; blank = none
+     * @param stale      why a refusal of this request does not prove anything about the actor's rights; blank = every CSRF field
+     *                   holds a value the actor's session received for this request
+     * @param doubt      a weaker reason a refusal may still be the CSRF check, for a warning; blank = none
      * @param session    Session profile the tokens belong to; blank = none, the answer is not read
      * @param fields     its CSRF fields, null without a session
      * @param generation login of that session ({@code epoch} = of its Auth Profile)
      */
-    record Fit(MutableHttpRequest request, List<String> replaced, String stale, String spent, String session, CsrfFields fields, long generation, long epoch, String host) {
+    record Fit(MutableHttpRequest request, List<String> replaced, String stale, String doubt, String session, CsrfFields fields, long generation, long epoch, String host) {
         public static Fit of(MutableHttpRequest request) {
             return new Fit(request, List.of(), "", "", "", null, 0, 0, "");
         }

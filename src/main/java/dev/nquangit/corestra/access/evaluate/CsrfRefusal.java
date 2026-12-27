@@ -20,15 +20,21 @@ public final class CsrfRefusal {
     public static EvaluationResult checked(EvaluationResult evaluation, ExpectedResult expected, int status, String rawResponse,
                                            EvaluationProfile profile, ActorCsrf.Fit csrf) {
         boolean refused = evaluation.verdict() == Verdict.OK && expected == ExpectedResult.DENY
-                || evaluation.verdict() == Verdict.SUSPICIOUS && expected == ExpectedResult.ALLOW;
-        if (!refused || !ActorCsrf.mayRefuseToken(status) || csrf.stale().isEmpty() && csrf.spent().isEmpty()
+                || evaluation.verdict() == Verdict.SUSPICIOUS && expected == ExpectedResult.ALLOW
+                || evaluation.verdict() == Verdict.REVIEW && status >= 400;
+        if (!refused || !ActorCsrf.mayRefuseToken(status) || csrf.stale().isEmpty() && csrf.doubt().isEmpty()
                 || new BasicResultEvaluator().saysDenied(profile, status, rawResponse)) return evaluation;
         if (!csrf.stale().isEmpty()) return new EvaluationResult(Verdict.REVIEW, UNPROVEN + "HTTP " + status
                 + " may be the CSRF check, because " + csrf.stale() + " (" + evaluation.reason()
                 + "). A deny indicator for the text of a real access refusal also settles it", evaluation.warnings());
         return new EvaluationResult(evaluation.verdict(), evaluation.reason(),
-                Stream.concat(evaluation.warnings().stream(), Stream.of("The actor's own " + csrf.spent() + " was already sent once: if the app takes a token"
-                        + " only once, HTTP " + status + " may be its CSRF check; open the page that has the token again and rerun")).toList());
+                Stream.concat(evaluation.warnings().stream(), Stream.of("HTTP " + status + " may be the CSRF check: " + csrf.doubt())).toList());
+    }
+
+    /** Why a post-check that got {@code status} proves nothing, or blank. */
+    public static String unproven(int status, ActorCsrf.Fit csrf) {
+        return status < 400 || !ActorCsrf.mayRefuseToken(status) || csrf.stale().isEmpty() ? "" : UNPROVEN + "HTTP " + status
+                + " may be the CSRF check, because " + csrf.stale();
     }
 
     /** Whether {@code reason} was written by {@link #checked}. */

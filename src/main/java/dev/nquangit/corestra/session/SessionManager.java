@@ -2609,10 +2609,10 @@ public final class SessionManager {
             this::authenticationGeneration, this::linkedLogin, id -> profileById(id).map(SessionProfile::name).orElse("Session Handler"),
             this::csrfActor);
 
-    /** Login of the Auth Profile behind {@code profileId}; it also advances when Access Testing or Shadow logs that user in. */
+    /** Session stored in the Auth Profile behind {@code profileId}; it also changes when Access Testing or Shadow logs that user in. */
     private long linkedLogin(String profileId) {
         String actor = profileById(profileId).map(SessionProfile::linkedAuthProfileId).orElse("");
-        return actor.isEmpty() || authManager == null ? 0L : authManager.authenticationEpoch(actor);
+        return actor.isEmpty() || authManager == null ? 0L : authManager.storedSessions(actor);
     }
 
     private SessionCsrf.Actor csrfActor(String authProfileId) {

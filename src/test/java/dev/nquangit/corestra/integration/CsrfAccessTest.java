@@ -17,6 +17,10 @@ import dev.nquangit.corestra.access.matrix.SetupConfig;
 import dev.nquangit.corestra.access.matrix.TargetBinding;
 import dev.nquangit.corestra.access.race.RaceAuthMode;
 import dev.nquangit.corestra.access.race.RaceRunConfig;
+import dev.nquangit.corestra.access.postcheck.PostCheckAssertion;
+import dev.nquangit.corestra.access.postcheck.PostCheckAssertionType;
+import dev.nquangit.corestra.access.postcheck.PostCheckAuthBinding;
+import dev.nquangit.corestra.access.postcheck.PostCheckRequest;
 import dev.nquangit.corestra.access.race.RaceRunResult;
 import dev.nquangit.corestra.access.race.RaceRunner;
 import dev.nquangit.corestra.access.race.RaceScenarioMode;
@@ -174,7 +178,7 @@ class CsrfAccessTest {
         assertEquals(1, sent.size(), "Corestra opens no page by itself");
         assertEquals(Verdict.REVIEW, row.verdict());
         assertEquals("Refused, but not proven: HTTP 403 may be the CSRF check, because the request still has the captured _token; "
-                + "_token: no token seen yet on api.test; open the page that has it with this session first "
+                + "_token: no token seen on api.test since this user's last login; open the page that has it with this session first "
                 + "(Denied as expected with status 403). A deny indicator for the text of a real access refusal also settles it", row.reason());
     }
 
@@ -348,8 +352,8 @@ class CsrfAccessTest {
         assertTrue(run("bob", ExpectedResult.DENY, form("_token=alices")).warnings().isEmpty());
         AccessTestResult second = run("bob", ExpectedResult.DENY, form("_token=alices"));
         assertEquals(Verdict.OK, second.verdict(), second.reason());
-        assertEquals(List.of("The actor's own _token was already sent once: if the app takes a token only once, HTTP 403 may be its CSRF check; "
-                + "open the page that has the token again and rerun"), second.warnings());
+        assertEquals(List.of("HTTP 403 may be the CSRF check: this user's _token was already sent once, and some apps take a token only once; "
+                + "open the page that has it again and rerun"), second.warnings());
     }
 
     @Test
@@ -360,6 +364,112 @@ class CsrfAccessTest {
         assertTrue(preview.rawRequest().endsWith("_token=bobs"), preview.rawRequest());
         assertTrue(csrfLog(CorestraLog.Level.INFO).isEmpty());
         assertTrue(run("bob", ExpectedResult.DENY, form("_token=alices")).warnings().isEmpty(), "still unsent");
+    }
+
+    @Test
+    void aTokenTakenTwiceIsNoOneTimeToken() {
+        knows("bob", "bobs");
+        server = request -> status(200, "");
+        for (int i = 0; i < 2; i++) run("bob", ExpectedResult.ALLOW, form("_token=alices"));
+        server = request -> status(403, "");
+        assertEquals(List.of(), run("bob", ExpectedResult.DENY, form("_token=alices")).warnings());
+    }
+
+    @Test
+    void aPathWithASpaceIsSentWhole() {
+        knows("bob", "bobs");
+        Function<String, String> line = path -> racePreparer.prepare(template(request("DELETE", path, "")), access.authProfile("bob").orElseThrow(),
+                access.authProvider("shop").orElseThrow(), null, Map.of("mine", "2025"), Map.of(), Map.of(), RenderMode.STRICT, List.of())
+                .rawRequest().lines().findFirst().orElseThrow();
+        assertEquals("DELETE /files/report 2025.pdf HTTP/1.1", line.apply("/files/report {{env.mine}}.pdf"));
+        assertEquals("DELETE /files/a%20b.pdf?_token=bobs HTTP/1.1", line.apply("/files/a b.pdf?_token=alices"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Content-Type: text/html\r\n\r\n<form action=/pay><input name=_token value=alices></form>",
+            "Set-Cookie: XSRF-TOKEN=alices\r\nX-CSRF-Token: alices\r\n\r\n"})
+    void aPageThatOnlyRepeatsTheCapturedTokenGivesTheActorNone(String answer) {
+        server = request -> response("HTTP/1.1 403 X\r\n" + answer);
+        for (int i = 0; i < 2; i++) for (String body : List.of(FORM, "X-CSRF-Token: alices"))
+            assertEquals(Verdict.REVIEW, run("bob", ExpectedResult.DENY, request("POST", "/pay", "_token=alices", FORM, body)).verdict());
+    }
+
+    @Test
+    void aTokenOfAnotherFormIsAGuessAndProvesNothing() {
+        learn("bob", List.of("Content-Type: text/html"), "<form action=/comment><input name=_token value=other></form>");
+        AccessTestResult row = run("bob", ExpectedResult.DENY, form("_token=alices"));
+        assertEquals("_token=other", sent.getLast().bodyToString());
+        assertEquals(Verdict.REVIEW, row.verdict());
+        assertTrue(row.reason().contains("because _token is only a guess, from the form for /comment; open the page whose form posts to /pay"), row.reason());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aTokenWithoutTheCookieOfItsPageProvesNothing(boolean ruleWritesTheHeader) {
+        if (ruleWritesTheHeader) provider(true, new AuthInjectionRule("h", "Cookies", true, AuthInjectionLocation.HEADER, "Cookie", "sid={{auth.sid}}", AuthInjectionMode.OVERRIDE));
+        learn("bob", List.of("Content-Type: text/html", "Set-Cookie: csrftoken=c1; Path=/"), "<form action=/pay><input name=csrfmiddlewaretoken value=bobs></form>");
+        AccessTestResult row = run("bob", ExpectedResult.DENY, request("POST", "/pay", "csrfmiddlewaretoken=alices", FORM,
+                ruleWritesTheHeader ? "Cookie: sid=alice; csrftoken=a1" : "Cookie: sid=alice"));
+        assertEquals("csrfmiddlewaretoken=bobs", sent.getLast().bodyToString());
+        assertEquals(Verdict.REVIEW, row.verdict());
+        assertTrue(row.reason().contains("the request has no csrftoken cookie"), row.reason());
+    }
+
+    @Test
+    void aReadWithTheCapturedHeaderGetsAWarning() {
+        AccessTestResult row = run("bob", ExpectedResult.DENY, request("GET", "/api", "", "X-CSRF-Token: alices"));
+        assertEquals(Verdict.OK, row.verdict());
+        assertEquals(List.of("HTTP 403 may be the CSRF check: the GET still has the captured X-CSRF-Token, which some apps check on reads too"), row.warnings());
+    }
+
+    @Test
+    void aFieldCalledTokenIsReplacedNotRemovedOnceItIsACsrfField() {
+        access.saveAuthProvider(access.authProvider("shop").orElseThrow().withCsrf(new CsrfFields(true, List.of("token"))));
+        learn("bob", List.of("Content-Type: text/html"), "<form action=/pay><input name=token value=bobs></form>");
+        run("bob", ExpectedResult.DENY, form("token=alices&amount=10"));
+        assertEquals("token=bobs&amount=10", sent.getLast().bodyToString());
+    }
+
+    @Test
+    void aLoginThatFailsKeepsTheTokensAndOneThatWorksRefusesAnswersOfTheOldSession() {
+        knows("bob", "bobs");
+        access.saveAuthProvider(new AuthProvider("shop", "Shop", "", true, "login", "", "", List.of(cookieRule()),
+                List.of(new dev.nquangit.corestra.auth.AuthSuccessRule("ok", "ok", true, dev.nquangit.corestra.auth.AuthRuleType.STATUS_CODE, "", "299")), List.of(), null, null)
+                .withCsrf(new CsrfFields(true, CsrfFields.COMMON)));
+        assertTrue(auth.run("bob", dev.nquangit.corestra.auth.runtime.AuthFlowPurpose.LOGIN).failed());
+        run("bob", ExpectedResult.DENY, form("_token=alices"));
+        assertEquals("_token=bobs", sent.getLast().bodyToString());
+
+        provider(true, cookieRule());
+        long before = manager.csrf().epoch("bob");
+        login("bob");
+        manager.csrf().learn("bob", 0, before, "api.test", "/form", List.of(), List.of("Content-Type: text/html"), "<input name=_token value=late>");
+        run("bob", ExpectedResult.DENY, form("_token=alices"));
+        assertEquals("_token=alices", sent.getLast().bodyToString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"STATUS_CODE, 200", "STATUS_CODE, 403", "BODY_NOT_CONTAINS, balance", "BODY_CONTAINS, owner"})
+    void aPostCheckRefusedWithTheCapturedTokenProvesNothingUnlessItsTextDoes(PostCheckAssertionType type, String expected) {
+        server = request -> request.path().equals("/undo") ? status(403, "not the owner") : status(404, "");
+        access.saveTemplate(new AccessRequestTemplate("undo", "Undo", request("POST", "/undo", "_token=alices", FORM), Set.of(), OperationMetadata.unknown(), "", "", "", true));
+        AccessTestCase plain = row("bob", AccessTargetType.REQUEST_TEMPLATE, "t", ExpectedResult.DENY, TeardownConfig.none());
+        template(form("_token=alices"));
+        var check = new PostCheckRequest("p", "Undo", true, "undo", "", PostCheckAuthBinding.TARGET_ACTOR, "", "",
+                List.of(new PostCheckAssertion("a", "a", true, type, "", expected, false)));
+        AccessTestResult row = runner.run(new AccessTestCase(plain.id(), plain.name(), plain.targetType(), plain.templateId(), "", "", "", plain.setup(), plain.target(),
+                plain.expected(), "", List.of(), List.of(check), TeardownConfig.none(), true, RunStatus.PENDING, 0L), access.snapshot(), Map.of(), Map.of(), Map.of(),
+                RenderMode.STRICT).result();
+        assertEquals(type == PostCheckAssertionType.BODY_CONTAINS ? Verdict.OK : Verdict.REVIEW, row.verdict(), row.reason() + row.warnings());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {403, 419, 422})
+    void aLimitedRaceRefusedWithTheCapturedTokenWasNotTested(int status) {
+        server = request -> status(status, "");
+        template(form("_token=alices"));
+        access.saveTestCase(row("bob", AccessTargetType.REQUEST_TEMPLATE, "t", ExpectedResult.DENY, TeardownConfig.none()));
+        assertEquals(Verdict.REVIEW, race(true).verdict());
     }
 
     @ParameterizedTest
@@ -392,8 +502,11 @@ class CsrfAccessTest {
             ShadowStore.Result first = replay(engine, store, original), second = replay(engine, store, original);
 
             assertEquals(List.of("_token=alices", "_token=bobs"), bodies);
-            assertTrue(first.refusal().startsWith("HTTP 403 may be the CSRF check, not access control, because the request still has the captured _token"), first.refusal());
-            assertNull(second.refusal());
+            assertTrue(first.csrf().startsWith("HTTP 403 may be the CSRF check, not access control: the request still has the captured _token"), first.csrf());
+            assertTrue(first.unproven());
+            assertNull(second.csrf());
+            var third = replay(engine, store, original);
+            assertNull(third.csrf(), "the page showed the token again");
         }
     }
 
@@ -433,7 +546,7 @@ class CsrfAccessTest {
     }
 
     private void learn(String user, List<String> headers, String body) {
-        manager.csrf().learn(user, 0, "api.test", "/form", List.of(), headers, body);
+        manager.csrf().learn(user, 0, manager.csrf().epoch(user), "api.test", "/form", List.of(), headers, body);
     }
 
     private AccessTestResult run(String actor, ExpectedResult expected, StoredRequestTemplate request) {

@@ -66,7 +66,8 @@ khi chạy sẽ dừng trước khi gửi bước cần nó. Xem
 ## CSRF token tự cập nhật
 
 Corestra nhớ CSRF token mà session của từng user nhận được và điền vào request kế tiếp của session đó, không
-cần setup flow. Áp dụng cho traffic live qua Session Handler và Manual Testing. Mặc định tắt.
+cần setup flow. Áp dụng cho traffic live qua Session Handler, Manual Testing, Access Testing và
+Shadow replay. Mặc định tắt.
 
 **Cài đặt:**
 
@@ -106,7 +107,7 @@ traffic live, giá trị viết `{{auth.…}}` cũng được giữ (trong Proxy
 `.AspNetCore.Antiforgery.*`, `__RequestVerificationToken`…) cũng được đổi sang cookie của trang đã cấp token. Request không có
 cookie đó thì Corestra không thêm.
 
-**Chưa có token:** field được gửi như bạn viết. **Log** có WARN `CSRF field sent as written: …` kèm lý do; với traffic live,
+**Chưa có token:** field được gửi như bạn viết. Với traffic live và Manual Testing, **Log** có WARN `CSRF field sent as written: …` kèm lý do; với traffic live,
 **Why this session** ghi thêm `1 not applied` và lý do trong phần chi tiết. Khi thay được, Log có INFO
 `CSRF token replaced: …`. Request mang đúng token mới nhất nhưng token đó đã gửi một lần thì được giữ nguyên;
 **Why this session** ghi `CSRF … kept: already sent once`, nên nếu server từ chối thì mở lại trang.
@@ -130,22 +131,27 @@ song song thì nhiều request dùng chung một token.
 
 Request capture từ Alice mang CSRF token của Alice. Gửi bằng Bob thì server có thể trả 403 vì token, không phải vì quyền.
 
-- Khi switch bật, mọi request của Access Testing (template, Flow Target, post-check, teardown, race, **Test this request as other
+- Khi switch bật, các request của Access Testing (template, Flow Target, post-check, teardown, race, **Test this request as other
   actors…**) và Shadow replay dùng token mà session của chính actor đã nhận. Chỉ field còn **đúng giá trị đã capture** bị thay; giá trị do
   `{{placeholder}}` hoặc rule ghi thì giữ nguyên.
-- Token lấy từ mọi response của session đó: trang bạn mở, Repeater, Manual Testing, và cả response của các row/step trước. Một Flow Target
+- Token lấy từ mọi response của session đó: trang bạn mở, Repeater, Manual Testing, và cả response của các row/step trước (trừ Setup flow). Một Flow Target
   có step GET trang rồi step POST là đủ. Corestra không tự mở trang.
 - Khi actor đăng nhập lại (kể cả do Access Testing), token của lần đăng nhập cũ bị bỏ.
 - Request vẫn còn token đã capture mà bị từ chối (4xx, trừ 401 và 404) thì row là **REVIEW**, lý do `Refused, but not proven: …`. Điều này
   áp dụng cả khi switch tắt, với Anonymous và Manual profile. Race với giới hạn số lần thành công cũng vậy khi không worker nào thành công.
-- GET/HEAD/OPTIONS chỉ bị xét khi token nằm trong query.
+- Token chỉ là phỏng đoán (lấy từ form khác, app có thể cấp token theo từng form), hoặc request thiếu cookie CSRF đi cùng token, cũng cho
+  **REVIEW**. Lý do nói cần mở trang nào.
+- GET/HEAD/OPTIONS: token trong query được xét như trên; header CSRF cũ chỉ thêm cảnh báo, vì ít app kiểm tra header khi đọc.
+- Post-check bị từ chối theo cách này cũng là REVIEW, trừ khi có assertion khớp nội dung response (`BODY_CONTAINS`, JSON…).
+- Trang chỉ lặp lại token đã capture thì không được tính là token của actor.
 - Để kết luận mà không cần token: thêm Deny Indicator khớp nội dung từ chối quyền của app, hoặc header `X-Corestra-Csrf: keep` vào
   template nếu bạn cố ý gửi đúng token đó.
-- Token đã gửi một lần: row giữ verdict, thêm cảnh báo rằng app dùng token một lần thì cần mở lại trang.
+- Token đã gửi một lần (và server chưa từng nhận nó hai lần): row giữ verdict, thêm cảnh báo (Shadow: ở dòng chi tiết) rằng app dùng token một lần thì cần mở lại trang.
 
 **Giới hạn:**
 
-- Chỉ dùng cho profile Linked có Auth Provider. Không áp dụng cho Flowise, các step do Auto Trigger chạy, message WebSocket
+- Chỉ dùng cho profile Linked có Auth Provider. Không áp dụng cho Flowise, các step do Auto Trigger chạy, Setup flow của Access
+  Testing, message WebSocket
   và profile Standalone. Ở đó request giữ token của user đã capture.
 - Không thấy token nằm trong `<script>`, link (`<a href>`) hoặc thuộc tính `data-*`, do JavaScript tạo ra, hoặc nằm trong path.
   Token trong query của request trình duyệt được giữ nguyên; ở Repeater, token lấy từ link hoặc do JavaScript tạo có thể bị

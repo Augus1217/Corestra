@@ -1086,6 +1086,7 @@ final class MatrixPanel extends JPanel implements AccessTabPanel {
                         worker.reason()});
             }
             JTable table = EnumLabels.install(new JTable(model));
+            table.getColumn("Reason").setCellRenderer(AccessTables.cutText(false));
             table.setFillsViewportHeight(true);
             add(summary, BorderLayout.NORTH);
             add(new JScrollPane(table), BorderLayout.CENTER);

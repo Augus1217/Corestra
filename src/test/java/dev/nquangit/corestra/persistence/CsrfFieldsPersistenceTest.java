@@ -113,7 +113,7 @@ class CsrfFieldsPersistenceTest {
             throw new AssertionError("no login");
         }, new AuthRuleEvaluator(), Clock.systemUTC()), new AuthInjectionRuleRenderer());
 
-        manager.csrf().learn("s", 0, "app.test", "/form", List.of(), List.of("Content-Type: text/html"), "<input name=_token value=known-token>");
+        manager.csrf().learn("s", 0, 0, "app.test", "/form", List.of(), List.of("Content-Type: text/html"), "<input name=_token value=known-token>");
 
         var request = new MutableHttpRequest("POST /save?_token=old HTTP/1.1", List.of("Host: app.test"), "");
         assertEquals("POST /save?_token=known-token HTTP/1.1", manager.csrf().apply("s", "app.test", request, List.of(), false, true).request().requestLine());

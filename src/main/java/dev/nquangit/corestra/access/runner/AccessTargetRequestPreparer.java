@@ -13,6 +13,7 @@ import dev.nquangit.corestra.variable.RenderMode;
 import dev.nquangit.corestra.variable.ScopedVariableStore;
 import dev.nquangit.corestra.variable.TemplateRenderer;
 import dev.nquangit.corestra.variable.VariableResolver;
+import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.StoredRequestTemplate;
 import burp.api.montoya.http.message.responses.HttpResponse;
 import dev.nquangit.corestra.http.WireText;
@@ -162,7 +163,9 @@ public final class AccessTargetRequestPreparer {
         }
         AuthState authState = authProfile.state();
         request = manualAuthApplier.apply(request, authState, store, renderMode);
-        ActorCsrf.Fit fit = csrf.fit(authProfile.id(), CsrfTokens.host(request.host(), request.port()), message(captured), message(request));
+        ActorCsrf.Fit fit = csrf.fit(authProfile.id(), CsrfTokens.host(request.host(), request.port()),
+                message(dev.nquangit.corestra.auth.runtime.AuthInjectionRuleRenderer.identityScrubber(authProfile, authProvider).scrub(captured)), // what a rule writes is not captured
+                message(request));
         request = fitted(request, fit.request());
         AuthProviderApplicationResult signed = providerAuthApplier.sign(
                 request, isManual(authProfile) ? null : authProvider, authProfile);
@@ -174,18 +177,27 @@ public final class AccessTargetRequestPreparer {
     public void received(ActorCsrf.Fit fit, HttpResponse response) {
         if (response == null || fit.session().isEmpty()) return;
         List<String> headers = response.headers().stream().map(header -> header.name() + ": " + header.value()).toList();
-        csrf.received(fit, headers, fit.reads(headers) ? HttpMessageSnapshots.response(response, List.of()).body() : "");
+        try {
+            csrf.received(fit, response.statusCode(), headers, fit.reads(headers) ? HttpMessageSnapshots.response(response, List.of()).body() : "");
+        } catch (RuntimeException failure) { // the answer itself still counts
+            CorestraLog.warn(CorestraLog.Area.ACCESS, fit.host(), "CSRF tokens of the answer not read: " + failure, "");
+        }
     }
 
     private static MutableHttpRequest message(StoredRequestTemplate request) {
-        return new MutableHttpRequest(request.method() + " " + request.pathAndQuery() + " HTTP/1.1", request.headerLines(), request.wireBody());
+        return new MutableHttpRequest(request.method() + " " + requestTarget(request) + " HTTP/1.1", request.headerLines(), request.wireBody());
+    }
+
+    /** A path may be written with spaces, which end the target of a request line. */
+    private static String requestTarget(StoredRequestTemplate request) {
+        return request.pathAndQuery().replace(" ", "%20");
     }
 
     /** {@code request} with the parts {@code after} changed. */
     private static StoredRequestTemplate fitted(StoredRequestTemplate request, MutableHttpRequest after) {
         String body = after.body().equals(request.wireBody()) ? request.body()
                 : request.rawBody() == null ? WireText.readable(after.body()) : after.body();
-        String path = after.requestLine().split(" ", 3)[1];
+        String target = after.requestLine().split(" ", 3)[1], path = target.equals(requestTarget(request)) ? request.pathAndQuery() : target;
         return path.equals(request.pathAndQuery()) && body.equals(request.body()) && after.headers().equals(request.headerLines()) ? request
                 : request.with(request.method(), request.scheme(), request.host(), request.port(), path, after.headers(), body);
     }

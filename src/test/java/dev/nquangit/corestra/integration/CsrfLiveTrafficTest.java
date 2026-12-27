@@ -256,7 +256,7 @@ class CsrfLiveTrafficTest {
         SessionDecisions.Decision unknown = decisions.snapshot().getFirst();
         assertEquals(List.of("token"), unknown.rules());
         assertEquals(1, unknown.skipped().size(), unknown.toString());
-        assertTrue(unknown.skipped().getFirst().startsWith("CSRF _token: no token seen yet on app.test"), unknown.toString());
+        assertTrue(unknown.skipped().getFirst().startsWith("CSRF _token: no token seen on app.test"), unknown.toString());
         assertEquals(1, warnings());
 
         visit("Alice", APP, "new");
@@ -434,7 +434,7 @@ class CsrfLiveTrafficTest {
         assertEquals("_token=t1", sent.bodyToString());
         receive(lastId, sent, "HTTP/1.1 401 Unauthorized\r\n\r\n");
         assertEquals("_token=typed", resent.getFirst().bodyToString());
-        assertTrue(shown.headerValue("X-Corestra-Csrf").startsWith("sent as written: _token: no token seen yet"), shown.toString());
+        assertTrue(shown.headerValue("X-Corestra-Csrf").startsWith("sent as written: _token: no token seen"), shown.toString());
         assertTrue(decisions.snapshot().getFirst().relogin().contains("resent; CSRF field sent as written: _token"), decisions.snapshot().toString());
     }
 

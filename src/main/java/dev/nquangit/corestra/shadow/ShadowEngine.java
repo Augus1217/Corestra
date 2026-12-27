@@ -167,13 +167,19 @@ public final class ShadowEngine implements AutoCloseable {
             return failed(pending, prepared, reason);
         }
         if (response == null || response.length == 0) return failed(pending, prepared, "no response");
-        preparer.received(fitted.csrf(), response);
+        try {
+            preparer.received(fitted.csrf(), response);
+        } catch (RuntimeException failure) { // the answer itself is still worth showing
+            CorestraLog.warn(CorestraLog.Area.SHADOW, pending.actorName(), "CSRF tokens of the answer not read: " + failure, "");
+        }
         ShadowStore.Marker marker = ShadowStore.compare(originalResponse, response, config.get().comparison());
         int status = ShadowStore.status(response);
-        String refusal = marker != ShadowStore.Marker.DIFFERENT || status < 300 || !ActorCsrf.mayRefuseToken(status) || fitted.csrf().stale().isEmpty() ? null
-                : "HTTP " + status + " may be the CSRF check, not access control, because " + fitted.csrf().stale();
+        String stale = fitted.csrf().stale(), doubt = fitted.csrf().doubt();
+        boolean refused = marker == ShadowStore.Marker.DIFFERENT && status >= 300 && ActorCsrf.mayRefuseToken(status);
+        String csrf = !refused || stale.isEmpty() && doubt.isEmpty() ? null : "HTTP " + status + " may be the CSRF check, not access control: "
+                + (stale.isEmpty() ? doubt : stale);
         return new ShadowStore.Result(pending.actorId(), pending.actorName(), marker,
-                ShadowStore.Message.of(prepared.raw(), response), null, refusal);
+                ShadowStore.Message.of(prepared.raw(), response), null, csrf, refused && !stale.isEmpty());
     }
 
     private static ShadowStore.Result failed(ShadowStore.Result pending, ShadowRequest prepared, String reason) {

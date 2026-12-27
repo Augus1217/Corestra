@@ -224,7 +224,8 @@ public final class AuthInjectionRuleRenderer {
                 if (!hasPlaceholder(name) && !"cookie".equalsIgnoreCase(name)) headers.add(name);
             });
         }
-        return new IdentityScrubber(headers, query, cookies);
+        IdentityScrubber scrubber = new IdentityScrubber(headers, query, cookies);
+        return provider == null || !provider.csrf().enabled() ? scrubber : scrubber.keeping(provider.csrf().names());
     }
 
     private static boolean hasPlaceholder(String value) {

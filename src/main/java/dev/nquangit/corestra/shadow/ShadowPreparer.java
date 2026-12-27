@@ -73,7 +73,9 @@ public final class ShadowPreparer implements ShadowEngine.Preparer {
         var captured = new InjectionService.MutableHttpRequest(original.requestLine(), headers, original.body(), original.authority());
         RequestMutationResult result = injections.apply(rules.stream().filter(rule -> !signs(rule)).toList(), Map.of(), captured);
         List<String> problems = new ArrayList<>(result.problems());
-        ActorCsrf.Fit fit = csrf.fit(actorId, CsrfTokens.host(original.host(), original.port()), captured,
+        RequestMutationResult bare = injections.apply(rules.subList(0, 1), Map.of(), captured); // stripped: what a rule writes is not captured
+        ActorCsrf.Fit fit = csrf.fit(actorId, CsrfTokens.host(original.host(), original.port()),
+                new InjectionService.MutableHttpRequest(bare.requestLine(), bare.headers(), bare.body(), original.authority()),
                 new InjectionService.MutableHttpRequest(result.requestLine(), result.headers(), result.body(), original.authority()));
         List<InjectRule> signing = rules.stream().filter(ShadowPreparer::signs).toList(); // after the last change
         result = injections.apply(signing, Map.of(), new InjectionService.MutableHttpRequest(fit.request().requestLine(),
@@ -95,9 +97,10 @@ public final class ShadowPreparer implements ShadowEngine.Preparer {
 
     @Override
     public void received(ActorCsrf.Fit fit, byte[] response) {
+        if (fit.session().isEmpty()) return;
         String[] parts = new String(response, StandardCharsets.ISO_8859_1).split("\r?\n\r?\n", 2);
         List<String> headers = parts[0].lines().skip(1).toList();
-        csrf.received(fit, headers, parts.length > 1 && fit.reads(headers) ? parts[1] : "");
+        csrf.received(fit, ShadowStore.status(response), headers, parts.length > 1 && fit.reads(headers) ? parts[1] : "");
     }
 
     /** The stored Auth Profile; {@link IllegalStateException} with the reason when it is deleted, archived or disabled. */

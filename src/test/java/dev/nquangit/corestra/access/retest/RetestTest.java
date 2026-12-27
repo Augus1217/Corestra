@@ -39,6 +39,8 @@ class RetestTest {
 
         assertEquals(List.of("fixed:FIXED", "regressed:REGRESSED", "status:CHANGED", "owner:CHANGED"),
                 changes.stream().map(c -> c.after().testCaseId() + ":" + c.kind()).toList());
+        for (Verdict old : List.of(Verdict.OK, Verdict.SUSPICIOUS)) assertEquals(RetestComparison.Kind.CHANGED,
+                RetestComparison.kind(entry("a", old, 200, ""), entry("a", Verdict.REVIEW, 403, "")), "Review proves neither");
         assertEquals("4xx", RetestComparison.statusClass(401));
         assertEquals("no response", RetestComparison.statusClass(-1));
     }

@@ -24,9 +24,10 @@ Nhấn **Save** (hoặc Ctrl+S). Khi còn thay đổi chưa lưu, view hiện **
 4. Gửi thẳng qua Burp (không qua Proxy Pipeline), đánh dấu là traffic của Corestra: Session Handler, Auto Trigger, Watch và chính Shadow không xử lý lại; Logger hiện là traffic Extensions.
 
 Token CSRF: khi bật **Keep CSRF tokens fresh** trong Auth Provider, field CSRF còn giữ giá trị của user gốc được thay bằng token mà
-session của chính actor đã nhận ([CSRF token tự cập nhật](SESSION_RENEWAL.md#access-testing-và-shadow-replay)). Nếu request vẫn còn mang
-token của user gốc (switch tắt, chưa có token, Anonymous, Manual) mà server từ chối, ô ghi `≠ 403 · CSRF?` và phần chi tiết nói lý
-do: kết quả đó chưa chứng minh được phân quyền.
+session của chính actor đã nhận trước đó ([CSRF token tự cập nhật](SESSION_RENEWAL.md#access-testing-và-shadow-replay)). Nếu request vẫn còn mang
+token của user gốc (switch tắt, chưa có token, Anonymous, Manual) mà bị từ chối (3xx/4xx trừ 401 và 404, khác nhóm status với bản gốc),
+ô ghi `≠ 403 · CSRF?` thay cho length và dòng trên hai khung chi tiết nói lý do: kết quả đó chưa chứng minh được phân quyền. Token của actor
+đã gửi một lần rồi thì ô vẫn hiện length, dòng chi tiết nhắc rằng app có thể dùng token một lần.
 
 Live traffic không bao giờ bị sửa hay làm chậm: handler của Shadow đăng ký sau cùng, chỉ đọc exchange cuối rồi đưa vào hàng đợi.
 
@@ -38,7 +39,7 @@ Mỗi dòng là một request gốc (mới nhất ở trên): method, URL, statu
 | --- | --- |
 | `=` | Cùng status và body bằng nhau sau ignore rule |
 | `≈` | Cùng nhóm status (2xx, 4xx…), body khác |
-| `≠` | Khác nhóm status |
+| `≠` | Khác nhóm status (`CSRF?`: có thể chỉ là token CSRF của user gốc bị từ chối) |
 | `!` | Không gửi được (lý do ở tooltip và dòng chi tiết) |
 | `…` | Đang chờ |
 
