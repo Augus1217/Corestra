@@ -6,7 +6,9 @@ import dev.nquangit.corestra.manual.ManualLaneRunner.Action;
 import dev.nquangit.corestra.manual.ManualLaneRunner.Decision;
 import dev.nquangit.corestra.manual.ManualSwapModel;
 import dev.nquangit.corestra.ui.component.ChooserPopup;
+import dev.nquangit.corestra.ui.component.InlineMessage;
 import dev.nquangit.corestra.ui.component.StyledButton;
+import dev.nquangit.corestra.ui.component.UiPalette;
 import dev.nquangit.corestra.ui.component.UiPolish;
 import dev.nquangit.corestra.ui.component.UiTheme;
 import dev.nquangit.corestra.ui.component.WrapLayout;
@@ -20,6 +22,7 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -177,7 +180,14 @@ public final class ManualSwapDialog extends JPanel {
             leftLane.addActionListener(e -> refresh()); rightLane.addActionListener(e -> refresh());
         }
         onlyUsed.addActionListener(e -> refresh()); includeAuth.addActionListener(e -> refresh());
-        add(header, BorderLayout.NORTH);
+        JPanel top = new JPanel(new BorderLayout(0, 6));
+        top.add(header, BorderLayout.NORTH);
+        if (!model.ended().isEmpty()) {
+            var message = new InlineMessage(UiPalette.Tone.WARN, endedText(model, laneName), null, null);
+            message.setName("endedActors");
+            top.add(message, BorderLayout.CENTER);
+        }
+        add(top, BorderLayout.NORTH);
 
         JScrollPane scroll = new JScrollPane(grid);
         scroll.getVerticalScrollBar().setUnitIncrement(16);
@@ -240,6 +250,16 @@ public final class ManualSwapDialog extends JPanel {
         footer.add(left, BorderLayout.WEST); footer.add(right, BorderLayout.EAST);
         add(footer, BorderLayout.SOUTH);
         refresh();
+    }
+
+    /** Who is missing here and why: one line per reason, actors with the same one together. */
+    static String endedText(ManualSwapModel model, Function<String, String> laneName) {
+        Map<String, List<String>> who = new LinkedHashMap<>();
+        for (var ended : model.ended()) who.computeIfAbsent(ended.how(), how -> new ArrayList<>()).add(laneName.apply(ended.laneId()));
+        StringBuilder text = new StringBuilder("No longer in this run, so not shown below:");
+        who.forEach((how, names) -> text.append('\n').append(String.join(", ", names)).append(' ')
+                .append(ChooserPopup.clip(how.replaceAll("\\R", " "), 300)));
+        return text.toString();
     }
 
     /**

@@ -30,14 +30,20 @@ public final class ManualLaneMatrix {
 
     private static final java.util.regex.Pattern MISSING_VARIABLE = java.util.regex.Pattern.compile("(?i)missing (?:manual )?variables?: ([^;]+)");
 
-    /** Latest exchange of one step for one actor: raw request and response text as retained by the Flow Log. */
-    public record Exchange(String request, String response, long durationMillis, long completedAt, String problem) {
+    /**
+     * Latest exchange of one step for one actor: raw request and response text as retained by the Flow Log.
+     * {@code earlier} = the actor's last run was to send this step but did not, so this is what an earlier run got.
+     */
+    public record Exchange(String request, String response, long durationMillis, long completedAt, String problem, boolean earlier) {
         public Exchange {
             request = Objects.requireNonNullElse(request, ""); response = Objects.requireNonNullElse(response, "");
             problem = Objects.requireNonNullElse(problem, "");
         }
         public Exchange(String request, String response, long durationMillis, long completedAt) {
             this(request, response, durationMillis, completedAt, "");
+        }
+        public Exchange(String request, String response, long durationMillis, long completedAt, String problem) {
+            this(request, response, durationMillis, completedAt, problem, false);
         }
         /** Why there is no response: "not sent: csrf missing", "no response: timeout"; "" when there is one. */
         public String whyNone() {
@@ -66,12 +72,13 @@ public final class ManualLaneMatrix {
      * One actor's facts for one step. {@code status}/{@code size} are -1 when the actor has no response;
      * {@code seen} counts reference values found in this response (0 for the reference itself), {@code seenEcho}
      * how many of those also appear in this actor's own request; {@code afterRules} = in this group only because the
-     * ignore rules left something out; {@code problem} = why there is no response (see {@link Exchange#whyNone}).
+     * ignore rules left something out; {@code problem} = why there is no response (see {@link Exchange#whyNone});
+     * {@code earlier} = see {@link Exchange}.
      */
     public record Cell(int status, int size, String group, String redirect, boolean binary, long durationMillis,
-                       int seen, int seenEcho, boolean afterRules, String problem) {
-        public static final Cell MISSING = noResponse("");
-        static Cell noResponse(String why) { return new Cell(-1, -1, "", "", false, 0, 0, 0, false, why); }
+                       int seen, int seenEcho, boolean afterRules, String problem, boolean earlier) {
+        public static final Cell MISSING = noResponse("", false);
+        static Cell noResponse(String why, boolean earlier) { return new Cell(-1, -1, "", "", false, 0, 0, 0, false, why, earlier); }
         /** Reference values the actor did not send itself: the ones worth reading. */
         public int seenNew() { return seen - seenEcho; }
         /** "A", or "A*" when equal only after the ignore rules. */
@@ -81,9 +88,9 @@ public final class ManualLaneMatrix {
 
     /** One step; cells by lane id. */
     public record Row(String stepId, String stepName, int position, Map<String, Cell> cells) {
-        /** True when every actor has a response and all share one group. */
+        /** True when every actor has a response, none of them from an earlier run, and all share one group. */
         public boolean allEqual() {
-            return !cells.isEmpty() && cells.values().stream().noneMatch(Cell::missing)
+            return !cells.isEmpty() && cells.values().stream().noneMatch(cell -> cell.missing() || cell.earlier())
                     && cells.values().stream().map(Cell::group).distinct().count() == 1;
         }
     }
@@ -125,7 +132,7 @@ public final class ManualLaneMatrix {
             for (Lane lane : ordered) {
                 Exchange exchange = lane.exchanges().get(step.id());
                 if (exchange == null) { cells.put(lane.id(), Cell.MISSING); continue; }
-                if (exchange.response().isEmpty()) { cells.put(lane.id(), Cell.noResponse(exchange.whyNone())); continue; }
+                if (exchange.response().isEmpty()) { cells.put(lane.id(), Cell.noResponse(exchange.whyNone(), exchange.earlier())); continue; }
                 String key = lane.id() + "|" + step.id() + "|" + exchange.identity();
                 Normalized n = cache.entries.get(key);
                 if (n == null) { n = normalize(exchange.responseBytes(), rules); cache.entries.put(key, n); cache.computed++; }
@@ -139,7 +146,7 @@ public final class ManualLaneMatrix {
                     seen = found.seen().size(); echo = (int) found.seen().stream().filter(ManualSeenValues.Seen::echo).count();
                 }
                 cells.put(lane.id(), new Cell(n.status(), n.size(), group, n.redirect(), n.binary(), exchange.durationMillis(), seen, echo,
-                        afterRules, ""));
+                        afterRules, "", exchange.earlier()));
             }
             // Columns keep the caller's lane order.
             Map<String, Cell> inLaneOrder = new LinkedHashMap<>();

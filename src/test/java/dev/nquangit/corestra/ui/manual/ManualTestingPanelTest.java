@@ -1220,4 +1220,82 @@ class ManualTestingPanelTest {
             assertEquals("id", model.getValueAt(0, 0));
         });
     }
+
+    @Test void anAnswerTheLastRunDidNotBringIsShownAsEarlierRun() throws Exception {
+        SwingUtilities.invokeAndWait(() -> { copy(); invokeRun(2); }); waitIdle();
+        String flow = manual.activeFlow().id(), first = manual.activeFlow().steps().get(0).id(), second = manual.activeFlow().steps().get(1).id();
+        String laneId = lane(0).id();
+        SwingUtilities.invokeAndWait(() -> {
+            assertFalse(panel.laneResults(flow).get(laneId).get(second).earlier());
+            manual.setSelectedStep(manual.activeFlow().steps().get(1));
+            assertFalse(field("renderedInfoRight", JLabel.class).isVisible());
+            breakpointButton(1).doClick();
+            panel.pauseHandlers = (f, onSwaps) -> pause -> ManualLaneRunner.Decision.of(ManualLaneRunner.Action.STOP);
+            invokeRun(2);
+        });
+        waitIdle();
+        SwingUtilities.invokeAndWait(() -> {
+            var results = panel.laneResults(flow).get(laneId);
+            assertFalse(results.get(first).earlier());
+            assertTrue(results.get(second).earlier(), "the run stopped before this step");
+            String status = field("status", JTextField.class).getText();
+            assertTrue(status.contains("Stopped at breakpoint before") && status.contains("after 1 request"), status);
+            assertEquals(ManualRunProgress.State.STOPPED, rowState(1));
+            manual.setSelectedStep(manual.activeFlow().steps().get(1));
+            var info = field("renderedInfoRight", JLabel.class);
+            assertTrue(info.isVisible() && info.getText().matches("\\d\\d:\\d\\d:\\d\\d"), info.getText());
+            manual.setSelectedStep(manual.activeFlow().steps().get(0));
+            assertFalse(info.isVisible());
+            breakpointButton(1).doClick(); invokeRun(0); // step 1 only: what is known about step 2 stays
+        });
+        waitIdle();
+        SwingUtilities.invokeAndWait(() -> {
+            assertTrue(panel.laneResults(flow).get(laneId).get(second).earlier());
+            manual.setSelectedStep(manual.activeFlow().steps().get(1)); invokeRun(0);
+        });
+        waitIdle();
+        SwingUtilities.invokeAndWait(() -> assertFalse(panel.laneResults(flow).get(laneId).get(second).earlier()));
+    }
+
+    @Test void anActionThatFailsAfterAGoodAnswerIsAFailureNotASuccess() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            copy(); var flow = manual.activeFlow(); var steps = new ArrayList<>(flow.steps());
+            var retry = new dev.nquangit.corestra.flow.control.StepConditionActionRule("r", "again", true, null, List.of(),
+                    List.of(new dev.nquangit.corestra.flow.control.StepAction("a", "Gone", true, dev.nquangit.corestra.flow.control.StepActionType.TRIGGER_FLOW, Map.of("flowId", "gone"))));
+            steps.set(steps.size() - 1, steps.getLast().withConditionActionRules(List.of(retry)));
+            manual.updateFlow(new FlowDefinition(flow.id(), flow.name(), flow.description(), true, steps, null, null, null));
+            invokeRun(2);
+        });
+        waitIdle();
+        SwingUtilities.invokeAndWait(() -> {
+            String status = field("status", JTextField.class).getText();
+            assertTrue(status.startsWith("FAILED at step " + manual.activeFlow().steps().size() + " · "), status);
+        });
+    }
+
+    @Test void stopDoesNotHideAnActorThatHadFailedByItself() throws Exception {
+        var bobSends = new CountDownLatch(1); var calls = new java.util.concurrent.atomic.AtomicInteger();
+        SwingUtilities.invokeAndWait(() -> {
+            twoLanes(); var flow = manual.activeFlow(); var steps = new ArrayList<>(flow.steps());
+            var gone = new dev.nquangit.corestra.flow.control.StepConditionActionRule("r", "again", true, null, List.of(),
+                    List.of(new dev.nquangit.corestra.flow.control.StepAction("a", "Gone", true, dev.nquangit.corestra.flow.control.StepActionType.TRIGGER_FLOW, Map.of("flowId", "gone"))));
+            steps.set(0, steps.getFirst().withConditionActionRules(List.of(gone)));
+            manual.updateFlow(new FlowDefinition(flow.id(), flow.name(), flow.description(), true, steps, null, null, null));
+        });
+        responder.set(r -> {
+            if (calls.incrementAndGet() == 1) return ManualTestMessages.response("ok");
+            bobSends.countDown();
+            try { Thread.sleep(5_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new RuntimeException("cancelled"); }
+            return ManualTestMessages.response("late");
+        });
+        SwingUtilities.invokeAndWait(() -> { field("runMode", JComboBox.class).setSelectedIndex(0); invokeRun(2); });
+        assertTrue(bobSends.await(5, TimeUnit.SECONDS));
+        SwingUtilities.invokeAndWait(() -> field("runStop", JButton.class).doClick());
+        waitIdle();
+        SwingUtilities.invokeAndWait(() -> {
+            String status = field("status", JTextField.class).getText();
+            assertTrue(status.startsWith("Stopped. ") && status.contains(lane(0).name() + ": FAILED at step 1 · ") && !status.contains(lane(1).name() + ":"), status);
+            assertEquals("1✓ failed", ((Map<ManualTestingPanel.LaneKey, ManualRunProgress>) field("progressByLane", Map.class)).get(new ManualTestingPanel.LaneKey(manual.activeFlow().id(), lane(0).id())).shortSummary());
+        });
+    }
 }
