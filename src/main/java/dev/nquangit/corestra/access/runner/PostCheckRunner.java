@@ -290,7 +290,7 @@ final class PostCheckRunner {
         }
 
         try {
-            SentTargetRequest sent = targetSender.send(prepared.request().orElseThrow(), prepared.rawRequest());
+            SentTargetRequest sent = targetSender.send(prepared);
             List<PostCheckAssertionResult> assertionResults =
                     PostCheckAssertions.evaluate(postCheck, sent.response().statusCode(), sent.rawResponse());
             boolean allPassed = assertionResults.stream().allMatch(PostCheckAssertionResult::passed);

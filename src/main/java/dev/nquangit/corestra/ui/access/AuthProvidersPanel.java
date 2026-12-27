@@ -653,8 +653,8 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                             + "same user's session. Without a known token the field goes out as written and the Log says so. Any other value "
                             + "in these fields is replaced, Intruder and Scanner payloads included. To send your own (a wrong or another "
                             + "user's token), add the request header " + dev.nquangit.corestra.session.SessionCsrf.KEEP_HEADER + ": keep; an "
-                            + "empty value always stays. Works in live traffic and Manual Testing, not in Access Testing, Flowise, Auto Trigger "
-                            + "steps or Shadow replay."));
+                            + "empty value always stays. Works in live traffic, Manual Testing, Access Testing and Shadow replay (in the last two "
+                            + "only a field that still has the captured value is replaced), not in Flowise or Auto Trigger steps."));
         }
 
         /** The whoami check the page describes, or null when its request is empty. */

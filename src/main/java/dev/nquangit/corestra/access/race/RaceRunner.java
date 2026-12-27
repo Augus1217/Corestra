@@ -12,6 +12,7 @@ import dev.nquangit.corestra.auth.runtime.AuthManager;
 import dev.nquangit.corestra.access.data.DataProfile;
 import dev.nquangit.corestra.access.evaluate.BasicResultEvaluator;
 import dev.nquangit.corestra.access.evaluate.EvaluationProfile;
+import dev.nquangit.corestra.access.evaluate.CsrfRefusal;
 import dev.nquangit.corestra.access.evaluate.EvaluationResult;
 import dev.nquangit.corestra.access.id.AccessIdGenerator;
 import dev.nquangit.corestra.access.id.UuidAccessIdGenerator;
@@ -755,13 +756,15 @@ public final class RaceRunner implements AutoCloseable {
             if (response == null) {
                 throw new IllegalStateException("HTTP client returned no response");
             }
+            requestPreparer.received(prepared.csrf(), response);
             String rawResponse = rawResponse(response);
             int statusCode = response.statusCode();
-            EvaluationResult evaluation = evaluator.evaluate(
+            EvaluationProfile profile = evaluationProfile(target.testCase(), target.workspace()).orElse(null);
+            EvaluationResult evaluation = CsrfRefusal.checked(evaluator.evaluate(
                     target.testCase().expected(),
                     statusCode,
                     rawResponse,
-                    evaluationProfile(target.testCase(), target.workspace()).orElse(null));
+                    profile), target.testCase().expected(), statusCode, rawResponse, profile, prepared.csrf());
             long finishedAt = Math.max(clock.millis(), workerStarted);
             List<String> resultWarnings = warnings(prepared.warnings(), evaluation.warnings());
             target.workerEvidence().add(workerEvidence(prepared.rawRequest(), rawResponse, statusCode, true,

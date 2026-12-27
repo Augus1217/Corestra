@@ -110,6 +110,14 @@ public final class BasicResultEvaluator {
         return new EvaluationResult(fallback.verdict(), fallback.reason(), warnings(warnings, fallback.warnings()));
     }
 
+    /** Whether a deny indicator found something in the answer itself: a status, or a text that is not there, also fits other refusals. */
+    boolean saysDenied(EvaluationProfile profile, int statusCode, String rawResponse) {
+        return profile != null && profile.enabled() && matchesAny(profile.denyIndicators().stream().filter(indicator -> switch (indicator.type()) {
+            case STATUS_CODE_IN, BODY_NOT_CONTAINS, JSON_PATH_NOT_EXISTS -> false;
+            default -> true;
+        }).toList(), ResponseView.of(statusCode, rawResponse), new ArrayList<>());
+    }
+
     private boolean matchesAny(
             List<ResponseIndicator> indicators,
             ResponseView snapshot,

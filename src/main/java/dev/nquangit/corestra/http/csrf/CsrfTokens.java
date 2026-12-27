@@ -320,7 +320,7 @@ public final class CsrfTokens {
     }
 
     /** The cookies in {@code headers} of a request, by name. */
-    private static Map<String, String> cookies(List<String> headers) {
+    public static Map<String, String> cookies(List<String> headers) {
         Map<String, String> cookies = new LinkedHashMap<>();
         headers.stream().filter(line -> line.regionMatches(true, 0, "Cookie:", 0, 7))
                 .forEach(line -> { for (String pair : line.substring(7).split(";")) cookie(cookies, pair); });
@@ -340,55 +340,128 @@ public final class CsrfTokens {
      */
     public synchronized Applied apply(CsrfFields fields, String host, MutableHttpRequest request, BiPredicate<InjectRule.Target, String> ruled,
                                       boolean browser, boolean sending) {
-        String[] start = request.requestLine().split(" ", 3);
-        String target = start.length > 1 ? start[1] : "/";
-        String body = request.body() == null ? "" : request.body();
-        String type = request.headers().stream().filter(line -> line.regionMatches(true, 0, "Content-Type:", 0, 13))
-                .map(line -> line.substring(13).strip()).findFirst().orElse("");
-        boolean form = type.toLowerCase(Locale.ROOT).startsWith("application/x-www-form-urlencoded");
-        JsonNode json = null;
-        if (type.toLowerCase(Locale.ROOT).contains("json") && body.length() <= MAX_JSON) {
-            try { json = JSON.readTree(body); } catch (JsonProcessingException | StackOverflowError notJson) { /* left alone */ }
-        }
-        String multipart = body;
-        Matcher boundary = Pattern.compile("(?i);\\s*boundary=\"?([^\";]+)").matcher(type);
-        String delimiter = !type.toLowerCase(Locale.ROOT).startsWith("multipart/form-data") ? null
-                : "\\r\\n--" + (boundary.find() ? Pattern.quote(boundary.group(1).strip()) : "");
-        int query = target.indexOf('?');
-        String method = Stream.of(form ? pairs(body, "_method") : List.<String>of(), query >= 0 ? pairs(target.substring(query + 1), "_method")
-                        : List.<String>of(), parts(body, "_method", delimiter).stream().map(MatchResult::group).toList())
-                .flatMap(List::stream).findFirst().orElse(start[0]);
-        Send send = new Send(key(host), percentDecoded(target.split("#", 2)[0]), key(method), browser, cookies(request.headers()), ruled,
+        Fields read = Fields.of(request);
+        String body = read.body(), multipart = body;
+        Send send = new Send(key(host), percentDecoded(read.target().split("#", 2)[0]), key(read.method()), browser, cookies(request.headers()), ruled,
                 new ArrayList<>(), new LinkedHashSet<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         for (String name : fields.names()) {
-            List<String> lines = request.headers().stream().filter(line -> line.regionMatches(true, 0, name + ":", 0, name.length() + 1)).toList();
-            List<String> values = lines.stream().map(line -> line.substring(name.length() + 1).strip()).toList();
-            if (values.stream().noneMatch("fetch"::equalsIgnoreCase)) // SAP: this request asks for a token
-                use(send, name, values, InjectRule.Target.REQUEST_HEADER, lines.isEmpty() ? name : lines.getFirst().substring(0, name.length()));
-            if (query >= 0) use(send, name, pairs(target.substring(query + 1), name), InjectRule.Target.REQUEST_QUERY_PARAMETER, name);
-            if (form) use(send, name, pairs(body, name), InjectRule.Target.REQUEST_FORM_FIELD, name);
-            if (json != null) {
-                List<JsonNode> found = json.findValues(name);
-                if (found.stream().anyMatch(JsonNode::isTextual)) use(send, name, found.stream().map(node -> node.isTextual() ? node.textValue()
-                        : node.toString()).toList(), InjectRule.Target.REQUEST_JSON_PATH, "$..['" + name.replace("\\", "\\\\").replace("'", "\\'") + "']");
-            }
-            List<MatchResult> parts = parts(multipart, name, delimiter);
-            if (!parts.isEmpty() && !multipart.chars().allMatch(c -> c <= 0xFF)) { // no longer one char per byte: the file would change
-                send.missing().add(name + ": not replaced, the multipart body was decoded as text and its file bytes would change");
-            } else {
-                String value = use(send, name, parts.stream().map(MatchResult::group).toList(), null, name);
-                if (value != null) for (MatchResult part : parts.reversed())
-                    multipart = multipart.substring(0, part.start()) + value + multipart.substring(part.end());
+            for (Place place : read.places(name)) {
+                if (place.where() != null) use(send, name, place.values(), place.where(), place.selector());
+                else if (!multipart.chars().allMatch(c -> c <= 0xFF)) { // no longer one char per byte: the file would change
+                    send.missing().add(name + ": not replaced, the multipart body was decoded as text and its file bytes would change");
+                } else {
+                    String value = use(send, name, place.values(), null, name);
+                    if (value != null) for (MatchResult part : parts(multipart, name, read.delimiter()).reversed())
+                        multipart = multipart.substring(0, part.start()) + value + multipart.substring(part.end());
+                }
             }
         }
-        if (sending) send.used().forEach(value -> issued.computeIfPresent(value,
-                (same, known) -> new Issued(known.first(), known.page(), known.names(), known.shared(), true, known.again())));
+        if (sending) send.used().forEach(this::sent);
         List<String> replaced = distinct(send.replaced()), kept = distinct(send.kept());
         if (send.rules().isEmpty() && multipart.equals(body)) return new Applied(request, replaced, kept, distinct(send.missing()));
         RequestMutationResult result = injections.apply(send.rules(), Map.of(),
                 new MutableHttpRequest(request.requestLine(), request.headers(), multipart));
         send.missing().addAll(result.problems());
         return new Applied(new MutableHttpRequest(result.requestLine(), result.headers(), result.body()), replaced, kept, distinct(send.missing()));
+    }
+
+    /** All values the request has for one field in one place; {@code where} null = multipart parts. */
+    private record Place(InjectRule.Target where, String selector, List<String> values) { }
+
+    /** A request as its CSRF fields are found; {@code json} null = no JSON body or, with {@code jsonType}, one that cannot be read. */
+    private record Fields(MutableHttpRequest request, String target, String body, boolean form, boolean jsonType, JsonNode json, String delimiter) {
+        static Fields of(MutableHttpRequest request) {
+            String[] start = request.requestLine().split(" ", 3);
+            String body = request.body() == null ? "" : request.body();
+            String type = request.headers().stream().filter(line -> line.regionMatches(true, 0, "Content-Type:", 0, 13))
+                    .map(line -> line.substring(13).strip()).findFirst().orElse("");
+            String lower = type.toLowerCase(Locale.ROOT);
+            JsonNode json = null;
+            if (lower.contains("json") && body.length() <= MAX_JSON) {
+                try { json = JSON.readTree(body); } catch (JsonProcessingException | StackOverflowError notJson) { /* left alone */ }
+            }
+            Matcher boundary = Pattern.compile("(?i);\\s*boundary=\"?([^\";]+)").matcher(type);
+            return new Fields(request, start.length > 1 ? start[1] : "/", body, lower.startsWith("application/x-www-form-urlencoded"),
+                    lower.contains("json"), json, !lower.startsWith("multipart/form-data") ? null
+                    : "\\r\\n--" + (boundary.find() ? Pattern.quote(boundary.group(1).strip()) : ""));
+        }
+
+        List<Place> places(String name) {
+            List<Place> places = new ArrayList<>();
+            List<String> lines = request.headers().stream().filter(line -> line.regionMatches(true, 0, name + ":", 0, name.length() + 1)).toList();
+            List<String> values = lines.stream().map(line -> line.substring(name.length() + 1).strip()).toList();
+            if (values.stream().noneMatch("fetch"::equalsIgnoreCase)) // SAP: this request asks for a token
+                places.add(new Place(InjectRule.Target.REQUEST_HEADER, lines.isEmpty() ? name : lines.getFirst().substring(0, name.length()), values));
+            int query = target.indexOf('?');
+            if (query >= 0) places.add(new Place(InjectRule.Target.REQUEST_QUERY_PARAMETER, name, pairs(target.substring(query + 1), name)));
+            if (form) places.add(new Place(InjectRule.Target.REQUEST_FORM_FIELD, name, pairs(body, name)));
+            if (json != null) {
+                List<JsonNode> found = json.findValues(name);
+                if (found.stream().anyMatch(JsonNode::isTextual)) places.add(new Place(InjectRule.Target.REQUEST_JSON_PATH,
+                        "$..['" + name.replace("\\", "\\\\").replace("'", "\\'") + "']",
+                        found.stream().map(node -> node.isTextual() ? node.textValue() : node.toString()).toList()));
+            }
+            places.add(new Place(null, name, parts(body, name, delimiter).stream().map(MatchResult::group).toList()));
+            return places.stream().filter(place -> !place.values().isEmpty()).toList();
+        }
+
+        /** The form's {@code _method}, else the request's own. */
+        String method() {
+            int query = target.indexOf('?');
+            return Stream.of(form ? pairs(body, "_method") : List.<String>of(), query >= 0 ? pairs(target.substring(query + 1), "_method")
+                            : List.<String>of(), parts(body, "_method", delimiter).stream().map(MatchResult::group).toList())
+                    .flatMap(List::stream).findFirst().orElse(request.requestLine().split(" ", 2)[0]);
+        }
+    }
+
+    /** One value of a CSRF field. */
+    public record Field(String name, InjectRule.Target where, String selector, String value) {
+        /** No server checks the token of a request that only reads, unless it is in the link. */
+        public boolean checked(MutableHttpRequest request) {
+            return where == InjectRule.Target.REQUEST_QUERY_PARAMETER || !request.requestLine().matches("(?i)(?:GET|HEAD|OPTIONS) .*");
+        }
+    }
+
+    /** The fields called {@code names} of {@code request} that nothing has written since it was {@code captured}. */
+    public static List<Field> captured(List<String> names, MutableHttpRequest captured, MutableHttpRequest request) {
+        Fields before = Fields.of(captured), now = Fields.of(request);
+        List<Field> found = new ArrayList<>();
+        for (String name : names) {
+            Set<String> old = before.places(name).stream().flatMap(place -> place.values().stream()).collect(Collectors.toSet());
+            for (Place place : now.places(name)) for (String value : place.values()) {
+                // A stored JSON body with unquoted placeholders is no JSON yet.
+                boolean same = old.contains(value) || place.where() == InjectRule.Target.REQUEST_JSON_PATH && before.jsonType() && before.json() == null
+                        && before.body().contains(value);
+                if (same && !value.isBlank()) found.add(new Field(name, place.where(), place.selector(), value));
+            }
+        }
+        return found;
+    }
+
+    /** Whether this session received {@code value}. */
+    public synchronized boolean received(String value) {
+        return issued.containsKey(value);
+    }
+
+    /** Whether {@code value} was sent and no page showed it again: gone, if it is a one-time token. */
+    public synchronized boolean spent(String value) {
+        Issued known = issued.get(value);
+        return known != null && known.sent() && !known.again();
+    }
+
+    /** The fields called {@code names} of {@code request}. */
+    public static List<Field> fields(List<String> names, MutableHttpRequest request) {
+        return captured(names, request, request);
+    }
+
+    /** Counts the tokens in {@code request}, which was sent, as sent. */
+    public synchronized void sent(List<String> names, MutableHttpRequest request) {
+        fields(names, request).forEach(field -> sent(field.value()));
+    }
+
+    private void sent(String value) {
+        issued.computeIfPresent(value,
+                (same, known) -> new Issued(known.first(), known.page(), known.names(), known.shared(), true, known.again()));
     }
 
     /** Values of the multipart fields called {@code name}; {@code delimiter} = the pattern before the next part, null = no multipart body. */

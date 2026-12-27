@@ -23,19 +23,23 @@ final class TargetSender {
     private final HttpClient httpClient;
     private final StoredRequestHttpRequestAdapter requestAdapter;
     private final AuthManager authManager;
+    private final AccessTargetRequestPreparer preparer;
     private final TargetAuthFailureDetector targetAuthFailureDetector;
 
     TargetSender(HttpClient httpClient, StoredRequestHttpRequestAdapter requestAdapter, AuthManager authManager,
-                 TargetAuthFailureDetector targetAuthFailureDetector) {
+                 TargetAuthFailureDetector targetAuthFailureDetector, AccessTargetRequestPreparer preparer) {
+        this.preparer = preparer;
         this.httpClient = httpClient;
         this.requestAdapter = requestAdapter;
         this.authManager = authManager;
         this.targetAuthFailureDetector = targetAuthFailureDetector;
     }
 
-    SentTargetRequest send(StoredRequestTemplate request, String rawRequest) {
+    SentTargetRequest send(PreparedAccessRequest prepared) {
+        StoredRequestTemplate request = prepared.request().orElseThrow();
         HttpResponse response = httpClient.send(requestAdapter.toHttpRequest(request));
-        return new SentTargetRequest(request, rawRequest, response, rawResponse(response));
+        preparer.received(prepared.csrf(), response);
+        return new SentTargetRequest(request, prepared.rawRequest(), response, rawResponse(response), prepared.csrf());
     }
 
     static void logAuthRetry(AuthProfile actor, AuthProvider provider, SentTargetRequest sent) {
@@ -122,7 +126,8 @@ final class TargetSender {
             StoredRequestTemplate request,
             String rawRequest,
             HttpResponse response,
-            String rawResponse) {
+            String rawResponse,
+            dev.nquangit.corestra.http.csrf.ActorCsrf.Fit csrf) {
         SentTargetRequest {
             request = Objects.requireNonNull(request, "request");
             rawRequest = Objects.requireNonNull(rawRequest, "rawRequest");

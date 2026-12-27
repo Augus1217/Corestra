@@ -126,11 +126,27 @@ response trả token mới. Trường hợp này dùng Auto Trigger: step GET tr
 ([Auto Trigger inputs](AUTO_TRIGGER_INPUTS.md)). Nếu response có trả token mới, đặt resource pool 1 request đồng thời: chạy
 song song thì nhiều request dùng chung một token.
 
+### Access Testing và Shadow replay
+
+Request capture từ Alice mang CSRF token của Alice. Gửi bằng Bob thì server có thể trả 403 vì token, không phải vì quyền.
+
+- Khi switch bật, mọi request của Access Testing (template, Flow Target, post-check, teardown, race, **Test this request as other
+  actors…**) và Shadow replay dùng token mà session của chính actor đã nhận. Chỉ field còn **đúng giá trị đã capture** bị thay; giá trị do
+  `{{placeholder}}` hoặc rule ghi thì giữ nguyên.
+- Token lấy từ mọi response của session đó: trang bạn mở, Repeater, Manual Testing, và cả response của các row/step trước. Một Flow Target
+  có step GET trang rồi step POST là đủ. Corestra không tự mở trang.
+- Khi actor đăng nhập lại (kể cả do Access Testing), token của lần đăng nhập cũ bị bỏ.
+- Request vẫn còn token đã capture mà bị từ chối (4xx, trừ 401 và 404) thì row là **REVIEW**, lý do `Refused, but not proven: …`. Điều này
+  áp dụng cả khi switch tắt, với Anonymous và Manual profile. Race với giới hạn số lần thành công cũng vậy khi không worker nào thành công.
+- GET/HEAD/OPTIONS chỉ bị xét khi token nằm trong query.
+- Để kết luận mà không cần token: thêm Deny Indicator khớp nội dung từ chối quyền của app, hoặc header `X-Corestra-Csrf: keep` vào
+  template nếu bạn cố ý gửi đúng token đó.
+- Token đã gửi một lần: row giữ verdict, thêm cảnh báo rằng app dùng token một lần thì cần mở lại trang.
+
 **Giới hạn:**
 
-- Chỉ dùng cho profile Linked có Auth Provider. Không áp dụng cho Flowise, các step do Auto Trigger chạy, Access Testing (kể
-  cả **Test this request as other actors…**), Shadow replay, WebSocket và profile Standalone. Ở đó request giữ token của user
-  đã capture, nên 403/419 có thể do CSRF chứ không phải do phân quyền.
+- Chỉ dùng cho profile Linked có Auth Provider. Không áp dụng cho Flowise, các step do Auto Trigger chạy, message WebSocket
+  và profile Standalone. Ở đó request giữ token của user đã capture.
 - Không thấy token nằm trong `<script>`, link (`<a href>`) hoặc thuộc tính `data-*`, do JavaScript tạo ra, hoặc nằm trong path.
   Token trong query của request trình duyệt được giữ nguyên; ở Repeater, token lấy từ link hoặc do JavaScript tạo có thể bị
   thay bằng token cùng tên của trang: dùng `X-Corestra-Csrf: keep`.

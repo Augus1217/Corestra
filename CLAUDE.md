@@ -547,7 +547,13 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   Fields and cookies an OVERWRITE injection rule targets are left to it. Request header `X-Corestra-Csrf: keep` (`SessionCsrf.KEEP_HEADER`,
   stripped with `X-Corestra-User`) = send as written; responses get `X-Corestra-Csrf: <SessionCsrf.shown>` (Repeater, Intruder, Manual: all
   notes; Proxy: replaced only; Scanner none; the target's own copy is removed). Learned after the failure rules. `apply(…, sending=false)` (Manual render) uses up no token and logs
-  nothing. Compressed bodies are read through `http.extract.ContentDecoding`. Replaced = INFO + `decision.rules`; already sent, nothing newer = `kept`, DEBUG + `decision.rules`; no token = sent as written, WARN + `decision.skipped`. Not Flowise, Auto Trigger steps, Access, Shadow, WebSocket, standalone.
+  nothing. Compressed bodies are read through `http.extract.ContentDecoding`. Replaced = INFO + `decision.rules`; already sent, nothing newer = `kept`, DEBUG + `decision.rules`; no token = sent as written, WARN + `decision.skipped`. Not Flowise, Auto Trigger steps, WebSocket messages, standalone.
+  Access and Shadow: `http.csrf.ActorCsrf` (`SessionCsrf` implements it; `useCsrf` on `SingleAccessTestRunner`, the race preparer; a constructor
+  argument of `ShadowPreparer`): `fit(actor, host, captured, request)` after every rule and before SigV4, only fields that still hold the
+  captured value (`CsrfTokens.captured`), nothing marked as sent; `received(fit, …)` after the answer marks, logs and learns, unless the login
+  changed (generation + `AuthManager.authenticationEpoch`, so an Access login drops old tokens for live traffic too). `Fit.stale` = still the
+  captured token and never received by this actor → `access.evaluate.CsrfRefusal`: DENY→OK and ALLOW→SUSPICIOUS become REVIEW (not 401/404/5xx, not
+  when a deny indicator other than status/absence matches; also with the switch off); `Fit.spent` = warning. Shadow `Result.refusal` → "CSRF?".
 - Auth success/failure/keep-alive rules (Auth Provider, Session Handler standalone): `auth.runtime.AuthRuleMatcher` is the
   only matcher (login/refresh/validate via `AuthRuleEvaluator.firstMatch`, keep-alive, `TargetAuthFailureDetector`). It maps each rule
   to a Global Retry `RetryCondition` (`RetryRuleEvaluator`, `matchesValues` for `VARIABLE`). `AuthRuleOptions` (operator, group 0 = alone /

@@ -67,8 +67,15 @@ public final class ShadowStore {
         long size() { return request.length + response.length; }
     }
 
-    /** One actor's replay. {@code message} is null when nothing was sent; {@code error} says why. */
-    public record Result(String actorId, String actorName, Marker marker, Message message, String error) { }
+    /**
+     * One actor's replay. {@code message} is null when nothing was sent; {@code error} says why. {@code refusal} = why the answer may
+     * only be a refused CSRF token, else null.
+     */
+    public record Result(String actorId, String actorName, Marker marker, Message message, String error, String refusal) {
+        public Result(String actorId, String actorName, Marker marker, Message message, String error) {
+            this(actorId, actorName, marker, message, error, null);
+        }
+    }
 
     /** One original request and its replays, by actor id in column order. */
     public record Row(long id, long time, String method, String url, boolean secure, String host, int port, Message original,

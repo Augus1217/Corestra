@@ -2606,7 +2606,27 @@ public final class SessionManager {
     private final SessionCsrf csrf = new SessionCsrf(
             id -> profileById(resolve(id)).filter(SessionProfile::usesLinkedAuthProfile).flatMap(this::linkedProvider).filter(AuthProvider::enabled)
                     .map(AuthProvider::csrf).orElseGet(dev.nquangit.corestra.http.csrf.CsrfFields::disabled),
-            this::authenticationGeneration, id -> profileById(id).map(SessionProfile::name).orElse("Session Handler"));
+            this::authenticationGeneration, this::linkedLogin, id -> profileById(id).map(SessionProfile::name).orElse("Session Handler"),
+            this::csrfActor);
+
+    /** Login of the Auth Profile behind {@code profileId}; it also advances when Access Testing or Shadow logs that user in. */
+    private long linkedLogin(String profileId) {
+        String actor = profileById(profileId).map(SessionProfile::linkedAuthProfileId).orElse("");
+        return actor.isEmpty() || authManager == null ? 0L : authManager.authenticationEpoch(actor);
+    }
+
+    private SessionCsrf.Actor csrfActor(String authProfileId) {
+        var off = dev.nquangit.corestra.http.csrf.CsrfFields.disabled();
+        AuthProfile actor = accessRepository == null ? null : accessRepository.authProfile(authProfileId).orElse(null);
+        AuthProvider provider = actor == null || actor.manualAuth() ? null : accessRepository.authProvider(actor.providerId()).orElse(null);
+        if (provider == null) {
+            return new SessionCsrf.Actor("", off, "Corestra keeps no CSRF tokens for " + (actor != null && actor.anonymous() ? "Anonymous" : "a manual user"));
+        }
+        if (!provider.enabled() || !provider.csrf().enabled()) return new SessionCsrf.Actor("", provider.csrf(), "switch on \"Keep CSRF tokens fresh\" of Auth Provider '"
+                + provider.name() + "', then open the page that has the token with this user's session");
+        String profile = linkedProfileOf(authProfileId).map(SessionProfile::id).orElse("");
+        return new SessionCsrf.Actor(profile, provider.csrf(), profile.isEmpty() ? "this user has no Session profile, where its tokens are kept" : "");
+    }
 
     private Optional<SessionProfile> profileById(String id) {
         return repository.profile(id);

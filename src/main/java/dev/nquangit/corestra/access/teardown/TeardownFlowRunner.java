@@ -176,6 +176,11 @@ public final class TeardownFlowRunner {
         }
     }
 
+    /** Sets where the actors' own CSRF tokens come from. */
+    public void useCsrf(dev.nquangit.corestra.http.csrf.ActorCsrf tokens) {
+        authorizer.useCsrf(tokens);
+    }
+
     /**
      * Runs a configured teardown flow.
      *
@@ -568,8 +573,9 @@ public final class TeardownFlowRunner {
                     step.id(), "", "", 0, false, reason, Math.max(clock.millis(), startedAt));
             return new DirectStepExecution(false, reason, evidence, Map.of(), List.of());
         }
-        StoredRequestTemplate renderedTemplate = applyManualAuth(
+        var authorized = applyManualAuth(
                 renderedTemplate(template, mutation),
+                step.requestTemplate(),
                 teardownAuth,
                 provider,
                 targetDataProfile,
@@ -577,10 +583,12 @@ public final class TeardownFlowRunner {
                 scenario,
                 legacy,
                 renderMode);
+        StoredRequestTemplate renderedTemplate = authorized.request();
         String rawRequest = requestAdapter.rawRequest(renderedTemplate);
 
         try {
             HttpResponse response = httpClient.send(requestAdapter.toHttpRequest(renderedTemplate), step.sendModeOverride());
+            authorizer.received(authorized.csrf(), response);
             String rawResponse = rawResponse(response);
             Map<String, String> extractedVariables = extractedVariables(step, renderedTemplate, response);
             TeardownStepEvidence evidence = new TeardownStepEvidence(
@@ -648,8 +656,9 @@ public final class TeardownFlowRunner {
         return actor.manualAuth() ? null : workspace.authProviders().get(actor.providerId());
     }
 
-    private StoredRequestTemplate applyManualAuth(
+    private dev.nquangit.corestra.access.runner.AccessTargetRequestPreparer.Authorized applyManualAuth(
             StoredRequestTemplate request,
+            StoredRequestTemplate captured,
             AuthProfile authProfile,
             AuthProvider provider,
             DataProfile dataProfile,
@@ -658,11 +667,12 @@ public final class TeardownFlowRunner {
             Map<String, String> legacy,
             RenderMode renderMode) {
         if (authProfile == null) {
-            return request;
+            return new dev.nquangit.corestra.access.runner.AccessTargetRequestPreparer.Authorized(request,
+                    dev.nquangit.corestra.http.csrf.ActorCsrf.Fit.of(null));
         }
         ScopedVariableStore store = storeFactory.from(env, authProfile.state(), dataProfile, scenario, legacy);
         // Same identity as the row's own requests: provider injection, the actor's state, then SigV4 signing.
-        return authorizer.authorize(request, authProfile, provider, store,
+        return authorizer.authorize(request, captured, authProfile, provider, store,
                 Objects.requireNonNullElse(renderMode, RenderMode.STRICT), new ArrayList<>());
     }
 
@@ -768,8 +778,9 @@ public final class TeardownFlowRunner {
                 step.injectRules(),
                 variables,
                 new MutableHttpRequest(requestLine, template.headerLines(), template.wireBody(), template.authority()));
-        StoredRequestTemplate renderedTemplate = applyManualAuth(
+        var authorized = applyManualAuth(
                 renderedTemplate(template, mutation),
+                step.requestTemplate(),
                 teardownAuth,
                 provider,
                 targetDataProfile,
@@ -777,6 +788,7 @@ public final class TeardownFlowRunner {
                 scenario,
                 legacy,
                 renderMode);
+        StoredRequestTemplate renderedTemplate = authorized.request();
         return new DryRenderedStep(
                 requestAdapter == null
                         ? buildRenderedRequest(
