@@ -2616,11 +2616,10 @@ public final class SessionManager {
     }
 
     private SessionCsrf.Actor csrfActor(String authProfileId) {
-        var off = dev.nquangit.corestra.http.csrf.CsrfFields.disabled();
         AuthProfile actor = accessRepository == null ? null : accessRepository.authProfile(authProfileId).orElse(null);
-        AuthProvider provider = actor == null || actor.manualAuth() ? null : accessRepository.authProvider(actor.providerId()).orElse(null);
-        if (provider == null) {
-            return new SessionCsrf.Actor("", off, "Corestra keeps no CSRF tokens for " + (actor != null && actor.anonymous() ? "Anonymous" : "a manual user"));
+        AuthProvider provider = actor == null ? null : accessRepository.authProvider(actor.anonymous() ? actor.anonymousOf() : actor.providerId()).orElse(null);
+        if (provider == null || actor.manualAuth()) {
+            return new SessionCsrf.Actor("", provider == null ? dev.nquangit.corestra.http.csrf.CsrfFields.disabled() : provider.csrf(), "Corestra keeps no CSRF tokens for " + (actor != null && actor.anonymous() ? "Anonymous" : "a manual user"));
         }
         if (!provider.enabled() || !provider.csrf().enabled()) return new SessionCsrf.Actor("", provider.csrf(), "switch on \"Keep CSRF tokens fresh\" of Auth Provider '"
                 + provider.name() + "', then open the page that has the token with this user's session");

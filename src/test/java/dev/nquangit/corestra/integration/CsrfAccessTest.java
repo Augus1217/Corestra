@@ -114,6 +114,7 @@ class CsrfAccessTest {
     private final SessionProfileRepository profiles = new SessionProfileRepository();
     private final CorestraLog log = new CorestraLog();
     private final List<FlowDefinition> teardowns = new ArrayList<>();
+    private volatile String newSid;
     private volatile Function<HttpRequest, HttpResponse> server = request -> status(403, "");
     private MontoyaObjectFactory previous;
     private SessionManager manager;
@@ -136,7 +137,7 @@ class CsrfAccessTest {
         ExtractionService extraction = new ExtractionService();
         InjectionService injection = new InjectionService();
         auth = new AuthManager(access, (flowId, actor, provider, env, purpose, mode) -> AuthFlowRunResult.executed(
-                true, "ok", 200, Map.of("sid", actor.id()), "HTTP/1.1 200 OK\r\n\r\n", List.of()), new AuthRuleEvaluator(), CLOCK);
+                true, "ok", 200, Map.of("sid", newSid == null ? actor.id() : newSid), "HTTP/1.1 200 OK\r\n\r\n", List.of()), new AuthRuleEvaluator(), CLOCK);
         manager = new SessionManager(profiles, List::of, new FlowEngine(extraction, injection, request -> {
             throw new AssertionError("no standalone login");
         }), extraction, CLOCK, access, auth, new AuthInjectionRuleRenderer());
@@ -292,6 +293,57 @@ class CsrfAccessTest {
     }
 
     @Test
+    void aLoginWhileAFlowTargetRunsProvesNothingAndItsPagesTeachNothing() {
+        server = request -> {
+            if (request.path().equals("/first")) { newSid = "second"; login("bob"); }
+            return request.path().equals("/pay") ? status(403, "") : page("from-" + request.headerValue("Cookie"));
+        };
+        FlowDefinition flow = flow("pay", step("first", request("GET", "/first", "")), step("form", request("GET", "/form", "")), step("target", form("_token=alices")));
+        access.saveFlowTarget(new AccessFlowTarget("ft", "Pay", flow, flow.id(), flow.name(), "", "target", true, List.of()));
+        var row = runner.run(row("bob", AccessTargetType.FLOW_TARGET, "ft", ExpectedResult.DENY, TeardownConfig.none()), access.snapshot(),
+                Map.of(), Map.of(), Map.of(), RenderMode.STRICT).result();
+        assertEquals(Verdict.REVIEW, row.verdict());
+        assertTrue(row.reason().contains("this user was logged in again while the flow ran"), row.reason());
+
+        assertEquals(Verdict.REVIEW, run("bob", ExpectedResult.DENY, form("_token=alices")).verdict());
+        assertEquals("_token=alices", sent.getLast().bodyToString(), "the page of the old session taught nothing");
+    }
+
+    @Test
+    void aValidationThatBringsAnotherSessionDropsTheTokensAndOneThatDoesNotKeepsThem() {
+        access.saveAuthProvider(new AuthProvider("shop", "Shop", "", true, "login", "", "validate", List.of(cookieRule()), List.of(), List.of(), null, null)
+                .withCsrf(new CsrfFields(true, CsrfFields.COMMON)));
+        knows("bob", "bobs");
+        for (String sid : List.of("bob", "other")) {
+            newSid = sid;
+            assertFalse(auth.run("bob", dev.nquangit.corestra.auth.runtime.AuthFlowPurpose.VALIDATE).failed());
+            run("bob", ExpectedResult.DENY, form("_token=alices"));
+            assertEquals(sid.equals("bob") ? "_token=bobs" : "_token=alices", sent.getLast().bodyToString());
+        }
+    }
+
+    @Test
+    void aCapturedTokenThatRepeaterSentAndThePageRepeatedIsNotTheActors() {
+        var asBob = new InjectionService.MutableHttpRequest("POST /pay HTTP/1.1", List.of(FORM), "_token=alices");
+        manager.csrf().apply("bob", "api.test", asBob, List.of(), false, true);
+        manager.csrf().learn("bob", 0, manager.csrf().epoch("bob"), "api.test", "/pay", List.of(), List.of("Content-Type: text/html"),
+                "<form><input name=_token value=alices></form>");
+        assertEquals(Verdict.REVIEW, run("bob", ExpectedResult.DENY, form("_token=alices")).verdict());
+
+        knows("bob", "alices"); // now a page showed it by itself
+        assertEquals(Verdict.OK, run("bob", ExpectedResult.DENY, form("_token=alices")).verdict());
+    }
+
+    @Test
+    void theActorsOwnTokenWrittenByARuleIsLearnedFromItsPage() {
+        provider(true, cookieRule(), new AuthInjectionRule("h", "H", true, AuthInjectionLocation.HEADER, "X-CSRF-Token", "bobs", AuthInjectionMode.OVERRIDE));
+        server = request -> page("bobs");
+        run("bob", ExpectedResult.ALLOW, request("GET", "/form", ""));
+        run("bob", ExpectedResult.DENY, form("_token=alices"));
+        assertEquals("_token=bobs", sent.getLast().bodyToString());
+    }
+
+    @Test
     void aFlowTargetWhosePageBroughtNoTokenIsNotProven() {
         FlowDefinition flow = flow("pay", step("target", form("_token=alices")));
         access.saveFlowTarget(new AccessFlowTarget("ft", "Pay", flow, flow.id(), flow.name(), "", "target", true, List.of()));
@@ -380,6 +432,50 @@ class CsrfAccessTest {
         assertEquals(verdict == Verdict.OK ? 1 : 0, row.warnings().size());
     }
 
+    /** method path status, then /pay again with 403. */
+    @ParameterizedTest
+    @CsvSource({"POST /pay 200;POST /admin 302, REVIEW", "POST /admin 302;POST /pay 200, REVIEW", "GET /list 200;POST /pay 200, REVIEW",
+            "GET /pay 200, OK", "POST /pay 200;POST /admin 200, OK"})
+    void aUsedTokenIsRememberedWhateverElseWasSentWithIt(String before, Verdict verdict) {
+        knows("bob", "bobs");
+        for (String step : before.split(";")) {
+            String[] parts = step.split(" ");
+            server = request -> status(Integer.parseInt(parts[2]), "");
+            run("bob", ExpectedResult.DENY, parts[0].equals("GET") ? request("GET", parts[1], "", "X-CSRF-Token: alices") : request("POST", parts[1], "_token=alices", FORM));
+        }
+        server = request -> status(403, "");
+        AccessTestResult row = run("bob", ExpectedResult.DENY, form("_token=alices"));
+        assertEquals("_token=bobs", sent.getLast().bodyToString());
+        assertEquals(verdict, row.verdict(), row.reason());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"anonymous, true", "anonymous, false", "bob, false"})
+    void aFieldOnlyTheProviderNamesIsKnownForEveryActorOfIt(String actor, boolean on) {
+        access.saveAuthProvider(access.authProvider("shop").orElseThrow().withCsrf(new CsrfFields(on, List.of("my_csrf", "token"))));
+        for (String field : List.of("my_csrf", "token")) {
+            AccessTestResult row = run(actor, ExpectedResult.DENY, form(field + "=alices"));
+            assertEquals(field + "=alices", sent.getLast().bodyToString());
+            assertEquals(Verdict.REVIEW, row.verdict(), field);
+        }
+    }
+
+    @Test
+    void aGuessThatWorkedTwiceHereIsNoLongerAGuess() {
+        learn("bob", List.of("Content-Type: text/html", "Set-Cookie: csrftoken=c1; Path=/"), "<form action=/comment><input name=_token value=other></form>");
+        server = request -> status(200, "");
+        for (int i = 0; i < 2; i++) run("bob", ExpectedResult.ALLOW, form("_token=alices"));
+        server = request -> status(403, "");
+        assertEquals(Verdict.OK, run("bob", ExpectedResult.DENY, form("_token=alices")).verdict());
+    }
+
+    @Test
+    void aCookieTheAnswerOnlyRepeatsIsNotTheActors() {
+        server = request -> response("HTTP/1.1 403 X\r\nSet-Cookie: csrftoken=alices%3D\r\n\r\n");
+        for (int i = 0; i < 2; i++) assertEquals(Verdict.REVIEW, run("bob", ExpectedResult.DENY,
+                request("POST", "/pay", "csrfmiddlewaretoken=masked", FORM, "Cookie: sid=alice; csrftoken=alices%3D")).verdict());
+    }
+
     @Test
     void aTokenTakenTwiceIsNoOneTimeToken() {
         knows("bob", "bobs");
@@ -463,18 +559,18 @@ class CsrfAccessTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"STATUS_CODE, 200", "STATUS_CODE, 403", "BODY_NOT_CONTAINS, balance", "BODY_CONTAINS, owner"})
+    @CsvSource({"STATUS_CODE, 200", "STATUS_CODE, 403", "BODY_NOT_CONTAINS, balance", "BODY_CONTAINS, owner", "BODY_CONTAINS, !balance"})
     void aPostCheckRefusedWithTheCapturedTokenProvesNothingUnlessItsTextDoes(PostCheckAssertionType type, String expected) {
         server = request -> request.path().equals("/undo") ? status(403, "not the owner") : status(404, "");
         access.saveTemplate(new AccessRequestTemplate("undo", "Undo", request("POST", "/undo", "_token=alices", FORM), Set.of(), OperationMetadata.unknown(), "", "", "", true));
         AccessTestCase plain = row("bob", AccessTargetType.REQUEST_TEMPLATE, "t", ExpectedResult.DENY, TeardownConfig.none());
         template(form("_token=alices"));
         var check = new PostCheckRequest("p", "Undo", true, "undo", "", PostCheckAuthBinding.TARGET_ACTOR, "", "",
-                List.of(new PostCheckAssertion("a", "a", true, type, "", expected, false)));
+                List.of(new PostCheckAssertion("a", "a", true, type, "", expected.replace("!", ""), expected.startsWith("!"))));
         AccessTestResult row = runner.run(new AccessTestCase(plain.id(), plain.name(), plain.targetType(), plain.templateId(), "", "", "", plain.setup(), plain.target(),
                 plain.expected(), "", List.of(), List.of(check), TeardownConfig.none(), true, RunStatus.PENDING, 0L), access.snapshot(), Map.of(), Map.of(), Map.of(),
                 RenderMode.STRICT).result();
-        assertEquals(type == PostCheckAssertionType.BODY_CONTAINS ? Verdict.OK : Verdict.REVIEW, row.verdict(), row.reason() + row.warnings());
+        assertEquals(expected.equals("owner") ? Verdict.OK : Verdict.REVIEW, row.verdict(), row.reason() + row.warnings());
     }
 
     @ParameterizedTest

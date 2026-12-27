@@ -3,6 +3,7 @@ package dev.nquangit.corestra.http.csrf;
 import dev.nquangit.corestra.http.inject.InjectionService.MutableHttpRequest;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * CSRF tokens for the requests Corestra itself sends as one Auth Profile (Access Testing, Shadow replay): a captured request
@@ -31,11 +32,19 @@ public interface ActorCsrf {
      * @param doubt      a weaker reason a refusal may still be the CSRF check, for a warning; blank = none
      * @param session    Session profile the tokens belong to; blank = none, the answer is not read
      * @param fields     its CSRF fields, null without a session
+     * @param foreign    captured tokens it still carries, which are not this session's even when the answer repeats them
      * @param generation login of that session ({@code epoch} = of its Auth Profile)
      */
-    record Fit(MutableHttpRequest request, List<String> replaced, String stale, String doubt, String session, CsrfFields fields, long generation, long epoch, String host) {
+    record Fit(MutableHttpRequest request, List<String> replaced, String stale, String doubt, String session, CsrfFields fields, Set<String> foreign,
+               long generation, long epoch, String host) {
         public static Fit of(MutableHttpRequest request) {
-            return new Fit(request, List.of(), "", "", "", null, 0, 0, "");
+            return new Fit(request, List.of(), "", "", "", null, Set.of(), 0, 0, "");
+        }
+
+        /** This request, sent with a session that another login has replaced since. */
+        public Fit outdated() {
+            return new Fit(request, replaced, "this user was logged in again while the flow ran, and its tokens are of the new login; run it again", "", "", null,
+                    Set.of(), 0, 0, host);
         }
 
         /** Whether an answer with these header lines has a body worth reading. */

@@ -37,6 +37,11 @@ public final class CsrfRefusal {
                 + " may be the CSRF check, because " + csrf.stale();
     }
 
+    /** The weaker reason, for a warning, or blank. */
+    public static String doubt(int status, ActorCsrf.Fit csrf) {
+        return status < 400 || !ActorCsrf.mayRefuseToken(status) || csrf.doubt().isEmpty() ? "" : "HTTP " + status + " may be the CSRF check: " + csrf.doubt();
+    }
+
     /** Whether {@code reason} was written by {@link #checked}. */
     public static boolean unproven(String reason) {
         return reason != null && reason.startsWith(UNPROVEN);

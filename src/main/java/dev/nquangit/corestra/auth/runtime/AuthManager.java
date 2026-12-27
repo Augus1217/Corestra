@@ -210,6 +210,13 @@ public final class AuthManager {
         return stored == null ? 0 : stored.get();
     }
 
+    /** After a keep-alive or validation, which now and then answers with another session. */
+    private void stored(AuthState before, AuthProfile after) {
+        accessRepository.saveAuthProfile(after);
+        AuthState now = after.state();
+        if (!before.variables().equals(now.variables()) || !before.headers().equals(now.headers()) || !before.cookies().equals(now.cookies())) sessionStored(after.id());
+    }
+
     private void sessionStored(String profileId) {
         storedSessions.computeIfAbsent(profileId, ignored -> new AtomicLong()).incrementAndGet();
     }
@@ -268,7 +275,7 @@ public final class AuthManager {
                         ? "found the session expired" : "failed", evaluation.reason());
         if (evaluation.outcome() == AuthKeepAliveEvaluator.Outcome.ALIVE) {
             AuthProfile updated = updateAuthState(profile, provider, run);
-            accessRepository.saveAuthProfile(updated);
+            stored(profile.state(), updated);
             keepAliveBackoffs.remove(profile.id());
             return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.KEPT_ALIVE,
                     evaluation.reason(), updated, evaluation.warnings());
@@ -759,7 +766,7 @@ public final class AuthManager {
                     Optional.of(profile), validate.warnings());
         }
         AuthProfile updated = updateAuthState(profile, provider, validate.runResult());
-        accessRepository.saveAuthProfile(updated);
+        stored(profile.state(), updated);
         return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.VALID, validate.reason(), updated,
                 validate.warnings());
     }
@@ -793,7 +800,7 @@ public final class AuthManager {
                     Optional.of(profile), evaluation.warnings());
         }
         AuthProfile updated = updateAuthState(profile, provider, run);
-        accessRepository.saveAuthProfile(updated);
+        stored(profile.state(), updated);
         keepAliveBackoffs.remove(profile.id());
         return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.KEPT_ALIVE, evaluation.reason(), updated,
                 evaluation.warnings());
@@ -903,7 +910,7 @@ public final class AuthManager {
         FlowAttempt validate = attempt(provider.validateFlowId(), profile, provider, env, AuthFlowPurpose.VALIDATE, renderMode);
         if (validate.success()) {
             AuthProfile updated = updateAuthState(profile, provider, validate.runResult());
-            accessRepository.saveAuthProfile(updated);
+            stored(profile.state(), updated);
             return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.VALID,
                     validate.reason(), updated, validate.warnings());
         }

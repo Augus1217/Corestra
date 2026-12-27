@@ -137,18 +137,20 @@ Request capture từ Alice mang CSRF token của Alice. Gửi bằng Bob thì se
 - Token lấy từ mọi response của session đó: trang bạn mở, Repeater, Manual Testing, và cả response của các row/step trước (trừ Setup flow). Một Flow Target
   có step GET trang rồi step POST là đủ. Corestra không tự mở trang.
 - Khi actor đăng nhập lại (kể cả do Access Testing), token của lần đăng nhập cũ bị bỏ.
-- Request vẫn còn token đã capture mà bị từ chối (4xx, trừ 401 và 404) thì row là **REVIEW**, lý do `Refused, but not proven: …`. Điều này
+- Request vẫn còn token đã capture mà bị từ chối (4xx, trừ 401 và 404, hoặc redirect mà evaluation profile coi là từ chối) thì row là **REVIEW**, lý do `Refused, but not proven: …`. Điều này
   áp dụng cả khi switch tắt, với Anonymous và Manual profile. Race với giới hạn số lần thành công cũng vậy khi không worker nào thành công.
 - Token chỉ là phỏng đoán (lấy từ form khác, app có thể cấp token theo từng form), hoặc request thiếu cookie CSRF đi cùng token, cũng cho
-  **REVIEW**. Lý do nói cần mở trang nào.
+  **REVIEW**. Với token phỏng đoán, lý do nói cần mở trang nào; với cookie thiếu, lý do nêu tên cookie (Corestra không tự thêm cookie).
 - GET/HEAD/OPTIONS: token trong query được xét như trên; header CSRF cũ chỉ thêm cảnh báo, vì ít app kiểm tra header khi đọc.
 - Post-check bị từ chối theo cách này cũng là REVIEW, trừ khi có assertion khớp nội dung response (`BODY_CONTAINS`, JSON…).
 - Trang chỉ lặp lại token đã capture thì không được tính là token của actor.
+- Manual profile không có Auth Provider nên không có **Token fields**: chỉ nhận ra các tên field phổ biến.
+- User đăng nhập lại trong lúc một Flow Target đang chạy: row là **REVIEW**, chạy lại là được.
 - Để kết luận mà không cần token: thêm Deny Indicator khớp nội dung từ chối quyền của app, hoặc header `X-Corestra-Csrf: keep` vào
   template nếu bạn cố ý gửi đúng token đó.
 - Đường dẫn này đã nhận token đó một lần (2xx/3xx), nay lại từ chối: **REVIEW**, vì token có thể chỉ dùng một lần. Mở lại trang có token rồi chạy lại;
-  nhờ vậy Retest không báo "Fixed" nhầm.
-- Token đã gửi một lần (và server chưa từng nhận nó hai lần): row giữ verdict, thêm cảnh báo (Shadow: ở dòng chi tiết) rằng app dùng token một lần thì cần mở lại trang.
+  nhờ vậy Retest không báo "Fixed" nhầm. Endpoint dùng chung một đường dẫn (vd `/graphql`) có thể ra REVIEW như vậy cho tới khi token được nhận lần hai.
+- Token đã gửi một lần (và server chưa từng nhận nó hai lần) mà request bị từ chối: row giữ verdict, thêm cảnh báo (Shadow: ở dòng chi tiết) rằng app dùng token một lần thì cần mở lại trang.
 
 **Giới hạn:**
 

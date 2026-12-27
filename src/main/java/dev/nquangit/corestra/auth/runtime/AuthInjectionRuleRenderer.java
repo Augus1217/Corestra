@@ -225,7 +225,7 @@ public final class AuthInjectionRuleRenderer {
             });
         }
         IdentityScrubber scrubber = new IdentityScrubber(headers, query, cookies);
-        return provider == null || !provider.csrf().enabled() ? scrubber : scrubber.keeping(provider.csrf().names());
+        return provider == null ? scrubber : scrubber.keeping(provider.csrf().names());
     }
 
     private static boolean hasPlaceholder(String value) {

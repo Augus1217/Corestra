@@ -127,7 +127,7 @@ public final class SessionCsrf implements ActorCsrf {
         Actor actor = actors.apply(actorId);
         List<String> names = actor.fields().names();
         List<CsrfTokens.Field> old = CsrfTokens.captured(names, captured, request);
-        if (!actor.none().isEmpty()) return new Fit(request, List.of(), stale(old, request, List.of(actor.none())), read(old, request), "", null, 0, 0, host);
+        if (!actor.none().isEmpty()) return new Fit(request, List.of(), stale(old, request, List.of(actor.none())), read(old, request), "", null, Set.of(), 0, 0, host);
         long login = generation.applyAsLong(actor.profileId());
         Held held = held(actor.profileId(), login);
         CsrfTokens tokens = held.tokens();
@@ -145,7 +145,8 @@ public final class SessionCsrf implements ActorCsrf {
             notes = Stream.concat(applied.missing().stream(), applied.kept().stream()).toList();
         }
         MutableHttpRequest sent = fitted;
-        List<CsrfTokens.Field> left = CsrfTokens.captured(names, captured, sent).stream().filter(field -> !tokens.received(field.value())).toList();
+        List<CsrfTokens.Field> left = Stream.concat(CsrfTokens.captured(names, captured, sent).stream().filter(field -> !tokens.received(field.value())),
+                CsrfTokens.fields(names, sent).stream().filter(field -> tokens.echoed(field.value()))).distinct().toList();
         String stale = stale(left, sent, notes);
         if (stale.isEmpty() && old.stream().anyMatch(field -> field.checked(sent))) stale = String.join("; ", doubts);
         if (stale.isEmpty()) stale = CsrfTokens.fields(names, sent).stream().filter(field -> field.checked(sent) && tokens.usedUp(field.value(), sent)).findFirst()
@@ -154,7 +155,8 @@ public final class SessionCsrf implements ActorCsrf {
         String spent = CsrfTokens.fields(names, sent).stream().filter(field -> field.checked(sent) && tokens.spent(field.value())).findFirst()
                 .map(field -> "this user's " + field.name() + " was already sent once, and some apps take a token only once; open the page that has it "
                         + "again and rerun").orElse("");
-        return new Fit(sent, replaced, stale, spent.isEmpty() ? read(left, sent) : spent, actor.profileId(), actor.fields(), held.generation(), held.epoch(), host);
+        return new Fit(sent, replaced, stale, spent.isEmpty() ? read(left, sent) : spent, actor.profileId(), actor.fields(),
+                tokens.foreign(names, captured, sent), held.generation(), held.epoch(), host);
     }
 
     /** {@code why} = what is known about the fields; a line that starts with the field's name is the best answer. */
@@ -180,10 +182,8 @@ public final class SessionCsrf implements ActorCsrf {
                 CorestraLog.details("Request", fit.request().requestLine(), "Host", fit.host()));
         Held held = held(fit.session(), generation.applyAsLong(fit.session()));
         if (held.generation() != fit.generation() || held.epoch() != fit.epoch()) return;
-        Set<String> foreign = CsrfTokens.fields(fit.fields().names(), fit.request()).stream().map(CsrfTokens.Field::value)
-                .filter(value -> !held.tokens().received(value)).collect(Collectors.toSet());
         held.tokens().sent(fit.fields().names(), fit.request(), status);
-        learn(fit.session(), held.tokens(), fit.fields(), fit.host(), line.length > 1 ? line[1] : "/", fit.request().headers(), foreign, headers, body);
+        learn(fit.session(), held.tokens(), fit.fields(), fit.host(), line.length > 1 ? line[1] : "/", fit.request().headers(), fit.foreign(), headers, body);
     }
 
     /** Whether the profile's Auth Provider replaces CSRF tokens. */

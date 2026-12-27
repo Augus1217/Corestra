@@ -316,6 +316,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
             }
             decision.profileId = plan.profileId();
             decision.selectedId = selectedId;
+            long epoch = sessionManager.csrf().epoch(plan.profileId());
             List<InjectRule> rules = plan.rules();
             MutableHttpRequest mutable = new MutableHttpRequest(
                     decision.request.method() + " " + requestPath(decision.request) + " "
@@ -325,7 +326,6 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
             // Repeater request templates: {{auth.*}}, {{credentials.*}}, {{session.*}}, {{totp:...}} written in the
             // request resolve from the session chosen for this send, before its injection rules run.
             // CSRF fields first, so a value the user typed as {{…}} or an injection rule sets wins over the automatic one.
-            long epoch = sessionManager.csrf().epoch(plan.profileId());
             CsrfTokens.Applied csrf = sessionManager.csrf().apply(plan.profileId(), csrfHost(context), mutable, rules,
                     context.toolTypeName().equals("PROXY"), true);
             noteCsrf(requestToBeSent.messageId(), context.toolTypeName(), csrf);
@@ -786,13 +786,13 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         }
         try {
             SessionInjectionPlan plan = sessionManager.prepareInjectionRules(profile.get(), context);
+            long epoch = sessionManager.csrf().epoch(plan.profileId());
             if (!plan.ready() && sessionManager.liveResendPolicy(plan.profileId()).map(policy -> policy.policy().notReady())
                     .orElse(LiveResendPolicy.NotReady.BLOCK) != LiveResendPolicy.NotReady.SEND) {
                 log(CorestraLog.Level.WARN, "Not resent: session '" + profile.get().name() + "' not ready (" + plan.notReady() + ")",
                         () -> CorestraLog.details("Request", live.describe()));
                 return Optional.empty();
             }
-            long epoch = sessionManager.csrf().epoch(plan.profileId());
             CsrfTokens.Applied csrf = marker.before() == null ? null : sessionManager.csrf().apply(plan.profileId(), csrfHost(context),
                     marker.before().restore(initiating), plan.rules(), false, true);
             MutableHttpRequest mutable = csrf != null ? renderTemplates(csrf.request(), plan.profileId(), context).request()

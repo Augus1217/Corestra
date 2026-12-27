@@ -319,6 +319,7 @@ final class FlowTargetRunner {
         boolean requestSent = false;
         boolean targetRendered = false;
         boolean fullFlowMode = flowTarget.runMode() == FlowTargetRunMode.FULL_FLOW_EVALUATE_STEP;
+        Long login = null; // every step is sent with the session the flow started with
 
         for (FlowStep step : steps) {
             boolean isTarget = step.id().equals(flowTarget.targetStepId());
@@ -327,6 +328,12 @@ final class FlowTargetRunner {
             try {
                 preparation = prepareFlowStep(flowTarget.inlineTemplates() ? inlineStep(step, context, inlineOverrides) : step, step.requestTemplate(),
                         context, authProfile, authProvider, store, mode, warnings);
+                if (!preparation.csrf().session().isEmpty()) {
+                    if (login == null) login = preparation.csrf().epoch();
+                    else if (login != preparation.csrf().epoch()) {
+                        preparation = new StepPreparation(preparation.request(), preparation.rawRequest(), preparation.csrf().outdated());
+                    }
+                }
             } catch (IllegalArgumentException exception) {
                 if (!flowTarget.inlineTemplates()) {
                     throw exception;

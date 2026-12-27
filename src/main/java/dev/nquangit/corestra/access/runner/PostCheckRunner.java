@@ -299,8 +299,9 @@ final class PostCheckRunner {
             boolean noAssertions = assertionResults.isEmpty();
             // A match in the answer's own content shows what was refused; a status or something absent does not.
             boolean content = allPassed && postCheck.assertions().stream().anyMatch(assertion -> assertion.enabled()
-                    && assertion.type() != PostCheckAssertionType.STATUS_CODE && !assertion.type().name().contains("_NOT_"));
+                    && !assertion.negate() && assertion.type() != PostCheckAssertionType.STATUS_CODE && !assertion.type().name().contains("_NOT_"));
             String unproven = noAssertions || content ? "" : CsrfRefusal.unproven(sent.response().statusCode(), sent.csrf());
+            String doubt = noAssertions || content || !unproven.isEmpty() ? "" : CsrfRefusal.doubt(sent.response().statusCode(), sent.csrf());
             Verdict verdict = noAssertions || !unproven.isEmpty() ? Verdict.REVIEW : allPassed ? Verdict.OK : Verdict.SUSPICIOUS;
             String reason = !unproven.isEmpty() ? unproven : noAssertions ? "No enabled post-check assertions configured"
                     : allPassed ? "Post-check assertions passed" : "Post-check assertion failed";
@@ -310,6 +311,7 @@ final class PostCheckRunner {
             if (noAssertions) {
                 warnings.add("Post-check '" + postCheck.name() + "' has no enabled assertions");
             }
+            if (!doubt.isEmpty()) warnings.add("Post-check '" + postCheck.name() + "': " + doubt);
             if (!unproven.isEmpty()) warnings.add("Post-check '" + postCheck.name() + "': " + unproven);
             if (!allPassed && !noAssertions) {
                 assertionResults.stream()
