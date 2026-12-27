@@ -141,4 +141,38 @@ class MontoyaSocketConnectorTest {
         var failure = assertThrows(IllegalStateException.class, () -> connector.open(UPGRADE, null));
         assertEquals("Burp could not open the WebSocket: non upgrade response", failure.getMessage());
     }
+
+    @Test void theUpgradeAnswerIsHandedOnAlsoWhenNoSocketOpensAndAFailureThereKeepsTheSocket() {
+        CorestraTrafficOrigin origin = new CorestraTrafficOrigin();
+        origin.activate();
+        String raw = "HTTP/1.1 101 Switching\r\nSet-Cookie: sid=2; Path=/\r\n\r\n";
+        List<String> answers = new ArrayList<>();
+        ExtensionWebSocket socket = ManualTestMessages.proxy(ExtensionWebSocket.class, (p, m, a) -> null);
+        for (boolean opened : new boolean[]{true, false}) {
+            MontoyaSocketConnector connector = new MontoyaSocketConnector(request -> ManualTestMessages.proxy(ExtensionWebSocketCreation.class,
+                    (p, m, a) -> switch (m.getName()) {
+                        case "status" -> opened ? ExtensionWebSocketCreationStatus.SUCCESS : ExtensionWebSocketCreationStatus.NON_UPGRADE_RESPONSE;
+                        case "webSocket" -> opened ? Optional.of(socket) : Optional.empty();
+                        case "upgradeResponse" -> Optional.of(ManualTestMessages.proxy(burp.api.montoya.http.message.responses.HttpResponse.class,
+                                (q, n, b) -> switch (n.getName()) {
+                                    case "toByteArray" -> ManualTestMessages.bytes(raw.getBytes(StandardCharsets.ISO_8859_1));
+                                    case "statusCode" -> (short) 101;
+                                    default -> "";
+                                }));
+                        default -> null;
+                    }), origin);
+            ActorSockets.Listener listener = new ActorSockets.Listener() {
+                @Override public void answered(byte[] response) {
+                    answers.add(new String(response, StandardCharsets.ISO_8859_1));
+                    throw new IllegalStateException("not read");
+                }
+                @Override public void text(String text) { }
+                @Override public void binary(byte[] payload) { }
+                @Override public void closed() { }
+            };
+            if (opened) connector.open(UPGRADE, listener);
+            else assertThrows(IllegalStateException.class, () -> connector.open(UPGRADE, listener));
+        }
+        assertEquals(List.of(raw, raw), answers);
+    }
 }

@@ -88,7 +88,7 @@ public final class AccessTables {
      * Makes {@code model} show {@code rows}, told apart by {@code idColumn}, touching only what changed: the selection,
      * the scroll position and cells that stayed the same are left alone.
      */
-    static void sync(DefaultTableModel model, int idColumn, List<Object[]> rows) {
+    public static void sync(DefaultTableModel model, int idColumn, List<Object[]> rows) {
         Set<Object> ids = rows.stream().map(row -> row[idColumn]).collect(Collectors.toSet());
         for (int row = model.getRowCount() - 1; row >= 0; row--) {
             if (!ids.contains(model.getValueAt(row, idColumn))) model.removeRow(row);
@@ -109,7 +109,7 @@ public final class AccessTables {
     }
 
     /** A cell whose cut text is in its tooltip; {@code middle} cuts the middle, because the end tells two paths apart. */
-    static DefaultTableCellRenderer cutText(boolean middle) {
+    public static DefaultTableCellRenderer cutText(boolean middle) {
         return new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable table, Object value, boolean selected, boolean focus,
@@ -223,7 +223,7 @@ public final class AccessTables {
     }
 
     /** Preferred widths of the shown columns, in order; the "Enabled" switch column keeps room for the row's "⋯" beside it. */
-    static void widths(JTable table, int... widths) {
+    public static void widths(JTable table, int... widths) {
         for (int view = 0; view < widths.length; view++) {
             TableColumn column = table.getColumnModel().getColumn(view);
             column.setPreferredWidth(widths[view]);
@@ -231,6 +231,22 @@ public final class AccessTables {
                 column.setMinWidth(widths[view]);
                 column.setMaxWidth(widths[view]);
             }
+        }
+    }
+
+    /** Preferred widths at the current font: the widest text of {@code columns}, 16 characters for the others, whose values have any length. */
+    public static void fit(JTable table, int... columns) {
+        for (int view = 0; view < table.getColumnCount(); view++) {
+            table.getColumnModel().getColumn(view).setPreferredWidth(16 * table.getFontMetrics(table.getFont()).charWidth('0'));
+        }
+        for (int view : columns) {
+            TableColumn column = table.getColumnModel().getColumn(view);
+            int width = table.getTableHeader().getDefaultRenderer().getTableCellRendererComponent(table, column.getHeaderValue(), false, false, -1, view)
+                    .getPreferredSize().width;
+            for (int row = 0; row < table.getRowCount(); row++) {
+                width = Math.max(width, table.prepareRenderer(table.getCellRenderer(row, view), row, view).getPreferredSize().width);
+            }
+            column.setPreferredWidth(width + table.getIntercellSpacing().width + 2);
         }
     }
 

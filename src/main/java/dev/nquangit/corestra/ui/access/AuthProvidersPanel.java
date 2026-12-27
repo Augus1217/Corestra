@@ -1197,9 +1197,8 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                         .append(" → {{auth.").append(output.key()).append("}}")
                         .append("  [").append(output.purpose()).append(" / ").append(output.stepName()).append("]\n"));
             }
-            if (!analysis.suggestions().isEmpty()) {
-                text.append("Suggested target rules: ").append(analysis.suggestions().size()).append('\n');
-            }
+            long missing = analysis.suggestions().stream().filter(rule -> !injectionRules.hasRule(rule.location(), rule.target())).count();
+            if (missing > 0) text.append("Suggested target rules: ").append(missing).append('\n');
             for (AuthProviderFlowIssue issue : analysis.issues()) {
                 text.append(issue.severity() == Severity.ERROR ? "ERROR: " : "WARNING: ")
                         .append(issue.title()).append(" — ").append(issue.detail()).append('\n');
@@ -1381,7 +1380,10 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
 
         private void addAllCookies() {
             if (allCookiesRow() >= 0) showAllCookies(allCookiesRow());
-            else addPreset(AuthInjectionLocation.COOKIE_JAR, "", ALL_COOKIES);
+            else {
+                addPreset(AuthInjectionLocation.COOKIE_JAR, "", ALL_COOKIES);
+                AccessTables.fit(table, 0, 1, 2, 4);
+            }
         }
 
         private boolean allCookies(int row) {
@@ -1410,8 +1412,8 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                 String text = !all ? value instanceof Enum<?> constant ? EnumLabels.label(constant) : value == null ? "" : value.toString()
                         : field == 2 ? "each to its own host" : field == 3 ? "the newest values" : "";
                 super.getTableCellRendererComponent(owner, text, selected, focused, row, column);
-                setToolTipText(!all ? null : field == 2 ? "A cookie goes to the host and path it was set for, as in a browser"
-                        : field == 3 ? "The cookies the login sets, kept up to date from later answers" : null);
+                setToolTipText(!all ? null : field == 2 ? "Each to its own host: a cookie goes to the host and path it was set for, as in a browser"
+                        : field == 3 ? "The newest values: the cookies the login sets, kept up to date from later answers" : null);
                 if (!selected) setForeground(all ? UiPalette.muted() : owner.getForeground());
                 return this;
             }
@@ -1488,6 +1490,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                         rule.mode(),
                         rule.id()}));
             }
+            if (allCookiesRow() >= 0) AccessTables.fit(table, 0, 1, 2, 4); // what such a rule does is written out in its cells
         }
 
         private void addPreset(AuthInjectionLocation location, String target, String template) {

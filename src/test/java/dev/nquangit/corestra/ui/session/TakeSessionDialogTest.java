@@ -105,6 +105,44 @@ class TakeSessionDialogTest {
         }
     }
 
+    @Test
+    void nothingIsStoredWhenTheSessionChangedWhileTheWindowWasOpen() throws Exception {
+        InMemoryAccessRepository access = new InMemoryAccessRepository();
+        access.saveAuthProvider(provider("shop", "Shop", true));
+        access.saveAuthProfile(profile("a", "Alice", "shop", true));
+        AuthManager auth = new AuthManager(access, (flow, actor, provider, env, purpose, mode) -> null, new AuthRuleEvaluator(), Clock.systemUTC());
+        SessionManager sessions = new SessionManager(new SessionProfileRepository(), List::of,
+                TestFlowEngineFactory.withHttpClient(request -> null), new ExtractionService(), Clock.systemUTC(), access, auth,
+                new AuthInjectionRuleRenderer());
+        TakeSessionDialog dialog = new TakeSessionDialog(sessions, auth, access::authProfiles, access::authProvider, List::of, () -> { });
+        java.util.concurrent.Callable<TakeSessionDialog.Preview> read = () -> dialog.read("a", "/", List.of("Cookie: sid=1"));
+        TakeSessionDialog.Preview shown = read.call();
+        access.saveAuthProfile(new AuthProfile("a", "Alice", "USER", "shop", Map.of(),
+                new AuthState(Map.of("sid", "2"), Map.of(), Map.of(), 0L, 1L), true));
+
+        Object again = dialog.storeIfStill(shown, read, "GET shop.test/");
+        assertInstanceOf(TakeSessionDialog.Preview.class, again, "shown again instead");
+        assertEquals("2", access.authProfile("a").orElseThrow().state().variables().get("sid"));
+        assertInstanceOf(AuthProfile.class, dialog.storeIfStill((TakeSessionDialog.Preview) again, read, "GET shop.test/"));
+        assertEquals("1", access.authProfile("a").orElseThrow().state().variables().get("sid"));
+    }
+
+    @Test
+    void namesAndRowsFitInALargeFont() {
+        Object font = javax.swing.UIManager.get("Table.font");
+        javax.swing.UIManager.put("Table.font", new java.awt.Font("Dialog", java.awt.Font.PLAIN, 20));
+        try {
+            String name = "cookie __Host-session-id (accounts.example.test)";
+            JTable table = all(TakeSessionDialog.form(new SessionTake(List.of(new SessionTake.Value(name, "new", "old", "cookie __Host-session-id")),
+                    AuthState.empty(), List.of(), List.of(), List.of(), 0L, "Expiry not known"), "Alice", "GET /", List.of()), JTable.class).getFirst();
+            var metrics = table.getFontMetrics(table.getFont());
+            assertTrue(table.getColumnModel().getColumn(0).getPreferredWidth() > metrics.stringWidth(name));
+            assertTrue(table.getColumnModel().getColumn(3).getPreferredWidth() > metrics.stringWidth("cookie __Host-session-id"));
+        } finally {
+            javax.swing.UIManager.put("Table.font", font);
+        }
+    }
+
     private static List<Object> row(JTable table, int row) {
         List<Object> cells = new ArrayList<>();
         for (int column = 0; column < table.getColumnCount(); column++) cells.add(table.getValueAt(row, column));

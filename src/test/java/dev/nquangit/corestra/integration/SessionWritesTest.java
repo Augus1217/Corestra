@@ -25,4 +25,11 @@ class SessionWritesTest {
         var session = SessionWrites.of("bob", List.of(rule(InjectRule.Target.REQUEST_HEADER, "Cookie")));
         assertEquals(List.of("Cookie sid"), session.replacedBy(List.of(rule(InjectRule.Target.REQUEST_COOKIE, "sid"))));
     }
+
+    @Test void eachCookieOfTheJarCounts() {
+        var session = SessionWrites.of("bob", List.of(new InjectRule("jar", "All cookies", true, InjectRule.Target.REQUEST_COOKIE_JAR, "",
+                InjectRule.ValueSourceType.STATIC, "", "sid=1; Domain=app.test; HostOnly; Path=/\nlang=vi; Path=/", InjectRule.WriteStrategy.OVERWRITE, List.of())));
+        assertEquals(List.of("Cookie sid", "Header Cookie"), session.replacedBy(List.of(rule(InjectRule.Target.REQUEST_COOKIE, "sid"),
+                rule(InjectRule.Target.REQUEST_COOKIE, "theme"), rule(InjectRule.Target.REQUEST_HEADER, "Cookie"))));
+    }
 }

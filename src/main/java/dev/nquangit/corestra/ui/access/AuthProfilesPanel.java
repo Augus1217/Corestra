@@ -2,6 +2,7 @@ package dev.nquangit.corestra.ui.access;
 
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.auth.AuthProfile;
+import dev.nquangit.corestra.auth.AuthProvider;
 import dev.nquangit.corestra.auth.AuthState;
 import dev.nquangit.corestra.auth.TotpReuse;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
@@ -376,8 +377,10 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
         AuthProfileFormPanel form = new AuthProfileFormPanel(controller.authProviderOptions(existing == null ? "" : existing.providerId()), existing == null
                 ? null
                 : AuthProfileFormModel.from(existing));
-        RecordBase<AuthProfile> base = new RecordBase<>("Auth Profile", AuthProfile.class, profile -> controller.authProfile(profile.id()),
-                existing, asProfile(form.toModelOrNull(), existing == null ? "" : existing.id()));
+        boolean[] jar = {existing != null && keepsCookies(existing)};
+        RecordBase<AuthProfile> base = new RecordBase<>("Auth Profile", AuthProfile.class,
+                profile -> controller.authProfile(profile.id()).map(now -> withoutJar(now, jar[0])),
+                withoutJar(existing, jar[0]), withoutJar(asProfile(form.toModelOrNull(), existing == null ? "" : existing.id()), jar[0]));
         String[] savedId = {existing == null ? "" : existing.id()};
         AuthProfileFormModel[] opened = {form.toModelOrNull()}; // the state tables as opened or last saved
         List<Object> baseline = new ArrayList<>(List.of(fingerprint(opened[0])));
@@ -385,7 +388,9 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
                 () -> !fingerprint(form.toModelOrNull()).equals(baseline.getFirst()), anyway -> {
             try {
                 AuthProfileFormModel shown = form.toModel();
-                AuthProfileFormModel model = AuthProfileFormModel.from(base.merge(asProfile(shown, savedId[0]), anyway));
+                AuthProfile mine = asProfile(shown, savedId[0]), merged = base.merge(withoutJar(mine, jar[0]), anyway);
+                AuthProfileFormModel model = AuthProfileFormModel.from(jar[0]
+                        ? withJar(merged, controller.authProfile(savedId[0]).orElse(mine).state()) : merged);
                 if (base.deleted()) savedId[0] = ""; // the user chose to save it as new
                 boolean edited = savedId[0].isEmpty() || opened[0] == null || !sameState(shown, opened[0]); // state tables, by the user
                 AuthProfile saved = controller.saveAuthProfile(savedId[0], model);
@@ -401,7 +406,8 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
                 opened[0] = form.toModelOrNull();
                 baseline.set(0, fingerprint(opened[0]));
                 refresh();
-                base.saved(saved, asProfile(form.toModelOrNull(), saved.id()));
+                jar[0] = keepsCookies(saved);
+                base.saved(withoutJar(saved, jar[0]), withoutJar(asProfile(form.toModelOrNull(), saved.id()), jar[0]));
                 return null;
             } catch (IllegalArgumentException | IllegalStateException exception) {
                 return exception.getMessage();
@@ -472,6 +478,24 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
         AuthProfile p = m.toAuthProfile(id.isEmpty() ? "new" : id);
         return new AuthProfile(p.id(), p.name(), p.role(), p.providerId(), p.credentials(), new AuthState(m.variables(), m.headers(),
                 m.cookies(), m.expiresAtEpochMillis(), m.lastUpdatedAtEpochMillis()), p.enabled(), p.totpReuse());
+    }
+
+    private boolean keepsCookies(AuthProfile profile) {
+        return controller.authProvider(profile.providerId()).filter(AuthProvider::keepsCookies).isPresent();
+    }
+
+    /** Answers change the cookie jar, and the times with it, at any moment, and this form cannot: left out of what is compared. */
+    private static AuthProfile withoutJar(AuthProfile profile, boolean jar) {
+        return profile == null || !jar ? profile : profile.withState(new AuthState(AuthState.withoutCookieJar(profile.state().variables()),
+                profile.state().headers(), profile.state().cookies(), 0L, 0L));
+    }
+
+    /** What {@link #withoutJar} left out, as in {@code now}. */
+    private static AuthProfile withJar(AuthProfile profile, AuthState now) {
+        java.util.Map<String, String> variables = new java.util.HashMap<>(profile.state().variables());
+        if (now.variables().containsKey(CookieJar.KEY)) variables.putIfAbsent(CookieJar.KEY, now.variables().get(CookieJar.KEY));
+        return profile.withState(new AuthState(variables, profile.state().headers(), profile.state().cookies(),
+                now.expiresAtEpochMillis(), now.lastUpdatedAtEpochMillis()));
     }
 
     private static List<Object> fingerprint(AuthProfileFormModel m) {
@@ -769,7 +793,8 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
             cookieJar = named == initial.variables() ? null : initial.variables().get(CookieJar.KEY);
             variables = new KeyValueTablePanel(named, "auth.");
             headers = new KeyValueTablePanel(initial.headers(), "auth.header.");
-            cookies = new KeyValueTablePanel(initial.cookies(), "auth.cookie.");
+            List<StateEntry> jar = StateEntry.cookies(cookieJar).stream().filter(cookie -> !cookie.deleted()).toList();
+            cookies = new KeyValueTablePanel(initial.cookies(), "auth.cookie.", jar.isEmpty() ? "No values yet." : "No cookies for such rules.");
             expiresAtEpochMillis = initial.expiresAtEpochMillis();
             lastUpdatedAtEpochMillis = initial.lastUpdatedAtEpochMillis();
             provider.setToolTipText("The Auth Provider whose flows log this user in; Manual = values below only");
@@ -783,11 +808,11 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
             JComponent variablesPage = RecordDrawer.page(new WrappedText("Cached or extracted auth state such as accessToken,"
                     + " refreshToken, csrfToken or sessionId. The next login overwrites edited values."), variables);
             JComponent headersPage = RecordDrawer.page(new WrappedText("Auth state headers ({{auth.header.<name>}})."), headers);
-            List<StateEntry> jar = StateEntry.cookies(cookieJar).stream().filter(cookie -> !cookie.deleted()).toList();
-            JComponent cookiesPage = RecordDrawer.page(new WrappedText((jar.isEmpty() ? "" : "The session holds "
-                    + jar.stream().limit(12).map(cookie -> cookie.key() + " (" + cookie.place() + ")").collect(java.util.stream.Collectors.joining(", "))
-                    + (jar.size() > 12 ? " and " + (jar.size() - 12) + " more" : "") + ". See and change them in Session Handler > State.\n\n")
-                    + "Auth state cookies ({{auth.cookie.<name>}})."), cookies);
+            List<String> names = jar.stream().map(StateEntry::key).distinct().toList();
+            JComponent cookiesPage = RecordDrawer.page(new WrappedText((jar.isEmpty() ? "" : "The session holds " + jar.size()
+                    + (jar.size() == 1 ? " cookie: " : " cookies: ") + String.join(", ", names.subList(0, Math.min(6, names.size())))
+                    + (names.size() > 6 ? ", …" : "") + ". See and change them in Session Handler > State.\n")
+                    + (jar.isEmpty() ? "Auth state cookies ({{auth.cookie.<name>}})." : "Below: cookies that only a rule with {{auth.cookie.<name>}} sends.")), cookies);
             sections = List.of(
                     new Drawer.Section("General", null, general),
                     new Drawer.Section("Credentials", () -> count(credentials.values().size()), credentialsPage),

@@ -1015,6 +1015,38 @@ class CookieJarLearnTest {
         return log.snapshot().stream().filter(entry -> entry.level() == level).map(entry -> entry.message() + " " + entry.details()).toList();
     }
 
+    /** As before the jar: a provider without the rule reads nothing from the answer to a WebSocket upgrade. */
+    @Test
+    void aSocketAnswerTeachesNoCsrfTokenWithoutTheJar() {
+        for (boolean jar : new boolean[]{false, true}) {
+            provider(jar ? jarRule() : new AuthInjectionRule("h", "H", true, AuthInjectionLocation.HEADER, "X", "{{auth.t}}", AuthInjectionMode.OVERRIDE));
+            access.saveAuthProvider(access.authProvider("provider").orElseThrow().withCsrf(new CsrfFields(true, CsrfFields.COMMON)));
+            access.saveAuthProfile(new AuthProfile("bob", "Bob", "USER", "provider", Map.of(), new AuthState(Map.of("t", "abc", CookieJar.KEY,
+                    "sid=1; Domain=app.test; HostOnly; Path=/"), Map.of(), Map.of(), 0L, System.currentTimeMillis()), true));
+            ShadowPreparer preparer = shadowPreparer();
+            new ActorSockets(preparer, (upgrade, listener) -> {
+                listener.answered("HTTP/1.1 403 No\r\nX-CSRF-Token: fromsocket\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                throw new IllegalStateException("closed");
+            }, (actor, text, note) -> text, id -> id, CLOCK).connect(shadowRequest(), List.of("bob"));
+            String next = new String(preparer.fitted("bob", ShadowRequest.parse(true, "app.test", 443,
+                    "POST /a HTTP/1.1\r\nHost: app.test\r\nX-CSRF-Token: alices\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1))).request().raw(), StandardCharsets.ISO_8859_1);
+            assertEquals(jar, next.contains("fromsocket"), next);
+        }
+    }
+
+    @Test
+    void aCookieOfALiveAnswerIsToldToTheViews() {
+        login();
+        List<String> changed = new ArrayList<>();
+        HttpRequest request = live("GET /a HTTP/1.1\r\nHost: app.test\r\n\r\n");
+        manager.addProfileChangeListener(event -> changed.add(event.type() + " " + event.profileId()));
+        receive(request, ok("sid=two; Path=/"));
+        assertTrue(changed.contains("STATE_UPDATED " + bob), changed.toString());
+        changed.clear();
+        receive(live("GET /a HTTP/1.1\r\nHost: app.test\r\n\r\n"), ok("sid=two; Path=/"));
+        assertEquals(List.of(), changed, "the same cookie again changes nothing");
+    }
+
     private static AuthInjectionRule jarRule() {
         return new AuthInjectionRule("jar", "All cookies", true, AuthInjectionLocation.COOKIE_JAR, "", "{{auth.cookieJar}}", AuthInjectionMode.OVERRIDE);
     }
