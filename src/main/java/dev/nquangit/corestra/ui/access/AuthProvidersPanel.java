@@ -1185,8 +1185,11 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                     .append(analysis.requiredInputs().isEmpty() ? "none" : String.join(", ", analysis.requiredInputs()))
                     .append('\n');
             text.append("Produced Auth State: ");
+            if (injectionRules.rules().stream().anyMatch(rule -> rule.enabled() && rule.location() == AuthInjectionLocation.COOKIE_JAR)) {
+                text.append("every cookie the login sets").append(analysis.outputs().isEmpty() ? "" : ", and");
+            }
             if (analysis.outputs().isEmpty()) {
-                text.append("none\n");
+                text.append(text.toString().endsWith("sets") ? "\n" : "none\n");
             } else {
                 text.append('\n');
                 analysis.outputs().forEach(output -> text.append("  ")
@@ -1194,9 +1197,8 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                         .append(" → {{auth.").append(output.key()).append("}}")
                         .append("  [").append(output.purpose()).append(" / ").append(output.stepName()).append("]\n"));
             }
-            if (!analysis.suggestions().isEmpty()) {
-                text.append("Suggested target rules: ").append(analysis.suggestions().size()).append('\n');
-            }
+            long missing = analysis.suggestions().stream().filter(rule -> !injectionRules.hasRule(rule.location(), rule.target())).count();
+            if (missing > 0) text.append("Suggested target rules: ").append(missing).append('\n');
             for (AuthProviderFlowIssue issue : analysis.issues()) {
                 text.append(issue.severity() == Severity.ERROR ? "ERROR: " : "WARNING: ")
                         .append(issue.title()).append(" — ").append(issue.detail()).append('\n');
@@ -1292,6 +1294,8 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
         private static final String SIGV4_TEMPLATE = "accessKey={{credentials.accessKey}}\n"
                 + "secretKey={{credentials.secretKey}}\nregion=us-east-1\nservice=execute-api";
 
+        private static final String ALL_COOKIES = "{{auth." + dev.nquangit.corestra.http.cookie.CookieJar.KEY + "}}";
+
         private final DefaultTableModel model;
         private final JTable table;
         private List<AuthInjectionSuggestion> suggestions = List.of();
@@ -1303,19 +1307,33 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
             model = new DefaultTableModel(new Object[]{"Enabled", "Location", "Target", "Value Template", "Mode", "Id"}, 0) {
                 @Override
                 public boolean isCellEditable(int row, int column) {
-                    return true;
+                    return column < 2 || !allCookies(row);
                 }
 
                 @Override
                 public Class<?> getColumnClass(int columnIndex) {
                     return columnIndex == 0 ? Boolean.class : Object.class;
                 }
+
+                @Override
+                public void setValueAt(Object value, int row, int column) {
+                    boolean was = allCookies(row);
+                    int other = allCookiesRow();
+                    if (column == 1 && value == AuthInjectionLocation.COOKIE_JAR && other >= 0 && other != row) {
+                        showAllCookies(other);
+                        return;
+                    }
+                    super.setValueAt(value, row, column);
+                    if (was && !allCookies(row) && ALL_COOKIES.equals(getValueAt(row, 3))) super.setValueAt("", row, 3);
+                }
             };
             table = AccessTables.table(model, null);
+            for (int column = 2; column < ID_COLUMN; column++) table.getColumnModel().getColumn(column).setCellRenderer(new RuleCell());
             table.getColumnModel().getColumn(1)
                     .setCellEditor(new DefaultCellEditor(EnumLabels.combo(new AuthInjectionLocation[]{
                             AuthInjectionLocation.HEADER,
                             AuthInjectionLocation.COOKIE,
+                            AuthInjectionLocation.COOKIE_JAR,
                             AuthInjectionLocation.QUERY,
                             AuthInjectionLocation.AWS_SIGV4})));
             JComboBox<String> values = new JComboBox<>();
@@ -1336,6 +1354,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
             RowActions actions = RowActions.on(table)
                     .add("Add Bearer header", () -> addPreset(AuthInjectionLocation.HEADER,
                             "Authorization", "Bearer {{auth.accessToken}}"))
+                    .add("Add all cookies of the session", this::addAllCookies)
                     .add("Add session cookie", () -> addPreset(AuthInjectionLocation.COOKIE, "SESSION", "{{auth.sessionId}}"))
                     .add("Add CSRF header", () -> addPreset(AuthInjectionLocation.HEADER, "X-CSRF-Token", "{{auth.csrfToken}}"))
                     .add("Generate from flow", this::addSuggestedRules).group(MenuGroup.SUGGEST)
@@ -1352,10 +1371,52 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
             add(actions.headerBar("Injection rules").addTrailing(generate), BorderLayout.NORTH);
             add(EmptyHint.wrap(table, "No injection rules yet.",
                     EmptyHint.action("Generate from flow", this::addSuggestedRules),
+                    EmptyHint.action("+ All cookies", this::addAllCookies),
                     EmptyHint.action("+ Bearer header", () -> addPreset(AuthInjectionLocation.HEADER,
                             "Authorization", "Bearer {{auth.accessToken}}"))), BorderLayout.CENTER);
             setRules(rules);
             model.addTableModelListener(event -> changeListener.run());
+        }
+
+        private void addAllCookies() {
+            if (allCookiesRow() >= 0) showAllCookies(allCookiesRow());
+            else {
+                addPreset(AuthInjectionLocation.COOKIE_JAR, "", ALL_COOKIES);
+                AccessTables.fit(table, 0, 1, 2, 4);
+            }
+        }
+
+        private boolean allCookies(int row) {
+            return model.getValueAt(row, 1) == AuthInjectionLocation.COOKIE_JAR;
+        }
+
+        private int allCookiesRow() {
+            for (int row = 0; row < model.getRowCount(); row++) if (allCookies(row)) return row;
+            return -1;
+        }
+
+        /** One such rule is enough: the second says where the first is. */
+        private void showAllCookies(int row) {
+            int shown = table.convertRowIndexToView(row);
+            table.setRowSelectionInterval(shown, shown);
+            Toast.info(this, "There is an 'All cookies' rule already" + (Boolean.TRUE.equals(model.getValueAt(row, 0)) ? "" : ", turned off")
+                    + ": row " + (shown + 1));
+        }
+
+        /** Target, value and mode; an "All cookies" rule has none of them and says what it does instead. */
+        private final class RuleCell extends javax.swing.table.DefaultTableCellRenderer {
+            @Override
+            public Component getTableCellRendererComponent(JTable owner, Object value, boolean selected, boolean focused, int row, int column) {
+                int at = owner.convertRowIndexToModel(row), field = owner.convertColumnIndexToModel(column);
+                boolean all = allCookies(at);
+                String text = !all ? value instanceof Enum<?> constant ? EnumLabels.label(constant) : value == null ? "" : value.toString()
+                        : field == 2 ? "each to its own host" : field == 3 ? "the newest values" : "";
+                super.getTableCellRendererComponent(owner, text, selected, focused, row, column);
+                setToolTipText(!all ? null : field == 2 ? "Each to its own host: a cookie goes to the host and path it was set for, as in a browser"
+                        : field == 3 ? "The newest values: the cookies the login sets, kept up to date from later answers" : null);
+                if (!selected) setForeground(all ? UiPalette.muted() : owner.getForeground());
+                return this;
+            }
         }
 
         private void editSigV4() {
@@ -1394,6 +1455,11 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
         List<AuthInjectionRule> rules() {
             ArrayList<AuthInjectionRule> rules = new ArrayList<>();
             for (int row = 0; row < model.getRowCount(); row++) {
+                if (allCookies(row)) {
+                    rules.add(new AuthInjectionRule(idAt(row, "injection"), "All cookies", booleanAt(row, 0), AuthInjectionLocation.COOKIE_JAR,
+                            "", ALL_COOKIES, AuthInjectionMode.OVERRIDE));
+                    continue;
+                }
                 String target = stringAt(row, 2);
                 String valueTemplate = stringAt(row, 3);
                 if (target.isBlank() && valueTemplate.isBlank()) {
@@ -1424,6 +1490,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                         rule.mode(),
                         rule.id()}));
             }
+            if (allCookiesRow() >= 0) AccessTables.fit(table, 0, 1, 2, 4); // what such a rule does is written out in its cells
         }
 
         private void addPreset(AuthInjectionLocation location, String target, String template) {
@@ -1444,7 +1511,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
         private boolean hasRule(AuthInjectionLocation location, String target) {
             for (int row = 0; row < model.getRowCount(); row++) {
                 if (location == enumAt(row, 1, AuthInjectionLocation.class, AuthInjectionLocation.HEADER)
-                        && target.equalsIgnoreCase(stringAt(row, 2))) {
+                        && (location == AuthInjectionLocation.COOKIE_JAR || target.equalsIgnoreCase(stringAt(row, 2)))) {
                     return true;
                 }
             }

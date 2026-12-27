@@ -10,6 +10,7 @@ import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.integration.SessionTake;
 import dev.nquangit.corestra.session.SessionManager;
 import dev.nquangit.corestra.session.SessionProfile;
+import dev.nquangit.corestra.ui.access.AccessTables;
 import dev.nquangit.corestra.ui.component.FormDialogs;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.Toast;
@@ -131,10 +132,7 @@ public final class TakeSessionDialog {
             return;
         }
         if (!FormDialogs.showForm(anchor, form(preview.take(), profile.name(), source, preview.use()), title, "session.take")) return;
-        background(anchor, () -> { // a login, live extract or an edit may have changed the state or the rules meanwhile
-            Preview now = read.call();
-            return now.still(preview) ? sessions.takeSession(profile.id(), preview.take().taken(), source) : now;
-        }, result -> {
+        background(anchor, () -> storeIfStill(preview, read, source), result -> {
             if (result instanceof Preview now) {
                 Toast.warn(anchor, "Nothing was stored yet: the session or its rules changed while the window was open. Check the values again.");
                 confirm(now, read, source, anchor);
@@ -142,9 +140,15 @@ public final class TakeSessionDialog {
             }
             AuthProfile saved = (AuthProfile) result;
             changed.run();
-            Toast.success(anchor, "Session of " + saved.name() + " taken (" + String.join(", ",
-                    preview.take().values().stream().map(SessionTake.Value::name).toList()) + ")");
+            List<String> names = preview.take().values().stream().map(SessionTake.Value::name).toList();
+            Toast.success(anchor, "Session of " + saved.name() + " taken (" + (names.size() > 6 ? names.size() + " values" : String.join(", ", names)) + ")");
         });
+    }
+
+    /** The profile stored as {@code shown} said, or what there is to confirm now: a login, live extract or an edit may have changed it meanwhile. */
+    Object storeIfStill(Preview shown, Callable<Preview> read, String source) throws Exception {
+        Preview now = read.call();
+        return now.still(shown) ? sessions.takeSession(shown.profile().id(), now.take().taken(), source) : now;
     }
 
     /** Where the stored session is not used yet. */
@@ -180,11 +184,12 @@ public final class TakeSessionDialog {
                         : Tooltips.text(String.valueOf(getValueAt(row, column)));
             }
         };
-        int[] widths = {130, 230, 190, 210};
-        for (int i = 0; i < widths.length; i++) table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        AccessTables.fit(table, 0, 3); // a cookie is named with its host
         JScrollPane scroll = new JScrollPane(table);
         int rows = Math.max(2, Math.min(8, model.getRowCount()));
-        scroll.setPreferredSize(new Dimension(760, table.getTableHeader().getPreferredSize().height + 28 * rows + 6));
+        int line = Math.max(28, table.getFontMetrics(table.getFont()).getHeight() + 6); // Burp's own row height, or more with a large font
+        scroll.setPreferredSize(new Dimension(Math.max(760, Math.min(1100, table.getPreferredSize().width)),
+                table.getTableHeader().getPreferredSize().height + line * rows + 6));
 
         JPanel bottom = column();
         take.warnings().forEach(warning -> add(bottom, "⚠ " + warning, UiPalette.Tone.WARN.foreground()));

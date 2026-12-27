@@ -52,6 +52,7 @@ final class RuleRowText {
             case REQUEST_AWS_SIGV4 -> "AWS SigV4" + sigV4Scope(rule.staticValue());
             case REQUEST_REMOVE_HEADER -> "Remove header " + rule.targetSelector();
             case REQUEST_STRIP_IDENTITY -> "Remove auth material (Anonymous)";
+            case REQUEST_COOKIE_JAR -> "All cookies of the session";
             default -> title(rule);
         };
         String strategy = rule.target().usesWriteStrategy() && rule.writeStrategy() != InjectRule.WriteStrategy.OVERWRITE
@@ -232,6 +233,7 @@ final class RuleRowText {
             case REQUEST_AWS_SIGV4 -> "AWS SigV4";
             case REQUEST_REMOVE_HEADER -> "Remove header";
             case REQUEST_STRIP_IDENTITY -> "Remove auth";
+            case REQUEST_COOKIE_JAR -> "All cookies";
         };
     }
 

@@ -259,4 +259,64 @@ class SessionTakeTest {
         var url = Base64.getUrlEncoder().withoutPadding();
         return url.encodeToString("{\"alg\":\"HS256\"}".getBytes()) + "." + url.encodeToString(("{\"exp\":" + exp + "}").getBytes()) + ".s";
     }
+
+    private static final AuthInjectionRule ALL = rule("All cookies", AuthInjectionLocation.COOKIE_JAR, "", "{{auth.cookieJar}}");
+
+    @Test
+    void allCookiesAreTakenForTheRequestsHostAndShownOneByOne() {
+        AuthProfile alice = alice(state(Map.of("cookieJar", "sid=old; Domain=shop.test; Path=/\nadm=1; Domain=shop.test; HostOnly; Path=/admin"
+                + "\nsid=o; Domain=other.test; HostOnly; Path=/")));
+        SessionTake take = take(alice, provider(ALL), "Host: shop.test:8443", "Cookie: sid=new; lang=vi");
+        assertEquals(List.of(), take.problems());
+        assertEquals(List.of(new SessionTake.Value("cookie sid (shop.test)", "new", "old", "cookie sid"),
+                new SessionTake.Value("cookie lang (shop.test)", "vi", "", "cookie lang")), take.values());
+        assertEquals("sid=o; Domain=other.test; HostOnly; Path=/\nsid=new; Domain=shop.test; HostOnly; Path=/\nlang=vi; Domain=shop.test; HostOnly; Path=/",
+                take.taken().variables().get("cookieJar"));
+        String notes = take.notes().toString();
+        assertTrue(notes.contains("every path of shop.test"), notes);
+        assertTrue(notes.contains("Kept from the stored session") && notes.contains("cookie sid (other.test)"), notes);
+        assertTrue(notes.contains("dropped") && notes.contains("cookie adm (shop.test /admin)"), notes);
+        assertFalse(take.warnings().toString().contains("none of the user's present cookies"), take.warnings().toString());
+        String loggedOut = take(alice, provider(ALL), "Host: shop.test", "Cookie: lang=vi").warnings().toString();
+        assertTrue(loggedOut.contains("none of the user's present cookies"), loggedOut);
+        assertFalse(notes.contains("cookieJar") || take.warnings().toString().contains("cookieJar"), "no text shows the jar's own name");
+    }
+
+    @Test
+    void aRequestWithoutCookiesOrWithAPlaceholderGivesNoJar() {
+        assertTrue(take(alice(AuthState.empty()), provider(ALL), "Host: shop.test").problems().toString().contains("no cookies"));
+        assertEquals(1, take(alice(AuthState.empty()), provider(ALL), "Host: shop.test", "Cookie: sid={{auth.sid}}").problems().size());
+        assertEquals(List.of(), take(alice(AuthState.empty()), provider(ALL), "Host: shop.test", "Cookie: sid=1; empty=").problems());
+    }
+
+    @Test
+    void onlySessionCookiesTellUsersApart() {
+        AuthProfile alice = alice(state(Map.of("cookieJar", "sid=A; Domain=shop.test; HostOnly; Path=/")));
+        AuthProfile bob = new AuthProfile("bob", "Bob", "USER", "p", Map.of(),
+                state(Map.of("cookieJar", "sid=B; Domain=shop.test; HostOnly; Path=/\nlang=vi; Domain=shop.test; HostOnly; Path=/")), true);
+        SessionTake own = read(alice, provider(ALL), List.of(alice, bob), "/", "Host: shop.test", "Cookie: sid=N; lang=vi");
+        assertFalse(own.warnings().toString().contains("Bob"), own.warnings().toString());
+        SessionTake bobs = read(alice, provider(ALL), List.of(alice, bob), "/", "Host: shop.test", "Cookie: sid=B; lang=vi");
+        assertTrue(bobs.warnings().toString().contains("logged in as Bob"), bobs.warnings().toString());
+        SessionTake same = read(alice, provider(ALL), List.of(alice, bob), "/", "Host: shop.test", "Cookie: sid=A; lang=en");
+        assertTrue(same.warnings().toString().contains("cookie sid (shop.test) is stored already"), same.warnings().toString());
+    }
+
+    @Test
+    void theRequestsOwnCookiesAreItsSessionForAutoTrigger() {
+        var session = RequestSessionCapture.read(provider(SID, ALL), "/a", List.of("Host: shop.test", "Cookie: sid=7; lang=vi"));
+        assertEquals(dev.nquangit.corestra.flow.rule.InjectRule.Target.REQUEST_COOKIE_JAR, session.rules().getFirst().target());
+        assertEquals("sid=7; Domain=shop.test; HostOnly; Path=/\nlang=vi; Domain=shop.test; HostOnly; Path=/", session.rules().getFirst().staticValue());
+        assertEquals("7", session.variables().get("auth.sid"));
+        assertTrue(assertThrows(dev.nquangit.corestra.session.SessionBindingException.class, () -> RequestSessionCapture.read(provider(ALL), "/a",
+                List.of("Host: shop.test"))).getMessage().contains("no cookies"));
+
+        String mine = session.variables().get("cookieJar");
+        assertTrue(RequestSessionCapture.sameCookies(mine, "sid=7; Domain=shop.test; Path=/; Expires=2030-01-01T00:00:00Z\nlang=en; Path=/"));
+        assertFalse(RequestSessionCapture.sameCookies(mine, "sid=8; Domain=shop.test; Path=/\nlang=vi; Path=/"));
+        assertFalse(RequestSessionCapture.sameCookies("lang=vi; Path=/", "sid=8; Path=/\nlang=vi; Path=/"), "nothing of the session in it");
+        String bob = "JUNK_ID=b0b4f1c2d3e4a5b6; Path=/\nlogin_method=password; Path=/\nAWSALB=1234567890abcdefgh; Path=/";
+        assertFalse(RequestSessionCapture.sameCookies(bob.replace("b0b4", "ca01"), bob), "another user who also signs in with a password");
+        assertTrue(RequestSessionCapture.sameCookies(bob.replace("1234567890", "0987654321"), bob), "a load balancer's cookie is new in every answer");
+    }
 }

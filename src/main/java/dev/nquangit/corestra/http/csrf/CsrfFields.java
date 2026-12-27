@@ -52,7 +52,7 @@ public record CsrfFields(@JsonProperty("enabled") boolean enabled, @JsonProperty
         return Stream.concat(Stream.of(key(name)), ALSO.getOrDefault(key(name), List.of()).stream()).toList();
     }
 
-    static boolean pairedCookie(String name) {
+    public static boolean pairedCookie(String name) {
         return PAIRED_COOKIE.matcher(name).find();
     }
 

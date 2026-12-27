@@ -22,6 +22,11 @@ public final class RequestMutationResult {
             + "|appended raw |replaced raw |signed with |skipped query parameter '.*' — already present"
             + "|skipped form field '.*' — already present|Path '.*' already has a value; skipped \\(SKIP_IF_PRESENT)");
 
+    /** In the {@link #problems} line of a cookie jar without a cookie for the request's host and path. */
+    public static final String NO_COOKIE = "no stored cookie belongs to ";
+    /** Before the names of cookies such a rule removed because they are not this session's. */
+    public static final String TOOK_OUT = "; took out ";
+
     /**
      * Diagnostics of rules that did not change the request: missing variable, failed transform, no match, invalid
      * pattern. Callers log these, otherwise the request silently goes out with the template value.

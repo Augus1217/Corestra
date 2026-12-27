@@ -559,6 +559,7 @@ class SessionHandlerPanelTest {
         repository.saveProfile(generalWithRules());
         SessionManager manager = manager(repository);
         SessionHandlerPanel panel = panel(manager);
+        runOnEdt(panel::addNotify); // showing: a hidden panel does not follow the traffic
 
         Thread worker = new Thread(() -> manager.applyExtractionRules(
                 repository.profile(SessionProfile.GENERAL_ID).orElseThrow(),
@@ -567,10 +568,8 @@ class SessionHandlerPanelTest {
                 responseSnapshot("live-token")));
         worker.start();
         worker.join();
-        runOnEdt(() -> {
-        });
-
         JTable stateTable = field(panel, "stateTable", JTable.class);
+        until(() -> stateTable.getRowCount() == 1);
         assertEquals(1, stateTable.getRowCount());
         assertEquals("accessToken", stateTable.getValueAt(0, 0));
         assertEquals("live-token", stateTable.getValueAt(0, 1));
@@ -609,6 +608,7 @@ class SessionHandlerPanelTest {
         repository.saveProfile(generalWithRules());
         SessionManager manager = manager(repository);
         SessionHandlerPanel panel = panel(manager);
+        runOnEdt(panel::addNotify); // showing: a hidden panel does not follow the traffic
         javax.swing.JSpinner ttlField = field(panel, "ttlSpinner", javax.swing.JSpinner.class);
         JTable injectionTable = field(panel, "injectionTable", JTable.class);
 
@@ -619,10 +619,8 @@ class SessionHandlerPanelTest {
                 context(),
                 requestSnapshot(),
                 responseSnapshot("live-token"));
-        runOnEdt(() -> {
-        });
-
         JTable stateTable = field(panel, "stateTable", JTable.class);
+        until(() -> stateTable.getRowCount() == 1);
         assertEquals(999L, ((Number) ttlField.getValue()).longValue());
         assertEquals(1, injectionTable.getRowCount());
         assertEquals(1, stateTable.getRowCount());
@@ -1061,6 +1059,7 @@ class SessionHandlerPanelTest {
     @Test
     void actionsThatWorkAtOnceNeitherStoreNorDropOpenEdits() throws Exception {
         Fixture f = new Fixture();
+        runOnEdt(f.panel::addNotify);
         JCheckBox enabled = field(f.panel, "enabledCheck", JCheckBox.class);
         dev.nquangit.corestra.ui.component.EnabledToggleAccess.confirm((anchor, message) -> true);
         try {
@@ -1074,8 +1073,8 @@ class SessionHandlerPanelTest {
             assertUnsavedAlice(f);
 
             f.manager.applyExtractionRules(f.stored("alice"), context(), requestSnapshot(), responseSnapshot("live"));
-            runOnEdt(() -> { });
-            assertEquals(1, field(f.panel, "stateTable", JTable.class).getRowCount());
+            JTable stateTable = field(f.panel, "stateTable", JTable.class);
+            until(() -> stateTable.getRowCount() == 1);
             assertUnsavedAlice(f);
 
             runOnEdt(() -> f.list.getActionMap().get("corestra.row.Move down").actionPerformed(null));
@@ -1344,6 +1343,16 @@ class SessionHandlerPanelTest {
             panel.get().setAsk((message, buttons) -> { throw new AssertionError("unexpected question: " + message); });
         });
         return panel.get();
+    }
+
+    /** Waits for a refresh, which is at most 250 ms late. */
+    private static void until(java.util.function.BooleanSupplier shown) throws Exception {
+        boolean[] done = {false};
+        for (int i = 0; i < 100 && !done[0]; i++) {
+            runOnEdt(() -> done[0] = shown.getAsBoolean());
+            if (!done[0]) Thread.sleep(20);
+        }
+        assertTrue(done[0], "not shown after 2 s");
     }
 
     private static void save(SessionHandlerPanel panel) throws Exception {

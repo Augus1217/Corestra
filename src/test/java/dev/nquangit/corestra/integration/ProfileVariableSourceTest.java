@@ -31,4 +31,11 @@ class ProfileVariableSourceTest {
         if (standalone.linkedMode()) assertEquals(2, all.size());
         else assertEquals(Map.of("session.jwt", "j"), all.get(1).values());
     }
+
+    @Test
+    void theCookiesOfASessionAreNoValue() {
+        AuthProfile bob = new AuthProfile("b", "Bob", "user", "p", Map.of(), new AuthState(Map.of("t", "1", "cookieJar", "sid=1; Path=/"),
+                Map.of(), Map.of(), 0, 1), true);
+        assertEquals(Map.of("auth.t", "1"), ProfileVariableSource.of(List.of(bob), List.of(), List.of(), profile -> false).getFirst().values());
+    }
 }

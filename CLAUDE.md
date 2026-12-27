@@ -533,6 +533,28 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   `AuthInjectionRuleRenderer.renderSigV4Config`; Session Handler → `REQUEST_AWS_SIGV4` rule, Access runs →
   `AuthProviderRequestApplier.sign` after actor auth) and `AuthProvider.liveExtractRules` (tab "Live extract"; run in
   `SessionManager.applyExtractionRules` for linked profiles, listed by `liveExtractionRules(profileId, tool)`; not in Access runs).
+- **Cookie jar** ("All cookies", `AuthInjectionLocation.COOKIE_JAR`, `AuthProvider.keepsCookies()`; without an enabled rule nothing below runs):
+  `http.cookie.CookieJar` (immutable; host/domain/path/expiry like a browser, deleted cookies kept as such) stored as text in the Auth State
+  variable `auth.cookieJar` (`CookieJar.KEY`; hidden from variable lists), edited per cookie in State (`StateEntry.Bucket.JAR_COOKIE`). Sent by one
+  generated rule `InjectRule.Target.REQUEST_COOKIE_JAR` (value = jar, selector = provider id), rendered before the other rules so a rule for
+  one cookie wins; Access: `AuthProviderRequestApplier`. Whose cookies = `CookieJar.host(named, connected)`: the connected host
+  (`MutableHttpRequest.defaultAuthority`: every request built for a session must carry it, `HttpRequestMutationAdapter.message`), the Host header's when the
+  connected host misses session cookies that one has (IP address, origin server). No cookie for the host = `RequestMutationResult.NO_COOKIE` problem (sent without a session; live WARN once per host, step row via
+  `TransportOptions.note`; Access DENY row = REVIEW) and, when the jar is the only rule, no login for it (`SessionManager.neverHadCookies`).
+  A CSRF token goes with the cookie of its own page, also one that stays (`keepPair`), and `X-Corestra-Csrf: keep` keeps the typed cookie:
+  `CsrfTokens.Applied.paired` after the session's rules.
+  Auth flows: `flow.execution.FlowCookies` (`during`, thread-bound; login starts empty, refresh/validate/keep-alive with the held jar): follows redirects
+  to hosts the flow names, leaves one to the later step that asks for it, `refusal()` = no success rule and the page after the credentials or the
+  last page refuses. Learning: every sender calls `SessionManager.receivedCookies` / `AuthManager.receivedCookies` with the login read before
+  sending (`epoch` / `cookieLogin`); a new sender must too, and shows the returned note. While a login or keep-alive holds the actor lock the change
+  waits on a virtual thread (Burp's thread never does), in the order the answers came (`answers` queue), and is dropped when that login replaced the session. `auth.runtime.LoginAddresses` is the only
+  place that knows a login's addresses (flow + triggered flows, target rules, Host header, placeholders, page names in the query): `logsIn` = a
+  request that logs somebody in (credential step, later step that may set cookies, SSO callback), whose answer never changes the jar; `redirect` = an answer
+  that sends to a login page (credential step, login-like name or a captured password form; paths compared decoded, without case and last slash), never to a page the flow asks for
+  again or its login leads to, nor to `/`. A password field left as captured makes a credential step too. After a login caused by such a redirect that was
+  not resent, the same page causes no other one for 60 s (WARN).
+  Names: `auth.runtime.SessionCookieNames` (installed into `IdentityScrubber` by bootstrap) = cookies the users of ONE provider hold or its captured
+  login sets; stripped for its other users and its Anonymous only (`IdentityScrubber.knowingUsersOf`), never for another provider's users.
 - CSRF tokens by live extract: `AuthProvider.csrf` = `http.csrf.CsrfFields` (switch + field names, absent = off with `COMMON`; `ALSO` = alias
   names a token is published under, `COOKIE` = its double-submit cookie; keep it in every provider/form-model copy, `withCsrf`), drawer
   Live traffic > CSRF tokens. `http.csrf.CsrfTokens` (sends nothing): `learn` (HTML input/meta, JSON, headers, Set-Cookie), `apply` (query, form,

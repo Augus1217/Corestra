@@ -1,8 +1,11 @@
 package dev.nquangit.corestra.integration;
 
+import burp.api.montoya.http.HttpService;
 import burp.api.montoya.http.message.HttpHeader;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import dev.nquangit.corestra.http.WireText;
+import dev.nquangit.corestra.http.csrf.CsrfTokens;
+import dev.nquangit.corestra.http.inject.InjectionService;
 import dev.nquangit.corestra.http.inject.RequestMutationResult;
 
 import java.util.ArrayList;
@@ -19,6 +22,19 @@ import java.util.Objects;
  */
 public final class HttpRequestMutationAdapter {
     private HttpRequestMutationAdapter() {
+    }
+
+    /** {@code request} as injection rules read it, with the host it is sent to. */
+    public static InjectionService.MutableHttpRequest message(HttpRequest request) {
+        return new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " " + request.httpVersion(),
+                request.headers().stream().map(header -> header.name() + ": " + header.value()).toList(),
+                Objects.requireNonNullElse(request.bodyToString(), ""), authority(request));
+    }
+
+    /** {@code host[:port]} the request is sent to, blank when unknown. */
+    public static String authority(HttpRequest request) {
+        HttpService service = request.httpService();
+        return service == null || service.host() == null ? "" : CsrfTokens.host(service.host(), service.port());
     }
 
     /**

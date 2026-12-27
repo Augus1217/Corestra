@@ -56,23 +56,31 @@ public final class CsrfTokens {
      * A value this session received: where first, on which page, under which names; {@code shared} = it was in two places, so it is
      * one token for the whole session; {@code taken} = paths that checked it and did
      * not refuse; {@code ok} = one of them with 2xx; {@code again} = a page still showed it after it was sent, or
-     * it got 2xx twice, so it is no one-time token.
+     * it got 2xx twice, so it is no one-time token; {@code cookies} = as of a {@link Token}, of the page that had it last.
      */
     private record Issued(Key first, String page, Set<String> names, boolean shared, boolean sent, Set<String> taken, boolean ok,
-                          boolean again) { }
+                          boolean again, Map<String, String> cookies) { }
 
     /** {@code foreign} = values never kept: another session's, which the page only repeats; {@code carried} = of the request, perhaps so. */
     private record Page(String host, String target, Set<String> foreign, Set<String> carried, Map<String, String> cookies, Map<String, String> values,
                         Set<String> found) { }
 
     /** One request being prepared. {@code browser} = the browser wrote it, so a token this session received is right. */
-    private record Send(String host, String path, String method, boolean browser, Map<String, String> cookies,
+    private record Send(String host, String path, String method, boolean browser, Map<String, String> cookies, Map<String, String> written, Map<String, String> jar,
                         BiPredicate<InjectRule.Target, String> ruled, List<InjectRule> rules, Set<String> used, List<String> replaced,
                         List<String> kept, List<String> missing, List<String> doubts) { }
 
     /** The request to send, what was replaced, left although it was sent before, and not possible (for people; all empty =
      * no CSRF field in it). {@code doubts} = why the server may refuse a token that was put in. */
-    public record Applied(MutableHttpRequest request, List<String> replaced, List<String> kept, List<String> missing, List<String> doubts) { }
+    public record Applied(MutableHttpRequest request, List<String> replaced, List<String> kept, List<String> missing, List<String> doubts, Map<String, String> cookies) {
+        /** {@code sent} after the session's rules ran: a cookie jar puts its newest CSRF cookie in, which need not be the one of the token's page. */
+        public RequestMutationResult paired(RequestMutationResult sent) {
+            if (cookies.isEmpty()) return sent;
+            List<String> headers = sent.headers();
+            for (Map.Entry<String, String> cookie : cookies.entrySet()) headers = new dev.nquangit.corestra.http.inject.CookieInjector().inject(headers, cookie.getKey(), cookie.getValue(), InjectRule.WriteStrategy.OVERWRITE);
+            return RequestMutationResult.of(sent.requestLine(), headers, sent.body(), sent.diagnostics());
+        }
+    }
 
     private final InjectionService injections;
     private final ValueTransformService transforms = new ValueTransformService();
@@ -97,6 +105,13 @@ public final class CsrfTokens {
     /** The {@code host} of the other methods: another port is another app. */
     public static String host(String name, int port) {
         return port <= 0 || port == 80 || port == 443 ? name : name + ":" + port;
+    }
+
+    /** Takes the double-submit tokens a session's cookie jar holds, as a login leaves them there: the field must repeat the cookie the jar sends. */
+    public synchronized void cookies(CsrfFields fields, String host, String target, Map<String, String> jar) {
+        List<String> fresh = fields.names().stream().map(CsrfFields::cookie).filter(name -> name != null && jar.containsKey(name)
+                && !received(percentDecoded(jar.get(name)))).distinct().map(name -> "Set-Cookie: " + name + "=" + jar.get(name)).toList();
+        if (!fresh.isEmpty()) learn(fields, host, target, List.of(), fresh, "");
     }
 
     /** Whether the body of a response with these header lines is read at all. */
@@ -316,10 +331,10 @@ public final class CsrfTokens {
         } else { // right when the browser sends it, but no page decides what another host is sent
             unread = key.host() + path(key.form()) + " has a form on " + page.host() + ", but a token is only taken from its own host";
         }
-        issued.put(value, known == null ? new Issued(key, page.target(), Set.of(field), false, false, Set.of(), false, false)
+        issued.put(value, known == null ? new Issued(key, page.target(), Set.of(field), false, false, Set.of(), false, false, page.cookies())
                 : new Issued(known.first(), known.page(), Stream.concat(known.names().stream(), Stream.of(field)).limit(20).collect(Collectors.toSet()),
                         known.shared() || !known.first().equals(key), known.sent(), known.taken(), known.ok(),
-                        known.again() || known.sent() && known.names().contains(field)));
+                        known.again() || known.sent() && known.names().contains(field), page.cookies()));
         if (!page.carried().contains(value) && !(key.cookie() && page.carried().contains(COOKIE + value))) echoed.remove(value);
         else if (known == null) echoed.add(value);
         if (issued.size() > MAX_ISSUED) echoed.remove(issued.pollFirstEntry().getKey());
@@ -357,11 +372,19 @@ public final class CsrfTokens {
      * {@code browser} = the browser wrote it: a token this session received stays. {@code sending} false = only shown to
      * the user, so no token counts as used. {@code ruled} = whether an injection rule that runs next writes this place.
      */
+    public Applied apply(CsrfFields fields, String host, MutableHttpRequest request, BiPredicate<InjectRule.Target, String> ruled,
+                         boolean browser, boolean sending) {
+        return apply(fields, host, request, ruled, Map.of(), browser, sending);
+    }
+
+    /** {@code jar} = the cookies a cookie jar puts into the request next. */
     public synchronized Applied apply(CsrfFields fields, String host, MutableHttpRequest request, BiPredicate<InjectRule.Target, String> ruled,
-                                      boolean browser, boolean sending) {
+                                      Map<String, String> jar, boolean browser, boolean sending) {
         Fields read = Fields.of(request);
         String body = read.body(), multipart = body;
-        Send send = new Send(key(host), percentDecoded(read.target().split("#", 2)[0]), key(read.method()), browser, cookies(request.headers()), ruled,
+        Map<String, String> written = cookies(request.headers()), cookies = new LinkedHashMap<>(written);
+        cookies.putAll(jar);
+        Send send = new Send(key(host), percentDecoded(read.target().split("#", 2)[0]), key(read.method()), browser, cookies, written, jar, ruled,
                 new ArrayList<>(), new LinkedHashSet<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         for (String name : fields.names()) {
             for (Place place : read.places(name)) {
@@ -375,14 +398,16 @@ public final class CsrfTokens {
                 }
             }
         }
+        Map<String, String> pairs = new LinkedHashMap<>(cookies);
+        pairs.entrySet().removeIf(cookie -> !jar.containsKey(cookie.getKey()) || cookie.getValue().equals(jar.get(cookie.getKey())));
         if (sending) send.used().forEach(value -> sent(value, null, false));
         List<String> replaced = distinct(send.replaced()), kept = distinct(send.kept());
-        if (send.rules().isEmpty() && multipart.equals(body)) return new Applied(request, replaced, kept, distinct(send.missing()), distinct(send.doubts()));
+        if (send.rules().isEmpty() && multipart.equals(body)) return new Applied(request, replaced, kept, distinct(send.missing()), distinct(send.doubts()), pairs);
         RequestMutationResult result = injections.apply(send.rules(), Map.of(),
-                new MutableHttpRequest(request.requestLine(), request.headers(), multipart));
+                new MutableHttpRequest(request.requestLine(), request.headers(), multipart, request.defaultAuthority()));
         send.missing().addAll(result.problems());
-        return new Applied(new MutableHttpRequest(result.requestLine(), result.headers(), result.body()), replaced, kept, distinct(send.missing()),
-                distinct(send.doubts()));
+        return new Applied(new MutableHttpRequest(result.requestLine(), result.headers(), result.body(), request.defaultAuthority()), replaced, kept, distinct(send.missing()),
+                distinct(send.doubts()), pairs);
     }
 
     /** All values the request has for one field in one place; {@code where} null = multipart parts. */
@@ -520,7 +545,7 @@ public final class CsrfTokens {
     private void sent(String value, String path, boolean ok) {
         issued.computeIfPresent(value, (same, known) -> new Issued(known.first(), known.page(), known.names(), known.shared(), true,
                 path == null ? known.taken() : Stream.concat(known.taken().stream(), Stream.of(path)).limit(200).collect(Collectors.toSet()),
-                known.ok() || ok, known.again() || known.ok() && ok));
+                known.ok() || ok, known.again() || known.ok() && ok, known.cookies()));
     }
 
     /** Values of the multipart fields called {@code name}; {@code delimiter} = the pattern before the next part, null = no multipart body. */
@@ -563,6 +588,7 @@ public final class CsrfTokens {
         // A token this session received and has not sent yet belongs to the page it came with: a newer page must not replace it.
         if (known != null && (send.browser() || !known.sent())) {
             send.used().add(current);
+            keepPair(send, known.cookies());
             Token newer = known.first().host().equals(send.host()) ? tokens.get(known.first()) : null;
             if (!send.browser() && newer != null && !newer.value().equals(current))
                 send.kept().add(name + " kept: not sent yet, but " + path(newer.page()) + " brought a newer one; if this one is refused, send again");
@@ -598,6 +624,7 @@ public final class CsrfTokens {
         send.used().add(value);
         boolean sentBefore = issued.containsKey(value) && issued.get(value).sent();
         if (value.equals(current)) {
+            keepPair(send, token.cookies());
             if (sentBefore) send.kept().add(name + " kept: already sent once, and its page brought no newer one; reopen that page if it is one-time");
             return null;
         }
@@ -605,6 +632,14 @@ public final class CsrfTokens {
         if (where != null) send.rules().add(rule(name, where, selector, value));
         pair(send, name, token);
         return value;
+    }
+
+    /** A token that stays keeps its cookies {@code of} its page, which the jar would replace with newer ones; the browser's own are right. */
+    private static void keepPair(Send send, Map<String, String> of) {
+        of.forEach((cookie, value) -> {
+            if (send.jar().containsKey(cookie) && !send.ruled().test(InjectRule.Target.REQUEST_COOKIE, cookie))
+                send.cookies().put(cookie, send.browser() ? send.written().getOrDefault(cookie, value) : value);
+        });
     }
 
     /** The request's cookies that go with {@code token}: a token of one page with the cookie of another is refused. None is added. */

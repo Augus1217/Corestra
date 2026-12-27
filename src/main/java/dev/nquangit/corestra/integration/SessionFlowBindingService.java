@@ -7,6 +7,7 @@ import dev.nquangit.corestra.flow.StepTriggerRule;
 import dev.nquangit.corestra.flow.execution.ExecutionContext;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.http.inject.InjectionService;
+import dev.nquangit.corestra.http.inject.RequestMutationResult;
 import dev.nquangit.corestra.session.SessionBindingException;
 import dev.nquangit.corestra.session.SessionExecutionBinding;
 import dev.nquangit.corestra.session.SessionInjectionFingerprint;
@@ -114,13 +115,24 @@ public final class SessionFlowBindingService {
     public HttpRequest apply(ExecutionContext context, HttpRequest request) {
         try {
             var plan = validate(context, request);
-            var mutable = new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " "
-                    + request.httpVersion(), request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString());
-            HttpRequest prepared = HttpRequestMutationAdapter.apply(request, injections.applyRequired(plan.rules(), Map.of(), mutable));
+            var mutated = injections.applyRequired(plan.rules(), Map.of(), HttpRequestMutationAdapter.message(request));
+            if (context.metadata().containsKey(REQUEST_RULES) && mutated.problems().stream().anyMatch(problem ->
+                    problem.contains(RequestMutationResult.NO_COOKIE) && problem.contains(RequestMutationResult.TOOK_OUT)))
+                throw new SessionBindingException("the triggering request's own cookies are those of another host than " + request.httpService().host()
+                        + ", and this step was captured with session cookies; for this flow choose a Session profile instead of the request's own session");
+            warnProblems(mutated);
+            HttpRequest prepared = HttpRequestMutationAdapter.apply(request, mutated);
             validate(context, prepared);
             return prepared;
         } catch (SessionBindingException exception) { throw exception; }
         catch (RuntimeException exception) { throw new SessionBindingException("Bound session injection failed; request was not sent: " + exception.getMessage()); }
+    }
+
+    /** Required rules stop the request when they fail; a cookie jar without a cookie for this host only leaves the session out. */
+    public static void warnProblems(dev.nquangit.corestra.http.inject.RequestMutationResult mutated) {
+        dev.nquangit.corestra.integration.TransportOptions.note(mutated.problems());
+        if (mutated.problems().stream().anyMatch(problem -> problem.contains(RequestMutationResult.NO_COOKIE))) dev.nquangit.corestra.diagnostics.CorestraLog.warn(dev.nquangit.corestra.diagnostics.CorestraLog.Area.SESSION,
+                "Session Handler", "The session is not in this request: " + String.join("; ", mutated.problems()), "");
     }
 
     private String fingerprint(SessionInjectionPlan plan) { return SessionInjectionFingerprint.of(plan); }

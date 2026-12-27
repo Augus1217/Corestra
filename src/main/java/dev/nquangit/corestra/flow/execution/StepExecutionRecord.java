@@ -23,7 +23,7 @@ public final class StepExecutionRecord {
     private final long completedAtEpochMillis;
     private final Map<String, String> extractedVariables;
     private final ExecutionFailureType failureType;
-    /** Where a target rule sent the request ("https://h:443 · Host … · SNI …"), or null when no rule applied. */
+    /** Where a target rule sent the request ("https://h:443 · Host … · SNI …") and the redirects a run with a cookie jar followed, or null. */
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private final String target;
     /** Inject rules that did not change the request and extractors that set nothing, one line each (empty = all applied). */
@@ -112,7 +112,7 @@ public final class StepExecutionRecord {
                 startedAtEpochMillis, completedAtEpochMillis, extractedVariables, failureType, target, value);
     }
 
-    /** Returns where a target rule sent the request, or null when none applied. */
+    /** Returns where a target rule sent the request and which redirects were followed, or null when neither. */
     public String target() { return target; }
 
     /** Returns a copy with target-rule details. */

@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.ui.flowise;
 
 import dev.nquangit.corestra.auth.AuthProfile;
+import dev.nquangit.corestra.auth.AuthState;
 import dev.nquangit.corestra.access.data.DataProfile;
 
 import dev.nquangit.corestra.flow.FlowDefinition;
@@ -38,7 +39,7 @@ public final class FlowRunContext {
         LinkedHashMap<String, String> values = new LinkedHashMap<>();
         if (authProfile != null) {
             authProfile.credentials().forEach((key, value) -> values.put("credentials." + key, value));
-            authProfile.state().variables().forEach((key, value) -> values.put("auth." + key, value));
+            AuthState.withoutCookieJar(authProfile.state().variables()).forEach((key, value) -> values.put("auth." + key, value));
             authProfile.state().headers().forEach((key, value) -> values.put("auth.header." + key, value));
             authProfile.state().cookies().forEach((key, value) -> values.put("auth.cookie." + key, value));
         }

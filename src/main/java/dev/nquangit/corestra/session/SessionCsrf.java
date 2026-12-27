@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.session;
 
+import dev.nquangit.corestra.auth.runtime.AuthManager;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.http.csrf.ActorCsrf;
@@ -13,8 +14,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -35,13 +39,22 @@ public final class SessionCsrf implements ActorCsrf {
     private final Function<String, Actor> actors;
     private final Function<String, String> names;
     private final BiPredicate<String, Long> replaced;
+    private final Supplier<AuthManager> auths;
+    private final BiFunction<String, MutableHttpRequest, Map<String, String>> jar;
+    private final BiConsumer<String, AuthManager.Received> changed;
     private final InjectionService injections = new InjectionService();
     private final Map<String, Held> held = new ConcurrentHashMap<>();
 
     /** {@code fields}, {@code generation}, {@code epoch} and {@code names} answer per Session profile id, {@code actors} and
-     * {@code replaced} (whether another session replaced the state updated then) per Auth Profile id. */
+     * {@code replaced} (whether another session replaced the state updated then) per Auth Profile id. {@code auths} (may give null) keeps
+     * the cookies of answers, {@code jar} = those a Session profile's cookie jar sends with a request, empty without one;
+     * {@code changed} hears what an answer did to the cookies of an Auth Profile. */
     SessionCsrf(Function<String, CsrfFields> fields, ToLongFunction<String> generation, ToLongFunction<String> epoch, Function<String, String> names,
-                Function<String, Actor> actors, BiPredicate<String, Long> replaced) {
+                Function<String, Actor> actors, BiPredicate<String, Long> replaced, Supplier<AuthManager> auths,
+                BiFunction<String, MutableHttpRequest, Map<String, String>> jar, BiConsumer<String, AuthManager.Received> changed) {
+        this.changed = changed;
+        this.auths = auths;
+        this.jar = jar;
         this.replaced = replaced;
         this.epoch = epoch;
         this.actors = actors;
@@ -68,16 +81,22 @@ public final class SessionCsrf implements ActorCsrf {
         CsrfFields config = fields.apply(profileId);
         List<String> headers = request.headers().stream()
                 .filter(line -> !line.regionMatches(true, 0, KEEP_HEADER + ":", 0, KEEP_HEADER.length() + 1)).toList();
-        if (headers.size() < request.headers().size()) return new CsrfTokens.Applied(
-                new MutableHttpRequest(request.requestLine(), headers, request.body()), List.of(),
-                config.enabled() ? List.of("fields sent as written (" + KEEP_HEADER + ")") : List.of(), List.of(), List.of());
-        if (!config.enabled()) return new CsrfTokens.Applied(request, List.of(), List.of(), List.of(), List.of());
-        CsrfTokens.Applied applied = held(profileId, generation.applyAsLong(profileId)).tokens().apply(config, host, request,
-                (target, name) -> rules.stream().anyMatch(rule -> rule.writeStrategy() == InjectRule.WriteStrategy.OVERWRITE
-                        && (rule.target() == target && name.equalsIgnoreCase(rule.targetSelector())
-                        || target == InjectRule.Target.REQUEST_COOKIE && rule.target() == InjectRule.Target.REQUEST_HEADER
-                        && "cookie".equalsIgnoreCase(rule.targetSelector()))),
-                browser, sending);
+        BiPredicate<InjectRule.Target, String> ruled = (target, name) -> rules.stream().anyMatch(rule -> rule.writeStrategy() == InjectRule.WriteStrategy.OVERWRITE
+                && (rule.target() == target && name.equalsIgnoreCase(rule.targetSelector())
+                || target == InjectRule.Target.REQUEST_COOKIE && rule.target() == InjectRule.Target.REQUEST_HEADER
+                && "cookie".equalsIgnoreCase(rule.targetSelector())));
+        if (headers.size() < request.headers().size()) {
+            Map<String, String> written = CsrfTokens.cookies(headers); // the token of a double submit is in a cookie too, which the jar would replace
+            written.keySet().retainAll(jar.apply(profileId, request).keySet());
+            written.keySet().removeIf(name -> !CsrfFields.pairedCookie(name) || ruled.test(InjectRule.Target.REQUEST_COOKIE, name));
+            return new CsrfTokens.Applied(new MutableHttpRequest(request.requestLine(), headers, request.body(), request.defaultAuthority()), List.of(),
+                    config.enabled() ? List.of("fields sent as written (" + KEEP_HEADER + ")") : List.of(), List.of(), List.of(), written);
+        }
+        if (!config.enabled()) return new CsrfTokens.Applied(request, List.of(), List.of(), List.of(), List.of(), Map.of());
+        CsrfTokens tokens = held(profileId, generation.applyAsLong(profileId)).tokens();
+        Map<String, String> kept = jar.apply(profileId, request);
+        tokens.cookies(config, host, target(request), kept);
+        CsrfTokens.Applied applied = tokens.apply(config, host, request, ruled, kept, browser, sending);
         if (!sending) return applied;
         String line = request.requestLine();
         if (!applied.replaced().isEmpty()) CorestraLog.info(CorestraLog.Area.SESSION, names.apply(profileId),
@@ -126,27 +145,57 @@ public final class SessionCsrf implements ActorCsrf {
     @Override
     public Fit fit(String actorId, long stateUpdatedAt, String host, MutableHttpRequest captured, MutableHttpRequest request) {
         Fit fit = fit(actorId, host, captured, request);
-        return !fit.session().isEmpty() && replaced.test(actorId, stateUpdatedAt) ? fit.outdated() : fit;
+        if (!fit.session().isEmpty() && replaced.test(actorId, stateUpdatedAt)) fit = fit.outdated();
+        AuthManager auth = auths.get();
+        return auth == null ? fit : fit.sentBy(actorId, auth.cookieLogin(actorId, stateUpdatedAt), host);
+    }
+
+    @Override
+    public String cookies(String actorId, long stateUpdatedAt, String held) {
+        AuthManager auth = auths.get();
+        return auth == null ? held : auth.cookies(actorId, stateUpdatedAt, held);
+    }
+
+    @Override
+    public String loginRedirect(Fit fit, int status, List<String> headers) {
+        AuthManager auth = auths.get();
+        return auth == null || fit.login() < 0 ? "" : auth.loginRedirect(fit.actor(), hostNamed(fit), target(fit.request()), status, raw(status, headers, "")).orElse("");
+    }
+
+    private static String target(MutableHttpRequest request) {
+        String[] line = request.requestLine().split(" ", 3);
+        return line.length > 1 ? line[1] : "/";
+    }
+
+    private static String hostNamed(Fit fit) {
+        return fit.request().headers().stream().filter(line -> line.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
+                .map(line -> line.substring(5).strip()).orElse(fit.host());
+    }
+
+    private static String raw(int status, List<String> headers, String body) {
+        return "HTTP/1.1 " + status + "\r\n" + String.join("\r\n", headers) + "\r\n\r\n" + body;
     }
 
     private Fit fit(String actorId, String host, MutableHttpRequest captured, MutableHttpRequest request) {
         List<String> headers = request.headers().stream()
                 .filter(line -> !line.regionMatches(true, 0, KEEP_HEADER + ":", 0, KEEP_HEADER.length() + 1)).toList();
-        if (headers.size() < request.headers().size()) return Fit.of(new MutableHttpRequest(request.requestLine(), headers, request.body()));
+        if (headers.size() < request.headers().size()) return Fit.of(new MutableHttpRequest(request.requestLine(), headers, request.body(), request.defaultAuthority()));
         Actor actor = actors.apply(actorId);
         List<String> names = actor.fields().names();
         List<CsrfTokens.Field> old = CsrfTokens.captured(names, captured, request);
-        if (!actor.none().isEmpty()) return new Fit(request, List.of(), stale(old, request, List.of(actor.none())), read(old, request), "", null, Set.of(), 0, 0, host);
+        if (!actor.none().isEmpty()) return new Fit(request, List.of(), stale(old, request, List.of(actor.none())), read(old, request), "", null, Set.of(), 0, 0, host, actorId, -1);
         long login = generation.applyAsLong(actor.profileId());
         Held held = held(actor.profileId(), login);
         CsrfTokens tokens = held.tokens();
+        Map<String, String> kept = jar.apply(actor.profileId(), request);
+        tokens.cookies(actor.fields(), host, target(request), kept);
         MutableHttpRequest fitted = request;
         List<String> replaced = List.of(), notes = List.of(), doubts = List.of();
         Map<String, String> oldCookies = CsrfTokens.cookies(captured.headers()), cookies = CsrfTokens.cookies(request.headers());
         if (!old.isEmpty()) {
             CsrfTokens.Applied applied = tokens.apply(new CsrfFields(true, old.stream().map(CsrfTokens.Field::name).toList()), host, request,
                     (where, selector) -> where == InjectRule.Target.REQUEST_COOKIE ? cookies.containsKey(selector)
-                            && !cookies.get(selector).equals(oldCookies.get(selector)) : old.stream().noneMatch(field -> field.where() == where
+                            && !cookies.get(selector).equals(oldCookies.get(selector)) && !cookies.get(selector).equals(kept.get(selector)) : old.stream().noneMatch(field -> field.where() == where
                             && field.selector().equals(selector)), false, false);
             fitted = applied.request();
             replaced = applied.replaced();
@@ -165,7 +214,7 @@ public final class SessionCsrf implements ActorCsrf {
                 .map(field -> "this user's " + field.name() + " was already sent once, and some apps take a token only once; open the page that has it "
                         + "again and rerun").orElse("");
         return new Fit(sent, replaced, stale, spent.isEmpty() ? read(left, sent) : spent, actor.profileId(), actor.fields(),
-                tokens.foreign(names, captured, sent), held.generation(), held.epoch(), host);
+                tokens.foreign(names, captured, sent), held.generation(), held.epoch(), host, actorId, -1);
     }
 
     /** {@code why} = what is known about the fields; a line that starts with the field's name is the best answer. */
@@ -183,16 +232,25 @@ public final class SessionCsrf implements ActorCsrf {
     }
 
     @Override
-    public void received(Fit fit, int status, List<String> headers, String body) {
-        if (fit.session().isEmpty()) return;
+    public String received(Fit fit, int status, List<String> headers, String body) {
+        AuthManager auth = auths.get();
         String[] line = fit.request().requestLine().split(" ", 3);
+        String note = "";
+        if (auth != null && fit.login() >= 0) {
+            AuthManager.Received received = auth.receivedCookies(fit.actor(), fit.login(), line[0], auth.cookieHost(fit.actor(), hostNamed(fit), fit.host()),
+                    target(fit.request()), status, headers, () -> raw(status, headers, body), late -> changed.accept(fit.actor(), late));
+            changed.accept(fit.actor(), received);
+            note = received.note();
+        }
+        if (fit.session().isEmpty()) return note;
         if (!fit.replaced().isEmpty()) CorestraLog.info(CorestraLog.Area.SESSION, names.apply(fit.session()),
                 "CSRF token replaced: " + String.join(", ", fit.replaced()),
                 CorestraLog.details("Request", fit.request().requestLine(), "Host", fit.host()));
         Held held = held(fit.session(), generation.applyAsLong(fit.session()));
-        if (held.generation() != fit.generation() || held.epoch() != fit.epoch()) return;
+        if (held.generation() != fit.generation() || held.epoch() != fit.epoch()) return note;
         held.tokens().sent(fit.fields().names(), fit.request(), status);
         learn(fit.session(), held.tokens(), fit.fields(), fit.host(), line.length > 1 ? line[1] : "/", fit.request(), fit.foreign(), Set.of(), headers, body);
+        return note;
     }
 
     /** Whether the profile's Auth Provider replaces CSRF tokens. */

@@ -1,5 +1,8 @@
 package dev.nquangit.corestra.session;
 
+import burp.api.montoya.http.message.requests.HttpRequest;
+import burp.api.montoya.http.message.responses.HttpResponse;
+import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.interaction.InteractionAbortedException;
 import dev.nquangit.corestra.auth.AuthProfile;
 import dev.nquangit.corestra.auth.AuthProvider;
@@ -996,10 +999,20 @@ public final class SessionManager {
             }
             notReady = "login failed: " + result.reason();
         } else if (result.succeeded() && (markerMissing || authenticationGeneration(profile.id()) != before)
+                && (linkedProvider(profile).filter(AuthProvider::keepsCookies).isEmpty() || health.blocking(profile.id(), clock.millis()).isEmpty()) // that login may have been one too many
                 && health.recovered(profile.id())) {
             notifyHealth(profile.id()); // a login worked, here or elsewhere (then only this profile's marker was missing)
         }
         return new Ensured(result.profile().orElseGet(SessionProfile::general), notReady);
+    }
+
+    /** Cookies that end as soon as a login brought them make every request log in again, which no failure rule sees. */
+    private void limitLoginsOnDemand(SessionProfile profile) {
+        if (linkedProvider(profile).filter(provider -> provider.keepsCookies() && provider.stateTtlSeconds() > 0L).isEmpty() // 0 = a login every time is wanted
+                || !health.reloginSucceeded(profile.id(), clock.millis())) return;
+        String problem = SessionHealth.MAX_RELOGINS_PER_WINDOW + " logins within a minute: the session cookies end, or the target deletes them, right after each login";
+        SessionHealth.Status status = recordLoginFailure(profile, problem);
+        log(CorestraLog.Level.WARN, profile.name(), problem + (status.paused() ? "" : " — next login in " + status.secondsLeft(clock.millis()) + " s"), () -> "");
     }
 
     /** {@link AuthManager#endedJwtNote} for the user {@code profile} is linked to; empty when that user is off, as nothing is sent. */
@@ -1037,8 +1050,12 @@ public final class SessionManager {
         long now = clock.millis();
         if (!profile.usesLinkedAuthProfile()) return !profile.state().missingOrExpired(now);
         AuthProfile actor = accessRepository == null ? null : accessRepository.authProfile(profile.linkedAuthProfileId()).orElse(null);
-        return actor != null && (actor.manualAuth() || actor.state().expiresAtEpochMillis() > now
+        return actor != null && !lacksCookies(actor) && (actor.manualAuth() || actor.state().expiresAtEpochMillis() > now
                 || authManager != null && authManager.usedUntilReplaced(actor));
+    }
+
+    private boolean lacksCookies(AuthProfile actor) {
+        return authManager != null && authManager.lacksCookies(actor);
     }
 
     /**
@@ -1053,6 +1070,7 @@ public final class SessionManager {
             if (actor == null || actor.manualAuth()) return "";
             AuthProvider provider = accessRepository.authProvider(actor.providerId()).orElse(null);
             if (provider == null || !provider.enabled()) return "";
+            if (lacksCookies(actor)) return NO_COOKIES + authManager.takeAgainHint(actor.id()).map(hint -> ". " + hint).orElse("");
             for (var rule : provider.injectionRules()) {
                 if (rule.enabled() && liveLocation(rule.location()) && !ids.contains("linked-provider-" + rule.id())) {
                     return "injection rule '" + rule.name() + "' has no value";
@@ -1067,6 +1085,8 @@ public final class SessionManager {
         }
         return "";
     }
+
+    private static final String NO_COOKIES = "it has no cookies, or all of them have ended";
 
     /**
      * Whether {@code rule} reads a value only live extraction can bring (a CSRF token no login or refresh flow returns).
@@ -1088,7 +1108,7 @@ public final class SessionManager {
     /** Provider injection locations that change requests (Body JSON / Form / Path rules of old data do nothing). */
     private static boolean liveLocation(dev.nquangit.corestra.auth.AuthInjectionLocation location) {
         return switch (location) {
-            case HEADER, COOKIE, QUERY, AWS_SIGV4 -> true;
+            case HEADER, COOKIE, QUERY, AWS_SIGV4, COOKIE_JAR -> true;
             case BODY_JSON, BODY_FORM, PATH -> false;
         };
     }
@@ -1334,7 +1354,11 @@ public final class SessionManager {
         if (actor == null) return Optional.empty();
         AuthState state = actor.state();
         List<StateEntry> entries = new ArrayList<>();
-        state.variables().forEach((k, v) -> entries.add(new StateEntry(StateEntry.Bucket.VARIABLE, k, v)));
+        boolean jar = showsCookies(profile);
+        state.variables().forEach((k, v) -> {
+            if (!jar || !k.equals(CookieJar.KEY)) entries.add(new StateEntry(StateEntry.Bucket.VARIABLE, k, v));
+        });
+        if (jar) entries.addAll(StateEntry.cookies(state.variables().get(CookieJar.KEY)));
         state.headers().forEach((k, v) -> entries.add(new StateEntry(StateEntry.Bucket.HEADER, k, v)));
         state.cookies().forEach((k, v) -> entries.add(new StateEntry(StateEntry.Bucket.COOKIE, k, v)));
         return Optional.of(new StateSnapshot(entries, state.expiresAtEpochMillis(), state.lastUpdatedAtEpochMillis()));
@@ -1361,8 +1385,13 @@ public final class SessionManager {
             }
             boolean linked = profile.usesLinkedAuthProfile();
             Map<StateEntry.Bucket, LinkedHashMap<String, String>> buckets = new EnumMap<>(StateEntry.Bucket.class);
+            List<StateEntry> cookies = new ArrayList<>();
+            boolean jar = showsCookies(profile);
             for (StateEntry entry : entries) {
                 String problem = entry.key().isBlank() ? "A key is blank."
+                        : linked && entry.bucket() == StateEntry.Bucket.JAR_COOKIE ? cookieProblem(cookies, entry)
+                        : jar && entry.bucket() == StateEntry.Bucket.VARIABLE && entry.key().equals(CookieJar.KEY)
+                        ? "'" + CookieJar.KEY + "' holds the cookies of the session: add each one with the type cookie."
                         : linked == (entry.bucket() == StateEntry.Bucket.VALUE)
                         ? "'" + entry.key() + "' is a " + entry.bucket() + ", which this profile cannot store."
                         : buckets.computeIfAbsent(entry.bucket(), b -> new LinkedHashMap<>())
@@ -1371,6 +1400,14 @@ public final class SessionManager {
                 if (problem != null) {
                     return SessionAuthenticationResult.failed(id, problem, Optional.of(profile), List.of());
                 }
+            }
+            if (!cookies.isEmpty()) {
+                String text = CookieJar.parse(String.join("\n", cookies.stream().map(StateEntry::line).toList())).text();
+                if (text.lines().count() != cookies.size()) {
+                    return SessionAuthenticationResult.failed(id, "These are more cookies than one session keeps: delete some first.",
+                            Optional.of(profile), List.of());
+                }
+                buckets.computeIfAbsent(StateEntry.Bucket.VARIABLE, b -> new LinkedHashMap<>()).put(CookieJar.KEY, text);
             }
             long now = clock.millis();
             long expiry = Math.max(0L, expiresAt);
@@ -1409,7 +1446,8 @@ public final class SessionManager {
             if (health.reset(id)) notifyHealth(id);
             notifyProfileChanged(new SessionProfileChangeEvent(id, SessionProfileChangeType.STATE_UPDATED));
             CorestraLog.info(CorestraLog.Area.SESSION, profile.name(), "State of '" + profile.name() + "' edited by user",
-                    CorestraLog.details("Keys", entries.stream().map(e -> e.bucket() + " " + e.key()).toList(),
+                    CorestraLog.details("Keys", entries.stream().map(e -> e.bucket() + " " + e.key()
+                                    + (e.bucket() == StateEntry.Bucket.JAR_COOKIE ? " (" + e.place() + ")" : "")).toList(),
                             "Expires", stored == 0L ? "never" : java.time.Instant.ofEpochMilli(stored).toString()));
             return SessionAuthenticationResult.succeeded(saved.get(), "State saved.", List.of());
         } finally {
@@ -1440,7 +1478,11 @@ public final class SessionManager {
                 if (health.reset(linked.id())) notifyHealth(linked.id());
                 notifyProfileChanged(new SessionProfileChangeEvent(linked.id(), SessionProfileChangeType.STATE_UPDATED));
             }
-            List<String> keys = new ArrayList<>(taken.variables().keySet().stream().map(key -> "auth." + key).toList());
+            List<String> keys = new ArrayList<>(AuthState.withoutCookieJar(taken.variables()).keySet().stream().map(key -> "auth." + key).toList());
+            if (AuthState.withoutCookieJar(taken.variables()) != taken.variables()) {
+                StateEntry.cookies(taken.variables().get(CookieJar.KEY)).stream().filter(cookie -> !cookie.deleted())
+                        .forEach(cookie -> keys.add("cookie " + cookie.key() + " (" + cookie.place() + ")"));
+            }
             taken.headers().keySet().forEach(key -> keys.add("header " + key));
             taken.cookies().keySet().forEach(key -> keys.add("cookie " + key));
             long expiry = saved.state().expiresAtEpochMillis();
@@ -1460,6 +1502,21 @@ public final class SessionManager {
             if (health.reset(linked.id())) notifyHealth(linked.id());
             notifyProfileChanged(new SessionProfileChangeEvent(linked.id(), SessionProfileChangeType.STATE_UPDATED));
         });
+    }
+
+    /** Whether the user's {@link CookieJar} is their session: shown and edited as one cookie a row. */
+    public boolean showsCookies(SessionProfile profile) {
+        return accessRepository != null && profile.usesLinkedAuthProfile() && !profile.linkedAuthProfileId().isBlank()
+                && accessRepository.authProfile(profile.linkedAuthProfileId())
+                .flatMap(actor -> accessRepository.authProvider(actor.providerId())).filter(AuthProvider::keepsCookies).isPresent();
+    }
+
+    /** Why {@code cookie} cannot join {@code cookies}; null = it was added. */
+    private static String cookieProblem(List<StateEntry> cookies, StateEntry cookie) {
+        String problem = cookies.stream().anyMatch(cookie::sameCookie)
+                ? "Two cookies are named '" + cookie.key() + "' for " + cookie.place() + "." : cookie.cookieProblem();
+        if (problem == null) cookies.add(cookie);
+        return problem;
     }
 
     private static Map<String, String> bucket(Map<StateEntry.Bucket, LinkedHashMap<String, String>> buckets,
@@ -1498,12 +1555,13 @@ public final class SessionManager {
                 }
                 Ensured ensured = ensure(current, context);
                 SessionProfile ready = ensured.profile();
+                long updates = liveUpdates(ready.id()); // before the values: a cookie learned right now must not look like another session
                 List<InjectRule> rules = offProblem(ready).isEmpty()
                         ? renderedInjectionRules(ready, context.toolTypeName()) : List.of();
                 String notReady = !ensured.notReady().isEmpty() ? ensured.notReady()
                         : missingRuleProblem(ready, context.toolTypeName(), rules);
                 return new SessionInjectionPlan(ready.id(), authenticationGeneration(ready.id()), rules,
-                        authenticationRevision(ready), notReady, liveUpdates(ready.id()));
+                        authenticationRevision(ready), notReady, updates);
             } finally {
                 lock.unlock();
             }
@@ -1594,6 +1652,7 @@ public final class SessionManager {
         if (!lock.tryLock()) throw new InteractionAbortedException("Selected session is being maintained; try again after it finishes");
         try {
             SessionProfile current = repository.profile(id).orElse(null);
+            long updates = liveUpdates(id);
             AuthProfile actor = current != null && current.usesLinkedAuthProfile() && accessRepository != null
                     ? accessRepository.authProfile(current.linkedAuthProfileId()).orElse(null) : null;
             ExistingSessionAssessment assessment = assessExistingSession(
@@ -1605,7 +1664,7 @@ public final class SessionManager {
                 throw new InteractionAbortedException(message);
             }
             return new SessionInjectionPlan(id, authenticationGeneration(id), snapshot.rules(), authenticationRevision(current),
-                    "", liveUpdates(id));
+                    "", updates);
         } finally { lock.unlock(); }
     }
 
@@ -1709,6 +1768,7 @@ public final class SessionManager {
                 if (!provider.enabled()) return ExistingSessionAssessment.unavailable(state, "Auth Provider disabled");
             }
         }
+        if (actor != null && lacksCookies(actor)) return ExistingSessionAssessment.unavailable(state, NO_COOKIES);
         long now = clock.millis();
         boolean expired = state.expiresAtEpochMillis() > 0L && state.expiresAtEpochMillis() <= now;
         boolean anonymous = actor != null && actor.anonymous(); // keeps no session: always ready
@@ -1835,14 +1895,15 @@ public final class SessionManager {
         }
         SessionProfile profile = stored.get();
         dev.nquangit.corestra.auth.AuthRetryPolicy policy;
-        Optional<String> matched;
+        Optional<String> matched, loginPage = Optional.empty();
         if (profile.usesLinkedAuthProfile()) {
             AuthProvider provider = linkedProvider(profile).orElse(null);
             if (provider == null || !provider.enabled()) return LiveAuthRecovery.notAuthFailure();
-            if (provider.failureRules().stream().noneMatch(dev.nquangit.corestra.auth.AuthFailureRule::enabled)) {
+            if (!provider.keepsCookies() && provider.failureRules().stream().noneMatch(dev.nquangit.corestra.auth.AuthFailureRule::enabled)) {
                 return LiveAuthRecovery.notAuthFailure();
             }
             matched = failureDetector.matchedRule(provider, statusCode, Objects.requireNonNullElse(rawResponse.get(), ""));
+            if (matched.isEmpty()) matched = loginPage = loginRedirect(profile, provider, request, statusCode, rawResponse);
             policy = provider.targetRetryPolicy();
         } else {
             if (profile.authConfig().failureRules().stream().noneMatch(dev.nquangit.corestra.auth.AuthFailureRule::enabled)) {
@@ -1857,20 +1918,28 @@ public final class SessionManager {
                 "Session profile '" + profile.name() + "'", profile.name()));
         String source = profile.name();
         String rule = matched.get();
+        boolean redirected = loginPage.isPresent();
+        String lost = redirected ? "answered with a redirect to the login page " + rule : "failure rule matched";
         long before = authenticationGeneration(profile.id());
         Supplier<String> details = () -> CorestraLog.details("Request", request.describe(),
                 "Message", request.messageId() > 0 ? request.messageId() : null, "Status", statusCode,
                 "Profile", profile.name(), "Actor", live.subject().equals(profile.name()) ? null : live.subject(),
-                "Policy", live.owner(), "Rule", rule, "Retry", policy,
+                "Policy", live.owner(), "Rule", redirected ? lost : rule, "Retry", policy,
                 "Generation", before == authenticationGeneration(profile.id()) ? before
                         : before + " -> " + authenticationGeneration(profile.id()));
-        log(CorestraLog.Level.INFO, source, "Failure rule '" + rule + "' matched (HTTP " + statusCode + ") on "
-                + request.describe(), details);
+        log(CorestraLog.Level.INFO, source, (redirected ? "Session lost: " + lost : "Failure rule '" + rule + "' matched")
+                + " (HTTP " + statusCode + ") on " + request.describe(), details);
         if (live.policy().ignores(request.path())) {
             String message = "Ignored: " + request.method() + " " + request.path()
                     + " matched the ignore pattern; no re-login";
             log(CorestraLog.Level.INFO, source, message, details);
             return new LiveAuthRecovery(LiveAuthRecovery.Outcome.IGNORED, false, message);
+        }
+        if (profile.usesLinkedAuthProfile() && neverHadCookies(profile, request.host())) {
+            // A login can only bring the same cookies again, and its "failure" would hold up the hosts where the session is fine.
+            String message = "Session '" + profile.name() + "': no login for " + request.host() + ", its login sets no cookie for that host";
+            log(CorestraLog.Level.INFO, source, message, details);
+            return new LiveAuthRecovery(LiveAuthRecovery.Outcome.POLICY_NO_RETRY, false, message);
         }
         String takeAgain = profile.usesLinkedAuthProfile() && authManager != null
                 ? authManager.takeAgainHint(profile.linkedAuthProfileId()).orElse("") : "";
@@ -1884,13 +1953,20 @@ public final class SessionManager {
             // Nothing else would tell the user; once per session, as every later response matches too.
             boolean tell = !takeAgain.isEmpty() && !Long.valueOf(before).equals(warnedLost.put(profile.id(), before));
             log(tell ? CorestraLog.Level.WARN : CorestraLog.Level.DEBUG, source, tell
-                    ? "Session '" + profile.name() + "' looks lost (failure rule '" + rule + "', HTTP " + statusCode + "). " + takeAgain
+                    ? "Session '" + profile.name() + "' looks lost (" + (redirected ? lost : "failure rule '" + rule + "'") + ", HTTP " + statusCode + "). " + takeAgain
                     : "Retry policy is NO_RETRY; response delivered unchanged", details);
             return new LiveAuthRecovery(LiveAuthRecovery.Outcome.POLICY_NO_RETRY, false,
-                    "Session '" + profile.name() + "': failure rule matched (HTTP " + statusCode
+                    "Session '" + profile.name() + "': " + lost + " (HTTP " + statusCode
                             + (takeAgain.isEmpty() ? "); retry policy is NO_RETRY" : "). " + takeAgain));
         }
         boolean resend = live.policy().allowsResend(request.method());
+        String again = profile.id() + " " + rule;
+        // a request that is resent shows whether a login helps, and one that carried the session before that login says nothing about it
+        if (redirected && !resend && before == expectedAuthenticationGeneration && clock.millis() - redirectLogins.getOrDefault(again, Long.MIN_VALUE / 2) < PAGE_OF_THE_APP_MILLIS) {
+            String message = "Session '" + profile.name() + "': no other login, the target redirects to " + rule + " right after one too";
+            log(CorestraLog.Level.WARN, source, message + ". If that page is part of the app, the session is fine; if not, the login does not help", details);
+            return new LiveAuthRecovery(LiveAuthRecovery.Outcome.POLICY_NO_RETRY, false, message);
+        }
         String notResent = "not resent: " + request.method() + " is not in the resend methods of " + live.owner();
 
         ReentrantLock lock = lockFor(profile.id());
@@ -1926,16 +2002,18 @@ public final class SessionManager {
                                 + " failed: " + failure);
             }
             log(CorestraLog.Level.INFO, source, "Re-login succeeded", details);
+            if (redirected && !resend) redirectLogins.put(again, clock.millis());
             if (health.reloginSucceeded(profile.id(), clock.millis())) {
-                String problem = SessionHealth.MAX_RELOGINS_PER_WINDOW + " re-logins within a minute: failure rule '"
-                        + rule + "' may match responses that do not mean a lost session";
+                String problem = SessionHealth.MAX_RELOGINS_PER_WINDOW + " re-logins within a minute: " + (redirected
+                        ? "the target may redirect to " + rule + " although the user is logged in"
+                        : "failure rule '" + rule + "' may match responses that do not mean a lost session");
                 SessionHealth.Status status = recordLoginFailure(profile, problem);
                 log(CorestraLog.Level.WARN, source, problem + (status.paused() ? ""
                         : " — next re-login in " + status.secondsLeft(clock.millis()) + " s"), details);
             }
             if (!resend) log(CorestraLog.Level.INFO, source, "Not " + notResent.substring(4), details);
             return new LiveAuthRecovery(LiveAuthRecovery.Outcome.REAUTHENTICATED, resend,
-                    "Session '" + profile.name() + "': failure rule matched (HTTP " + statusCode
+                    "Session '" + profile.name() + "': " + lost + " (HTTP " + statusCode
                             + "); re-authenticated with " + policy + (resend ? " and resent the request" : ""));
         } finally {
             lock.unlock();
@@ -1954,21 +2032,82 @@ public final class SessionManager {
         Optional<String> matched;
         if (profile.usesLinkedAuthProfile()) {
             AuthProvider provider = linkedProvider(profile).orElse(null);
-            matched = provider == null ? Optional.empty() : failureDetector.matchedRule(provider, statusCode, raw);
+            matched = provider == null ? Optional.empty() : failureDetector.matchedRule(provider, statusCode, raw)
+                    .map(rule -> "still matched failure rule '" + rule + "'")
+                    .or(() -> loginRedirect(profile, provider, request, statusCode, () -> raw)
+                            .map(page -> "was still answered with a redirect to the login page " + page));
         } else {
-            matched = failureDetector.matchedRule(profile.authConfig().failureRules(), statusCode, raw);
+            matched = failureDetector.matchedRule(profile.authConfig().failureRules(), statusCode, raw)
+                    .map(rule -> "still matched failure rule '" + rule + "'");
         }
         if (matched.isEmpty()) {
             if (health.recovered(profile.id())) notifyHealth(profile.id());
             return;
         }
-        String problem = "re-login did not help: the resent " + request.describe() + " still matched failure rule '"
-                + matched.get() + "' (HTTP " + statusCode + ")";
+        String problem = "re-login did not help: the resent " + request.describe() + " " + matched.get() + " (HTTP " + statusCode + ")";
         SessionHealth.Status status = recordLoginFailure(profile, problem);
         log(CorestraLog.Level.WARN, profile.name(), "Re-login did not help for '" + profile.name() + "': the resent "
-                + request.describe() + " still matched failure rule '" + matched.get() + "' (HTTP " + statusCode + ")"
+                + request.describe() + " " + matched.get() + " (HTTP " + statusCode + ")"
                 + (status.paused() ? "" : " — next re-login in " + status.secondsLeft(clock.millis()) + " s"),
                 () -> CorestraLog.details("Message", request.messageId() > 0 ? request.messageId() : null));
+    }
+
+    /** Whether cookies are all this profile sends and none of them, ended ones included, was ever for {@code host}. */
+    private boolean neverHadCookies(SessionProfile profile, String host) {
+        AuthProvider provider = linkedProvider(profile).orElse(null);
+        if (provider == null || host.isEmpty() || !provider.keepsCookies() || provider.injectionRules().stream().anyMatch(rule -> rule.enabled()
+                && rule.location() != dev.nquangit.corestra.auth.AuthInjectionLocation.COOKIE_JAR)) return false;
+        CookieJar jar = CookieJar.parse(accessRepository.authProfile(profile.linkedAuthProfileId())
+                .map(actor -> actor.state().variables().get(CookieJar.KEY)).orElse(""));
+        return !jar.names().isEmpty() && jar.names(host).isEmpty();
+    }
+
+    /** When a redirect to a page last caused a login, per profile and page. */
+    private final ConcurrentHashMap<String, Long> redirectLogins = new ConcurrentHashMap<>();
+    private static final long PAGE_OF_THE_APP_MILLIS = 60_000L;
+
+    /** The login page the target sent this session's request to; empty unless its provider keeps cookies. */
+    private Optional<String> loginRedirect(SessionProfile profile, AuthProvider provider, LiveAuthRecovery.Request request, int status,
+                                           Supplier<String> raw) {
+        return authManager == null || request.host().isEmpty() ? Optional.empty() : accessRepository.authProfile(profile.linkedAuthProfileId())
+                .flatMap(actor -> authManager.loginRedirect(actor, provider, request.host(), request.path(), status, Objects.requireNonNullElse(raw.get(), "")));
+    }
+
+    /**
+     * Keeps the cookies of an answer to a request sent with this session, as a browser would, when its Auth Provider sends a cookie
+     * jar ({@link AuthManager#receivedCookies}). Ignored once another login replaced the session.
+     *
+     * @param generation {@link SessionInjectionPlan#authenticationGeneration} the request was sent with
+     * @param login {@link SessionCsrf#epoch} read before it was sent
+     * @return what the answer did to the session when the user should know ({@link AuthManager.Received#note}); blank = nothing
+     */
+    public String receivedCookies(String profileId, long generation, long login, HttpRequest sent, HttpResponse answer) {
+        if (authManager == null || sent == null || answer == null) return "";
+        List<String> headers = answer.headers().stream().map(header -> header.name() + ": " + header.value()).toList();
+        if (!CookieJar.sets(headers)) return "";
+        SessionProfile profile = repository.profile(profileId).filter(SessionProfile::usesLinkedAuthProfile).orElse(null);
+        if (profile == null || authenticationGeneration(profileId) != generation) return "";
+        String named = sent.hasHeader("Host") ? sent.headerValue("Host") : sent.httpService().host();
+        String host = authManager.cookieHost(profile.linkedAuthProfileId(), named, sent.httpService().host());
+        AuthManager.Received received = authManager.receivedCookies(profile.linkedAuthProfileId(), login, sent.method(), host, sent.path(), answer.statusCode(), headers,
+                () -> "HTTP/1.1 " + answer.statusCode() + "\r\n" + String.join("\r\n", headers) + "\r\n\r\n" + answer.bodyToString(),
+                late -> cookiesChanged(profile, late));
+        cookiesChanged(profile, received);
+        return received.note();
+    }
+
+    private void cookiesChanged(SessionProfile profile, AuthManager.Received received) {
+        if (!received.changed()) return;
+        String profileId = profile.id();
+        ReentrantLock lock = lockFor(profileId);
+        if (lock.tryLock()) { // a login holds it while it runs, and brings the marker up to date itself
+            try {
+                synchronizeLinkedStateMarker(profile, false);
+            } finally {
+                lock.unlock();
+            }
+        }
+        notifyProfileChanged(new SessionProfileChangeEvent(profileId, SessionProfileChangeType.STATE_UPDATED));
     }
 
     /**
@@ -2236,7 +2375,7 @@ public final class SessionManager {
             new AuthProviderFlowAnalyzer().analyze(provider, flowsSupplier.get()).outputKeys()
                     .forEach(key -> addTemplate(templates, "auth", key));
         }
-        authProfile.state().variables().keySet().forEach(key -> addTemplate(templates, "auth", key));
+        AuthState.withoutCookieJar(authProfile.state().variables()).keySet().forEach(key -> addTemplate(templates, "auth", key));
         authProfile.state().headers().keySet().forEach(key -> addTemplate(templates, "auth", "header." + key));
         authProfile.state().cookies().keySet().forEach(key -> addTemplate(templates, "auth", "cookie." + key));
         return List.copyOf(templates.keySet());
@@ -2258,6 +2397,7 @@ public final class SessionManager {
         LinkedHashMap<String, String> values = new LinkedHashMap<>();
         if (profile.usesLinkedAuthProfile() && accessRepository != null) {
             values.putAll(displayStateValues(profile));
+            if (showsCookies(profile)) values.remove("auth." + CookieJar.KEY);
             accessRepository.authProfile(profile.linkedAuthProfileId()).ifPresent(actor ->
                     actor.credentials().forEach((key, value) -> values.put("credentials." + key, value)));
         } else {
@@ -2556,14 +2696,13 @@ public final class SessionManager {
                     Optional.of(profile), result.warnings());
         }
         boolean authValuesChanged = beforeState != null && result.updatedProfile().map(AuthProfile::state)
-                .map(after -> !beforeState.variables().equals(after.variables())
-                        || !beforeState.headers().equals(after.headers())
-                        || !beforeState.cookies().equals(after.cookies())).orElse(false);
+                .map(after -> !AuthManager.sameValues(beforeState, after)).orElse(false);
         if (!startsAuthentication && (result.status() == AuthEnsureStatus.LOGGED_IN
                 || result.status() == AuthEnsureStatus.REFRESHED || authValuesChanged)) {
             // The shared auth state can expire independently of the Session Handler marker.
             advanceAuthenticationGeneration(profile.id(), modeReason(mode) + " (" + result.status() + ")");
         }
+        if (mode == AuthRunMode.ON_DEMAND && (result.status() == AuthEnsureStatus.LOGGED_IN || result.status() == AuthEnsureStatus.REFRESHED)) limitLoginsOnDemand(profile);
         if (result.status() == AuthEnsureStatus.DEFERRED) {
             return new SessionAuthenticationResult(profile.id(), SessionAuthenticationResult.Outcome.SKIPPED,
                     result.reason(), Optional.of(profile), result.warnings());
@@ -2600,14 +2739,39 @@ public final class SessionManager {
     private final java.util.concurrent.ConcurrentHashMap<String, Long> liveUpdates = new java.util.concurrent.ConcurrentHashMap<>();
 
     private long liveUpdates(String profileId) {
-        return liveUpdates.getOrDefault(profileId, 0L);
+        String actor = authManager == null ? "" : profileById(profileId).map(SessionProfile::linkedAuthProfileId).orElse("");
+        return liveUpdates.getOrDefault(profileId, 0L) + (actor.isEmpty() ? 0L : authManager.cookieUpdates(actor));
     }
 
     private final SessionCsrf csrf = new SessionCsrf(
             id -> profileById(resolve(id)).filter(SessionProfile::usesLinkedAuthProfile).flatMap(this::linkedProvider).filter(AuthProvider::enabled)
                     .map(AuthProvider::csrf).orElseGet(dev.nquangit.corestra.http.csrf.CsrfFields::disabled),
             this::authenticationGeneration, this::linkedLogin, id -> profileById(id).map(SessionProfile::name).orElse("Session Handler"),
-            this::csrfActor, this::sessionReplaced);
+            this::csrfActor, this::sessionReplaced, this::authManager, this::cookiesSent,
+            (actor, received) -> linkedProfileOf(actor).ifPresent(profile -> cookiesChanged(profile, received)));
+
+    private AuthManager authManager() {
+        return authManager;
+    }
+
+    /** Whether answers may change the cookies of this profile's session ({@link AuthProvider#keepsCookies()}). */
+    public boolean keepsCookies(String profileId) {
+        return profileById(resolve(profileId)).filter(SessionProfile::usesLinkedAuthProfile).flatMap(this::linkedProvider)
+                .filter(provider -> provider.enabled() && provider.keepsCookies()).isPresent();
+    }
+
+    /** The cookies the jar of {@code profileId}'s session sends with {@code request}; none without a jar. */
+    private Map<String, String> cookiesSent(String profileId, dev.nquangit.corestra.http.inject.InjectionService.MutableHttpRequest request) {
+        AuthProfile actor = !keepsCookies(profileId) ? null : profileById(resolve(profileId))
+                .flatMap(profile -> accessRepository.authProfile(profile.linkedAuthProfileId())).orElse(null);
+        if (actor == null) return Map.of();
+        String[] line = request.requestLine().split(" ", 3);
+        String host = request.headers().stream().filter(header -> header.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
+                .map(header -> header.substring(5).strip()).orElse(Objects.requireNonNullElse(request.defaultAuthority(), ""));
+        CookieJar cookies = CookieJar.parse(actor.state().variables().get(CookieJar.KEY));
+        return CookieJar.pairs(cookies.apply(cookies.host(host, request.defaultAuthority()), line.length > 1 ? line[1] : "/",
+                List.of(), name -> false, java.util.Set.of(), clock.millis()).headers());
+    }
 
     /** Session stored in the Auth Profile behind {@code profileId}; it also changes when Access Testing or Shadow logs that user in. */
     private long linkedLogin(String profileId) {

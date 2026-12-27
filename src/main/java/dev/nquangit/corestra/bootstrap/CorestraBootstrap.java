@@ -249,6 +249,9 @@ public final class CorestraBootstrap {
                 new AuthFlowExecutor(flowRepository, accessFlowEngine, authClock),
                 new AuthRuleEvaluator(),
                 authClock);
+        dev.nquangit.corestra.http.inject.IdentityScrubber.installSessionCookies(
+                new dev.nquangit.corestra.auth.runtime.SessionCookieNames(accessRepository, flowRepository::loadAll));
+        registry.registerCloseable(() -> dev.nquangit.corestra.http.inject.IdentityScrubber.installSessionCookies(null));
         SessionProfileRepository sessionProfileRepository = new SessionProfileRepository(api.persistence());
         SessionManager sessionManager = new SessionManager(
                 sessionProfileRepository,

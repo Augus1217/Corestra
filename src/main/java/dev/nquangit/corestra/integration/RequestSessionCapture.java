@@ -4,7 +4,10 @@ import dev.nquangit.corestra.auth.AuthInjectionLocation;
 import dev.nquangit.corestra.auth.AuthInjectionRule;
 import dev.nquangit.corestra.auth.AuthProvider;
 import dev.nquangit.corestra.flow.rule.InjectRule;
+import dev.nquangit.corestra.http.cookie.CookieJar;
+import dev.nquangit.corestra.http.inject.IdentityScrubber;
 import dev.nquangit.corestra.session.SessionBindingException;
+import dev.nquangit.corestra.session.StateEntry;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -25,6 +28,7 @@ import java.util.regex.Pattern;
  * @param variables what the placeholders stood for ({@code auth.token}, and {@code token} as Auth Profile inputs have)
  */
 record RequestSessionCapture(List<InjectRule> rules, Map<String, String> variables) {
+    private static final IdentityScrubber IDENTITY = new IdentityScrubber();
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{\\s*([^{}]*?)\\s*\\}\\}");
 
     /** Why a rule gave nothing ({@link #NONE} = it did, or it is a fixed value). */
@@ -50,7 +54,7 @@ record RequestSessionCapture(List<InjectRule> rules, Map<String, String> variabl
             case HEADER -> InjectRule.Target.REQUEST_HEADER;
             case COOKIE -> InjectRule.Target.REQUEST_COOKIE;
             case QUERY -> InjectRule.Target.REQUEST_QUERY_PARAMETER;
-            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4 -> null;
+            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4, COOKIE_JAR -> null;
         };
         List<String> keys = placeholders(rule.valueTemplate());
         if (target == null || name.isBlank() || name.contains("{{")
@@ -78,6 +82,19 @@ record RequestSessionCapture(List<InjectRule> rules, Map<String, String> variabl
         boolean live = false;
         for (AuthInjectionRule rule : provider.injectionRules()) {
             if (!rule.enabled()) continue;
+            if (rule.location() == AuthInjectionLocation.COOKIE_JAR) {
+                live = true;
+                String host = header(headers, "Host"), jar = CookieJar.ofRequest(host, headers).text();
+                if (jar.isEmpty() || host == null || host.isBlank()) {
+                    problems.add(jar.isEmpty() ? "it has no cookies" : "it has no Host header");
+                    continue;
+                }
+                variables.put("auth." + CookieJar.KEY, jar);
+                variables.put(CookieJar.KEY, jar);
+                rules.addFirst(new InjectRule("request-session-" + rule.id(), rule.name(), true, InjectRule.Target.REQUEST_COOKIE_JAR, provider.id(),
+                        InjectRule.ValueSourceType.STATIC, "", jar, InjectRule.WriteStrategy.OVERWRITE, List.of())); // a rule that names one cookie wins
+                continue;
+            }
             Field field = field(rule, pathAndQuery, headers);
             if (field.problem() != Problem.UNREADABLE && !field.keys().isEmpty()) live = true;
             switch (field.problem()) {
@@ -97,6 +114,30 @@ record RequestSessionCapture(List<InjectRule> rules, Map<String, String> variabl
                     + provider.name() + "': " + String.join("; ", problems));
         }
         return new RequestSessionCapture(List.copyOf(rules), Map.copyOf(variables));
+    }
+
+    /** Cookies that change with every answer or stand for a browser or a server, not for a user: equal or not, they say nothing about who it is. */
+    private static final Pattern NOT_THE_USER = Pattern.compile("(?i).*(csrf|xsrf).*|awsalb.*|bigipserver.*|arraffinity.*|serverid|gclb|route");
+    private static final Pattern AN_ID = Pattern.compile("(?=.*\\d).{16,}");
+
+    /**
+     * Whether the cookies of a request are the session {@code stored} holds (both {@link CookieJar#text()}): each cookie named
+     * like a session is in it with the same value, and no other cookie both have looks like an id and differs: that can be
+     * the session under a name of its own, while {@code login_method=password} is any user's. Without such a name on either side, both have to hold the same cookies.
+     */
+    static boolean sameCookies(String request, String stored) {
+        java.util.function.Predicate<StateEntry> user = cookie -> !cookie.deleted() && !NOT_THE_USER.matcher(cookie.key()).matches()
+                && !dev.nquangit.corestra.http.inject.IdentityScrubber.isBotProtection(cookie.key());
+        List<StateEntry> sent = StateEntry.cookies(request).stream().filter(user).toList();
+        List<StateEntry> held = StateEntry.cookies(stored).stream().filter(user).toList();
+        if (sent.stream().anyMatch(cookie -> held.stream().anyMatch(own -> own.key().equals(cookie.key()) && AN_ID.matcher(own.value()).matches())
+                && held.stream().noneMatch(own -> own.key().equals(cookie.key()) && own.value().equals(cookie.value())))) return false;
+        java.util.function.Predicate<StateEntry> session = cookie -> IDENTITY.isIdentityCookie(cookie.key());
+        boolean named = sent.stream().anyMatch(session) || held.stream().anyMatch(session);
+        List<StateEntry> judged = named ? sent.stream().filter(session).toList() : sent;
+        return !judged.isEmpty() && judged.stream().allMatch(cookie -> held.stream()
+                .anyMatch(own -> own.key().equals(cookie.key()) && own.value().equals(cookie.value())))
+                && (named || held.stream().allMatch(own -> sent.stream().anyMatch(cookie -> cookie.key().equals(own.key()))));
     }
 
     /** The variables {@link #read} gives when the request carries everything {@code provider}'s rules look for. */
@@ -145,7 +186,7 @@ record RequestSessionCapture(List<InjectRule> rules, Map<String, String> variabl
             case HEADER -> headerValues(headers, name);
             case COOKIE -> cookieValues(headers, name);
             case QUERY -> queryValues(pathAndQuery, name);
-            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4 -> List.of();
+            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4, COOKIE_JAR -> List.of();
         };
         return all.stream().distinct().toList();
     }

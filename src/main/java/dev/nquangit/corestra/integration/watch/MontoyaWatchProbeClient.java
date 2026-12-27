@@ -46,6 +46,14 @@ public final class MontoyaWatchProbeClient implements WatchProbeClient, AutoClos
     public interface AccountSession {
         HttpRequest apply(String authProfileId, HttpRequest probe);
 
+        /** {@link #apply}, and what takes the answer to it: the account's session may keep its cookies. */
+        default Applied applied(String authProfileId, HttpRequest probe) {
+            return new Applied(apply(authProfileId, probe), answer -> { });
+        }
+
+        /** A probe ready to be sent as an account. */
+        record Applied(HttpRequest request, java.util.function.Consumer<HttpResponse> received) { }
+
         /** The Session profile a probe as this account uses after binds; null when unknown. */
         default ProbeSession probeSession(String authProfileId) { return null; }
     }
@@ -101,11 +109,11 @@ public final class MontoyaWatchProbeClient implements WatchProbeClient, AutoClos
                                  long timeoutMillis) {
         AccountSession session = accountSession;
         if (session == null) return ProbeResponse.failure("probing as an account is not available");
-        return send(definition, variables, List.of(), probe -> session.apply(actorId, probe), timeoutMillis);
+        return send(definition, variables, List.of(), probe -> session.applied(actorId, probe), timeoutMillis);
     }
 
     private ProbeResponse send(WatchDefinition definition, Map<String, String> variables, List<String> inheritedHeaders,
-                               java.util.function.UnaryOperator<HttpRequest> session, long timeoutMillis) {
+                               java.util.function.Function<HttpRequest, AccountSession.Applied> session, long timeoutMillis) {
         UiThreadGuard.check("Watch probe sent"); // here, not in the worker: the caller waits for the answer
         try {
             if (definition == null || definition.probe() == null || !definition.probe().configured()) {
@@ -119,12 +127,13 @@ public final class MontoyaWatchProbeClient implements WatchProbeClient, AutoClos
             }
             HttpRequest rawRequest = HttpRequest.httpRequest(
                     HttpService.httpService(rendered.host(), rendered.port(), rendered.secure()), rendered.rawRequest());
-            HttpRequest request;
+            AccountSession.Applied applied;
             try {
-                request = session == null ? rawRequest : session.apply(rawRequest);
+                applied = session == null ? new AccountSession.Applied(rawRequest, answer -> { }) : session.apply(rawRequest);
             } catch (RuntimeException refused) {
                 return ProbeResponse.failure(describe(refused));
             }
+            HttpRequest request = applied.request();
             long timeout = Math.max(1L, timeoutMillis);
             Future<HttpResponse> future;
             try {
@@ -148,6 +157,7 @@ public final class MontoyaWatchProbeClient implements WatchProbeClient, AutoClos
                 return ProbeResponse.failure("probe send failed: " + describe(cause));
             }
             if (response == null) return ProbeResponse.failure("probe received no response");
+            applied.received().accept(response);
             List<String> headers = response.headers().stream().map(h -> h.name() + ": " + h.value()).toList();
             return new ProbeResponse(response.statusCode(), headers, response.bodyToString(), null);
         } catch (RuntimeException unexpected) {

@@ -328,6 +328,11 @@ public final class AuthProvider {
         return liveExtractRules;
     }
 
+    /** Whether the session of this provider's users is a cookie jar: an enabled {@link AuthInjectionLocation#COOKIE_JAR} rule. */
+    public boolean keepsCookies() {
+        return injectionRules.stream().anyMatch(rule -> rule.enabled() && rule.location() == AuthInjectionLocation.COOKIE_JAR);
+    }
+
     /** State keys (without {@code auth.}) the enabled live extraction rules write. */
     public java.util.Set<String> liveExtractKeys() {
         return AuthState.normalizeVariables(liveExtractRules.stream().filter(ExtractRule::enabled)

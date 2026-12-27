@@ -97,10 +97,17 @@ public final class ShadowPreparer implements ShadowEngine.Preparer {
 
     @Override
     public void received(ActorCsrf.Fit fit, byte[] response) {
-        if (fit.session().isEmpty()) return;
+        if (fit.session().isEmpty() && fit.login() < 0) return;
         String[] parts = new String(response, StandardCharsets.ISO_8859_1).split("\r?\n\r?\n", 2);
         List<String> headers = parts[0].lines().skip(1).toList();
         csrf.received(fit, ShadowStore.status(response), headers, parts.length > 1 && fit.reads(headers) ? parts[1] : "");
+    }
+
+    @Override
+    public String loginRedirect(ActorCsrf.Fit fit, byte[] response) {
+        if (fit.login() < 0) return "";
+        return csrf.loginRedirect(fit, ShadowStore.status(response),
+                new String(response, StandardCharsets.ISO_8859_1).split("\r?\n\r?\n", 2)[0].lines().skip(1).toList());
     }
 
     /** The stored Auth Profile; {@link IllegalStateException} with the reason when it is deleted, archived or disabled. */

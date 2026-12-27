@@ -151,6 +151,17 @@ class AuthProviderRequestApplierTest {
                 unsigned.warnings().toString());
     }
 
+    @Test
+    void aRuleThatNamesOneCookieWinsOverTheJarWhateverTheirOrder() {
+        AuthProvider provider = new AuthProvider("p", "P", "", true, "login", "", "", List.of(
+                rule(AuthInjectionLocation.COOKIE, "sid", "own", AuthInjectionMode.OVERRIDE),
+                new AuthInjectionRule("jar", "All cookies", true, AuthInjectionLocation.COOKIE_JAR, "", "{{auth.cookieJar}}", AuthInjectionMode.OVERRIDE)),
+                List.of(), List.of(), null, null);
+        ScopedVariableStore store = ScopedVariableStore.builder()
+                .value(VariableScope.AUTH, "cookieJar", "sid=jar; Domain=example.test; HostOnly; Path=/\nlang=vi; Path=/").build();
+        assertEquals(List.of("Cookie: sid=own; lang=vi"), applier.apply(request(List.of(), "/", ""), provider, store, RenderMode.STRICT).request().headerLines());
+    }
+
     private static ScopedVariableStore store() {
         return ScopedVariableStore.builder()
                 .value(VariableScope.AUTH, "accessToken", "token-abc")

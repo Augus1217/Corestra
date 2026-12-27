@@ -361,14 +361,16 @@ final class FlowTargetRunner {
             try {
                 HttpResponse response = httpClient.send(requestAdapter.toHttpRequest(preparation.request()), step.sendModeOverride());
                 requestSent = true;
-                preparer.received(preparation.csrf(), response);
+                String session = preparer.received(preparation.csrf(), response);
+                if (!session.isEmpty()) warnings.add("Step '" + step.name() + "': " + session);
                 String rawResponse = TargetSender.rawResponse(response);
                 SentTargetRequest sent = new SentTargetRequest(
                         preparation.request(),
                         preparation.rawRequest(),
                         response,
                         rawResponse,
-                        preparation.csrf());
+                        preparation.csrf(),
+                        session);
                 extractFlowVariables(step, preparation.request(), response, rawResponse, context, scenarioVariables);
                 evidence.add(new FlowStepEvidence(
                         step.id(),
@@ -713,13 +715,13 @@ final class FlowTargetRunner {
         SentTargetRequest sent = execution.targetSent().orElseThrow();
         long finishedAt = Math.max(System.currentTimeMillis(), startedAt);
         EvaluationProfile profile = evaluationProfile(testCase, workspace).orElse(null);
-        EvaluationResult evaluation = CsrfRefusal.checked(RunnerSupport.sessionChecked(PostCheckAssertions.rowChecked(evaluator.evaluate(
+        EvaluationResult evaluation = CsrfRefusal.checked(targetSender.sessionChecked(PostCheckAssertions.rowChecked(evaluator.evaluate(
                 testCase.expected(),
                 sent.response().statusCode(),
                 sent.rawResponse(),
                 profile), testCase, sent.response().statusCode(), sent.rawResponse()),
-                targetSender.deadSession(authProfile, providerFor(authProfile, workspace),
-                testCase.expected(), sent)), testCase.expected(), sent.response().statusCode(), sent.rawResponse(), profile, sent.csrf());
+                authProfile, providerFor(authProfile, workspace),
+                testCase.expected(), sent, env, mode), testCase.expected(), sent.response().statusCode(), sent.rawResponse(), profile, sent.csrf());
         PostCheckRunSummary postChecks = postCheckRunner.run(
                 testCase,
                 workspace,

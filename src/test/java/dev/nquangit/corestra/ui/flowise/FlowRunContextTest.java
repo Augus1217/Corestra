@@ -49,4 +49,11 @@ class FlowRunContextTest {
         assertThrows(IllegalArgumentException.class,
                 () -> FlowRunContext.parseCustomVariables("bad key=value"));
     }
+
+    @Test
+    void theCookiesOfASessionAreNoVariable() {
+        AuthProfile bob = new AuthProfile("b", "Bob", "user", "p", Map.of(), new AuthState(Map.of("t", "1", "cookieJar", "sid=1; Path=/"),
+                Map.of(), Map.of(), 0L, 1L), true);
+        assertEquals(Map.of("auth.t", "1"), FlowRunContext.variables(bob, null, Map.of()));
+    }
 }

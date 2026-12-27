@@ -218,6 +218,8 @@ public final class FlowEngine {
 
         int stepIndex = 0;
         boolean observing = controlState.progress != NO_PROGRESS;
+        FlowCookies cookies = FlowCookies.current();
+        if (cookies != null) cookies.enter(flow, flowResolver);
         try {
         while (stepIndex < flow.steps().size()) {
             if (Thread.currentThread().isInterrupted()) // Stop (toolbar, palette, Manual) interrupts the run's thread
@@ -311,6 +313,7 @@ public final class FlowEngine {
             }
             if (actionOutcome.control() == ActionControl.RETRY_FLOW_FROM_START) {
                 currentContext = startContext;
+                if (cookies != null) cookies.restart();
                 stepIndex = 0;
                 continue;
             }
@@ -341,12 +344,13 @@ public final class FlowEngine {
                 complete(currentContext),
                 "COMPLETED");
         } finally {
+            if (cookies != null) cookies.exit();
             controlState.flowStack.removeLast();
         }
     }
 
     private void logStep(FlowDefinition flow, FlowStep step, StepExecutionRecord record) {
-        if (record.target() != null && record.responseStatusCode() > 0)
+        if (record.target() != null && record.responseStatusCode() > 0 && !record.target().startsWith(FlowCookies.FOLLOWED))
             CorestraLog.info(logArea, flow.name(), "Step '" + flow.stepLabel(step) + "' retargeted by " + record.target(), null);
         if (!CorestraLog.isEnabled(CorestraLog.Level.DEBUG)) return;
         try {

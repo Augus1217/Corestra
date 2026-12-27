@@ -67,6 +67,39 @@ public final class IdentityScrubber {
     private static final Pattern PLATFORM_LOGIN_COOKIE = Pattern.compile("\\.aspxauth|\\.aspnetcore\\.cookies(c\\d+)?"
             + "|\\.aspnet\\.applicationcookie(c\\d+)?|fedauth\\d*|rtfa|ltpatoken2?|mysapsso2|wordpress_(logged_in|sec)_.+");
 
+    /** Cookies of bot protection: they belong to a browser, not to a user, and without them the site answers with a challenge. */
+    private static final Pattern BOT_PROTECTION_COOKIE = Pattern.compile("cf_clearance|__cf_bm|__cfruid|_cfuvid|_abck|bm_s[a-z]|bm_mi|bm_lso|ak_bmsc|datadome"
+            + "|aws-waf-token|(incap_ses|visid_incap|nlbi|reese84|_px)[a-z0-9_]*");
+
+    private static volatile java.util.function.BiFunction<String, String, Set<String>> sessionCookies = (provider, host) -> Set.of();
+
+    /** Stands for every Auth Provider in {@link #knowingUsersOf}. */
+    public static final String ANY_PROVIDER = "*";
+
+    /** Installs who knows the cookies the sessions of an Auth Provider's users hold for a host, whatever they are called ({@code null} = nobody). */
+    public static void installSessionCookies(java.util.function.BiFunction<String, String, Set<String>> names) {
+        sessionCookies = names == null ? (provider, host) -> Set.of() : names;
+    }
+
+    /**
+     * Names of the cookies the session of some user of {@code provider} holds for the host a request names or the one it is
+     * sent to (a tester may have changed the Host header): captured with it, they are that user's identity. A blank or
+     * templated host stands for any. Users of another provider keep them: they can be a tenant or a language there.
+     */
+    public static Set<String> sessionCookies(String provider, String named, String connected) {
+        if (provider.isEmpty()) return Set.of();
+        String first = Objects.requireNonNullElse(named, ""), second = Objects.requireNonNullElse(connected, "");
+        if (first.isBlank() || second.isBlank() || first.equalsIgnoreCase(second)) return sessionCookies.apply(provider, first.isBlank() ? second : first);
+        Set<String> both = new LinkedHashSet<>(sessionCookies.apply(provider, first));
+        both.addAll(sessionCookies.apply(provider, second));
+        return both;
+    }
+
+    /** Whether a cookie belongs to the site's bot protection. */
+    public static boolean isBotProtection(String cookieName) {
+        return BOT_PROTECTION_COOKIE.matcher(cookieName.toLowerCase(Locale.ROOT)).matches();
+    }
+
     private final Set<String> headerNames;
     private final Set<String> queryParameterNames;
     private final Set<String> bodyFieldNames;
@@ -77,6 +110,8 @@ public final class IdentityScrubber {
     /** Fields the user listed as CSRF tokens: {@code token} is both, and a CSRF token is replaced, not removed. */
     private final Set<String> kept;
     private final boolean wellKnown;
+    /** Id of the Auth Provider whose users' cookies count as identity whatever they are called; empty = none. */
+    private final String usersOf;
 
     /**
      * Creates a scrubber with the default names only.
@@ -96,21 +131,27 @@ public final class IdentityScrubber {
             Set<String> extraHeaderNames,
             Set<String> extraQueryParameterNames,
             Set<String> extraCookieNames) {
-        this(extraHeaderNames, extraQueryParameterNames, extraCookieNames, true, Set.of());
+        this(extraHeaderNames, extraQueryParameterNames, extraCookieNames, true, Set.of(), "");
     }
 
     /** A scrubber that removes exactly these names, not the well-known identity names. */
     public static IdentityScrubber only(Set<String> headerNames, Set<String> queryParameterNames, Set<String> cookieNames) {
-        return new IdentityScrubber(headerNames, queryParameterNames, cookieNames, false, Set.of());
+        return new IdentityScrubber(headerNames, queryParameterNames, cookieNames, false, Set.of(), "");
     }
 
     /** This scrubber, but leaving query and body fields called {@code names} alone unless the actor's own auth writes them. */
     public IdentityScrubber keeping(java.util.Collection<String> names) {
-        return new IdentityScrubber(extraHeaders, extraQuery, extraCookies, wellKnown, Set.copyOf(names));
+        return new IdentityScrubber(extraHeaders, extraQuery, extraCookies, wellKnown, Set.copyOf(names), usersOf);
+    }
+
+    /** This scrubber, removing also every cookie that is in the jar of a user of {@code provider} ({@link #ANY_PROVIDER} = any user). */
+    public IdentityScrubber knowingUsersOf(String provider) {
+        return new IdentityScrubber(extraHeaders, extraQuery, extraCookies, wellKnown, kept, provider);
     }
 
     private IdentityScrubber(Set<String> extraHeaderNames, Set<String> extraQueryParameterNames, Set<String> extraCookieNames,
-                             boolean wellKnown, Set<String> keptNames) {
+                             boolean wellKnown, Set<String> keptNames, String usersOf) {
+        this.usersOf = usersOf;
         this.wellKnown = wellKnown;
         this.extraHeaders = lowerCaseUnion(Set.of(), extraHeaderNames);
         this.extraQuery = lowerCaseUnion(Set.of(), extraQueryParameterNames);
@@ -128,7 +169,8 @@ public final class IdentityScrubber {
         return "header=" + String.join(",", new java.util.TreeSet<>(extraHeaders))
                 + "\nquery=" + String.join(",", new java.util.TreeSet<>(extraQuery))
                 + "\ncookie=" + String.join(",", new java.util.TreeSet<>(extraCookies)) + (wellKnown ? "" : "\nonly=names")
-                + (kept.isEmpty() ? "" : "\nkeep=" + String.join(",", new java.util.TreeSet<>(kept)));
+                + (kept.isEmpty() ? "" : "\nkeep=" + String.join(",", new java.util.TreeSet<>(kept)))
+                + (usersOf.isEmpty() ? "" : "\nusers=" + usersOf);
     }
 
     /** Reads {@link #config()}; unknown lines are ignored, so a blank value means the default names only. */
@@ -142,7 +184,8 @@ public final class IdentityScrubber {
             names.put(line.substring(0, equals).strip().toLowerCase(Locale.ROOT), values);
         }
         return new IdentityScrubber(names.getOrDefault("header", Set.of()), names.getOrDefault("query", Set.of()),
-                names.getOrDefault("cookie", Set.of()), !names.containsKey("only"), names.getOrDefault("keep", Set.of()));
+                names.getOrDefault("cookie", Set.of()), !names.containsKey("only"), names.getOrDefault("keep", Set.of()),
+                String.join(",", names.getOrDefault("users", Set.of())));
     }
 
     /** One line per kind of what is removed, for people (Anonymous profile drawers). */
@@ -152,7 +195,7 @@ public final class IdentityScrubber {
                 "Query parameters: " + String.join(", ", new java.util.TreeSet<>(queryParameterNames)),
                 "Body fields: " + String.join(", ", new java.util.TreeSet<>(bodyFieldNames)),
                 "Cookies: " + (extraCookies.isEmpty() ? "" : String.join(", ", new java.util.TreeSet<>(extraCookies)) + ", plus ")
-                        + "any named like session, sid, token, auth, jwt, remember, login, and the login cookies of ASP.NET (.ASPXAUTH,"
+                        + "every cookie a user's cookie jar holds for the host, plus any named like session, sid, token, auth, jwt, remember, login, and the login cookies of ASP.NET (.ASPXAUTH,"
                         + " .AspNetCore.Cookies, .AspNet.ApplicationCookie), SharePoint/WIF (FedAuth, rtFa), WebSphere (LtpaToken),"
                         + " SAP (MYSAPSSO2) and WordPress (wordpress_logged_in_*, wordpress_sec_*) (CSRF/XSRF cookies are kept)");
     }
@@ -183,13 +226,18 @@ public final class IdentityScrubber {
      * previous step), it was not captured with the request.
      */
     public Scrubbed scrub(String requestLine, List<String> headers, String body, java.util.Collection<String> ownValues) {
+        return scrub(requestLine, headers, body, ownValues, "");
+    }
+
+    /** As above, for a request sent to {@code connected} ({@code host[:port]}), whatever its Host header says. */
+    public Scrubbed scrub(String requestLine, List<String> headers, String body, java.util.Collection<String> ownValues, String connected) {
         String[] parts = Objects.requireNonNullElse(requestLine, "").split(" ", 3);
         String line = requestLine;
         if (parts.length >= 2) {
             String target = scrubQuery(parts[1]);
             if (!target.equals(parts[1])) line = parts[0] + " " + target + (parts.length == 3 ? " " + parts[2] : "");
         }
-        List<String> kept = scrubHeaders(headers);
+        List<String> kept = scrubHeaders(headers, connected);
         String keptBody = scrubBody(headers, Objects.requireNonNullElse(body, ""), ownValues);
         return new Scrubbed(line, kept, keptBody,
                 !Objects.equals(line, requestLine) || !kept.equals(headers) || !keptBody.equals(body));
@@ -203,7 +251,7 @@ public final class IdentityScrubber {
      */
     public StoredRequestTemplate scrub(StoredRequestTemplate request) {
         Objects.requireNonNull(request, "request");
-        List<String> headers = scrubHeaders(request.headerLines());
+        List<String> headers = scrubHeaders(request.headerLines(), request.host());
         boolean changed = !headers.equals(request.headerLines());
         String pathAndQuery = scrubQuery(request.pathAndQuery());
         String body = scrubBody(request.headerLines(), request.body(), Set.of());
@@ -287,7 +335,9 @@ public final class IdentityScrubber {
         return null;
     }
 
-    private List<String> scrubHeaders(List<String> lines) {
+    private List<String> scrubHeaders(List<String> lines, String connected) {
+        String host = lines.stream().filter(line -> line != null && line.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
+                .map(line -> line.substring(5).strip()).orElse("");
         List<String> headers = new ArrayList<>();
         for (String header : lines) {
             int colon = header == null ? -1 : header.indexOf(':');
@@ -299,7 +349,7 @@ public final class IdentityScrubber {
             String value = header.substring(colon + 1).strip();
             String lowerName = name.toLowerCase(Locale.ROOT);
             if ("cookie".equals(lowerName)) {
-                String kept = keptCookies(value);
+                String kept = keptCookies(value, sessionCookies(usersOf, host, connected));
                 if (kept == null) {
                     headers.add(header); // nothing removed: the line stays byte for byte
                 } else if (!kept.isEmpty()) {
@@ -316,7 +366,7 @@ public final class IdentityScrubber {
     }
 
     /** The cookie pairs to keep, joined; null when no pair is removed. */
-    private String keptCookies(String value) {
+    private String keptCookies(String value, Set<String> ofUsers) {
         List<String> kept = new ArrayList<>();
         boolean removed = false;
         for (String pair : value.split(";")) {
@@ -326,7 +376,7 @@ public final class IdentityScrubber {
             }
             int equals = trimmed.indexOf('=');
             String name = equals < 0 ? trimmed : trimmed.substring(0, equals).strip();
-            if (hasPlaceholder(trimmed) || !isIdentityCookie(name)) {
+            if (hasPlaceholder(trimmed) || !isIdentityCookie(name) && !ofUsers.contains(name)) {
                 kept.add(trimmed);
             } else {
                 removed = true;

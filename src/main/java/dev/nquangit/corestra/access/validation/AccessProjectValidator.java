@@ -225,7 +225,7 @@ public final class AccessProjectValidator {
             if (!rule.enabled()) {
                 continue;
             }
-            if (rule.target().isBlank() && rule.location() != AuthInjectionLocation.AWS_SIGV4) {
+            if (rule.target().isBlank() && rule.location() != AuthInjectionLocation.AWS_SIGV4 && rule.location() != AuthInjectionLocation.COOKIE_JAR) {
                 state.add(AccessValidationSeverity.ERROR, AccessValidationCategory.AUTH_PROVIDER,
                         "Auth injection target is blank",
                         "Enabled auth injection rule '" + rule.name() + "' has no target.",
