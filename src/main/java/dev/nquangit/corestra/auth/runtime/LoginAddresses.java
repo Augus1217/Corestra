@@ -33,7 +33,11 @@ final class LoginAddresses {
     private static final Pattern PAGE = Pattern.compile("(?i)page|p|pg|action|act|a|do|route|r|controller|c|module|mod|m|option|view|op|cmd|task|func|screen|tab|q|title|mode");
     /** What a login hands back once in an address. */
     private static final Pattern ONE_TIME = Pattern.compile("(?i)code|state|ticket|saml\\w*|assertion|[\\w.-]*token|jwt|otp");
+    /** The same when the step's captured answer redirected; else an API key or a cache buster. */
+    private static final Pattern ONE_TIME_THEN_REDIRECT = Pattern.compile("(?i)key|nonce|hash|sig(nature)?");
     private static final Pattern LOGIN_NAME = Pattern.compile("(?i)log-?[io]n|(?<!de|as|re)sign-?[io]n|auth(?!ors?\\b)|(?<![a-z])(sso|idp)(?![a-z])|saml|oidc");
+    /** Names a login page wherever it stands in a path; an {@code /auth/} folder can hold the whole app. */
+    private static final Pattern LOGIN_FOLDER = Pattern.compile("log-?[io]n|(?<!de|as|re)sign-?[io]n");
     /** A later step that only prolongs the session of whoever sends it. */
     private static final Pattern RENEWS = Pattern.compile("(?i)refresh|renew|extend|keep-?alive|heartbeat");
 
@@ -66,8 +70,10 @@ final class LoginAddresses {
                 request.headerLines().stream().filter(line -> line.regionMatches(true, 0, "Host:", 0, 5)).forEach(line -> hosts.add(hostOf(line.substring(5))));
             }
             Map<String, String> query = queryOf(captured.pathAndQuery());
+            boolean redirected = new Sent(step, false).redirected();
             return new Place(captured.method(), hosts.stream().anyMatch(host -> host.contains("{{")) ? Set.of() : hosts, plain(captured.pathAndQuery()),
-                    pagesOf(query), query.keySet().stream().filter(name -> ONE_TIME.matcher(name).matches()).collect(Collectors.toSet()));
+                    pagesOf(query), query.keySet().stream().filter(name -> ONE_TIME.matcher(name).matches()
+                            || redirected && ONE_TIME_THEN_REDIRECT.matcher(name).matches()).collect(Collectors.toSet()));
         }
 
         private boolean at(String host, String target) {
@@ -79,7 +85,7 @@ final class LoginAddresses {
         /** The same page: what chooses it in the query is the same too ({@code /login?action=timeout} is the login page all the same). */
         private boolean isPage(String host, String target) {
             Map<String, String> asked = pagesOf(queryOf(target));
-            return at(host, target) && (asked.keySet().equals(pages.keySet()) || pages.isEmpty() && LOGIN_NAME.matcher(path.substring(path.lastIndexOf('/') + 1)).find())
+            return at(host, target) && (asked.keySet().equals(pages.keySet()) || pages.isEmpty() && namesLogin())
                     && pages.entrySet().stream().allMatch(page -> page.getValue().contains("{{") || page.getValue().equals(asked.get(page.getKey())));
         }
 
@@ -96,6 +102,9 @@ final class LoginAddresses {
             return new Place("GET", hosts.isEmpty() || hosts.contains(hostOf(address.host())) ? hosts : Set.of(hostOf(address.host())), plain(address.target()),
                     pagesOf(queryOf(address.target())), Set.of());
         }
+
+        /** The page has a login-like name; of the folder it is in only a clear one counts. */
+        private boolean namesLogin() { return LOGIN_FOLDER.matcher(path).find() || LOGIN_NAME.matcher(path.substring(path.lastIndexOf('/') + 1)).find(); }
 
         private boolean samePage(Place other) { return hosts.equals(other.hosts) && path.equals(other.path) && pages.equals(other.pages); }
     }
@@ -123,7 +132,7 @@ final class LoginAddresses {
                 landings.clear(); // where the last of them leads, as captured
                 sent.answer().stream().filter(line -> line.regionMatches(true, 0, "Location:", 0, 9)).findFirst()
                         .flatMap(line -> resolve(sent.step().requestTemplate().host(), sent.step().requestTemplate().pathAndQuery(), line.substring(9).strip()))
-                        .map(Place.of(sent.step())::to).filter(to -> !LOGIN_NAME.matcher(to.path()).find()).ifPresent(landings::add);
+                        .map(Place.of(sent.step())::to).filter(to -> !to.namesLogin()).ifPresent(landings::add);
             }
         }
         for (int i = 0; i < steps.size(); i++) {

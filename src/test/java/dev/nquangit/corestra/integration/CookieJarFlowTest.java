@@ -633,4 +633,40 @@ class CookieJarFlowTest {
         assertEquals("", otp("user%5Botp_attempt%5D=123456") + otp("token=123456") + otp("token-otp_token=123456") + otp("totpToken=123456") + otp("answer=rex")
                 + otp("{\"otpCode\":\"1\"}") + otp("--b\r\nContent-Disposition: form-data; name=\"otp\"\r\n\r\n123456\r\n--b--"));
     }
+
+    private String wrong(String body) {
+        server = request -> switch (request.method() + request.path()) {
+            case "GET/login" -> ok("<input type=password>", "PHPSESSID=1; Path=/");
+            case "POST/login" -> ok("Wrong password <input type=password name=x>");
+            default -> ok("welcome to the shop");
+        };
+        AuthFlowRunResult result = run(step("form", "GET", "https://app.test/login", ""), password("https://app.test/login"),
+                body(step("track", "POST", "https://app.test/track", ""), body), step("home", "GET", "https://app.test/home", ""));
+        return result.success() ? body.replaceAll("\\s+", " ") + "\n" : "";
+    }
+
+    @Test void csrfTokensAreNoSecondFactor() {
+        String all = "";
+        for (String n : List.of("csrf_token", "authenticity_token", "__RequestVerificationToken", "csrfmiddlewaretoken", "_token", "_csrf", "xsrf", "user[csrf_token]", "user%5Bcsrf_token%5D", "security_token", "form_token"))
+            all += wrong(n + "=9f8e7d6c5b4a") + wrong("{\"" + n + "\":\"9f8e7d6c5b4a\"}") + wrong("--b\r\nContent-Disposition: form-data; name=\"" + n + "\"\r\n\r\n9f8e7d\r\n--b--");
+        assertEquals("", all);
+    }
+
+    @Test void aPlainTokenIsNoSecondFactor() { assertEquals("", wrong("event=view&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0")); }
+
+    @Test void wordsWithOtpInThemAreNoSecondFactor() {
+        assertEquals("", wrong("footprint=a1b2") + wrong("{\"rootPath\":\"/\"}") + wrong("{\"hotProducts\":[1]}") + wrong("{\"slotPosition\":\"top\"}") + wrong("notprod=1"));
+    }
+
+    @Test void csrfValuesAreNoFieldNames() {
+        assertEquals("", wrong("{\"csrf\":\"kX2fAq81ZbM3u0==\"}") + wrong("{\n  \"page\": \"home\",\n  \"csrf\": \"1b2fa7c99d\"\n}") + wrong("csrf=kX2fAq81ZbM3u0=="));
+    }
+
+    /** Bodies of this size took seconds with an open-ended name. */
+    @Test void aLargeBodyIsReadInNoTime() {
+        for (String body : List.of("f=" + "otp".repeat(20_000), "f=" + "3f%2B".repeat(150_000), "{\"f\":\"" + "0a".repeat(500_000) + "\"}")) {
+            FlowStep step = body(step("x", "POST", "https://app.test/x", ""), body);
+            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(2), () -> dev.nquangit.corestra.flow.execution.FlowCookies.sendsCode(step.requestTemplate()));
+        }
+    }
 }

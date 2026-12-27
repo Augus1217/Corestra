@@ -1590,4 +1590,56 @@ class CookieJarLearnTest {
                 redirect("/auth/index.php?page=home", "sid=1; Path=/")));
         endKeepsStrangerOut("/auth/index.php?page=me", "/auth/index.php");
     }
+
+    @Test void anOriginServerWithALanguageCookieOfItsOwnStillGetsTheSession() {
+        jarOf("sid=bob; Domain=www.app.test; HostOnly; Path=/");
+        // Bob once asked the origin by its address; it answered with a language cookie
+        manager.receivedCookies(bob, plan().authenticationGeneration(), manager.csrf().epoch(bob),
+                ManualTestMessages.parse(ManualTestMessages.service("10.0.0.5", 443, true), "GET / HTTP/1.1\r\nHost: 10.0.0.5\r\n\r\n"), response(ok("lang=vi; Path=/")));
+        assertTrue(text().contains("lang=vi"), text());
+        String cookie = cookieTo("10.0.0.5", "www.app.test");
+        assertTrue(cookie.contains("sid=bob"), "sent " + cookie);
+    }
+
+    @Test void aSignedHandOffIsALogin() {
+        loginFlow(at("post", "POST", "sso.test", "/login", PW), answered(at("in", "GET", "app.test", "/session/sso_login?sso=b2xk&sig=old", ""), redirect("/", "sid=1; Path=/")));
+        assertTrue(keepsBob("GET /session/sso_login?sso=YWxpY2U&sig=9f HTTP/1.1", "app.test"), "Alice's session is in Bob's jar");
+    }
+
+    @Test void aLinkWithAKeyThatRedirectsIsALogin() {
+        loginFlow(at("post", "POST", "sso.test", "/login", PW), answered(at("in", "GET", "app.test", "/enter?key=old", ""), redirect("/", "sid=1; Path=/")));
+        assertTrue(keepsBob("GET /enter?key=ALICES HTTP/1.1", "app.test"), "Alice's session is in Bob's jar");
+    }
+
+    @Test void aLoginThatRedirectsToItsOwnPageInALoginFolder() {
+        loginFlow(answered(at("form", "GET", "app.test", "/login/index.php", ""), ok() + FORM),
+                answered(at("post", "POST", "app.test", "/login/index.php", PW), redirect("/login/index.php", "sid=1; Path=/")), at("home", "GET", "app.test", "/home", ""));
+        endKeepsStrangerOut("/me", "/login/index.php");
+    }
+    @Test void aLoginFolderWithAReason() { plainLogin("/login/index.php"); endKeepsStrangerOut("/me", "/login/index.php?action=timeout"); }
+
+    @Test void anAccountPageBelowAnAuthFolder() {
+        loginFlow(answered(at("form", "GET", "app.test", "/auth/my-account/", ""), ok() + FORM),
+                answered(at("post", "POST", "app.test", "/auth/my-account/", PW), redirect("/auth/my-account/", "sid=1; Path=/")));
+        assertEquals(0, storm("/auth/my-account/edit-address/", "/auth/my-account/"));
+    }
+
+    @Test void savesAndPagesThatAlwaysRedirectDoNotLogInAgainAndAgain() {
+        login(); logins.set(0);
+        server = request -> redirect("/login");
+        for (int i = 0; i < 12; i++) for (String r : List.of(SAVE, ME)) {
+            RequestToBeSentAction action = act(r);
+            if (action.action() == RequestAction.CONTINUE) receive(action.request(), redirect("/login"));
+        }
+        assertTrue(logins.get() <= 2, "logins " + logins.get());
+    }
+
+    @Test void commonNamesOfSessionCookies() {
+        List<String> lost = new ArrayList<>();
+        for (String n : List.of("JSESSIONID", "PHPSESSID", "ASP.NET_SessionId", ".AspNetCore.Session", "connect.sid", "laravel_session", "_gitlab_session", "user_session",
+                "__Secure-next-auth.session-token", "ci_session", "CFTOKEN", "sb-x-auth-token", "koa.sess", "MoodleSession", "wordpress_logged_in_1", "_t", "theme_session", "lang_sid",
+                "country_session", "_gatekeeper_session", "_gateway_session", "_gauth", "utmsession", "consent_session", "_forum_session", "language_id_session"))
+            if (!CookieJar.parse(n + "=1; Domain=app.test; HostOnly; Path=/").sessionNames(1L).contains(n)) lost.add(n);
+        assertEquals(List.of(), lost);
+    }
 }

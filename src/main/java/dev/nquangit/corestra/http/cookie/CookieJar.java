@@ -208,7 +208,7 @@ public final class CookieJar {
      */
     private static final java.util.regex.Pattern HELPER = java.util.regex.Pattern.compile("(?i:redirect|return|nonce|flash|csrf|xsrf|(?<![a-z])state(?![a-z])"
             + "|(?<![a-z])next(?![a-z]|[-_.]?(auth|sess|sid)))|[a-z]State(?![a-z])"
-            + "|(?i:^(?:.*[._-])?(?:lang(?:uage)?|locale|theme|time-?zone|tz|currency|country)$|^_(?:ga|gid|gat|gcl|fbp|fbc)(?![a-z])|consent|^_*utm)");
+            + "|(?i:^(?:.*[._-])?(?:lang(?:uage)?|locale|theme|time-?zone|tz|currency|country)$|^_(?:ga|gid|gat|gcl|fbp|fbc)(?![a-z])|consent(?!.*sess)|^_*utm(?:[abctvxz]$|_))");
 
     /** Names of every cookie it knows, deleted ones too. */
     public Set<String> names() {
@@ -230,7 +230,8 @@ public final class CookieJar {
         if (connected == null || connected.isBlank()) return named;
         List<Cookie> here = session(connected, 0L), there = session(named, 0L);
         return here.isEmpty() && there.isEmpty() ? names(connected).isEmpty() ? named : connected
-                : there.size() > here.size() && there.containsAll(here) && names(named).containsAll(names(connected)) ? named : connected;
+                : there.size() > here.size() && there.containsAll(here) && names(connected).stream()
+                        .allMatch(name -> HELPER.matcher(name).find() || names(named).contains(name)) ? named : connected;
     }
 
     /** The session cookies that belong to {@code host}, on any path. */
