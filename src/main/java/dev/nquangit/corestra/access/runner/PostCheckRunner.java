@@ -4,7 +4,9 @@ import dev.nquangit.corestra.auth.AuthProfile;
 import dev.nquangit.corestra.auth.AuthProvider;
 import dev.nquangit.corestra.access.data.DataProfile;
 import dev.nquangit.corestra.access.matrix.AccessTestCase;
+import dev.nquangit.corestra.access.evaluate.CsrfRefusal;
 import dev.nquangit.corestra.access.postcheck.PostCheckAssertionResult;
+import dev.nquangit.corestra.access.postcheck.PostCheckAssertionType;
 import dev.nquangit.corestra.access.postcheck.PostCheckAuthBinding;
 import dev.nquangit.corestra.access.postcheck.PostCheckEvidence;
 import dev.nquangit.corestra.access.postcheck.PostCheckRequest;
@@ -290,13 +292,18 @@ final class PostCheckRunner {
         }
 
         try {
-            SentTargetRequest sent = targetSender.send(prepared.request().orElseThrow(), prepared.rawRequest());
+            SentTargetRequest sent = targetSender.send(prepared);
             List<PostCheckAssertionResult> assertionResults =
                     PostCheckAssertions.evaluate(postCheck, sent.response().statusCode(), sent.rawResponse());
             boolean allPassed = assertionResults.stream().allMatch(PostCheckAssertionResult::passed);
             boolean noAssertions = assertionResults.isEmpty();
-            Verdict verdict = noAssertions ? Verdict.REVIEW : allPassed ? Verdict.OK : Verdict.SUSPICIOUS;
-            String reason = noAssertions ? "No enabled post-check assertions configured"
+            // A match in the answer's own content shows what was refused; a status or something absent does not.
+            boolean content = allPassed && postCheck.assertions().stream().anyMatch(assertion -> assertion.enabled()
+                    && !assertion.negate() && assertion.type() != PostCheckAssertionType.STATUS_CODE && !assertion.type().name().contains("_NOT_"));
+            String unproven = noAssertions || content ? "" : CsrfRefusal.unproven(sent.response().statusCode(), sent.csrf());
+            String doubt = noAssertions || content || !unproven.isEmpty() ? "" : CsrfRefusal.doubt(sent.response().statusCode(), sent.csrf());
+            Verdict verdict = noAssertions || !unproven.isEmpty() ? Verdict.REVIEW : allPassed ? Verdict.OK : Verdict.SUSPICIOUS;
+            String reason = !unproven.isEmpty() ? unproven : noAssertions ? "No enabled post-check assertions configured"
                     : allPassed ? "Post-check assertions passed" : "Post-check assertion failed";
             String redactedRequest = redactionService.redactHttpMessage(sent.rawRequest());
             String redactedResponse = redactionService.redactHttpMessage(sent.rawResponse());
@@ -304,6 +311,8 @@ final class PostCheckRunner {
             if (noAssertions) {
                 warnings.add("Post-check '" + postCheck.name() + "' has no enabled assertions");
             }
+            if (!doubt.isEmpty()) warnings.add("Post-check '" + postCheck.name() + "': " + doubt);
+            if (!unproven.isEmpty()) warnings.add("Post-check '" + postCheck.name() + "': " + unproven);
             if (!allPassed && !noAssertions) {
                 assertionResults.stream()
                         .filter(result -> !result.passed())
@@ -323,8 +332,8 @@ final class PostCheckRunner {
                             sent.rawRequest(),
                             sent.rawResponse()),
                     List.copyOf(warnings),
-                    !allPassed && !noAssertions,
-                    noAssertions);
+                    !allPassed && !noAssertions && unproven.isEmpty(),
+                    noAssertions || !unproven.isEmpty());
         } catch (RuntimeException exception) {
             String redactedRequest = redactionService.redactHttpMessage(prepared.rawRequest());
             return new PostCheckExecution(

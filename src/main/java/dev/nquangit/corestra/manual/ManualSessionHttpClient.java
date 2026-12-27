@@ -217,11 +217,12 @@ public final class ManualSessionHttpClient implements HttpClient {
                 dev.nquangit.corestra.http.inject.RequestMutationResult.of(after.requestLine(), after.headers(), after.body(), List.of()));
     }
 
-    private void learnCsrf(SessionInjectionPlan plan, HttpRequest request, HttpResponse response) {
+    private void learnCsrf(SessionInjectionPlan plan, long epoch, HttpRequest request, HttpResponse response) {
         if (plan == null || response == null || !manager.csrf().enabled(plan.profileId())) return;
         List<String> headers = response.headers().stream().map(h -> h.name() + ": " + h.value()).toList();
-        manager.csrf().learn(plan.profileId(), plan.authenticationGeneration(), csrfHost(request), request.path(),
-                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), headers,
+        manager.csrf().learn(plan.profileId(), plan.authenticationGeneration(), epoch, csrfHost(request), request.path(),
+                new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " HTTP/1.1",
+                        request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString()), headers,
                 dev.nquangit.corestra.http.csrf.CsrfTokens.readsBody(headers)
                         ? dev.nquangit.corestra.integration.HttpMessageSnapshots.response(response, List.of()).body() : "");
     }
@@ -275,18 +276,20 @@ public final class ManualSessionHttpClient implements HttpClient {
                 throw new SessionBindingException("Session changed while preparing the manual request");
         }
         run.check();
+        SessionInjectionPlan carried = exact ? carriedSession(run, request) : sentPlan;
+        long epoch = carried == null ? 0L : manager.csrf().epoch(carried.profileId());
         SessionGuard.enter();
         try {
             ManualWatchHook hook = watch;
             HttpResponse response = hook == null ? delegate.send(request, mode)
                     : hook.around(context.runId(), request, () -> delegate.send(request, mode));
             SessionInjectionPlan plan = sentPlan;
-            if (exact) learnCsrf(carriedSession(run, request), request, response);
+            if (exact) learnCsrf(carried, epoch, request, response);
             if (plan != null) {
                 try {
                     var rules = manager.liveExtractionRules(plan.profileId(), run.options.tool());
                     if (Thread.currentThread().isInterrupted()) return response;
-                    learnCsrf(plan, request, response);
+                    learnCsrf(plan, epoch, request, response);
                     if (rules.isEmpty()) return response;
                     if (!plan.rules().isEmpty()) {
                         var current = manager.prepareScopedSession(plan.profileId(), SessionTrafficContexts.fromRequest(request, run.options.tool()));

@@ -37,6 +37,8 @@ public final class AuthManager {
     private final Clock clock;
     private final ConcurrentHashMap<String, ReentrantLock> locksByProfileId = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AtomicLong> authenticationEpochs = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AtomicLong> storedSessions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> storedSessionTimes = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, KeepAliveBackoff> keepAliveBackoffs = new ConcurrentHashMap<>();
     private final AuthKeepAliveEvaluator keepAliveEvaluator;
     /** Last login/refresh attempt per actor (the epoch advance), for "why did authentication change". */
@@ -203,6 +205,31 @@ public final class AuthManager {
         return epoch == null ? 0 : epoch.get();
     }
 
+    /** How often a login, refresh or taken session replaced this actor's session; unlike the epoch it advances after the new state is stored. */
+    public long storedSessions(String profileId) {
+        var stored = storedSessions.get(profileId);
+        return stored == null ? 0 : stored.get();
+    }
+
+    /** After a keep-alive or validation, which now and then answers with another session. */
+    private void stored(AuthState before, AuthProfile after) {
+        accessRepository.saveAuthProfile(after);
+        AuthState now = after.state();
+        if (!before.variables().equals(now.variables()) || !before.headers().equals(now.headers()) || !before.cookies().equals(now.cookies())) sessionStored(after);
+    }
+
+    private void sessionStored(AuthProfile now) {
+        storedSessions.computeIfAbsent(now.id(), ignored -> new AtomicLong()).incrementAndGet();
+        storedSessionTimes.put(now.id(), now.state().lastUpdatedAtEpochMillis());
+    }
+
+    /** Whether another session has replaced the state updated at {@code usedStateUpdatedAt}, which a longer run still sends. */
+    public boolean sessionReplaced(String profileId, long usedStateUpdatedAt) {
+        Long latest = storedSessionTimes.get(profileId);
+        return latest != null && usedStateUpdatedAt < latest // an older state stored since, by an import or Clear, is the session in use
+                && accessRepository.authProfile(profileId).filter(now -> now.state().lastUpdatedAtEpochMillis() != usedStateUpdatedAt).isPresent();
+    }
+
     /** Why this actor's {@link #authenticationEpoch epoch} last advanced (which login/refresh, from which trace). */
     public Optional<dev.nquangit.corestra.session.AuthChangeCause> lastAuthentication(String profileId) {
         return Optional.ofNullable(profileId == null ? null : lastAuthentications.get(profileId));
@@ -257,7 +284,7 @@ public final class AuthManager {
                         ? "found the session expired" : "failed", evaluation.reason());
         if (evaluation.outcome() == AuthKeepAliveEvaluator.Outcome.ALIVE) {
             AuthProfile updated = updateAuthState(profile, provider, run);
-            accessRepository.saveAuthProfile(updated);
+            stored(profile.state(), updated);
             keepAliveBackoffs.remove(profile.id());
             return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.KEPT_ALIVE,
                     evaluation.reason(), updated, evaluation.warnings());
@@ -575,7 +602,9 @@ public final class AuthManager {
             lastAuthentications.put(id, new dev.nquangit.corestra.session.AuthChangeCause(
                     "session taken from " + source, LogTrace.current(), clock.millis()));
             keepAliveBackoffs.remove(id);
-            return updateState(id, old -> afterTaking(old, taken, provider));
+            Optional<AuthProfile> after = updateState(id, old -> afterTaking(old, taken, provider));
+            after.ifPresent(this::sessionStored);
+            return after;
         } finally {
             lock.unlock();
         }
@@ -746,7 +775,7 @@ public final class AuthManager {
                     Optional.of(profile), validate.warnings());
         }
         AuthProfile updated = updateAuthState(profile, provider, validate.runResult());
-        accessRepository.saveAuthProfile(updated);
+        stored(profile.state(), updated);
         return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.VALID, validate.reason(), updated,
                 validate.warnings());
     }
@@ -780,7 +809,7 @@ public final class AuthManager {
                     Optional.of(profile), evaluation.warnings());
         }
         AuthProfile updated = updateAuthState(profile, provider, run);
-        accessRepository.saveAuthProfile(updated);
+        stored(profile.state(), updated);
         keepAliveBackoffs.remove(profile.id());
         return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.KEPT_ALIVE, evaluation.reason(), updated,
                 evaluation.warnings());
@@ -890,7 +919,7 @@ public final class AuthManager {
         FlowAttempt validate = attempt(provider.validateFlowId(), profile, provider, env, AuthFlowPurpose.VALIDATE, renderMode);
         if (validate.success()) {
             AuthProfile updated = updateAuthState(profile, provider, validate.runResult());
-            accessRepository.saveAuthProfile(updated);
+            stored(profile.state(), updated);
             return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.VALID,
                     validate.reason(), updated, validate.warnings());
         }
@@ -908,6 +937,7 @@ public final class AuthManager {
         if (refresh.success()) {
             AuthProfile updated = updateAuthState(profile, provider, refresh.runResult());
             accessRepository.saveAuthProfile(updated);
+            sessionStored(updated);
             return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.REFRESHED,
                     refresh.reason(), updated, refresh.warnings());
         }
@@ -925,6 +955,7 @@ public final class AuthManager {
         if (refresh.success()) {
             AuthProfile updated = updateAuthState(profile, provider, refresh.runResult());
             accessRepository.saveAuthProfile(updated);
+            sessionStored(updated);
             return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.REFRESHED,
                     refresh.reason(), updated, refresh.warnings());
         }
@@ -942,6 +973,7 @@ public final class AuthManager {
         if (login.success()) {
             AuthProfile updated = updateAuthState(withoutLiveValues(profile, provider), provider, login.runResult());
             accessRepository.saveAuthProfile(updated);
+            sessionStored(updated);
             return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.LOGGED_IN,
                     login.reason(), updated, combined(priorMessages, login.warnings()));
         }

@@ -35,6 +35,7 @@ class ShadowPreparerTest {
 
     private final Map<String, AuthProfile> profiles = new LinkedHashMap<>();
     private final List<String> ensured = new ArrayList<>();
+    private dev.nquangit.corestra.http.csrf.ActorCsrf csrf = dev.nquangit.corestra.http.csrf.ActorCsrf.NONE;
 
     private final AuthStore store = new AuthStore() {
         @Override public Optional<AuthProvider> authProvider(String id) { return "p1".equals(id) ? Optional.of(PROVIDER) : Optional.empty(); }
@@ -45,7 +46,7 @@ class ShadowPreparerTest {
 
     private ShadowPreparer preparer(Function<String, AuthEnsureResult> ensure) {
         return new ShadowPreparer(store, id -> { ensured.add(id); return ensure.apply(id); }, new InjectionService(),
-                new AuthInjectionRuleRenderer());
+                new AuthInjectionRuleRenderer(), csrf);
     }
 
     private static AuthProfile user(String id, String name, Map<String, String> state, boolean enabled) {

@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.shadow;
 
 import dev.nquangit.corestra.diagnostics.CorestraLog;
+import dev.nquangit.corestra.http.csrf.ActorCsrf;
 
 import java.time.Clock;
 import java.util.ArrayList;
@@ -26,7 +27,18 @@ public final class ShadowEngine implements AutoCloseable {
     @FunctionalInterface
     public interface Preparer {
         ShadowRequest prepare(String actorId, ShadowRequest original);
+
+        /** {@link #prepare}, with what the CSRF fields hold; the answer goes to {@link #received}. */
+        default Prepared fitted(String actorId, ShadowRequest original) {
+            return new Prepared(prepare(actorId, original), ActorCsrf.Fit.of(null));
+        }
+
+        /** The raw answer to a request made by {@link #fitted}. */
+        default void received(ActorCsrf.Fit fit, byte[] response) { }
     }
+
+    /** A request ready to be sent as an actor. */
+    public record Prepared(ShadowRequest request, ActorCsrf.Fit csrf) { }
 
     /** Sends one request (marked as Corestra traffic, outside the Session Handler) and returns the raw response. */
     @FunctionalInterface
@@ -137,13 +149,14 @@ public final class ShadowEngine implements AutoCloseable {
 
     private ShadowStore.Result replayAs(ShadowStore.Result pending, ShadowRequest original, byte[] originalResponse)
             throws InterruptedException {
-        ShadowRequest prepared;
+        Prepared fitted;
         try {
-            prepared = preparer.prepare(pending.actorId(), original);
+            fitted = preparer.fitted(pending.actorId(), original);
         } catch (RuntimeException failure) {
             CorestraLog.warn(CorestraLog.Area.SHADOW, pending.actorName(), "Not replayed: " + failure.getMessage(), "");
             return failed(pending, null, failure.getMessage());
         }
+        ShadowRequest prepared = fitted.request();
         waitForHost(original.host().toLowerCase(java.util.Locale.ROOT));
         byte[] response;
         try {
@@ -154,9 +167,19 @@ public final class ShadowEngine implements AutoCloseable {
             return failed(pending, prepared, reason);
         }
         if (response == null || response.length == 0) return failed(pending, prepared, "no response");
+        try {
+            preparer.received(fitted.csrf(), response);
+        } catch (RuntimeException failure) { // the answer itself is still worth showing
+            CorestraLog.warn(CorestraLog.Area.SHADOW, pending.actorName(), "CSRF tokens of the answer not read: " + failure, "");
+        }
         ShadowStore.Marker marker = ShadowStore.compare(originalResponse, response, config.get().comparison());
+        int status = ShadowStore.status(response);
+        String stale = fitted.csrf().stale(), doubt = fitted.csrf().doubt();
+        boolean refused = marker == ShadowStore.Marker.DIFFERENT && status >= 300 && ActorCsrf.mayRefuseToken(status);
+        String csrf = !refused || stale.isEmpty() && doubt.isEmpty() ? null : "HTTP " + status + " may be the CSRF check, not access control: "
+                + (stale.isEmpty() ? doubt : stale);
         return new ShadowStore.Result(pending.actorId(), pending.actorName(), marker,
-                ShadowStore.Message.of(prepared.raw(), response), null);
+                ShadowStore.Message.of(prepared.raw(), response), null, csrf, refused && !stale.isEmpty());
     }
 
     private static ShadowStore.Result failed(ShadowStore.Result pending, ShadowRequest prepared, String reason) {

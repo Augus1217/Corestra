@@ -461,8 +461,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   attributes (status, length, word counts…) do not name JSON fields.
 - Retest (`access.retest`): `RetestEntry` (row, result, verdict, status, Vs owner summary) captured by
   `AccessUiController.retestEntry/retestEntries`; `RetestBaseline` saved append-only by `RetestBaselineStore` (key
-  `corestra.access.retest.baselines`, `StoredJson` + `Quarantine`); `RetestComparison.compare` lists FIXED/REGRESSED (verdict
-  rank OK < Review < Suspicious) / CHANGED (status class, owner summary, unranked verdicts). UI `ui.access.RetestActions`
+  `corestra.access.retest.baselines`, `StoredJson` + `Quarantine`); `RetestComparison.compare` lists FIXED (now OK) / REGRESSED (now
+  Suspicious) / CHANGED (now Review, or Review → OK with the same status class; status class, owner summary, unranked verdicts). UI `ui.access.RetestActions`
   (Results "Retest ▾", drawer of moved rows; finding draft "Retest this finding" reruns the owner row first, appends `outcomeMarkdown` and saves the draft). Rows run one by one outside a plan (Retest, "Test as other actors") go through `AccessUiController.reconcileBaselines` like `AccessPlanRunner`.
 - JWT expiry planning: `http.transform.JwtExpiry` (static toggle, pref `corestra.jwt.expiryPlanning`, default on) — `refreshAt(extractedValues, now)`
   reads `exp`/`iat` of JWTs in values an enabled injection rule references (`referencedValues`); `combine` only shortens `SessionState`/`AuthState` expiresAt (standalone auth in SessionManager,
@@ -549,7 +549,17 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   Fields and cookies an OVERWRITE injection rule targets are left to it. Request header `X-Corestra-Csrf: keep` (`SessionCsrf.KEEP_HEADER`,
   stripped with `X-Corestra-User`) = send as written; responses get `X-Corestra-Csrf: <SessionCsrf.shown>` (Repeater, Intruder, Manual: all
   notes; Proxy: replaced only; Scanner none; the target's own copy is removed). Learned after the failure rules. `apply(…, sending=false)` (Manual render) uses up no token and logs
-  nothing. Compressed bodies are read through `http.extract.ContentDecoding`. Replaced = INFO + `decision.rules`; already sent, nothing newer = `kept`, DEBUG + `decision.rules`; no token = sent as written, WARN + `decision.skipped`. Not Flowise, Auto Trigger steps, Access, Shadow, WebSocket, standalone.
+  nothing. Compressed bodies are read through `http.extract.ContentDecoding`. Replaced = INFO + `decision.rules`; already sent, nothing newer = `kept`, DEBUG + `decision.rules`; no token = sent as written, WARN + `decision.skipped`. Not Flowise, Auto Trigger steps, Access setup flows, WebSocket messages, standalone.
+  Access and Shadow: `http.csrf.ActorCsrf` (`SessionCsrf` implements it; `useCsrf` on `SingleAccessTestRunner`, the race preparer; a constructor
+  argument of `ShadowPreparer`): `fit(actor, host, captured, request)` after every rule and before SigV4, only fields that still hold the
+  captured value (`CsrfTokens.captured`), nothing marked as sent; `received(fit, status, …)` after the answer marks, logs and learns (never a
+  captured token the request still had, `Fit.foreign`), unless the login changed (generation + `AuthManager.storedSessions`: advances after a new state is
+  stored, for keep-alive and validate only when values changed, so a failed login keeps the tokens and an Access login drops them for live traffic too; read `csrf().epoch` right after the session is prepared;
+  a request written with a state that another login replaced since, `AuthManager.sessionReplaced`, = `Fit.outdated`: REVIEW, learns nothing). `Fit.stale` = still the
+  captured token and never received by this actor (a value only seen in answers to live requests that carried it, `CsrfTokens.carried`, = `echoed`, not received), a guess from another form, its cookie missing, or already
+  taken once (2xx/3xx) in a checked field by this path and never shown again (`usedUp`; else a rerun reads OK and Retest "Fixed") → `access.evaluate.CsrfRefusal`: DENY→OK and ALLOW→SUSPICIOUS become REVIEW (not 401/404/5xx, not
+  when a deny indicator other than status/absence matches; also with the switch off); `Fit.doubt` = warning (sent once already; old header on a read). Post-checks and 0-success limited races too.
+  A CSRF field named `token` is kept by `IdentityScrubber.keeping`. Shadow `Result.csrf/unproven` → note / "CSRF?".
 - Auth success/failure/keep-alive rules (Auth Provider, Session Handler standalone): `auth.runtime.AuthRuleMatcher` is the
   only matcher (login/refresh/validate via `AuthRuleEvaluator.firstMatch`, keep-alive, `TargetAuthFailureDetector`). It maps each rule
   to a Global Retry `RetryCondition` (`RetryRuleEvaluator`, `matchesValues` for `VARIABLE`). `AuthRuleOptions` (operator, group 0 = alone /

@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.access.race;
 
+import dev.nquangit.corestra.access.evaluate.CsrfRefusal;
 import dev.nquangit.corestra.access.result.Verdict;
 
 import java.util.List;
@@ -31,6 +32,8 @@ record RaceVerdict(Verdict verdict, String reason) {
                 return new RaceVerdict(Verdict.ERROR, counts + " (limit " + maxSuccesses + " kept); "
                         + errors + " worker(s) failed.");
             }
+            RaceWorkerResult unproven = successes > 0 ? null : workers.stream().filter(worker -> CsrfRefusal.unproven(worker.reason())).findFirst().orElse(null);
+            if (unproven != null) return new RaceVerdict(Verdict.REVIEW, counts + ", so the limit of " + maxSuccesses + " was not tested. " + unproven.reason());
             return new RaceVerdict(Verdict.OK, counts + "; within the limit of " + maxSuccesses + ".");
         }
         Verdict worst = Verdict.NOT_RUN;

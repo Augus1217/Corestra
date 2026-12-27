@@ -235,7 +235,7 @@ class CsrfManualRunTest {
         CorestraLog.Entry warning = csrfEntries().getFirst();
         assertEquals(CorestraLog.Level.WARN, warning.level());
         assertEquals("alice", warning.source());
-        assertEquals("CSRF field sent as written: _token: no token seen yet on api.test; "
+        assertEquals("CSRF field sent as written: _token: no token seen on api.test since this user's last login; "
                 + "open the page that has it with this session first", warning.message());
     }
 

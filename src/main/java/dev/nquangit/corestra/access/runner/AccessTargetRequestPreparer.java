@@ -13,7 +13,14 @@ import dev.nquangit.corestra.variable.RenderMode;
 import dev.nquangit.corestra.variable.ScopedVariableStore;
 import dev.nquangit.corestra.variable.TemplateRenderer;
 import dev.nquangit.corestra.variable.VariableResolver;
+import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.StoredRequestTemplate;
+import burp.api.montoya.http.message.responses.HttpResponse;
+import dev.nquangit.corestra.http.WireText;
+import dev.nquangit.corestra.http.csrf.ActorCsrf;
+import dev.nquangit.corestra.http.csrf.CsrfTokens;
+import dev.nquangit.corestra.http.inject.InjectionService.MutableHttpRequest;
+import dev.nquangit.corestra.integration.HttpMessageSnapshots;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +37,15 @@ public final class AccessTargetRequestPreparer {
     private final ManualAuthApplier manualAuthApplier;
     private final AuthProviderRequestApplier providerAuthApplier;
     private final StoredRequestHttpRequestAdapter requestAdapter;
+    private volatile ActorCsrf csrf = ActorCsrf.NONE;
+
+    /** A request as the actor sends it, and what its CSRF fields hold. */
+    public record Authorized(StoredRequestTemplate request, ActorCsrf.Fit csrf) { }
+
+    /** Sets where the actors' own CSRF tokens come from. */
+    public void useCsrf(ActorCsrf tokens) {
+        csrf = Objects.requireNonNull(tokens, "tokens");
+    }
 
     /**
      * Creates a target request preparer.
@@ -107,16 +123,19 @@ public final class AccessTargetRequestPreparer {
         }
 
         List<String> preparedWarnings = new ArrayList<>(renderWarnings);
-        StoredRequestTemplate request = authorize(rendered.renderedRequest(), authProfile, authProvider, store,
+        Authorized authorized = authorize(rendered.renderedRequest(), template.baseRequest(), authProfile, authProvider, store,
                 renderMode, preparedWarnings);
-        return PreparedAccessRequest.success(request, requestAdapter.rawRequest(request), preparedWarnings);
+        return PreparedAccessRequest.success(authorized.request(), requestAdapter.rawRequest(authorized.request()), preparedWarnings,
+                authorized.csrf());
     }
 
     /**
      * Applies an actor's identity to an already rendered request: the provider's injection rules (configured actors),
-     * the actor's own auth state, then AWS SigV4 signing. Shared by target, post-check and teardown requests.
+     * the actor's own auth state, the actor's own CSRF tokens, then AWS SigV4 signing. Shared by target, flow step, post-check and
+     * teardown requests; the answer goes to {@link #received}.
      *
      * @param request rendered request
+     * @param captured the same request as stored, before any placeholder or rule: a CSRF field that still has its value is the captured user's
      * @param authProfile actor
      * @param authProvider actor's provider, or null
      * @param store variables for rule values
@@ -124,8 +143,9 @@ public final class AccessTargetRequestPreparer {
      * @param warnings receives rule warnings
      * @return the request as the actor sends it
      */
-    public StoredRequestTemplate authorize(
+    public Authorized authorize(
             StoredRequestTemplate request,
+            StoredRequestTemplate captured,
             AuthProfile authProfile,
             AuthProvider authProvider,
             ScopedVariableStore store,
@@ -143,10 +163,43 @@ public final class AccessTargetRequestPreparer {
         }
         AuthState authState = authProfile.state();
         request = manualAuthApplier.apply(request, authState, store, renderMode);
+        ActorCsrf.Fit fit = csrf.fit(authProfile.id(), authState.lastUpdatedAtEpochMillis(), CsrfTokens.host(request.host(), request.port()),
+                message(dev.nquangit.corestra.auth.runtime.AuthInjectionRuleRenderer.identityScrubber(authProfile, authProvider).scrub(captured)), // what a rule writes is not captured
+                message(request));
+        request = fitted(request, fit.request());
         AuthProviderApplicationResult signed = providerAuthApplier.sign(
                 request, isManual(authProfile) ? null : authProvider, authProfile);
         warnings.addAll(signed.warnings());
-        return signed.request();
+        return new Authorized(signed.request(), fit);
+    }
+
+    /** Remembers the CSRF tokens in the answer to a request this class prepared. */
+    public void received(ActorCsrf.Fit fit, HttpResponse response) {
+        if (response == null || fit.session().isEmpty()) return;
+        List<String> headers = response.headers().stream().map(header -> header.name() + ": " + header.value()).toList();
+        try {
+            csrf.received(fit, response.statusCode(), headers, fit.reads(headers) ? HttpMessageSnapshots.response(response, List.of()).body() : "");
+        } catch (RuntimeException failure) { // the answer itself still counts
+            CorestraLog.warn(CorestraLog.Area.ACCESS, fit.host(), "CSRF tokens of the answer not read: " + failure, "");
+        }
+    }
+
+    private static MutableHttpRequest message(StoredRequestTemplate request) {
+        return new MutableHttpRequest(request.method() + " " + requestTarget(request) + " HTTP/1.1", request.headerLines(), request.wireBody());
+    }
+
+    /** A path may be written with spaces, which end the target of a request line. */
+    private static String requestTarget(StoredRequestTemplate request) {
+        return request.pathAndQuery().replace(" ", "%20");
+    }
+
+    /** {@code request} with the parts {@code after} changed. */
+    private static StoredRequestTemplate fitted(StoredRequestTemplate request, MutableHttpRequest after) {
+        String body = after.body().equals(request.wireBody()) ? request.body()
+                : request.rawBody() == null ? WireText.readable(after.body()) : after.body();
+        String target = after.requestLine().split(" ", 3)[1], path = target.equals(requestTarget(request)) ? request.pathAndQuery() : target;
+        return path.equals(request.pathAndQuery()) && body.equals(request.body()) && after.headers().equals(request.headerLines()) ? request
+                : request.with(request.method(), request.scheme(), request.host(), request.port(), path, after.headers(), body);
     }
 
     private static String unresolvedSummary(RenderedAccessRequest rendered) {

@@ -316,6 +316,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
             }
             decision.profileId = plan.profileId();
             decision.selectedId = selectedId;
+            long epoch = sessionManager.csrf().epoch(plan.profileId());
             List<InjectRule> rules = plan.rules();
             MutableHttpRequest mutable = new MutableHttpRequest(
                     decision.request.method() + " " + requestPath(decision.request) + " "
@@ -333,7 +334,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
             if (rules.isEmpty() && templated == mutable) {
                 noteDebug(requestToBeSent.messageId(), debugNote(plan, selectedId, choosingSession, context, 0, List.of(), false));
                 HttpRequest stripped = withoutActorHeader(decision.request);
-                rememberGeneration(requestToBeSent.messageId(), plan, context, stripped, !sessionManager.csrf().enabled(plan.profileId()) ? null
+                rememberGeneration(requestToBeSent.messageId(), plan, epoch, context, stripped, !sessionManager.csrf().enabled(plan.profileId()) ? null
                         : BeforeSession.of(mutable, RequestMutationResult.of(mutable.requestLine(), mutable.headers(), mutable.body(), List.of())));
                 debugApplied("Session selected; nothing to inject", plan, requestToBeSent);
                 decision.rules = csrfNotes(csrf);
@@ -354,7 +355,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                     rules.size() - mutated.problems().size(), mutated.problems(), templated != mutable));
             HttpRequest modified = HttpRequestMutationAdapter.apply(decision.request, mutated);
             if (choosingSession && closed) throw new InteractionAbortedException("Extension unloaded while preparing the selected session");
-            rememberGeneration(requestToBeSent.messageId(), plan, context, modified, BeforeSession.of(mutable, mutated));
+            rememberGeneration(requestToBeSent.messageId(), plan, epoch, context, modified, BeforeSession.of(mutable, mutated));
             warnIfLogoutLike(plan.profileId(), requestToBeSent);
             debugApplied("Session applied", plan, requestToBeSent);
             return RequestToBeSentAction.continueWith(modified);
@@ -718,7 +719,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 noteRelogin(responseReceived.messageId(), "session lost, not resent");
                 return ResponseReceivedAction.continueWith(responseReceived);
             }
-            learnCsrf(marker.profileId(), marker.authenticationGeneration(), context, responseReceived.initiatingRequest(), responseReceived, liveResponse);
+            learnCsrf(marker.profileId(), marker.authenticationGeneration(), marker.epoch(), context, responseReceived.initiatingRequest(), responseReceived, liveResponse);
             if (liveRules.isEmpty()) return ResponseReceivedAction.continueWith(responseReceived);
             Map<String, String> before = CorestraLog.isEnabled(CorestraLog.Level.DEBUG) ? stateValues(marker.profileId()) : null;
             sessionManager.applyExtractionRulesIfCurrent(
@@ -752,11 +753,12 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         return CsrfTokens.host(context.host(), context.port());
     }
 
-    private void learnCsrf(String profileId, long generation, SessionTrafficContext context, HttpRequest sent, HttpResponse received,
+    private void learnCsrf(String profileId, long generation, long epoch, SessionTrafficContext context, HttpRequest sent, HttpResponse received,
                            java.util.function.Supplier<HttpMessageSnapshot> response) {
         if (!sessionManager.csrf().enabled(profileId)) return;
         List<String> headers = received.headers().stream().map(header -> header.name() + ": " + header.value()).toList();
-        sessionManager.csrf().learn(profileId, generation, csrfHost(context), requestPath(sent), headerLines(sent), headers,
+        sessionManager.csrf().learn(profileId, generation, epoch, csrfHost(context), requestPath(sent),
+                new MutableHttpRequest(sent.method() + " " + requestPath(sent) + " " + requestVersion(sent), headerLines(sent), sent.bodyToString()), headers,
                 CsrfTokens.readsBody(headers) ? response.get().body() : ""); // a download is not turned into text
     }
 
@@ -785,6 +787,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         }
         try {
             SessionInjectionPlan plan = sessionManager.prepareInjectionRules(profile.get(), context);
+            long epoch = sessionManager.csrf().epoch(plan.profileId());
             if (!plan.ready() && sessionManager.liveResendPolicy(plan.profileId()).map(policy -> policy.policy().notReady())
                     .orElse(LiveResendPolicy.NotReady.BLOCK) != LiveResendPolicy.NotReady.SEND) {
                 log(CorestraLog.Level.WARN, "Not resent: session '" + profile.get().name() + "' not ready (" + plan.notReady() + ")",
@@ -818,7 +821,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 sessionManager.checkResentResponse(plan.profileId(), response.statusCode(),
                         retriedSnapshot.regexInput(ExtractRule.RegexSource.FULL_MESSAGE), live);
             }
-            learnCsrf(plan.profileId(), plan.authenticationGeneration(), context, retry, response, () -> retriedSnapshot);
+            learnCsrf(plan.profileId(), plan.authenticationGeneration(), epoch, context, retry, response, () -> retriedSnapshot);
             sessionManager.applyExtractionRulesIfCurrent(plan.profileId(), plan.authenticationGeneration(), context,
                     requestSnapshot(retry, binaryRules), retriedSnapshot);
             return Optional.of(response);
@@ -934,7 +937,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
 
     private volatile java.util.function.BooleanSupplier inheritingTriggers = () -> true;
 
-    private void rememberGeneration(int messageId, SessionInjectionPlan plan,
+    private void rememberGeneration(int messageId, SessionInjectionPlan plan, long epoch,
                                     SessionTrafficContext context, HttpRequest prepared, BeforeSession before) {
         if (closed || plan.profileId().isBlank()) return;
         // Computed outside the lock: Burp sends many requests in parallel and every one of them passes here.
@@ -945,15 +948,15 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                     actual.method(), actual.host(), actual.path(), SessionRequestSession.matchHeaders(context.headers(), actual.headers()),
                     actual.body(), actual.scheme(), actual.port()));
         }
-        storeMarker(messageId, plan, context, capture, before);
+        storeMarker(messageId, plan, epoch, context, capture, before);
     }
 
-    private synchronized void storeMarker(int messageId, SessionInjectionPlan plan, SessionTrafficContext context,
+    private synchronized void storeMarker(int messageId, SessionInjectionPlan plan, long epoch, SessionTrafficContext context,
                                           boolean capture, BeforeSession before) {
         if (!closed) {
             pruneExpired();
             requestMarkers.put(messageId, new SessionRequestMarker(
-                    plan.profileId(), plan.authenticationGeneration(), context.toolTypeName(), clock.millis(),
+                    plan.profileId(), plan.authenticationGeneration(), epoch, context.toolTypeName(), clock.millis(),
                     capture ? new SessionRequestSession(plan, context) : null, before, plan.rules()));
             while (requestMarkers.size() > pendingLimit) {
                 requestMarkers.remove(requestMarkers.keySet().iterator().next());
@@ -966,7 +969,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         pruneExpired();
         SessionRequestMarker marker = requestMarkers.get(messageId);
         if (closed || marker == null || marker.session() == null) return Optional.empty();
-        requestMarkers.put(messageId, new SessionRequestMarker(marker.profileId(), marker.authenticationGeneration(),
+        requestMarkers.put(messageId, new SessionRequestMarker(marker.profileId(), marker.authenticationGeneration(), marker.epoch(),
                 marker.toolTypeName(), marker.createdAtMillis(), null, marker.before(), marker.rules()));
         return Optional.of(marker.session());
     }
@@ -1023,7 +1026,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         }
     }
 
-    private record SessionRequestMarker(String profileId, long authenticationGeneration,
+    private record SessionRequestMarker(String profileId, long authenticationGeneration, long epoch,
                                         String toolTypeName, long createdAtMillis, SessionRequestSession session,
                                         BeforeSession before, List<InjectRule> rules) {
     }

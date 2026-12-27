@@ -13,7 +13,7 @@ import java.util.stream.Collectors;
 public final class RetestComparison {
     private RetestComparison() { }
 
-    /** FIXED / REGRESSED = the verdict got better / worse (Suspicious > Review > OK); CHANGED = anything else that moved. */
+    /** FIXED = now OK, REGRESSED = now Suspicious; CHANGED = anything else that moved: Review proves neither, nor does the same answer read differently. */
     public enum Kind { FIXED, REGRESSED, CHANGED }
 
     public record Change(RetestEntry before, RetestEntry after, Kind kind) { }
@@ -34,7 +34,8 @@ public final class RetestComparison {
     /** How a row moved, or null when its verdict, status class and owner summary are all the same. */
     public static Kind kind(RetestEntry before, RetestEntry after) {
         int was = rank(before.verdict()), is = rank(after.verdict());
-        if (was >= 0 && is >= 0 && was != is) return is < was ? Kind.FIXED : Kind.REGRESSED;
+        if (was >= 0 && is >= 0 && was != is) return is == 0 ? was == 1 && statusClass(before.status()).equals(statusClass(after.status())) ? Kind.CHANGED : Kind.FIXED
+                : is == 2 ? Kind.REGRESSED : Kind.CHANGED;
         boolean moved = before.verdict() != after.verdict()
                 || !statusClass(before.status()).equals(statusClass(after.status()))
                 || !before.ownerSummary().equals(after.ownerSummary());

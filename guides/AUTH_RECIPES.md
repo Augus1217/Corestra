@@ -60,7 +60,7 @@ Provider injection:
 
 Nếu CSRF gắn với session cookie, luôn extract cả hai từ cùng login/refresh flow để tránh ghép state của hai phiên khác nhau.
 
-Nếu token đổi theo từng trang hoặc form, với traffic live và Manual Testing hãy dùng [CSRF token tự cập nhật](SESSION_RENEWAL.md#csrf-token-tự-cập-nhật) thay cho rule `X-CSRF-Token` ở trên: để cả hai thì rule thắng. Access Testing không dùng tính năng đó nên vẫn cần rule.
+Nếu token đổi theo từng trang hoặc form, hãy dùng [CSRF token tự cập nhật](SESSION_RENEWAL.md#csrf-token-tự-cập-nhật) thay cho rule `X-CSRF-Token` ở trên: để cả hai thì rule thắng.
 
 ### Login bằng form HTML hoặc SSO: để Corestra tự tìm hidden field
 

@@ -12,6 +12,7 @@ import dev.nquangit.corestra.auth.runtime.AuthFlowPurpose;
 import dev.nquangit.corestra.auth.runtime.AuthManager;
 import dev.nquangit.corestra.access.data.DataProfile;
 import dev.nquangit.corestra.access.evaluate.BasicResultEvaluator;
+import dev.nquangit.corestra.access.evaluate.CsrfRefusal;
 import dev.nquangit.corestra.access.evaluate.EvaluationProfile;
 import dev.nquangit.corestra.access.evaluate.EvaluationResult;
 import dev.nquangit.corestra.access.flow.AccessTargetType;
@@ -278,12 +279,18 @@ public final class SingleAccessTestRunner {
         this.teardownFlowRunner = teardownFlowRunner;
         this.preparer = new AccessTargetRequestPreparer(
                 templateRenderer, storeFactory, authApplier, providerAuthApplier, requestAdapter);
-        this.targetSender = new TargetSender(httpClient, requestAdapter, authManager, targetAuthFailureDetector);
+        this.targetSender = new TargetSender(httpClient, requestAdapter, authManager, targetAuthFailureDetector, preparer);
         this.postCheckRunner = new PostCheckRunner(preparer, targetSender, redactionService, authManager);
         this.teardownSteps = new TeardownSteps(teardownFlowRunner);
         this.flowTargetRunner = new FlowTargetRunner(storeFactory, httpClient, evaluator, redactionService,
-                authApplier, requestAdapter, idGenerator, authManager, providerAuthApplier, scenarioManager,
+                preparer, requestAdapter, idGenerator, authManager, scenarioManager,
                 targetSender, postCheckRunner, teardownSteps);
+    }
+
+    /** Sets where the actors' own CSRF tokens come from, for every request of a row. */
+    public void useCsrf(dev.nquangit.corestra.http.csrf.ActorCsrf tokens) {
+        preparer.useCsrf(tokens);
+        if (teardownFlowRunner != null) teardownFlowRunner.useCsrf(tokens);
     }
 
     /**
@@ -431,7 +438,7 @@ public final class SingleAccessTestRunner {
         }
 
         try {
-            SentTargetRequest sent = targetSender.send(prepared.request().orElseThrow(), prepared.rawRequest());
+            SentTargetRequest sent = targetSender.send(prepared);
             if (targetSender.shouldRetryAuth(authProfile, authProvider, sent)) {
                 TargetSender.logAuthRetry(authProfile, authProvider, sent);
                 AuthEnsureResult retryResult = authManager.retryAuth(
@@ -467,7 +474,7 @@ public final class SingleAccessTestRunner {
                             retryPrepared.warnings(),
                             authProfile, dataProfile, env, targetScenario, legacy, mode, teardown);
                 }
-                sent = targetSender.send(retryPrepared.request().orElseThrow(), retryPrepared.rawRequest());
+                sent = targetSender.send(retryPrepared);
                 return completed(testCase, workspace, startedAt, sent, retryPrepared.warnings(),
                         authProfile, dataProfile, env, targetScenario, legacy, mode, teardown);
             }
@@ -761,12 +768,13 @@ public final class SingleAccessTestRunner {
             TeardownSteps.Once teardownOnce) {
         long finishedAt = Math.max(System.currentTimeMillis(), startedAt);
         EvaluationProfile profile = evaluationProfile(testCase, workspace).orElse(null);
-        EvaluationResult evaluation = RunnerSupport.sessionChecked(PostCheckAssertions.rowChecked(evaluator.evaluate(
+        EvaluationResult evaluation = CsrfRefusal.checked(RunnerSupport.sessionChecked(PostCheckAssertions.rowChecked(evaluator.evaluate(
                 testCase.expected(),
                 sent.response().statusCode(),
                 sent.rawResponse(),
                 profile), testCase, sent.response().statusCode(), sent.rawResponse()),
-                targetSender.deadSession(authProfile, providerFor(authProfile, workspace), testCase.expected(), sent));
+                targetSender.deadSession(authProfile, providerFor(authProfile, workspace), testCase.expected(), sent)),
+                testCase.expected(), sent.response().statusCode(), sent.rawResponse(), profile, sent.csrf());
         PostCheckRunSummary postChecks = postCheckRunner.run(
                 testCase,
                 workspace,
@@ -991,7 +999,7 @@ public final class SingleAccessTestRunner {
                             null, null, "", "", "", true), actor, provider, null, Objects.requireNonNullElse(env, Map.of()),
                     Map.of(), Map.of(), Objects.requireNonNullElse(mode, RenderMode.STRICT), List.of());
             if (!prepared.success()) return new WhoamiResult(false, 0, "whoami request not ready: " + prepared.reason(), "");
-            TargetSender.SentTargetRequest sent = targetSender.send(prepared.request().orElseThrow(), prepared.rawRequest());
+            TargetSender.SentTargetRequest sent = targetSender.send(prepared);
             if (sent.response() == null) return new WhoamiResult(false, 0, "whoami got no response", "");
             int status = sent.response().statusCode();
             String body = Objects.requireNonNullElse(sent.response().bodyToString(), "");

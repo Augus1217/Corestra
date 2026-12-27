@@ -118,7 +118,7 @@ class CsrfTokensTest {
         MutableHttpRequest request = new MutableHttpRequest("POST /f HTTP/1.1", List.of(FORM), "_token=old");
         CsrfTokens.Applied applied = tokens.apply(fields, "app.test", request, NO_RULES, false, true);
         assertSame(request, applied.request());
-        assertTrue(applied.missing().getFirst().contains("no token seen yet on app.test"), applied.toString());
+        assertTrue(applied.missing().getFirst().contains("no token seen on app.test"), applied.toString());
 
         page("/f", "<input name=_token value=mine>");
         assertEquals("_token=old", tokens.apply(fields, "evil.test", request, NO_RULES, false, true).request().body(), "never sent to another host");
