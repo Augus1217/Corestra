@@ -2009,19 +2009,19 @@ public final class SessionManager {
         if (authManager == null || sent == null || answer == null) return;
         List<String> headers = answer.headers().stream().map(header -> header.name() + ": " + header.value()).toList();
         if (!CookieJar.sets(headers)) return;
+        SessionProfile profile = repository.profile(profileId).filter(SessionProfile::usesLinkedAuthProfile).orElse(null);
+        if (profile == null || authenticationGeneration(profileId) != generation) return;
+        String host = sent.hasHeader("Host") ? sent.headerValue("Host") : sent.httpService().host();
+        if (!authManager.receivedCookies(profile.linkedAuthProfileId(), login, host, sent.path(), answer.statusCode(), headers,
+                () -> "HTTP/1.1 " + answer.statusCode() + "\r\n" + String.join("\r\n", headers) + "\r\n\r\n" + answer.bodyToString())) return;
         ReentrantLock lock = lockFor(profileId);
         lock.lock();
         try {
-            SessionProfile profile = repository.profile(profileId).filter(SessionProfile::usesLinkedAuthProfile).orElse(null);
-            if (profile == null || authenticationGeneration(profileId) != generation) return;
-            String host = sent.hasHeader("Host") ? sent.headerValue("Host") : sent.httpService().host();
-            if (!authManager.receivedCookies(profile.linkedAuthProfileId(), login, host, sent.path(), answer.statusCode(), headers,
-                    () -> "HTTP/1.1 " + answer.statusCode() + "\r\n" + String.join("\r\n", headers) + "\r\n\r\n" + answer.bodyToString())) return;
-            notifyProfileChanged(new SessionProfileChangeEvent(synchronizeLinkedStateMarker(profile, false).id(),
-                    SessionProfileChangeType.STATE_UPDATED));
+            synchronizeLinkedStateMarker(profile, false);
         } finally {
             lock.unlock();
         }
+        notifyProfileChanged(new SessionProfileChangeEvent(profileId, SessionProfileChangeType.STATE_UPDATED));
     }
 
     /**

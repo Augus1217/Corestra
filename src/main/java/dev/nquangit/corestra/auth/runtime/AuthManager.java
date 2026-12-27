@@ -308,7 +308,7 @@ public final class AuthManager {
 
     /** The login page {@code provider}'s target sends {@code actor} to, which means the session is over; only for a provider that keeps cookies. */
     public Optional<String> loginRedirect(AuthProfile actor, AuthProvider provider, String host, String target, int status, String rawResponse) {
-        return provider == null || status < 301 || status > 307 || !provider.enabled() || !provider.keepsCookies() || isManual(actor) ? Optional.empty()
+        return provider == null || status < 301 || status > 307 || status == 304 || !provider.enabled() || !provider.keepsCookies() || isManual(actor) ? Optional.empty()
                 : authFlowRunner.flow(provider.loginFlowId())
                         .flatMap(flow -> failures.loginRedirect(flow, actor.credentials().keySet(), host, target, status, rawResponse));
     }
