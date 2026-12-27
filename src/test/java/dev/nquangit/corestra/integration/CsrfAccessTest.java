@@ -187,7 +187,7 @@ class CsrfAccessTest {
         assertEquals(1, sent.size(), "Corestra opens no page by itself");
         assertEquals(Verdict.REVIEW, row.verdict());
         assertEquals("Refused, but not proven: HTTP 403 may be the CSRF check, because the request still has the captured _token; "
-                + "_token: no token seen on api.test since this user's last login; open the page that has it with this session first "
+                + "no token seen on api.test since this user's last login; open the page that has it with this session first "
                 + "(Denied as expected with status 403). A deny indicator for the text of a real access refusal also settles it", row.reason());
     }
 
