@@ -184,11 +184,11 @@ public final class TakeSessionDialog {
                         : Tooltips.text(String.valueOf(getValueAt(row, column)));
             }
         };
-        AccessTables.fit(table, 0, 3); // a cookie is named with its host; the two value columns share the rest
+        AccessTables.fit(table, 0, 3); // a cookie is named with its host
         JScrollPane scroll = new JScrollPane(table);
         int rows = Math.max(2, Math.min(8, model.getRowCount()));
         int line = Math.max(28, table.getFontMetrics(table.getFont()).getHeight() + 6); // Burp's own row height, or more with a large font
-        scroll.setPreferredSize(new Dimension(Math.max(760, Math.min(1100, table.getPreferredSize().width + 200)),
+        scroll.setPreferredSize(new Dimension(Math.max(760, Math.min(1100, table.getPreferredSize().width)),
                 table.getTableHeader().getPreferredSize().height + line * rows + 6));
 
         JPanel bottom = column();

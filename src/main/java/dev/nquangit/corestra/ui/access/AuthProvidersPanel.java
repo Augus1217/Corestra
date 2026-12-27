@@ -1380,7 +1380,10 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
 
         private void addAllCookies() {
             if (allCookiesRow() >= 0) showAllCookies(allCookiesRow());
-            else addPreset(AuthInjectionLocation.COOKIE_JAR, "", ALL_COOKIES);
+            else {
+                addPreset(AuthInjectionLocation.COOKIE_JAR, "", ALL_COOKIES);
+                AccessTables.fit(table, 0, 1, 2, 4);
+            }
         }
 
         private boolean allCookies(int row) {
@@ -1487,6 +1490,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                         rule.mode(),
                         rule.id()}));
             }
+            if (allCookiesRow() >= 0) AccessTables.fit(table, 0, 1, 2, 4); // what such a rule does is written out in its cells
         }
 
         private void addPreset(AuthInjectionLocation location, String target, String template) {

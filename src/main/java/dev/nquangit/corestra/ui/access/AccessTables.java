@@ -234,8 +234,11 @@ public final class AccessTables {
         }
     }
 
-    /** Preferred width of the shown {@code columns} = their widest text at the current font. */
+    /** Preferred widths at the current font: the widest text of {@code columns}, 16 characters for the others, whose values have any length. */
     public static void fit(JTable table, int... columns) {
+        for (int view = 0; view < table.getColumnCount(); view++) {
+            table.getColumnModel().getColumn(view).setPreferredWidth(16 * table.getFontMetrics(table.getFont()).charWidth('0'));
+        }
         for (int view : columns) {
             TableColumn column = table.getColumnModel().getColumn(view);
             int width = table.getTableHeader().getDefaultRenderer().getTableCellRendererComponent(table, column.getHeaderValue(), false, false, -1, view)
