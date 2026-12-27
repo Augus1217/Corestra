@@ -151,7 +151,7 @@ public final class AuthInjectionRuleRenderer {
     }
 
     private static LinkedHashMap<String, String> authStoreValues(AuthProfile profile) {
-        LinkedHashMap<String, String> authValues = new LinkedHashMap<>(profile.state().variables());
+        LinkedHashMap<String, String> authValues = new LinkedHashMap<>(dev.nquangit.corestra.auth.AuthState.withoutCookieJar(profile.state().variables()));
         profile.state().headers().forEach((key, value) -> authValues.put("header." + key, value));
         profile.state().cookies().forEach((key, value) -> authValues.put("cookie." + key, value));
         return authValues;

@@ -57,6 +57,11 @@ class CookieJarNamesTest {
     }
 
     @Test
+    void aRuleCannotWriteTheWholeJarIntoOneHeader() {
+        assertEquals(List.of(), new AuthInjectionRuleRenderer().render(access.authProfile("bob").orElseThrow(), provider("p", AuthInjectionLocation.HEADER)));
+    }
+
+    @Test
     void withoutTheRuleNothingIsRemovedByIt() {
         access.saveAuthProvider(provider("provider", AuthInjectionLocation.HEADER));
         assertEquals("Cookie: XK7=a", sent(AuthInjectionRuleRenderer.anonymousRule(null), "Cookie: XK7=a", "app.test"));
