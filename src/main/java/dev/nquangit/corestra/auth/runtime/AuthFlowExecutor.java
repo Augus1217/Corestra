@@ -122,6 +122,11 @@ public final class AuthFlowExecutor implements AuthFlowRunner {
         }
     }
 
+    @Override
+    public Optional<FlowDefinition> flow(String flowId) {
+        return flowRepository.loadAll().stream().filter(flow -> flow.id().equals(flowId)).findFirst();
+    }
+
     private AuthFlowRunResult toRunResult(ExecutionResult result, Map<String, String> inputs) {
         LinkedHashMap<String, String> extracted = new LinkedHashMap<>();
         // Triggered child flows keep no step records in the parent result; their outputs only live in the

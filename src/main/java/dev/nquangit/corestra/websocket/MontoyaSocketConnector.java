@@ -10,6 +10,7 @@ import burp.api.montoya.websocket.extension.ExtensionWebSocket;
 import burp.api.montoya.websocket.extension.ExtensionWebSocketCreation;
 import burp.api.montoya.websocket.extension.ExtensionWebSocketCreationStatus;
 import burp.api.montoya.websocket.extension.ExtensionWebSocketMessageHandler;
+import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.diagnostics.UiThreadGuard;
 import dev.nquangit.corestra.http.WireText;
 import dev.nquangit.corestra.integration.CorestraTrafficOrigin;
@@ -46,6 +47,13 @@ public final class MontoyaSocketConnector implements ActorSockets.Connector {
         // Burp passes the upgrade through the extensions' HTTP handlers while createWebSocket runs: the origin marker
         // (stripped by CorestraTrafficOrigin before it leaves) makes every Corestra live handler leave it alone.
         ExtensionWebSocketCreation creation = origin.send(request, creator);
+        creation.upgradeResponse().ifPresent(answer -> {
+            try {
+                listener.answered(answer.toByteArray().getBytes());
+            } catch (RuntimeException failure) { // the socket itself still counts
+                CorestraLog.warn(CorestraLog.Area.WEBSOCKET, upgrade.host(), "Cookies of the upgrade answer not read: " + failure, "");
+            }
+        });
         if (creation.status() != ExtensionWebSocketCreationStatus.SUCCESS || creation.webSocket().isEmpty()) {
             String response = creation.upgradeResponse()
                     .map(r -> " (server answered " + r.statusCode() + " " + r.reasonPhrase() + ")").orElse("");

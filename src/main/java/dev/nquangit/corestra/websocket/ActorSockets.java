@@ -2,6 +2,7 @@ package dev.nquangit.corestra.websocket;
 
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.http.WireText;
+import dev.nquangit.corestra.http.csrf.ActorCsrf;
 import dev.nquangit.corestra.shadow.ShadowEngine;
 import dev.nquangit.corestra.shadow.ShadowRequest;
 
@@ -51,6 +52,9 @@ public final class ActorSockets implements AutoCloseable {
         void binary(byte[] payload);
 
         void closed();
+
+        /** The raw answer to the upgrade request, also when no socket was opened. */
+        default void answered(byte[] response) { }
     }
 
     /** Opens a socket from an upgrade request; throws {@link IllegalStateException} with a readable reason when it cannot. */
@@ -84,6 +88,7 @@ public final class ActorSockets implements AutoCloseable {
         private volatile State state = State.CONNECTING;
         private volatile String detail = "";
         private volatile Connection connection;
+        private volatile ActorCsrf.Fit upgrade;
 
         private Lane(String actorId, String name, Lane previous) {
             this.actorId = actorId;
@@ -120,6 +125,11 @@ public final class ActorSockets implements AutoCloseable {
             synchronized (messages) {
                 return new Log(total, List.copyOf(messages));
             }
+        }
+
+        @Override
+        public void answered(byte[] response) {
+            preparer.received(upgrade, response);
         }
 
         @Override
@@ -259,7 +269,9 @@ public final class ActorSockets implements AutoCloseable {
                 continue;
             }
             try {
-                ShadowRequest prepared = preparer.prepare(lane.actorId, upgrade);
+                ShadowEngine.Prepared fitted = preparer.fitted(lane.actorId, upgrade);
+                ShadowRequest prepared = fitted.request();
+                lane.upgrade = fitted.csrf();
                 lane.detail = WireText.readable(new String(prepared.raw(), StandardCharsets.ISO_8859_1));
                 lane.connection = connector.open(prepared, lane);
                 if (generation.get() != run) {

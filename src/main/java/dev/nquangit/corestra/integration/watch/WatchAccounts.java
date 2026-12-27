@@ -4,6 +4,7 @@ import burp.api.montoya.http.message.requests.HttpRequest;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.http.inject.InjectionService;
 import dev.nquangit.corestra.integration.HttpRequestMutationAdapter;
+import dev.nquangit.corestra.integration.SessionFlowBindingService;
 import dev.nquangit.corestra.integration.SessionTrafficContexts;
 import dev.nquangit.corestra.session.SessionGuard;
 import dev.nquangit.corestra.session.SessionInjectionPlan;
@@ -47,6 +48,11 @@ public final class WatchAccounts implements MontoyaWatchProbeClient.AccountSessi
 
     @Override
     public HttpRequest apply(String authProfileId, HttpRequest probe) {
+        return applied(authProfileId, probe).request();
+    }
+
+    @Override
+    public Applied applied(String authProfileId, HttpRequest probe) {
         String account = Objects.requireNonNullElse(names.apply(authProfileId), "(deleted profile)");
         SessionProfile profile = sessions.linkedProfile(authProfileId)
                 .orElseThrow(() -> new IllegalStateException("no Session profile is linked to '" + account + "'"));
@@ -66,10 +72,14 @@ public final class WatchAccounts implements MontoyaWatchProbeClient.AccountSessi
         SessionInjectionPlan plan = sessions.prepareBoundSession(profile.id(), traffic);
         CorestraLog.debug(CorestraLog.Area.WATCH, account, "Probe session applied", () -> CorestraLog.details(
                 "Session profile", profile.name(), "Generation", plan.authenticationGeneration(), "Rules", plan.rules().size()));
-        if (plan.rules().isEmpty()) return probe;
-        return HttpRequestMutationAdapter.apply(probe, injections.applyRequired(plan.rules(), Map.of(),
+        if (plan.rules().isEmpty()) return new Applied(probe, answer -> { });
+        var mutated = injections.applyRequired(plan.rules(), Map.of(),
                 new InjectionService.MutableHttpRequest(probe.method() + " " + probe.path() + " " + probe.httpVersion(),
-                        probe.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), probe.bodyToString())));
+                        probe.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), probe.bodyToString()));
+        SessionFlowBindingService.warnProblems(mutated);
+        HttpRequest sent = HttpRequestMutationAdapter.apply(probe, mutated);
+        long login = sessions.csrf().epoch(plan.profileId());
+        return new Applied(sent, answer -> sessions.receivedCookies(plan.profileId(), plan.authenticationGeneration(), login, sent, answer));
     }
 
     /** The linked Session profile of the account, or the profile it is bound to (named in {@code boundFrom}). */

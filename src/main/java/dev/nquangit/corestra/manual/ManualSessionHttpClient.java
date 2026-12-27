@@ -200,9 +200,11 @@ public final class ManualSessionHttpClient implements HttpClient {
                 "Rules", applied.rules().size()));
         request = csrf(plan.profileId(), request, plan.rules(), context);
         if (plan.rules().isEmpty()) return request;
-        return HttpRequestMutationAdapter.apply(request, injections.applyRequired(plan.rules(), Map.of(),
+        var mutated = injections.applyRequired(plan.rules(), Map.of(),
                 new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " " + request.httpVersion(),
-                        request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString())));
+                        request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString()));
+        SessionFlowBindingService.warnProblems(mutated);
+        return HttpRequestMutationAdapter.apply(request, mutated);
     }
 
     /** The session's own CSRF tokens go in before its rules, as in live traffic. */
@@ -240,7 +242,7 @@ public final class ManualSessionHttpClient implements HttpClient {
                 case SCOPED -> manager.selectProfile(traffic).profile().map(SessionProfile::id).orElse("");
                 default -> "";
             };
-            if (id.isEmpty() || !manager.csrf().enabled(id)) return null;
+            if (id.isEmpty() || !manager.csrf().enabled(id) && !manager.keepsCookies(id)) return null;
             SessionInjectionPlan plan = manager.prepareScopedSession(id, traffic);
             var sent = new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " " + request.httpVersion(),
                     request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString());
@@ -285,12 +287,14 @@ public final class ManualSessionHttpClient implements HttpClient {
                     : hook.around(context.runId(), request, () -> delegate.send(request, mode));
             SessionInjectionPlan plan = sentPlan;
             if (exact) learnCsrf(carried, epoch, request, response);
+            if (exact && carried != null) manager.receivedCookies(carried.profileId(), carried.authenticationGeneration(), epoch, request, response);
             if (plan != null) {
                 try {
                     var rules = manager.liveExtractionRules(plan.profileId(), run.options.tool());
                     if (Thread.currentThread().isInterrupted()) return response;
                     learnCsrf(plan, epoch, request, response);
-                    if (rules.isEmpty() && !manager.keepsCookies(plan.profileId())) return response;
+                    manager.receivedCookies(plan.profileId(), plan.authenticationGeneration(), epoch, request, response);
+                    if (rules.isEmpty()) return response;
                     if (!plan.rules().isEmpty()) {
                         var current = manager.prepareScopedSession(plan.profileId(), SessionTrafficContexts.fromRequest(request, run.options.tool()));
                         if (!SessionInjectionFingerprint.sameSession(SessionInjectionFingerprint.of(plan), SessionInjectionFingerprint.of(current))) return response;

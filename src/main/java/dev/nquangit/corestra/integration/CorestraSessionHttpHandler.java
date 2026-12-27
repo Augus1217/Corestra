@@ -38,6 +38,7 @@ import java.util.function.Consumer;
 import java.time.Clock;
 import java.util.Optional;
 import dev.nquangit.corestra.session.SessionRequestSession;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -347,7 +348,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                     : choosingSession
                     ? injectionService.applyRequired(rules, java.util.Map.of(), templated)
                     : injectionService.apply(rules, java.util.Map.of(), templated);
-            warnProblems(mutated, plan.profileId(), requestToBeSent.messageId());
+            warnProblems(mutated, plan.profileId(), requestToBeSent.messageId(), context.host());
             decision.rules = rules.stream().map(rule -> rule.name().isBlank() ? String.valueOf(rule.target()) : rule.name()).toList();
             decision.rules = Stream.concat(csrfNotes(csrf).stream(), decision.rules.stream()).toList();
             decision.skipped = Stream.concat(decision.skipped.stream(), notApplied(csrf, rendered, mutated.problems()).stream()).toList();
@@ -579,11 +580,17 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         return response == null ? null : ResponseDebugHeaders.without(response, SessionCsrf.KEEP_HEADER);
     }
 
+    /** Session profile and host already warned about: no cookie of the session belongs there. */
+    private final java.util.Set<String> warnedNoCookie = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     /** Rules that did not apply would otherwise leave the request going out with no session and no reason. */
-    private void warnProblems(RequestMutationResult result, String profileId, int messageId) {
-        List<String> problems = result.problems();
+    private void warnProblems(RequestMutationResult result, String profileId, int messageId, String host) {
+        List<String> problems = new ArrayList<>(result.problems());
+        // Every page also loads from hosts the session has no cookie for: said once for each.
+        problems.removeIf(problem -> problem.contains(RequestMutationResult.NO_COOKIE) && !warnedNoCookie.add(profileId + " " + host));
         if (problems.isEmpty()) return;
-        log(CorestraLog.Level.WARN, problems.size() + " session rule(s) of '" + profileName(profileId) + "' did not apply",
+        boolean noCookie = problems.stream().anyMatch(problem -> problem.contains(RequestMutationResult.NO_COOKIE));
+        log(CorestraLog.Level.WARN, problems.size() + " session rule(s) of '" + profileName(profileId) + "' did not apply" + (noCookie ? " to " + host : ""),
                 () -> CorestraLog.details("Message", messageId, "Rules", String.join("\n", problems)));
     }
 
@@ -703,7 +710,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
             // User-configured "session lost" conditions take precedence: a failure page must not be
             // treated as a source of fresh session values.
             LiveAuthRecovery.Request live = new LiveAuthRecovery.Request(marker.toolTypeName(), initiating.method(),
-                    requestPath(initiating), responseReceived.messageId());
+                    requestPath(initiating), responseReceived.messageId(), hostNamed(initiating));
             // SessionManager logs the match, the policy decision and the re-login; resending is logged here.
             LiveAuthRecovery recovery = sessionManager.recoverFromLiveFailure(marker.profileId(),
                     marker.authenticationGeneration(), responseReceived.statusCode(),
@@ -720,7 +727,8 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 return ResponseReceivedAction.continueWith(responseReceived);
             }
             learnCsrf(marker.profileId(), marker.authenticationGeneration(), marker.epoch(), context, responseReceived.initiatingRequest(), responseReceived, liveResponse);
-            if (liveRules.isEmpty() && !sessionManager.keepsCookies(marker.profileId())) return ResponseReceivedAction.continueWith(responseReceived);
+            sessionManager.receivedCookies(marker.profileId(), marker.authenticationGeneration(), marker.epoch(), initiating, responseReceived);
+            if (liveRules.isEmpty()) return ResponseReceivedAction.continueWith(responseReceived);
             Map<String, String> before = CorestraLog.isEnabled(CorestraLog.Level.DEBUG) ? stateValues(marker.profileId()) : null;
             sessionManager.applyExtractionRulesIfCurrent(
                     marker.profileId(),
@@ -747,6 +755,10 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
 
     private static List<String> csrfNotes(CsrfTokens.Applied csrf) {
         return Stream.concat(csrf.replaced().stream(), csrf.kept().stream()).map(note -> "CSRF " + note).toList();
+    }
+
+    private static String hostNamed(HttpRequest request) {
+        return request.hasHeader("Host") ? request.headerValue("Host") : request.httpService().host();
     }
 
     private static String csrfHost(SessionTrafficContext context) {
@@ -800,7 +812,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                     : new MutableHttpRequest(initiating.method() + " " + requestPath(initiating) + " " + requestVersion(initiating),
                             headerLines(initiating), initiating.bodyToString());
             RequestMutationResult resent = injectionService.apply(plan.rules(), java.util.Map.of(), mutable);
-            warnProblems(resent, plan.profileId(), live.messageId());
+            warnProblems(resent, plan.profileId(), live.messageId(), context.host());
             HttpRequest retry = HttpRequestMutationAdapter.apply(initiating, resent);
             HttpResponse response = sender.send(retry);
             if (response == null) {
@@ -822,6 +834,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                         retriedSnapshot.regexInput(ExtractRule.RegexSource.FULL_MESSAGE), live);
             }
             learnCsrf(plan.profileId(), plan.authenticationGeneration(), epoch, context, retry, response, () -> retriedSnapshot);
+            sessionManager.receivedCookies(plan.profileId(), plan.authenticationGeneration(), epoch, retry, response);
             sessionManager.applyExtractionRulesIfCurrent(plan.profileId(), plan.authenticationGeneration(), context,
                     requestSnapshot(retry, binaryRules), retriedSnapshot);
             return Optional.of(response);
@@ -872,7 +885,9 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         Templated rendered = renderTemplates(csrf.request(), plan.profileId(), context);
         RequestMutationResult mutated = injectionService.apply(plan.rules(), java.util.Map.of(), rendered.request());
         HttpRequest sent = HttpRequestMutationAdapter.apply(captured, mutated);
+        long login = sessionManager.csrf().epoch(plan.profileId());
         HttpResponse response = sender.send(sent);
+        sessionManager.receivedCookies(plan.profileId(), plan.authenticationGeneration(), login, sent, response);
         CorestraLog.info(CorestraLog.Area.SESSION, name, "Test send as '" + name + "': " + captured.method() + " "
                 + requestPath(captured) + " → " + (response == null ? "no response" : "HTTP " + response.statusCode()), "");
         return new Probe(name, Stream.concat(csrfNotes(csrf).stream(), plan.rules().stream().map(rule -> rule.name().isBlank()

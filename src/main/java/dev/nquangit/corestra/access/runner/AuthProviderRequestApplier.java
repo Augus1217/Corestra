@@ -38,6 +38,16 @@ final class AuthProviderRequestApplier {
             AuthProvider provider,
             ScopedVariableStore store,
             RenderMode mode) {
+        return apply(request, provider, store, mode, jar -> jar);
+    }
+
+    /** {@code cookies} = the actor's cookie jar now, from the one in {@code store}. */
+    AuthProviderApplicationResult apply(
+            StoredRequestTemplate request,
+            AuthProvider provider,
+            ScopedVariableStore store,
+            RenderMode mode,
+            java.util.function.UnaryOperator<String> cookieJar) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(provider, "provider");
         Objects.requireNonNull(store, "store");
@@ -57,7 +67,7 @@ final class AuthProviderRequestApplier {
                 continue; // signed by sign(...) once the request is final
             }
             if (rule.location() == AuthInjectionLocation.COOKIE_JAR) {
-                String jar = store.resolve("auth." + CookieJar.KEY).orElse("");
+                String jar = cookieJar.apply(store.resolve("auth." + CookieJar.KEY).orElse(""));
                 if (jar.isBlank()) warnings.add("Auth injection rule '" + rule.name() + "': skipped because the user has no cookies");
                 String host = current.headerLines().stream().filter(line -> line.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
                         .map(line -> line.substring(5).strip()).orElse(current.host());

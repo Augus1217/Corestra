@@ -18,9 +18,12 @@ public final class RequestMutationResult {
     private final List<String> diagnostics;
 
     /** Diagnostics of rules that did change the request, or skipped on purpose (SKIP_IF_PRESENT). */
-    private static final Pattern APPLIED = Pattern.compile("^Rule '.*?': (injected |no stored cookie belongs |removed |regex replacement applied"
+    private static final Pattern APPLIED = Pattern.compile("^Rule '.*?': (injected |removed |regex replacement applied"
             + "|appended raw |replaced raw |signed with |skipped query parameter '.*' — already present"
             + "|skipped form field '.*' — already present|Path '.*' already has a value; skipped \\(SKIP_IF_PRESENT)");
+
+    /** In the {@link #problems} line of a cookie jar without a cookie for the request's host and path. */
+    public static final String NO_COOKIE = "no stored cookie belongs to ";
 
     /**
      * Diagnostics of rules that did not change the request: missing variable, failed transform, no match, invalid

@@ -157,7 +157,7 @@ public final class InjectionService {
                         name -> SESSION_COOKIES.isIdentityCookie(name) || ofUsers.contains(name), Set.of(), clock.millis()); // the captured user's session must not stay beside this one
                 headers = new ArrayList<>(cookies.headers());
                 // no cookie for this host is worth knowing: the request goes out without a session
-                diagnostics.add("Rule '" + rule.name() + "': " + (cookies.written().isEmpty() ? "no stored cookie belongs to " + host + " and this path"
+                diagnostics.add("Rule '" + rule.name() + "': " + (cookies.written().isEmpty() ? RequestMutationResult.NO_COOKIE + host + " and this path"
                         : "injected cookies " + String.join(", ", cookies.written()))
                         + (cookies.removed().isEmpty() ? "" : "; took out " + String.join(", ", cookies.removed())));
                 continue;

@@ -35,6 +35,9 @@ public final class ShadowEngine implements AutoCloseable {
 
         /** The raw answer to a request made by {@link #fitted}. */
         default void received(ActorCsrf.Fit fit, byte[] response) { }
+
+        /** The login page the raw answer redirects to, or blank ({@link ActorCsrf#loginRedirect}). */
+        default String loginRedirect(ActorCsrf.Fit fit, byte[] response) { return ""; }
     }
 
     /** A request ready to be sent as an actor. */
@@ -170,7 +173,7 @@ public final class ShadowEngine implements AutoCloseable {
         try {
             preparer.received(fitted.csrf(), response);
         } catch (RuntimeException failure) { // the answer itself is still worth showing
-            CorestraLog.warn(CorestraLog.Area.SHADOW, pending.actorName(), "CSRF tokens of the answer not read: " + failure, "");
+            CorestraLog.warn(CorestraLog.Area.SHADOW, pending.actorName(), "CSRF tokens and cookies of the answer not read: " + failure, "");
         }
         ShadowStore.Marker marker = ShadowStore.compare(originalResponse, response, config.get().comparison());
         int status = ShadowStore.status(response);
@@ -178,6 +181,8 @@ public final class ShadowEngine implements AutoCloseable {
         boolean refused = marker == ShadowStore.Marker.DIFFERENT && status >= 300 && ActorCsrf.mayRefuseToken(status);
         String csrf = !refused || stale.isEmpty() && doubt.isEmpty() ? null : "HTTP " + status + " may be the CSRF check, not access control: "
                 + (stale.isEmpty() ? doubt : stale);
+        String login = preparer.loginRedirect(fitted.csrf(), response);
+        if (!login.isEmpty()) csrf = "answered with a redirect to the login page " + login + ": this user's session may be over, which says nothing about access control";
         return new ShadowStore.Result(pending.actorId(), pending.actorName(), marker,
                 ShadowStore.Message.of(prepared.raw(), response), null, csrf, refused && !stale.isEmpty());
     }
