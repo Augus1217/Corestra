@@ -203,8 +203,8 @@ thật với điều kiện **do bạn cấu hình**; không có điều kiện 
   (STATUS_CODE, HEADER_EXISTS, BODY_CONTAINS, BODY_NOT_CONTAINS) và **Target Retry Policy**.
   Các policy `*_AND_RETRY_ONCE` refresh/login rồi có thể gửi lại request lỗi **một lần** bằng
   session mới; Burp nhận response của lần gửi lại. `NO_RETRY` giữ nguyên response.
-- **Provider dùng rule All cookies:** thêm một dấu hiệu tự động: response redirect về trang mà login flow gửi mật khẩu. Response xoá hết cookie
-  session cũng kết thúc session đó. Host mà login không đặt cookie nào thì lỗi của nó không gây login lại.
+- **Provider dùng rule All cookies:** thêm một dấu hiệu tự động: response redirect về trang login của flow (trang nhận mật khẩu, trang có tên kiểu `login`/`sso`, hoặc trang có ô mật khẩu). Response xoá hết cookie
+  session cũng kết thúc session đó. Khi All cookies là rule duy nhất, lỗi của host mà login không đặt cookie nào không gây login lại.
 - **Profile standalone:** tab General → **Live re-login on failure match:** và Failure Rules riêng.
 - **Live traffic** (drawer Auth Provider → mục **Re-login & resend**; phần re-login của profile
   standalone) do bạn quyết định:

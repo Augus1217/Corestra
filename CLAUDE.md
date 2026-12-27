@@ -537,14 +537,19 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   `http.cookie.CookieJar` (immutable; host/domain/path/expiry like a browser, deleted cookies kept as such) stored as text in the Auth State
   variable `auth.cookieJar` (`CookieJar.KEY`; hidden from variable lists), edited per cookie in State (`StateEntry.Bucket.JAR_COOKIE`). Sent by one
   generated rule `InjectRule.Target.REQUEST_COOKIE_JAR` (value = jar, selector = provider id), rendered before the other rules so a rule for
-  one cookie wins; Access: `AuthProviderRequestApplier`. Host header first, else the connected host (`MutableHttpRequest.defaultAuthority`: every
-  request built for a session must carry it, `HttpRequestMutationAdapter.message`). No cookie for the host = `RequestMutationResult.NO_COOKIE`
-  problem (sent without a session; WARN once per host, step row via `TransportOptions.note`), and no login for it (`SessionManager.neverHadCookies`).
+  one cookie wins; Access: `AuthProviderRequestApplier`. Whose cookies = `CookieJar.host(named, connected)`: the connected host
+  (`MutableHttpRequest.defaultAuthority`: every request built for a session must carry it, `HttpRequestMutationAdapter.message`), the Host header while the jar has
+  none for it. No cookie for the host = `RequestMutationResult.NO_COOKIE` problem (sent without a session; live WARN once per host, step row via
+  `TransportOptions.note`; Access DENY row = REVIEW) and, when the jar is the only rule, no login for it (`SessionManager.neverHadCookies`).
+  A CSRF token goes with the cookie of its own page: `CsrfTokens.Applied.paired` after the session's rules.
   Auth flows: `flow.execution.FlowCookies` (`during`, thread-bound; login starts empty, refresh/validate/keep-alive with the held jar): follows redirects
   to hosts the flow names, leaves one to the later step that asks for it, `refusal()` = no success rule and the page after the credentials or the
   last page refuses. Learning: every sender calls `SessionManager.receivedCookies` / `AuthManager.receivedCookies` with the login read before
-  sending (`epoch` / `cookieLogin`); a new sender must too, and shows the returned note. Never from the answer to a login request (`isLogin`: somebody else's
-  session) nor while a login runs (Burp's thread does not wait). `TargetAuthFailureDetector.loginRedirect` = a redirect to the login flow's credential page.
+  sending (`epoch` / `cookieLogin`); a new sender must too, and shows the returned note. While a login or keep-alive holds the actor lock the change
+  waits on a virtual thread (Burp's thread never does) and is dropped when that login replaced the session. `auth.runtime.LoginAddresses` is the only
+  place that knows a login's addresses (flow + triggered flows, target rules, Host header, placeholders, page names in the query): `logsIn` = a
+  request that logs somebody in (credential step, later step that may set cookies, SSO callback), whose answer never changes the jar; `redirect` = an answer
+  that sends to a login page (credential step, login-like name or a captured password form), never to a page the flow asks for again afterwards.
   Names: `auth.runtime.SessionCookieNames` (installed into `IdentityScrubber` by bootstrap) = cookies the users of ONE provider hold or its captured
   login sets; stripped for its other users and its Anonymous only (`IdentityScrubber.knowingUsersOf`), never for another provider's users.
 - CSRF tokens by live extract: `AuthProvider.csrf` = `http.csrf.CsrfFields` (switch + field names, absent = off with `COMMON`; `ALSO` = alias

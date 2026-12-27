@@ -94,7 +94,7 @@ request đó rồi gửi vào Flowise trong một lần, hoặc nháy chuột ph
 ### Cách nhanh: rule "All cookies"
 
 Dùng khi login đặt nhiều cookie, tên cookie khó đoán, cookie đổi sau mỗi response (rolling), hoặc login đi qua nhiều redirect (SSO).
-Trong drawer Auth Provider, mục **Injection rules**, bấm **+ All cookies**. Không cần extractor nào cho cookie.
+Trong drawer Auth Provider, mục **Injection rules**, bấm **+ All cookies** (bảng đã có rule thì chuột phải → **Add all cookies of the session**). Không cần extractor nào cho cookie.
 
 Corestra khi đó làm như một browser riêng cho từng user:
 
