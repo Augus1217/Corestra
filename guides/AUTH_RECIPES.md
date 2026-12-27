@@ -103,7 +103,8 @@ Corestra khi đó làm như một browser riêng cho từng user:
 - Mỗi request chỉ nhận cookie đúng host và path của nó. Cookie cùng tên có sẵn trong request bị thay; cookie session của người khác bị gỡ;
   cookie Corestra chưa từng thấy (ngôn ngữ, giao diện, chống bot) giữ nguyên.
 - Cookie server đổi ở response bất kỳ (Repeater, Proxy, Flowise, Manual, Access Testing, Shadow replay, Watch, WebSocket) được lưu ngay cho request sau.
-- Trang redirect về đúng trang login của flow được hiểu là mất session, không cần viết failure rule.
+- Trang redirect về đúng trang login của flow được hiểu là mất session, không cần viết failure rule. Riêng form login nằm ngay trang chủ (`/`) thì
+  không nhận ra được: hãy thêm một auth failure rule.
 
 Nên thêm một **success rule** cho provider. Không có rule thì Corestra tự xét trang trả lời sau bước gửi mật khẩu và trang cuối cùng:
 status từ 400, còn ô nhập mật khẩu, hoặc redirect không dứt là login hỏng. Sai mật khẩu mà app trả 200 kèm JSON lỗi thì không nhận ra được;
