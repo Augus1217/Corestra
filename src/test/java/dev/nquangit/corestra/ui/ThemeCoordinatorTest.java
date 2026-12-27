@@ -92,6 +92,9 @@ class ThemeCoordinatorTest {
         root.add(table);
         root.add(log);
         root.add(defaultArea);
+        javax.swing.JTabbedPane tabs = new javax.swing.JTabbedPane();
+        tabs.putClientProperty(dev.nquangit.corestra.ui.component.RecordStrip.STYLED, Boolean.TRUE);
+        root.add(tabs);
 
         ThemeCoordinator.keepCorestraUi(root);
         ThemeCoordinator.keepCorestraUi(root); // guards install once
@@ -103,6 +106,7 @@ class ThemeCoordinatorTest {
         assertInstanceOf(FakeBurpTheme.Renderer.class, plain.getCellRenderer()); // default renderer: Burp's look wins
         assertSame(ownCombo, combo.getRenderer());
         assertTrue(combo.isFocusable(), "Tab and the arrow keys need a focusable combo");
+        assertTrue(tabs.isFocusable(), "and a focusable record strip");
         assertEquals(28, table.getRowHeight());
         assertSame(mono, log.getFont());
         assertEquals(Font.DIALOG, defaultArea.getFont().getFamily());

@@ -106,6 +106,20 @@ class ScenarioLibraryTest {
     }
 
     @Test
+    void aListFilledBeforeItIsShownStartsAtItsTop() {
+        ScenarioLibrary library = new ScenarioLibrary(entry -> { });
+        javax.swing.JScrollPane scroll = new javax.swing.JScrollPane(library.list);
+        List<ScenarioFolder.Entry> many = java.util.stream.IntStream.range(0, 40).mapToObj(i -> entry("s" + i, "")).toList();
+        library.show(many, many.get(1)); // read while another tab is on screen
+        scroll.setSize(300, 400);
+        scroll.doLayout();
+        scroll.getViewport().doLayout();
+        assertEquals(0, scroll.getViewport().getViewPosition().y, "the heading and the first rows stay in sight");
+        library.show(many, many.get(39));
+        assertTrue(scroll.getViewport().getViewPosition().y > 0, "a row further down is brought into view");
+    }
+
+    @Test
     void aNewScenarioShowsAlthoughItsGroupIsFolded() {
         ScenarioLibrary library = new ScenarioLibrary(entry -> { });
         library.rememberFolds("group:", value -> { });

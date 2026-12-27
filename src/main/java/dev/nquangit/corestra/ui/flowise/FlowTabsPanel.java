@@ -435,6 +435,7 @@ public final class FlowTabsPanel extends JTabbedPane {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (!SwingUtilities.isLeftMouseButton(e) || refreshing || suppressClick) return;
+                if (e.getClickCount() == 1) requestFocusInWindow(); // the arrow keys go on from the clicked tab
                 // By id: a rename committed by this click rebuilds the tabs and detaches this panel.
                 int i = indexOfFlowTab(flow.id());
                 if (i >= 0) setSelectedIndex(i);

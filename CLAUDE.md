@@ -774,7 +774,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   `JOptionPane.show*` directly: long text (URLs, step names) wraps/scrolls and inputs have a bounded width, so buttons stay
   on screen. Menu items built from names are clipped with `ChooserPopup.clip` (full text in the tooltip).
 - Burp's `applyThemeToComponent` (now and on every theme change) replaces JList/JComboBox renderers, makes both
-  unfocusable, resets JTextArea fonts and JTable row heights. `ThemeCoordinator.keepCorestraUi` (run by `applyTheme`, also
+  unfocusable (JTabbedPane too: given back only to `RecordStrip` strips), resets JTextArea fonts and JTable row heights. `ThemeCoordinator.keepCorestraUi` (run by `applyTheme`, also
   for components added later) undoes those changes when Burp's code made them over a Corestra value; nothing extra to do.
 - Painted cards/rows (Authentication lists) have no whole-cell tooltip: the paint code names hot spots via
   `ui.component.PaintedHints` (`add`, `clipped`; `at` re-runs the paint on a scratch image so spots match the screen;

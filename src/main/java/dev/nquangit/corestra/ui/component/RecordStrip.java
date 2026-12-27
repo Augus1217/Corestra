@@ -13,7 +13,7 @@ import java.util.Map;
  */
 public final class RecordStrip {
     /** Client property of a tabbed pane with this look: {@link UiPolish} leaves its tab height and separators alone. */
-    static final String STYLED = "corestra.recordStrip";
+    public static final String STYLED = "corestra.recordStrip";
     /** Space above the cards. */
     static final int TOP = 4;
     /** Space above and below the text of a card. */

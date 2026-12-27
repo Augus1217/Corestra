@@ -79,12 +79,17 @@ final class ScenarioLibrary {
     private Consumer<String> saveFolded = value -> { };
     private boolean filling;
     private boolean begun;
+    /** A row was to be shown before the list had a size; scrolling then would push the rows above it out of sight. */
+    private boolean revealLater;
 
     ScenarioLibrary(Consumer<ScenarioFolder.Entry> open) {
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(new Row());
         list.addListSelectionListener(event -> {
             if (!filling && !event.getValueIsAdjusting() && selected() != null) open.accept(selected());
+        });
+        list.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent event) { if (revealLater) reveal(); }
         });
         key("LEFT", () -> {
             if (list.getSelectedValue() instanceof Heading heading) fold(heading, true, true);
@@ -177,8 +182,13 @@ final class ScenarioLibrary {
             int at = model.indexOf(row);
             if (at < 0 && row instanceof ScenarioFolder.Entry entry) at = model.indexOf(headingOf(entry));
             if (at < 0) list.clearSelection();
-            else { list.setSelectedIndex(at); if (reveal) list.ensureIndexIsVisible(at); }
+            else { list.setSelectedIndex(at); if (reveal) reveal(); }
         } finally { filling = false; }
+    }
+
+    private void reveal() {
+        revealLater = list.getVisibleRect().height == 0;
+        if (!revealLater && list.getSelectedIndex() >= 0) list.ensureIndexIsVisible(list.getSelectedIndex());
     }
 
     private Heading headingOf(ScenarioFolder.Entry entry) { return headingOf(key(entry)); }
