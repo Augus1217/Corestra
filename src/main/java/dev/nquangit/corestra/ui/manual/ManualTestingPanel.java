@@ -281,6 +281,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
                 return super.getListCellRendererComponent(list, !"Response".equals(value) ? value : earlierResponse.isEmpty() ? "Last run" : "Earlier run", index, selected, focus);
             }
         });
+        rightView.setPrototypeDisplayValue("Earlier run"); // its widest text
         rightView.setSelectedItem(Objects.requireNonNullElse(prefs.getString(RIGHT_VIEW_PREF), "Response"));
         if ("Rendered".equals(leftView.getSelectedItem()) && "Rendered".equals(rightView.getSelectedItem())) rightView.setSelectedItem("Response");
         // Rendered is shown on one side only: picking it on one side puts the other side back on its own message.

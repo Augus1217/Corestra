@@ -76,7 +76,7 @@ public final class ManualRunProgress {
     /** Name of the step whose breakpoint ended this actor; null when it was not stopped at one. */
     public String stoppedBefore() { return stoppedBefore; }
     /** True when this run was to send {@code stepId} but {@code answerRunId}, the run of its newest answer, is another one. */
-    public boolean earlier(String stepId, String answerRunId) { return scheduled.contains(stepId) && !runId.equals(answerRunId); }
+    public boolean earlier(String stepId, String answerRunId) { return !runId.isEmpty() && scheduled.contains(stepId) && !runId.equals(answerRunId); }
     /** This actor ended before the end of its range without a failed request (a Stop flow action); {@code how} as {@link ManualLaneRunner.Ended#how}. */
     public void markEnded(String how) { ended = how; }
     /** Prevents stale events changing a completed run; unstarted steps remain gray. */
