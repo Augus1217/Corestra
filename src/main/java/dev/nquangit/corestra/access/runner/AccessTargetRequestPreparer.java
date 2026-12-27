@@ -174,15 +174,21 @@ public final class AccessTargetRequestPreparer {
         return new Authorized(signed.request(), fit);
     }
 
-    /** Remembers the CSRF tokens and cookies in the answer to a request this class prepared. */
-    public void received(ActorCsrf.Fit fit, HttpResponse response) {
-        if (response == null || fit.session().isEmpty() && fit.login() < 0) return;
+    /** Remembers the CSRF tokens and cookies in the answer to a request this class prepared; returns what it did to the user's session, for a warning (blank = nothing). */
+    public String received(ActorCsrf.Fit fit, HttpResponse response) {
+        if (response == null || fit.session().isEmpty() && fit.login() < 0) return "";
         List<String> headers = response.headers().stream().map(header -> header.name() + ": " + header.value()).toList();
         try {
-            csrf.received(fit, response.statusCode(), headers, fit.reads(headers) ? HttpMessageSnapshots.response(response, List.of()).body() : "");
+            return csrf.received(fit, response.statusCode(), headers, fit.reads(headers) ? HttpMessageSnapshots.response(response, List.of()).body() : "");
         } catch (RuntimeException failure) { // the answer itself still counts
             CorestraLog.warn(CorestraLog.Area.ACCESS, fit.host(), "CSRF tokens and cookies of the answer not read: " + failure, "");
+            return "";
         }
+    }
+
+    /** The login page the answer to a request this class prepared redirects to; blank = none. */
+    public String loginRedirect(ActorCsrf.Fit fit, HttpResponse response) {
+        return csrf.loginRedirect(fit, response.statusCode(), response.headers().stream().map(header -> header.name() + ": " + header.value()).toList());
     }
 
     private static MutableHttpRequest message(StoredRequestTemplate request) {

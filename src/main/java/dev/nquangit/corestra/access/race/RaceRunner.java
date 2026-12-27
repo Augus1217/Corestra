@@ -756,7 +756,7 @@ public final class RaceRunner implements AutoCloseable {
             if (response == null) {
                 throw new IllegalStateException("HTTP client returned no response");
             }
-            requestPreparer.received(prepared.csrf(), response);
+            String session = requestPreparer.received(prepared.csrf(), response), login = requestPreparer.loginRedirect(prepared.csrf(), response);
             String rawResponse = rawResponse(response);
             int statusCode = response.statusCode();
             EvaluationProfile profile = evaluationProfile(target.testCase(), target.workspace()).orElse(null);
@@ -765,8 +765,12 @@ public final class RaceRunner implements AutoCloseable {
                     statusCode,
                     rawResponse,
                     profile), target.testCase().expected(), statusCode, rawResponse, profile, prepared.csrf());
+            if (!login.isEmpty()) {
+                evaluation = new EvaluationResult(Verdict.REVIEW, "Answered with a redirect to the login page " + login + " (HTTP " + statusCode
+                        + "): the user's session may be over, which says nothing about access control. " + evaluation.reason(), evaluation.warnings());
+            }
             long finishedAt = Math.max(clock.millis(), workerStarted);
-            List<String> resultWarnings = warnings(prepared.warnings(), evaluation.warnings());
+            List<String> resultWarnings = warnings(prepared.warnings(), evaluation.warnings(), session.isEmpty() ? List.of() : List.of(session));
             target.workerEvidence().add(workerEvidence(prepared.rawRequest(), rawResponse, statusCode, true,
                     evaluation.verdict() + " - " + evaluation.reason(), workerIndex, iteration, finishedAt));
             return new RaceWorkerResult(

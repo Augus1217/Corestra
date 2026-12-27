@@ -999,10 +999,20 @@ public final class SessionManager {
             }
             notReady = "login failed: " + result.reason();
         } else if (result.succeeded() && (markerMissing || authenticationGeneration(profile.id()) != before)
+                && (linkedProvider(profile).filter(AuthProvider::keepsCookies).isEmpty() || health.blocking(profile.id(), clock.millis()).isEmpty()) // that login may have been one too many
                 && health.recovered(profile.id())) {
             notifyHealth(profile.id()); // a login worked, here or elsewhere (then only this profile's marker was missing)
         }
         return new Ensured(result.profile().orElseGet(SessionProfile::general), notReady);
+    }
+
+    /** Cookies that end as soon as a login brought them make every request log in again, which no failure rule sees. */
+    private void limitLoginsOnDemand(SessionProfile profile) {
+        if (linkedProvider(profile).filter(provider -> provider.keepsCookies() && provider.stateTtlSeconds() > 0L).isEmpty() // 0 = a login every time is wanted
+                || !health.reloginSucceeded(profile.id(), clock.millis())) return;
+        String problem = SessionHealth.MAX_RELOGINS_PER_WINDOW + " logins within a minute: the session cookies end, or the target deletes them, right after each login";
+        SessionHealth.Status status = recordLoginFailure(profile, problem);
+        log(CorestraLog.Level.WARN, profile.name(), problem + (status.paused() ? "" : " — next login in " + status.secondsLeft(clock.millis()) + " s"), () -> "");
     }
 
     /** {@link AuthManager#endedJwtNote} for the user {@code profile} is linked to; empty when that user is off, as nothing is sent. */
@@ -2057,24 +2067,29 @@ public final class SessionManager {
      *
      * @param generation {@link SessionInjectionPlan#authenticationGeneration} the request was sent with
      * @param login {@link SessionCsrf#epoch} read before it was sent
+     * @return what the answer did to the session when the user should know ({@link AuthManager.Received#note}); blank = nothing
      */
-    public void receivedCookies(String profileId, long generation, long login, HttpRequest sent, HttpResponse answer) {
-        if (authManager == null || sent == null || answer == null) return;
+    public String receivedCookies(String profileId, long generation, long login, HttpRequest sent, HttpResponse answer) {
+        if (authManager == null || sent == null || answer == null) return "";
         List<String> headers = answer.headers().stream().map(header -> header.name() + ": " + header.value()).toList();
-        if (!CookieJar.sets(headers)) return;
+        if (!CookieJar.sets(headers)) return "";
         SessionProfile profile = repository.profile(profileId).filter(SessionProfile::usesLinkedAuthProfile).orElse(null);
-        if (profile == null || authenticationGeneration(profileId) != generation) return;
-        String host = sent.hasHeader("Host") ? sent.headerValue("Host") : sent.httpService().host();
-        if (!authManager.receivedCookies(profile.linkedAuthProfileId(), login, host, sent.path(), answer.statusCode(), headers,
-                () -> "HTTP/1.1 " + answer.statusCode() + "\r\n" + String.join("\r\n", headers) + "\r\n\r\n" + answer.bodyToString())) return;
+        if (profile == null || authenticationGeneration(profileId) != generation) return "";
+        String named = sent.hasHeader("Host") ? sent.headerValue("Host") : sent.httpService().host();
+        String host = authManager.cookieHost(profile.linkedAuthProfileId(), named, sent.httpService().host());
+        AuthManager.Received received = authManager.receivedCookies(profile.linkedAuthProfileId(), login, sent.method(), host, sent.path(), answer.statusCode(), headers,
+                () -> "HTTP/1.1 " + answer.statusCode() + "\r\n" + String.join("\r\n", headers) + "\r\n\r\n" + answer.bodyToString());
+        if (!received.changed()) return "";
         ReentrantLock lock = lockFor(profileId);
-        lock.lock();
-        try {
-            synchronizeLinkedStateMarker(profile, false);
-        } finally {
-            lock.unlock();
+        if (lock.tryLock()) { // a login holds it while it runs, and brings the marker up to date itself
+            try {
+                synchronizeLinkedStateMarker(profile, false);
+            } finally {
+                lock.unlock();
+            }
         }
         notifyProfileChanged(new SessionProfileChangeEvent(profileId, SessionProfileChangeType.STATE_UPDATED));
+        return received.note();
     }
 
     /**
@@ -2669,6 +2684,7 @@ public final class SessionManager {
             // The shared auth state can expire independently of the Session Handler marker.
             advanceAuthenticationGeneration(profile.id(), modeReason(mode) + " (" + result.status() + ")");
         }
+        if (mode == AuthRunMode.ON_DEMAND && (result.status() == AuthEnsureStatus.LOGGED_IN || result.status() == AuthEnsureStatus.REFRESHED)) limitLoginsOnDemand(profile);
         if (result.status() == AuthEnsureStatus.DEFERRED) {
             return new SessionAuthenticationResult(profile.id(), SessionAuthenticationResult.Outcome.SKIPPED,
                     result.reason(), Optional.of(profile), result.warnings());

@@ -652,6 +652,12 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         }
     }
 
+    /** What the answer did to the session, after a re-login's note when there is one. */
+    private void noteCookies(int messageId, String note) {
+        SessionDecisions log = decisions;
+        if (log != null && !note.isEmpty()) log.update(messageId, entry -> entry.withRelogin(entry.relogin() == null ? note : entry.relogin() + "; " + note));
+    }
+
     private void noteRelogin(int messageId, String note) {
         SessionDecisions log = decisions;
         if (log != null) log.update(messageId, entry -> entry.withRelogin(note));
@@ -729,7 +735,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 return ResponseReceivedAction.continueWith(responseReceived);
             }
             learnCsrf(marker.profileId(), marker.authenticationGeneration(), marker.epoch(), context, responseReceived.initiatingRequest(), responseReceived, liveResponse);
-            sessionManager.receivedCookies(marker.profileId(), marker.authenticationGeneration(), marker.epoch(), initiating, responseReceived);
+            noteCookies(responseReceived.messageId(), sessionManager.receivedCookies(marker.profileId(), marker.authenticationGeneration(), marker.epoch(), initiating, responseReceived));
             if (liveRules.isEmpty()) return ResponseReceivedAction.continueWith(responseReceived);
             Map<String, String> before = CorestraLog.isEnabled(CorestraLog.Level.DEBUG) ? stateValues(marker.profileId()) : null;
             sessionManager.applyExtractionRulesIfCurrent(
@@ -836,7 +842,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                         retriedSnapshot.regexInput(ExtractRule.RegexSource.FULL_MESSAGE), live);
             }
             learnCsrf(plan.profileId(), plan.authenticationGeneration(), epoch, context, retry, response, () -> retriedSnapshot);
-            sessionManager.receivedCookies(plan.profileId(), plan.authenticationGeneration(), epoch, retry, response);
+            noteCookies(live.messageId(), sessionManager.receivedCookies(plan.profileId(), plan.authenticationGeneration(), epoch, retry, response));
             sessionManager.applyExtractionRulesIfCurrent(plan.profileId(), plan.authenticationGeneration(), context,
                     requestSnapshot(retry, binaryRules), retriedSnapshot);
             return Optional.of(response);

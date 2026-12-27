@@ -84,6 +84,33 @@ class CookieJarTest {
     }
 
     @Test
+    void helpersAndBotProtectionAreNotTheSession() {
+        assertEquals(NOW + 900_000, jar("app.test", "/", "__cf_bm=1; Max-Age=60").capped(NOW + 900_000, NOW));
+        for (String helper : List.of("login_redirect", "sessionReturnTo", "auth_state", "authState", "session.nonce", "session_flash", "session_csrf", "login_next", "cf_clearance")) {
+            CookieJar jar = jar("app.test", "/", "app=REAL", helper + "=1; Max-Age=60");
+            CookieJar without = jar.received("app.test", "/", List.of("Set-Cookie: " + helper + "=; Path=/; Max-Age=0"), NOW);
+            assertFalse(without.lostSession(jar, NOW), helper);
+            assertTrue(without.sameSession(jar), helper);
+            assertTrue(jar.received("app.test", "/", List.of("Set-Cookie: app=; Path=/; Max-Age=0"), NOW).lostSession(jar, NOW), helper);
+        }
+        for (String name : List.of("next-auth.session-token", "__Secure-next-auth.session-token", "laravel_session", "estate_session")) {
+            CookieJar jar = jar("app.test", "/", "theme=dark", name + "=1");
+            assertTrue(jar.received("app.test", "/", List.of("Set-Cookie: " + name + "=; Path=/; Max-Age=0"), NOW).lostSession(jar, NOW), name);
+        }
+    }
+
+    @Test
+    void anEndIsReadByTheClockOfTheServer() {
+        CookieJar behind = CookieJar.EMPTY.received("app.test", "/", List.of("Date: Fri, 15 Jan 2027 06:00:00 GMT",
+                "Set-Cookie: sid=1; Expires=Fri, 15 Jan 2027 06:20:00 GMT", "Set-Cookie: old=1; Expires=Fri, 15 Jan 2027 05:59:59 GMT"), NOW); // NOW = 08:00:00
+        assertEquals(NOW + 1_200_000, behind.capped(NOW + 9_000_000, NOW));
+        assertEquals(List.of("Cookie: sid=1"), sent(behind, "app.test", "/"));
+        assertEquals(behind, CookieJar.parse(behind.text()));
+        CookieJar unread = CookieJar.EMPTY.received("app.test", "/", List.of("Date: now", "Set-Cookie: sid=1; Expires=Fri, 15 Jan 2027 08:01:00 GMT"), NOW);
+        assertEquals(NOW + 60_000, unread.capped(NOW + 900_000, NOW));
+    }
+
+    @Test
     void oddDatesDeleteAsInABrowserAndNoValueLeaksToAnotherHost() {
         for (String date : List.of("Thu, 01-Jan-70 00:00:00 GMT", "Thu, 01 Jan 1970 00:00:00 UTC", "Thu, 01 Jan 1970 00:00:00 -0000", "Thu Jan  1 00:00:00 1970",
                 "Thu, 01 January 1970 00:00:00 GMT")) {

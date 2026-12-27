@@ -223,19 +223,20 @@ public final class SessionCsrf implements ActorCsrf {
     }
 
     @Override
-    public void received(Fit fit, int status, List<String> headers, String body) {
+    public String received(Fit fit, int status, List<String> headers, String body) {
         AuthManager auth = auths.get();
-        if (auth != null && fit.login() >= 0) auth.receivedCookies(fit.actor(), fit.login(), hostNamed(fit), target(fit.request()), status, headers,
-                () -> raw(status, headers, body));
-        if (fit.session().isEmpty()) return;
         String[] line = fit.request().requestLine().split(" ", 3);
+        String note = auth == null || fit.login() < 0 ? "" : auth.receivedCookies(fit.actor(), fit.login(), line[0],
+                auth.cookieHost(fit.actor(), hostNamed(fit), fit.host()), target(fit.request()), status, headers, () -> raw(status, headers, body)).note();
+        if (fit.session().isEmpty()) return note;
         if (!fit.replaced().isEmpty()) CorestraLog.info(CorestraLog.Area.SESSION, names.apply(fit.session()),
                 "CSRF token replaced: " + String.join(", ", fit.replaced()),
                 CorestraLog.details("Request", fit.request().requestLine(), "Host", fit.host()));
         Held held = held(fit.session(), generation.applyAsLong(fit.session()));
-        if (held.generation() != fit.generation() || held.epoch() != fit.epoch()) return;
+        if (held.generation() != fit.generation() || held.epoch() != fit.epoch()) return note;
         held.tokens().sent(fit.fields().names(), fit.request(), status);
         learn(fit.session(), held.tokens(), fit.fields(), fit.host(), line.length > 1 ? line[1] : "/", fit.request(), fit.foreign(), Set.of(), headers, body);
+        return note;
     }
 
     /** Whether the profile's Auth Provider replaces CSRF tokens. */

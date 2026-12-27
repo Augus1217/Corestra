@@ -25,10 +25,18 @@ final class TargetSender {
     private final AuthManager authManager;
     private final AccessTargetRequestPreparer preparer;
     private final TargetAuthFailureDetector targetAuthFailureDetector;
+    private final Whoami whoami;
+
+    /** {@link SingleAccessTestRunner#whoami}: whether the user's session works right now. */
+    interface Whoami {
+        SingleAccessTestRunner.WhoamiResult check(AuthProfile actor, AuthProvider provider, Map<String, String> env,
+                                                  dev.nquangit.corestra.variable.RenderMode mode);
+    }
 
     TargetSender(HttpClient httpClient, StoredRequestHttpRequestAdapter requestAdapter, AuthManager authManager,
-                 TargetAuthFailureDetector targetAuthFailureDetector, AccessTargetRequestPreparer preparer) {
+                 TargetAuthFailureDetector targetAuthFailureDetector, AccessTargetRequestPreparer preparer, Whoami whoami) {
         this.preparer = preparer;
+        this.whoami = whoami;
         this.httpClient = httpClient;
         this.requestAdapter = requestAdapter;
         this.authManager = authManager;
@@ -38,11 +46,11 @@ final class TargetSender {
     SentTargetRequest send(PreparedAccessRequest prepared) {
         StoredRequestTemplate request = prepared.request().orElseThrow();
         HttpResponse response = httpClient.send(requestAdapter.toHttpRequest(request));
-        preparer.received(prepared.csrf(), response);
-        return new SentTargetRequest(request, prepared.rawRequest(), response, rawResponse(response), prepared.csrf());
+        String session = preparer.received(prepared.csrf(), response);
+        return new SentTargetRequest(request, prepared.rawRequest(), response, rawResponse(response), prepared.csrf(), session);
     }
 
-    /** A redirect to the login page that came right after a login: what this app answers to a logged-in user it refuses. */
+    /** A redirect to the login page that came right after a login: another login would bring the same answer. It says nothing about the row. */
     private record Settled(long login, long at) { }
 
     private static final long SETTLED_MILLIS = 30_000L;
@@ -68,12 +76,11 @@ final class TargetSender {
         }
     }
 
-    /** {@code warnings}, and that a redirect to the login page was read as an answer to a logged-in user, when it was. */
-    java.util.List<String> noted(java.util.List<String> warnings, AuthProfile actor, AuthProvider provider, SentTargetRequest sent) {
-        java.util.Optional<String> page = loginRedirect(actor, provider, sent).filter(login -> settled(actor));
-        if (page.isEmpty()) return warnings;
+    /** {@code warnings}, and what the answer did to the user's session. */
+    static java.util.List<String> noted(java.util.List<String> warnings, SentTargetRequest sent) {
+        if (sent.session().isEmpty()) return warnings;
         java.util.List<String> all = new ArrayList<>(warnings);
-        all.add("Redirected to the login page " + page.get() + " although the user had just logged in: read as the app's answer to a logged-in user");
+        all.add(sent.session());
         return all;
     }
 
@@ -119,13 +126,23 @@ final class TargetSender {
                 || loginRedirect(authProfile, authProvider, sent).isPresent() && !settled(authProfile));
     }
 
+    /** {@code evaluation} of a row's answer, or REVIEW when the answer says that the actor's own session is not valid. */
+    dev.nquangit.corestra.access.evaluate.EvaluationResult sessionChecked(dev.nquangit.corestra.access.evaluate.EvaluationResult evaluation,
+            AuthProfile actor, AuthProvider provider, dev.nquangit.corestra.access.matrix.ExpectedResult expected, SentTargetRequest sent,
+            Map<String, String> env, dev.nquangit.corestra.variable.RenderMode mode) {
+        java.util.List<String> notes = new ArrayList<>(evaluation.warnings());
+        java.util.Optional<String> dead = deadSession(actor, provider, expected, sent, env, mode, notes);
+        return RunnerSupport.sessionChecked(new dev.nquangit.corestra.access.evaluate.EvaluationResult(evaluation.verdict(), evaluation.reason(), notes), dead);
+    }
+
     /**
      * Why the final target response says the actor's own session is not valid, or empty. A dead session makes
-     * every expectation meaningless (a 401 on a DENY row is not a deny), so the row needs review.
+     * every expectation meaningless (a 401 on a DENY row is not a deny), so the row needs review. A redirect to the login
+     * page is what an app answers to both an ended session and a user it refuses: only the provider's Whoami tells them apart.
      */
-    java.util.Optional<String> deadSession(AuthProfile actor, AuthProvider provider,
-                                           dev.nquangit.corestra.access.matrix.ExpectedResult expected,
-                                           SentTargetRequest sent) {
+    private java.util.Optional<String> deadSession(AuthProfile actor, AuthProvider provider,
+                                                   dev.nquangit.corestra.access.matrix.ExpectedResult expected, SentTargetRequest sent,
+                                                   Map<String, String> env, dev.nquangit.corestra.variable.RenderMode mode, java.util.List<String> notes) {
         if (actor == null || actor.anonymous()) {
             return java.util.Optional.empty();
         }
@@ -146,10 +163,22 @@ final class TargetSender {
                         + rule.get() + "\" of " + provider.name() + " (HTTP " + status + ")");
             }
             java.util.Optional<String> page = loginRedirect(actor, provider, sent);
-            boolean refusal = page.isPresent() && settled(actor) && (expected == dev.nquangit.corestra.access.matrix.ExpectedResult.DENY
-                    || expected == dev.nquangit.corestra.access.matrix.ExpectedResult.READ_ONLY);
-            if (page.isPresent() && !refusal) {
-                return java.util.Optional.of("Actor session invalid: answered with a redirect to the login page " + page.get() + " (HTTP " + status + ")");
+            if (page.isPresent()) {
+                String redirected = "answered with a redirect to the login page " + page.get() + " (HTTP " + status + ")";
+                if (expected != dev.nquangit.corestra.access.matrix.ExpectedResult.DENY && expected != dev.nquangit.corestra.access.matrix.ExpectedResult.READ_ONLY) {
+                    return java.util.Optional.of("Actor session invalid: " + redirected);
+                }
+                if (provider.whoami() == null) {
+                    return java.util.Optional.of("Not clear whether this is a refusal or an ended session: " + redirected
+                            + ". A Whoami request on Auth Provider '" + provider.name() + "' settles it: add one and run the row again");
+                }
+                SingleAccessTestRunner.WhoamiResult check = whoami.check(actor, provider, env, mode);
+                if (check.ok()) {
+                    notes.add("Answered with a redirect to the login page " + page.get() + ", and the Whoami check right after it passed: read as a refusal of a logged-in user");
+                    return java.util.Optional.empty();
+                }
+                settled.remove(actor.id()); // the next row needs a login
+                return java.util.Optional.of("Actor session invalid: " + redirected + ", and the Whoami check right after it failed: " + check.reason());
             }
         }
         if (isManual(actor) && expected == dev.nquangit.corestra.access.matrix.ExpectedResult.DENY && status == 401) {
@@ -172,12 +201,14 @@ final class TargetSender {
         return raw.toString();
     }
 
+    /** {@code session} = what the answer did to the user's session, for a warning; blank = nothing. */
     record SentTargetRequest(
             StoredRequestTemplate request,
             String rawRequest,
             HttpResponse response,
             String rawResponse,
-            dev.nquangit.corestra.http.csrf.ActorCsrf.Fit csrf) {
+            dev.nquangit.corestra.http.csrf.ActorCsrf.Fit csrf,
+            String session) {
         SentTargetRequest {
             request = Objects.requireNonNull(request, "request");
             rawRequest = Objects.requireNonNull(rawRequest, "rawRequest");

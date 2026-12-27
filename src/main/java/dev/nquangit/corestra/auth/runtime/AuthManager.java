@@ -219,13 +219,13 @@ public final class AuthManager {
         else if (!before.variables().equals(after.state().variables())) cookieUpdates.merge(after.id(), 1L, Long::sum);
     }
 
-    /** Whether both states are the same session: cookies that only end later are. */
+    /** Whether both states are the same session: cookies that only end later, or are not the session's, change nothing. */
     public static boolean sameValues(AuthState before, AuthState now) {
         if (!before.headers().equals(now.headers()) || !before.cookies().equals(now.cookies())) return false;
         if (before.variables().equals(now.variables())) return true;
         Map<String, String> old = new LinkedHashMap<>(before.variables()), current = new LinkedHashMap<>(now.variables());
         CookieJar oldJar = CookieJar.parse(old.remove(CookieJar.KEY)), jar = CookieJar.parse(current.remove(CookieJar.KEY));
-        return old.equals(current) && oldJar.sameCookies(jar);
+        return old.equals(current) && oldJar.sameSession(jar);
     }
 
     /** Changes of an actor's cookie jar within one login: a run that uses it goes on with the new cookies. */
@@ -258,41 +258,107 @@ public final class AuthManager {
     /**
      * Puts the cookies of an answer into the jar of the actor the request was sent as. The jar is read under the actor lock, so
      * answers of a burst add up. Nothing changes when another login replaced the session ({@code login} = {@link #storedSessions}
-     * read before sending), when the answer says the session is over (its cookies are a stranger's), or without a jar.
+     * read before sending), when the answer says the session is over (its cookies are a stranger's), when the request is one of
+     * the login flow's that send credentials (they are the session of whoever it logs in), while a login runs, or without a jar.
      *
-     * @param host host the request named
+     * @param host host the request named, or was sent to ({@link #cookieHost})
      * @param target path and query it asked for
      * @param rawResponse status line and headers at least, the body for failure rules that read it
-     * @return whether the jar changed
      */
-    public boolean receivedCookies(String authProfileId, long login, String host, String target, int status,
-                                   List<String> responseHeaders, java.util.function.Supplier<String> rawResponse) {
-        if (login < 0L || !CookieJar.sets(responseHeaders)) return false;
+    public Received receivedCookies(String authProfileId, long login, String method, String host, String target, int status,
+                                    List<String> responseHeaders, java.util.function.Supplier<String> rawResponse) {
+        if (login < 0L || !CookieJar.sets(responseHeaders)) return Received.NOTHING;
         AuthProfile actor = accessRepository.authProfile(authProfileId).orElse(null);
         AuthProvider provider = keepingCookies(actor).orElse(null);
-        if (provider == null || storedSessions(actor.id()) != login) return false;
+        if (provider == null || storedSessions(actor.id()) != login) return Received.NOTHING;
+        if (authFlowRunner.flow(provider.loginFlowId()).filter(flow -> TargetAuthFailureDetector.isLogin(flow, actor.credentials().keySet(),
+                method, host, target)).isPresent()) {
+            CookieJar held = CookieJar.parse(actor.state().variables().get(CookieJar.KEY));
+            String path = target.split("[?#]", 2)[0];
+            if (!held.received(host, target, responseHeaders, clock.millis()).sameSession(held) && loginsAnswered.add(actor.id() + " " + method + " " + host + path)) {
+                CorestraLog.warn(CorestraLog.Area.AUTH, actor.name(), "The answer to the login request " + method + " " + path
+                        + " brought another session, of whoever it logs in: the session of '" + actor.name() + "' was kept", "");
+            }
+            return Received.NOTHING;
+        }
         String raw = Objects.requireNonNullElse(rawResponse.get(), "");
         boolean over = failures.isAuthFailure(provider, status, raw) || loginRedirect(actor, provider, host, target, status, raw).isPresent();
-        boolean[] changed = {false};
-        cookieUpdates.merge(actor.id(), 1L, Long::sum); // before and after: whoever read the old cookies has an older count, whenever they compare
-        updateState(actor.id(), old -> {
-            String text = old.variables().getOrDefault(CookieJar.KEY, "");
-            if (text.isBlank() || storedSessions(actor.id()) != login) return old;
-            long now = clock.millis();
-            CookieJar before = CookieJar.parse(text), after = before.received(host, target, responseHeaders, now);
-            if (after.equals(before)) return old;
-            if (over) { // a refused request gets a stranger's cookies: only that it ended this session counts
-                if (!after.lostSession(before, now) || old.expiresAtEpochMillis() <= now) return old;
+        boolean[] changed = {false}, session = {false}, ended = {false};
+        ReentrantLock lock = locksByProfileId.computeIfAbsent(actor.id(), ignored -> new ReentrantLock());
+        if (!lockedForCookies(actor.id(), lock)) {
+            CorestraLog.debug(CorestraLog.Area.AUTH, actor.name(), "Cookies of an answer not kept: '" + actor.name() + "' is being logged in or checked",
+                    () -> CorestraLog.details("Request", method + " " + target, "Host", host));
+            return Received.NOTHING;
+        }
+        try {
+            cookieUpdates.merge(actor.id(), 1L, Long::sum); // before and after: whoever read the old cookies has an older count, whenever they compare
+            updateState(actor.id(), old -> {
+                String text = old.variables().getOrDefault(CookieJar.KEY, "");
+                if (text.isBlank() || storedSessions(actor.id()) != login) return old;
+                long now = clock.millis();
+                CookieJar before = CookieJar.parse(text), after = before.received(host, target, responseHeaders, now);
+                if (after.equals(before)) return old;
+                if (over) { // a refused request gets a stranger's cookies: only that it ended this session counts
+                    if (!after.lostSession(before, now) || old.expiresAtEpochMillis() <= now) return old;
+                    changed[0] = true;
+                    return new AuthState(old.variables(), old.headers(), old.cookies(), now, now);
+                }
                 changed[0] = true;
-                return new AuthState(old.variables(), old.headers(), old.cookies(), now, now);
+                session[0] = !after.sameSession(before);
+                ended[0] = after.lostSession(before, now);
+                LinkedHashMap<String, String> variables = new LinkedHashMap<>(old.variables());
+                variables.put(CookieJar.KEY, after.text());
+                return new AuthState(variables, old.headers(), old.cookies(), cookieExpiry(provider, old.expiresAtEpochMillis(), before, after, now), now);
+            });
+            cookieUpdates.merge(actor.id(), 1L, Long::sum);
+        } finally {
+            lock.unlock();
+        }
+        if (!session[0]) return changed[0] ? new Received(true, "") : Received.NOTHING;
+        boolean read = List.of("GET", "HEAD", "OPTIONS").contains(method.toUpperCase(java.util.Locale.ROOT));
+        String by = " by the answer to " + method + " " + target.split("[?#]", 2)[0];
+        // a read is not named and has no trace: an app that changes its cookie with every answer is one line in the Log
+        try (LogTrace.Scope trace = LogTrace.open(read && !ended[0] ? "" : LogTrace.current())) {
+            CorestraLog.info(CorestraLog.Area.AUTH, actor.name(), ended[0] ? "Session of '" + actor.name() + "' ended" + by
+                    : "Session cookies of '" + actor.name() + "' changed" + (read ? "" : by), CorestraLog.details("Request", method + " " + target, "Host", host));
+        }
+        return new Received(true, ended[0] ? "this answer ended the user's session: the next requests need another login"
+                : read ? "" : "this answer changed the user's session cookies: the next requests go out with them");
+    }
+
+    /**
+     * What {@link #receivedCookies} did.
+     *
+     * @param changed whether the jar changed
+     * @param note for the user, when the request ended the session, or changed it and was no plain read; else blank
+     */
+    public record Received(boolean changed, String note) {
+        static final Received NOTHING = new Received(false, "");
+    }
+
+    /** Login addresses whose answer was said to change nothing, per actor. */
+    private final java.util.Set<String> loginsAnswered = ConcurrentHashMap.newKeySet();
+    /** Actors whose session a login or refresh is replacing right now. */
+    private final java.util.Set<String> replacing = ConcurrentHashMap.newKeySet();
+    private static final long COOKIE_WAIT_NANOS = TimeUnit.SECONDS.toNanos(2);
+
+    /** Takes the actor lock for an answer's cookies. Burp's response thread never waits for a login, which replaces them anyway; for a keep-alive shortly. */
+    private boolean lockedForCookies(String id, ReentrantLock lock) {
+        try {
+            for (long started = System.nanoTime(); !lock.tryLock() && !lock.tryLock(20L, TimeUnit.MILLISECONDS); ) {
+                if (replacing.contains(id) || System.nanoTime() - started > COOKIE_WAIT_NANOS) return false;
             }
-            changed[0] = true;
-            LinkedHashMap<String, String> variables = new LinkedHashMap<>(old.variables());
-            variables.put(CookieJar.KEY, after.text());
-            return new AuthState(variables, old.headers(), old.cookies(), cookieExpiry(provider, old.expiresAtEpochMillis(), before, after, now), now);
-        });
-        cookieUpdates.merge(actor.id(), 1L, Long::sum);
-        return changed[0];
+            return true;
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /** The host whose cookies an answer changes: {@code named} in the request, or the one it was {@code connected} to when only that one has cookies (a Host header changed for a test). */
+    public String cookieHost(String authProfileId, String named, String connected) {
+        CookieJar jar = CookieJar.parse(accessRepository.authProfile(authProfileId).map(actor -> actor.state().variables().get(CookieJar.KEY)).orElse(""));
+        return jar.names(named).isEmpty() && !jar.names(connected).isEmpty() ? connected : named;
     }
 
     /** A session whose cookies the server deleted has ended; one whose cookies it issued again lasts as long as they do. */
@@ -308,7 +374,7 @@ public final class AuthManager {
 
     /** The login page {@code provider}'s target sends {@code actor} to, which means the session is over; only for a provider that keeps cookies. */
     public Optional<String> loginRedirect(AuthProfile actor, AuthProvider provider, String host, String target, int status, String rawResponse) {
-        return provider == null || status < 301 || status > 307 || status == 304 || !provider.enabled() || !provider.keepsCookies() || isManual(actor) ? Optional.empty()
+        return provider == null || status < 301 || status > 308 || status == 304 || !provider.enabled() || !provider.keepsCookies() || isManual(actor) ? Optional.empty()
                 : authFlowRunner.flow(provider.loginFlowId())
                         .flatMap(flow -> failures.loginRedirect(flow, actor.credentials().keySet(), host, target, status, rawResponse));
     }
@@ -615,11 +681,16 @@ public final class AuthManager {
     }
 
     /**
-     * Why the stored session of a user nothing can log in must be brought again: a JWT it sends is past its {@code exp}.
+     * Why the stored session of a user nothing logs in by itself must be brought again: its cookies are gone, or a JWT it sends is past its {@code exp}.
      * Any other passed expiry (the TTL of an earlier login or validation) proves nothing, so it is empty then.
      */
     public Optional<String> takeAgainProblem(String authProfileId) {
         AuthProfile profile = accessRepository.authProfile(authProfileId).orElse(null);
+        AuthProvider jars = keepingCookies(profile).filter(provider -> !renews(provider)).orElse(null);
+        if (jars != null && lacksCookies(profile.state(), jars)) {
+            return Optional.of("'" + profile.name() + "' has no cookies, or all of them have ended, and Auth Provider '" + jars.name() + "' "
+                    + (canLogIn(jars) ? "logs in only by hand: run Login in the user's Auth actions" : "cannot log in: " + TAKE_AGAIN));
+        }
         if (profile == null || !pastExpiryByHand(profile)) return Optional.empty();
         AuthProvider provider = accessRepository.authProvider(profile.providerId()).orElse(null);
         OptionalLong ended = jwtEnd(profile.state(), provider);
@@ -1106,6 +1177,8 @@ public final class AuthManager {
         }
         long started = System.nanoTime();
         AuthFlowRunResult runResult;
+        boolean replaces = purpose == AuthFlowPurpose.LOGIN || purpose == AuthFlowPurpose.REFRESH;
+        if (replaces) replacing.add(profile.id());
         try {
             runResult = authFlowRunner.runAuthFlow(flowId, profile, provider, env, purpose, renderMode);
         } catch (RuntimeException failure) {
@@ -1113,6 +1186,8 @@ public final class AuthManager {
                 logAttempt(CorestraLog.Level.ERROR, profile, provider, purpose, started, "failed", CorestraLog.describe(failure));
             }
             throw failure;
+        } finally {
+            if (replaces) replacing.remove(profile.id());
         }
         if (InteractionAbortedException.isAborted(runResult.reason())) {
             logAttempt(CorestraLog.Level.INFO, profile, provider, purpose, started, "was aborted", "");
@@ -1152,6 +1227,7 @@ public final class AuthManager {
         AuthState old = profile.state();
         LinkedHashMap<String, String> variables = new LinkedHashMap<>(old.variables());
         variables.keySet().removeAll(provider.liveExtractKeys());
+        if (!provider.keepsCookies()) variables.remove(CookieJar.KEY); // or the cookies of an old login come back with the "All cookies" rule
         return new AuthProfile(profile.id(), profile.name(), profile.role(), profile.providerId(), profile.credentials(),
                 new AuthState(variables, old.headers(), old.cookies(), old.expiresAtEpochMillis(), old.lastUpdatedAtEpochMillis()),
                 profile.enabled(), profile.totpReuse(), profile.archived());

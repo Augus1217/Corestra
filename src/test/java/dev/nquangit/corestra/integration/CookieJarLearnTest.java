@@ -163,6 +163,7 @@ class CookieJarLearnTest {
             @Override public AuthFlowRunResult runAuthFlow(String flowId, AuthProfile actor, AuthProvider provider, Map<String, String> env,
                                                            AuthFlowPurpose purpose, RenderMode mode) {
                 if (purpose == AuthFlowPurpose.LOGIN) logins.incrementAndGet();
+                if (issued == null) return AuthFlowRunResult.executed(true, "ok", 200, Map.of("sid", "1"), "HTTP/1.1 200 OK\r\n\r\n", List.of());
                 String jar = CookieJar.EMPTY.received("app.test", "/login", issued.apply(purpose).stream().map(line -> "Set-Cookie: " + line).toList(),
                         System.currentTimeMillis()).text();
                 return AuthFlowRunResult.executed(true, "ok", 200, Map.of(CookieJar.KEY, jar), "HTTP/1.1 200 OK\r\n\r\n", List.of());
@@ -331,11 +332,121 @@ class CookieJarLearnTest {
         long login = auth.cookieLogin("bob", access.authProfile("bob").orElseThrow().state().lastUpdatedAtEpochMillis());
         rolls.set(50);
         login();
-        assertFalse(auth.receivedCookies("bob", login, "app.test", "/a", 200, List.of("Set-Cookie: sid=late; Path=/"), () -> ""));
+        assertFalse(auth.receivedCookies("bob", login, "GET", "app.test", "/a", 200, List.of("Set-Cookie: sid=late; Path=/"), () -> "").changed());
         assertEquals("sid=50", jar());
     }
 
+    @Test
+    void theAnswerToALoginRequestIsTheSessionOfWhoeverItLogsIn() {
+        login();
+        for (int i = 0; i < 2; i++) receive(live("POST /login?try=" + i + " HTTP/1.1\r\nHost: app.test\r\nContent-Length: 10\r\n\r\nuser=alice"), redirect("/home", "sid=ALICE; Path=/"));
+        assertEquals("sid=0", jar());
+        assertEquals(1, messages(CorestraLog.Level.WARN).size(), messages(CorestraLog.Level.WARN).toString());
+        assertTrue(messages(CorestraLog.Level.WARN).getFirst().startsWith("The answer to the login request POST /login brought another session"));
+
+        server = request -> request.path().equals("/login") ? redirect("/home", "sid=ALICE; Path=/") : ok();
+        access.saveTemplate(new AccessRequestTemplate("t", "T", request("POST", "/login", "user=alice"), Set.of(), OperationMetadata.unknown(), "", "", "", true));
+        run(row("bob", AccessTargetType.REQUEST_TEMPLATE, "t", ExpectedResult.DENY, TeardownConfig.none()));
+        assertEquals("sid=0", jar());
+    }
+
+    @Test
+    void anActionThatChangesTheSessionIsSaidInTheRowTheLogAndWhyThisSession() {
+        SessionDecisions decisions = new SessionDecisions();
+        handler.setDecisions(decisions);
+        for (int i = 1; i < 4; i++) receive(live("GET /p" + i + " HTTP/1.1\r\nHost: app.test\r\n\r\n"), ok("sid=" + i + "; Path=/"));
+        assertEquals(1, log.snapshot().stream().filter(entry -> entry.message().equals("Session cookies of 'Bob' changed")).count(), "one line, repeated");
+        assertEquals(null, decisions.snapshot().getFirst().relogin());
+
+        receive(live("POST /password HTTP/1.1\r\nHost: app.test\r\nContent-Length: 0\r\n\r\n"), ok("sid=new; Path=/"));
+        assertEquals("sid=new", jar());
+        assertTrue(messages(CorestraLog.Level.INFO).stream().anyMatch(line -> line.startsWith("Session cookies of 'Bob' changed by the answer to POST /password")));
+        assertTrue(decisions.snapshot().stream().anyMatch(entry -> String.valueOf(entry.relogin()).startsWith("this answer changed the user's session cookies")));
+
+        server = request -> ok("sid=row; Path=/");
+        access.saveTemplate(new AccessRequestTemplate("t", "T", request("POST", "/password", ""), Set.of(), OperationMetadata.unknown(), "", "", "", true));
+        var row = run(row("bob", AccessTargetType.REQUEST_TEMPLATE, "t", ExpectedResult.ALLOW, TeardownConfig.none()));
+        assertTrue(row.warnings().contains("this answer changed the user's session cookies: the next requests go out with them"), row.warnings().toString());
+        server = request -> ok("sid=; Path=/; Max-Age=0");
+        assertTrue(run("bob", ExpectedResult.ALLOW, "/logout").warnings().contains("this answer ended the user's session: the next requests need another login"));
+    }
+
+    @Test
+    void aHostHeaderChangedForATestTeachesTheHostItWasSentTo() {
+        login();
+        manager.receivedCookies(bob, plan().authenticationGeneration(), manager.csrf().epoch(bob),
+                httpRequest("GET / HTTP/1.1\r\nHost: evil.test\r\n\r\n"), response(ok("sid=next; Path=/")));
+        assertEquals("sid=next", jar());
+        assertFalse(text().contains("evil.test"), text());
+    }
+
+    @Test
+    void anAnswerNeverWaitsForALoginAndItsCookiesAreDropped() throws Exception {
+        login();
+        CorestraLog.install(log);
+        SessionInjectionPlan plan = plan();
+        long epoch = manager.csrf().epoch(bob);
+        var running = new java.util.concurrent.CountDownLatch(1);
+        var go = new java.util.concurrent.CountDownLatch(1);
+        issued = purpose -> {
+            running.countDown();
+            try { go.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            return List.of("sid=9; Path=/");
+        };
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            var login = pool.submit(this::login);
+            running.await();
+            pool.submit(() -> manager.receivedCookies(bob, plan.authenticationGeneration(), epoch, httpRequest("GET /p HTTP/1.1\r\nHost: app.test\r\n\r\n"),
+                    response(ok("sid=late; Path=/")))).get(1, java.util.concurrent.TimeUnit.SECONDS);
+            go.countDown();
+            login.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            go.countDown();
+            pool.shutdownNow();
+        }
+        assertEquals("sid=9", jar());
+    }
+
+    @Test
+    void aSessionThatEndsAfterEveryLoginBacksOff() {
+        for (int i = 0; i < 30; i++) {
+            RequestToBeSentAction action = act("GET /p HTTP/1.1\r\nHost: app.test\r\n\r\n");
+            if (action.action() == RequestAction.CONTINUE) receive(action.request(), ok("sid=; Path=/; Max-Age=0"));
+        }
+        assertEquals(5, logins.get());
+        assertTrue(messages(CorestraLog.Level.WARN).stream().anyMatch(line -> line.startsWith("5 logins within a minute: the session cookies end")),
+                messages(CorestraLog.Level.WARN).toString());
+    }
+
+    @Test
+    void theCookiesOfAnOldLoginDoNotComeBackWithTheRule() {
+        login();
+        provider(new AuthInjectionRule("c", "C", true, AuthInjectionLocation.COOKIE, "sid", "{{auth.sid}}", AuthInjectionMode.OVERRIDE));
+        issued = null; // this login keeps no jar
+        login();
+        assertEquals(null, text());
+        issued = purpose -> List.of("sid=5; Path=/");
+        provider(jarRule());
+        assertEquals("sid=5", live("GET /p HTTP/1.1\r\nHost: app.test\r\n\r\n").headerValue("Cookie"));
+    }
+
     // ── a request that leaves without a session, a jar without cookies ──────
+
+    @Test
+    void aTakenSessionWithoutCookiesIsNotSent() {
+        access.saveAuthProvider(new AuthProvider("provider", "App", "", true, "", "", "", List.of(jarRule()), List.of(), List.of(),
+                AuthFallbackPolicy.LOGIN_ONLY, AuthRetryPolicy.LOGIN_AND_RETRY_ONCE, 0L, AuthKeepAliveConfig.disabled()));
+        access.saveAuthProfile(new AuthProfile("bob", "Bob", "USER", "provider", Map.of(), new AuthState(Map.of(CookieJar.KEY, "sid=taken; Domain=app.test; Path=/"),
+                Map.of(), Map.of(), 0L, CLOCK.millis()), true));
+        server = request -> ok("sid=; Path=/; Max-Age=0");
+        run("bob", ExpectedResult.DENY, "/open");
+        var second = run("bob", ExpectedResult.DENY, "/open");
+        assertEquals(List.of("sid=taken"), sent);
+        assertEquals(Verdict.ERROR, second.verdict());
+        assertTrue(second.reason().contains("'Bob' has no cookies, or all of them have ended") && second.reason().contains("Take session for"), second.reason());
+        assertFalse(act("GET /open HTTP/1.1\r\nHost: app.test\r\n\r\n").action() == RequestAction.CONTINUE);
+    }
 
     @Test
     void aHostTheSessionHasNoCookieForIsSaidOncePerHost() {
@@ -398,6 +509,10 @@ class CookieJarLearnTest {
         }
         assertEquals(302, receive(live("GET /login HTTP/1.1\r\nHost: app.test\r\n\r\n"), redirect("/login")).statusCode(), "it asked for the login page");
         assertEquals(1, logins.get());
+        assertEquals(302, receive(live("GET /login;jsessionid=1 HTTP/1.1\r\nHost: app.test\r\n\r\n"), redirect("/login")).statusCode());
+        assertEquals(1, logins.get());
+        receive(live("GET /me HTTP/1.1\r\nHost: app.test\r\n\r\n"), answer("308 Permanent Redirect\r\nLocation: /login;jsessionid=9F"));
+        assertEquals(2, logins.get());
     }
 
     @Test
@@ -413,16 +528,73 @@ class CookieJarLearnTest {
     }
 
     @Test
-    void anAccessRowReadsTheRedirectAsARefusalOnlyAfterAFreshLogin() {
-        server = request -> request.path().equals("/admin") ? redirect("/login") : ok();
-        AccessRunResult first = result("bob", ExpectedResult.DENY, "/admin");
-        assertEquals(2, logins.get());
-        assertFalse(first.result().reason().contains("session invalid"), first.result().reason());
-        assertTrue(first.result().warnings().stream().anyMatch(line -> line.contains("although the user had just logged in")),
-                first.result().warnings().toString());
-        for (int i = 0; i < 5; i++) run("bob", ExpectedResult.DENY, "/admin");
-        assertEquals(2, logins.get(), "the same answer needs no other proof");
+    void aRowRefusedWithARedirectIsADenyOnlyWhenWhoamiPassesRightAfterIt() {
+        sessionsThatDie();
+        var unclear = deny("/admin");
+        assertEquals(Verdict.REVIEW, unclear.verdict());
+        assertTrue(unclear.reason().contains("A Whoami request on Auth Provider 'App' settles it"), unclear.reason());
+        for (int i = 0; i < 5; i++) deny("/admin");
+        assertEquals(2, logins.get(), "one try, then the same answer needs no other login");
 
+        whoami();
+        var refused = deny("/admin");
+        assertEquals(Verdict.OK, refused.verdict(), refused.reason());
+        assertTrue(refused.warnings().stream().anyMatch(line -> line.contains("Whoami check right after it passed")), refused.warnings().toString());
+        assertEquals(Verdict.SUSPICIOUS, deny("/open").verdict());
+        assertEquals(2, logins.get());
+
+        alive.clear(); // an idle limit, a login elsewhere, a restart
+        var over = deny("/open");
+        assertEquals(Verdict.REVIEW, over.verdict());
+        assertTrue(over.reason().contains("Whoami check right after it failed: HTTP 302"), over.reason());
+        assertEquals(Verdict.SUSPICIOUS, deny("/open").verdict(), "and the next row logs in");
+        assertEquals(3, logins.get());
+
+        var logout = deny("/logout");
+        assertEquals(Verdict.REVIEW, logout.verdict(), "the row ended its own session");
+    }
+
+    @Test
+    void aFlowRowIsJudgedAsATemplateRowWhicheverRunsFirst() {
+        sessionsThatDie();
+        FlowDefinition admin = flow("adm", step("target", request("GET", "/admin", "")));
+        access.saveFlowTarget(new AccessFlowTarget("ft", "Adm", admin, admin.id(), admin.name(), "", "target", true, List.of()));
+        AccessTestCase row = new AccessTestCase("case", "Row", AccessTargetType.FLOW_TARGET, "", "ft", "", "target", SetupConfig.none(),
+                new TargetBinding("bob", "", "", ""), ExpectedResult.DENY, "e", List.of(), List.of(), TeardownConfig.none(), true, RunStatus.PENDING, 0L);
+        assertEquals(Verdict.REVIEW, run(row).verdict());
+        deny("/admin");
+        assertEquals(Verdict.REVIEW, run(row).verdict());
+        whoami();
+        assertEquals(Verdict.OK, run(row).verdict());
+    }
+
+    @Test
+    void aRaceWorkerSentToTheLoginPageNeedsReview() {
+        sessionsThatDie();
+        login();
+        alive.clear();
+        template("/open");
+        access.saveTestCase(denyRow());
+        ExecutorService workers = Executors.newFixedThreadPool(3);
+        AtomicInteger ids = new AtomicInteger();
+        try {
+            var out = new RaceRunner(access, racePreparer, new StoredRequestHttpRequestAdapter(), this::target, new BasicResultEvaluator(),
+                    new RedactionService(), prefix -> prefix + "-" + ids.incrementAndGet(), (SingleAccessTestRunner) null, null, null, CLOCK, workers)
+                    .run(new RaceRunConfig("case", 3, 1, true, 0L, 0L, 10_000L, RaceScenarioMode.REUSE_SINGLE_SCENARIO,
+                            RaceAuthMode.ENSURE_AUTH_BEFORE_GATE, false, false, false, false), Map.of(), Map.of(), RenderMode.STRICT);
+            assertEquals(3, out.workerResults().size());
+            for (var worker : out.workerResults()) {
+                assertEquals(Verdict.REVIEW, worker.verdict());
+                assertTrue(worker.reason().contains("redirect to the login page /login"), worker.reason());
+            }
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    @Test
+    void anAllowRowSentToTheLoginPageNeedsReview() {
+        server = request -> request.path().equals("/admin") ? redirect("/login") : ok();
         var allow = run("bob", ExpectedResult.ALLOW, "/admin");
         assertEquals(Verdict.REVIEW, allow.verdict());
         assertTrue(allow.reason().contains("answered with a redirect to the login page /login"), allow.reason());
@@ -461,6 +633,14 @@ class CookieJarLearnTest {
         assertEquals("sid=rolled", jar());
         assertTrue(SessionInjectionFingerprint.sameSession(SessionInjectionFingerprint.of(now), SessionInjectionFingerprint.of(plan())));
 
+        request = live("GET /a HTTP/1.1\r\nHost: app.test\r\n\r\n");
+        stored = auth.storedSessions("bob");
+        issued = purpose -> List.of("sid=rolled; Path=/", "lastSeen=2; Path=/");
+        assertFalse(auth.run("bob", AuthFlowPurpose.KEEP_ALIVE).failed());
+        assertEquals(stored, auth.storedSessions("bob"), "a last visit is no other session");
+        receive(request, ok("sid=late; Path=/"));
+        assertTrue(jar().contains("sid=late"), jar());
+
         issued = purpose -> List.of("sid=other; Path=/");
         login();
         assertFalse(SessionInjectionFingerprint.sameSession(SessionInjectionFingerprint.of(now), SessionInjectionFingerprint.of(plan())));
@@ -476,7 +656,7 @@ class CookieJarLearnTest {
         assertEquals("bobs=", request.headerValue("X-XSRF-TOKEN"));
         assertTrue(request.headerValue("Cookie").contains("XSRF-TOKEN=bobs%3D"), request.headerValue("Cookie"));
 
-        auth.receivedCookies("bob", auth.storedSessions("bob"), "app.test", "/", 200, List.of("Set-Cookie: XSRF-TOKEN=next; Path=/"), () -> "");
+        auth.receivedCookies("bob", auth.storedSessions("bob"), "GET", "app.test", "/", 200, List.of("Set-Cookie: XSRF-TOKEN=next; Path=/"), () -> "");
         request = live("POST /pay HTTP/1.1\r\nHost: app.test\r\nX-XSRF-TOKEN: alices\r\nContent-Length: 0\r\n\r\n");
         assertEquals("next", request.headerValue("X-XSRF-TOKEN"));
         assertTrue(request.headerValue("Cookie").contains("XSRF-TOKEN=next"), request.headerValue("Cookie"));
@@ -493,6 +673,41 @@ class CookieJarLearnTest {
     }
 
     // ── fixtures ────────────────────────────────────────────────────────────
+
+    private final Set<String> alive = Collections.synchronizedSet(new java.util.HashSet<>());
+
+    /** Every request without a living session goes to the login page, and so does Bob on /admin; /open is open to him, /logout ends his session. */
+    private void sessionsThatDie() {
+        issued = purpose -> {
+            alive.add("sid=" + rolls.incrementAndGet());
+            return List.of("sid=" + rolls.get() + "; Path=/");
+        };
+        server = request -> {
+            String session = String.valueOf(request.headerValue("Cookie"));
+            if (request.path().equals("/logout")) alive.remove(session);
+            return alive.contains(session) && !request.path().equals("/admin") ? ok() : redirect("/login");
+        };
+        access.saveEvaluationProfile(new dev.nquangit.corestra.access.evaluate.EvaluationProfile("e", "302 is a deny", true, List.of(),
+                List.of(new dev.nquangit.corestra.access.evaluate.ResponseIndicator("i", "302", true,
+                        dev.nquangit.corestra.access.evaluate.IndicatorType.STATUS_CODE_IN, "302", "302")), List.of(), List.of()));
+    }
+
+    private void whoami() {
+        AuthProvider plain = access.authProvider("provider").orElseThrow();
+        access.saveAuthProvider(new AuthProvider(plain.id(), plain.name(), "", true, "login", "", "", plain.injectionRules(), List.of(), plain.failureRules(),
+                plain.fallbackPolicy(), plain.targetRetryPolicy(), 3_600L, plain.keepAlive(), plain.liveExtractRules(), plain.liveResend(),
+                new dev.nquangit.corestra.auth.AuthWhoami(request("GET", "/me", ""), List.of())));
+    }
+
+    private static AccessTestCase denyRow() {
+        return new AccessTestCase("case", "Row", AccessTargetType.REQUEST_TEMPLATE, "t", "", "", "", SetupConfig.none(),
+                new TargetBinding("bob", "", "", ""), ExpectedResult.DENY, "e", List.of(), List.of(), TeardownConfig.none(), true, RunStatus.PENDING, 0L);
+    }
+
+    private dev.nquangit.corestra.access.result.AccessTestResult deny(String path) {
+        template(path);
+        return run(denyRow());
+    }
 
     /** Accepts only the newest sid and replaces it with every answer. */
     private synchronized String rolling(HttpRequest request) {
