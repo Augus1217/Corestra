@@ -76,6 +76,7 @@ class CookieJarTest {
         assertEquals(NOW + 60_000, jar.capped(NOW + 900_000, NOW));
         assertEquals(NOW + 30_000, jar.capped(NOW + 30_000, NOW));
         assertEquals(NOW + 900_000, jar("app.test", "/", "sid=1; Max-Age=60", "auth_token=2").capped(NOW + 900_000, NOW), "one session cookie has no end");
+        assertEquals(NOW + 60_000, jar("app.test", "/", "SLSID=1; Max-Age=60").capped(NOW + 900_000, NOW), "a name nobody knows");
         CookieJar out = jar.received("app.test", "/", List.of("Set-Cookie: sid=; Path=/; Max-Age=0"), NOW);
         assertTrue(out.lostSession(jar, NOW));
         assertFalse(jar.received("app.test", "/", List.of("Set-Cookie: lang=en"), NOW).changedSession(jar, NOW));

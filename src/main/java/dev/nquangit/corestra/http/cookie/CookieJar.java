@@ -172,9 +172,10 @@ public final class CookieJar {
         return !sessionCookies(now).toList().equals(older.sessionCookies(now).toList());
     }
 
-    // shortcut: known by name (sid, session, token…); the names the login sets would be exact, store them when a site's own names matter
+    // shortcut: known by name (sid, session, token…), any cookie when none has such a name; store the names the login sets to be exact
     private java.util.stream.Stream<Cookie> sessionCookies(long now) {
-        return cookies.stream().filter(cookie -> cookie.live(now) && IDENTITY.isIdentityCookie(cookie.name));
+        boolean named = cookies.stream().anyMatch(cookie -> IDENTITY.isIdentityCookie(cookie.name));
+        return cookies.stream().filter(cookie -> cookie.live(now) && (!named || IDENTITY.isIdentityCookie(cookie.name)));
     }
 
     /** Names of every cookie it knows, deleted ones too. */
