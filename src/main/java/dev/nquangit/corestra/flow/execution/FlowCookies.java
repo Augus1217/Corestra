@@ -34,6 +34,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -49,8 +50,9 @@ import java.util.stream.Stream;
  * what an inject rule writes, and the cookies of bot protection (until the server sets its own) join the jar's.</p>
  *
  * <p>A redirect that leads to a later step of the flow is left to that step, which then uses the new address: its captured
- * one-time {@code code} and {@code state} are old. Anything else is followed, only to hosts the flow already names, through
- * the target rule that covers the address.</p>
+ * one-time {@code code} and {@code state} are old. When a step in between sends something, the redirect is followed at once and
+ * its answer is the later step's: a one-time address works once. Anything else is followed, only to hosts the flow already
+ * names, through the target rule that covers the address.</p>
  *
  * <p>A step's extractors and the provider's success and failure rules read the step's own answer, never the page a redirect
  * was followed to: that is the answer the step shows, and the one its rules were written for without a jar. To read the page,
@@ -66,6 +68,10 @@ public final class FlowCookies {
     private static final Pattern PASSWORD_FIELD = Pattern.compile("(?i)<input\\b[^<>]*\\btype\\s*=\\s*[\"']?password\\b");
     /** Wider than {@link IdentityScrubber}'s names: CSRF tokens and an app's own key or session headers stay with their host too. */
     private static final Pattern CREDENTIAL_HEADER = Pattern.compile("(?i)auth|token|api-?key|secret|session|csrf|xsrf|^referer$");
+    /** Query parameters whose captured value is old in the next run; another one that differs asks for another page. */
+    // shortcut: known names, for a step captured without the redirect that led to it; add the app's own when one is missing
+    private static final Pattern ONE_TIME = Pattern.compile("(?i)code|state|nonce|ticket|relaystate|saml\\w*|sig|signature|ts|timestamp|hash|login_hint"
+            + "|execution|tab_id|client-request-id|[\\w.-]*(token|session|csrf|xsrf|challenge|verifier)[\\w.-]*");
     private static final IdentityScrubber IDENTITY = new IdentityScrubber();
     private static final CookieInjector COOKIES = new CookieInjector();
 
@@ -75,6 +81,7 @@ public final class FlowCookies {
         private final List<FlowStep> steps;
         private final CookieJar start;
         private final Map<String, String> redirectedTo = new HashMap<>();
+        private final Map<String, Answer> answered = new HashMap<>();
         private String current = "";
 
         private Frame(FlowDefinition flow, CookieJar start) {
@@ -92,6 +99,13 @@ public final class FlowCookies {
             jar = jar.received(host(template.headerLines(), template.host()), template.pathAndQuery(), capturedHeaders(step.lastResponseRaw()), 0L);
         }
         return jar;
+    }
+
+    /** Ids of the flows the enabled steps of {@code flow} may trigger. */
+    public static List<String> triggered(FlowDefinition flow) {
+        return effective(flow).stream().flatMap(step -> step.conditionActionRules().stream()).filter(rule -> rule.enabled())
+                .flatMap(rule -> rule.actions().stream()).filter(action -> action.enabled() && action.type() == StepActionType.TRIGGER_FLOW)
+                .map(action -> action.parameters().getOrDefault("flowId", "").strip()).distinct().toList();
     }
 
     /** Header lines of a step's captured answer. */
@@ -117,10 +131,20 @@ public final class FlowCookies {
     /** Where a request really goes: a target rule may connect elsewhere than the Host header says. */
     private record Route(HttpService service, String host, String sni) { }
 
-    private record Page(Address address, HttpResponse response) { }
+    /** {@code endless} = its redirect was not followed any more, there were too many. */
+    private record Page(Address address, HttpResponse response, boolean endless) { }
+
+    /** A later step the redirect leads to; {@code now} = nothing is sent before it, so it can ask for the address itself. */
+    private record Later(Frame frame, FlowStep step, boolean now) { }
+
+    /** What a followed redirect of step {@code from} already got for a later step; {@code end} = the page its own redirects ended on. */
+    record Answer(HttpRequest request, HttpResponse response, String from, Page end) {
+        String note() { return FOLLOWED + here(request) + " by step '" + from + "', not sent again"; }
+    }
 
     private final String name;
     private final Clock clock;
+    private final BiPredicate<FlowDefinition, FlowStep> sendsCredentials;
     private final Deque<Frame> frames = new ArrayDeque<>();
     /** Steps of every flow of this run, the ones a step may trigger included. */
     private final List<FlowStep> known = new ArrayList<>();
@@ -129,8 +153,14 @@ public final class FlowCookies {
     private final Map<String, Set<String>> leftOut = new TreeMap<>();
     private CookieJar jar;
     private Page lastPage;
+    /** The last step that sent the user's credentials, the cookies before the first one, the step that gets its answer's redirect, and the page it ended on. */
+    private String credentialStep, judged;
+    private CookieJar beforeCredentials;
+    private Page credentialPage;
 
-    public FlowCookies(FlowDefinition flow, CookieJar start, Clock clock) {
+    /** @param sendsCredentials whether a step of a flow sends the user's credentials */
+    public FlowCookies(FlowDefinition flow, CookieJar start, Clock clock, BiPredicate<FlowDefinition, FlowStep> sendsCredentials) {
+        this.sendsCredentials = Objects.requireNonNull(sendsCredentials);
         this.name = flow.name();
         this.jar = Objects.requireNonNull(start);
         this.clock = Objects.requireNonNull(clock);
@@ -160,19 +190,31 @@ public final class FlowCookies {
     }
 
     /**
-     * Why the page this run ended on (redirects followed) shows no session, or null. Only for a provider without a success
+     * Why the page this run ended on, or the one that answered the user's credentials (redirects followed), shows no session, or
+     * null: a public page after a wrong password looks fine, an error of any other step says nothing. Only for a provider without a success
      * rule: any page sets some cookie, so the jar alone proves nothing. An error page may still follow a good login; refusing
      * it says so and a success rule settles it, while taking it for a session would go wrong unseen.
      */
     public String refusal() {
-        if (lastPage == null) return null;
-        String settle = ". If that is normal here, add a success rule to the Auth Provider";
-        int status = lastPage.response().statusCode();
-        if (status >= 400) return "The last page answered with status " + status + ": " + lastPage.address() + settle;
-        String type = header(lastPage.response(), "Content-Type");
+        String reason = credentialPage == lastPage ? null : refusal(credentialPage, "The page after the credentials of step '" + credentialStep + "'");
+        if (reason == null) reason = refusal(lastPage, "The last page");
+        return reason == null ? null : reason + ". If that is normal here, add a success rule to the Auth Provider";
+    }
+
+    private static String refusal(Page page, String which) {
+        if (page == null) return null;
+        if (page.endless()) return "The redirects did not end after " + MAX_REDIRECTS + " addresses: " + page.address();
+        int status = page.response().statusCode();
+        if (status >= 400) return which + " answered with status " + status + ": " + page.address();
+        String type = header(page.response(), "Content-Type");
         if (status >= 300 || !type.isEmpty() && !type.toLowerCase(Locale.ROOT).contains("html")) return null;
-        String body = ContentDecoding.text(lastPage.response().bodyToString(), header(lastPage.response(), "Content-Encoding"));
-        return PASSWORD_FIELD.matcher(body).find() ? "The last page still asks for a password: " + lastPage.address() + settle : null;
+        String body = ContentDecoding.text(page.response().bodyToString(), header(page.response(), "Content-Encoding"));
+        return PASSWORD_FIELD.matcher(body).find() ? which + " still asks for a password: " + page.address() : null;
+    }
+
+    /** Whether the user's credentials were sent and no cookie was set or changed from then on. */
+    public boolean credentialsChangedNothing() {
+        return beforeCredentials != null && jar.sameCookies(beforeCredentials);
     }
 
     /** {@code flow} starts, as the login flow or triggered by a step of the flow that runs now. */
@@ -189,17 +231,15 @@ public final class FlowCookies {
     void restart() {
         jar = frames.getFirst().start;
         frames.getFirst().redirectedTo.clear();
+        frames.getFirst().answered.clear();
+        beforeCredentials = null;
     }
 
     // shortcut: a redirect to the first step of a flow this step is about to trigger is followed, and that step then asks for its captured address; ask the engine when a login needs it
     private void learn(FlowDefinition flow, FlowDefinitionResolver flows) {
         if (!knownFlows.add(flow.id())) return;
-        for (FlowStep step : effective(flow)) {
-            known.add(step);
-            step.conditionActionRules().stream().filter(rule -> rule.enabled()).flatMap(rule -> rule.actions().stream())
-                    .filter(action -> action.enabled() && action.type() == StepActionType.TRIGGER_FLOW)
-                    .forEach(action -> flows.resolve(action.parameters().getOrDefault("flowId", "").strip()).ifPresent(child -> learn(child, flows)));
-        }
+        known.addAll(effective(flow));
+        triggered(flow).forEach(id -> flows.resolve(id).ifPresent(child -> learn(child, flows)));
     }
 
     private static List<FlowStep> effective(FlowDefinition flow) {
@@ -239,6 +279,17 @@ public final class FlowCookies {
         return result;
     }
 
+    /** The answer a followed redirect already got for {@code step}, or null = send it. */
+    Answer answered(FlowStep step) {
+        Answer answer = frames.getFirst().answered.remove(step.id());
+        if (answer == null) return null;
+        lastPage = answer.end();
+        CorestraLog.info(CorestraLog.Area.AUTH, step.name(), "Step '" + step.name() + "' not sent again: the redirect of step '" + answer.from() + "' led to it",
+                CorestraLog.details("Address", here(answer.request()), "Status", answer.response().statusCode(),
+                        "Why", "The address works once; the step's rules read that answer"));
+        return answer;
+    }
+
     /**
      * Keeps the cookies of {@code response} and follows its redirects; {@code send} may throw as any step's send.
      *
@@ -248,13 +299,28 @@ public final class FlowCookies {
      */
     String received(FlowStep step, HttpRequest request, HttpResponse response, String sni, Map<String, String> variables,
                     Function<HttpRequest, HttpResponse> send) {
+        if (sendsCredentials.test(frames.getFirst().flow, step)) {
+            credentialStep = step.name();
+            judged = step.id();
+            if (beforeCredentials == null) beforeCredentials = jar;
+        }
+        String followed = followAll(step, request, response, sni, variables, send);
+        if (step.id().equals(judged)) credentialPage = lastPage;
+        Page end = lastPage;
+        frames.forEach(frame -> frame.answered.replaceAll((id, answer) -> answer.end() != null ? answer
+                : new Answer(answer.request(), answer.response(), answer.from(), end)));
+        return followed;
+    }
+
+    private String followAll(FlowStep step, HttpRequest request, HttpResponse response, String sni, Map<String, String> variables,
+                             Function<HttpRequest, HttpResponse> send) {
         List<String> followed = new ArrayList<>();
         Route route = new Route(request.httpService(), host(lines(request), request.httpService().host()), sni);
         for (int hop = 0; ; hop++) {
             Address here = here(request);
             jar = jar.received(here.server().host(), request.path(), response.headers().stream()
                     .map(header -> header.name() + ": " + header.value()).toList(), clock.millis());
-            lastPage = new Page(here, response);
+            lastPage = new Page(here, response, false);
             String done = followed.isEmpty() ? null : FOLLOWED + String.join(", then ", followed);
             int status = response.statusCode();
             String location = status < 301 || status > 308 || status > 303 && status < 307 ? "" : header(response, "Location").strip();
@@ -268,7 +334,12 @@ public final class FlowCookies {
                 return done;
             }
             boolean repeats = status >= 307 && !request.method().equalsIgnoreCase("GET");
-            if (leftToLaterStep(to, repeats ? request.method() : "GET", variables)) return done;
+            Later later = laterStep(step, to, repeats ? request.method() : "GET", variables);
+            if (later != null) later.frame().redirectedTo.put(later.step().id(), to.target());
+            if (later != null && later.now()) {
+                leave(step, later.step(), to);
+                return done;
+            }
             if (!to.server().equals(here.server())) route = route(step, here, to, variables);
             if (route == null) {
                 warn(step, "Redirect of step '" + step.name() + "' to " + to.server().host() + " not followed: no step of this flow uses that host",
@@ -276,6 +347,7 @@ public final class FlowCookies {
                 return done;
             }
             if (hop == MAX_REDIRECTS) {
+                lastPage = new Page(here, response, true);
                 warn(step, "Redirect of step '" + step.name() + "' stopped after " + MAX_REDIRECTS + " addresses", to.toString());
                 return done;
             }
@@ -285,6 +357,7 @@ public final class FlowCookies {
             stopWhenInterrupted(); // during the last one too: the run was stopped, it did not succeed
             if (response == null) throw new IllegalStateException("no response from " + to.server().host() + " after a redirect");
             request = next;
+            if (later != null) later.frame().answered.put(later.step().id(), new Answer(request, response, step.name(), null));
             followed.add(to + " (" + response.statusCode() + ")");
             CorestraLog.info(CorestraLog.Area.AUTH, step.name(), "Followed the redirect of step '" + step.name() + "' to " + to.server().host(),
                     CorestraLog.details("Address", to, "Connected to", route.service().host() + ":" + route.service().port(), "Status", response.statusCode(),
@@ -297,12 +370,13 @@ public final class FlowCookies {
     }
 
     /**
-     * Whether a step still to come asks for {@code to} itself; it then uses the new address. After the last step of a child flow
-     * come the steps of the flow that triggered it. A step that sends something in between needs what the page behind this
-     * redirect sets, so nothing after it counts.
+     * The step still to come that asks for {@code to} itself, or null. After the last step of a child flow come the steps of the
+     * flow that triggered it. A step that sends something in between needs what the page behind this redirect sets, so the
+     * redirect is then followed now; the later step only counts when its address works once.
      */
     // shortcut: steps skipped by a condition still count as "later", ask the engine when a login flow with conditions needs it
-    private boolean leftToLaterStep(Address to, String method, Map<String, String> variables) {
+    private Later laterStep(FlowStep from, Address to, String method, Map<String, String> variables) {
+        boolean now = true;
         for (Frame frame : frames) {
             boolean later = false;
             for (FlowStep next : frame.steps) {
@@ -311,15 +385,52 @@ public final class FlowCookies {
                     continue;
                 }
                 StoredRequestTemplate template = next.requestTemplate();
-                if (template.method().equalsIgnoreCase(method) && template.pathAndQuery().split("\\?", 2)[0].equals(to.path())
-                        && servers(next, variables).contains(to.server())) {
-                    frame.redirectedTo.put(next.id(), to.target());
-                    return true;
+                if (template.method().equalsIgnoreCase(method) && servers(next, variables).contains(to.server()) && samePage(from, template, to)) {
+                    return now || !template.pathAndQuery().equals(to.target()) ? new Later(frame, next, now) : null;
                 }
-                if (!template.method().equalsIgnoreCase("GET")) return false;
+                now &= template.method().equalsIgnoreCase("GET");
             }
         }
-        return false;
+        return null;
+    }
+
+    /**
+     * Whether {@code to} is the address of {@code captured} in this run. The path alone does not say so, an app may have one path
+     * for all its pages: the redirect of {@code from} led there when it was captured, or only one-time values differ.
+     */
+    private boolean samePage(FlowStep from, StoredRequestTemplate captured, Address to) {
+        String target = captured.pathAndQuery();
+        if (target.equals(to.target())) return true;
+        if (!target.split("\\?", 2)[0].equals(to.path())) return false;
+        Address base = asked(from.requestTemplate());
+        String location = capturedHeaders(from.lastResponseRaw()).stream().filter(line -> line.regionMatches(true, 0, "Location:", 0, 9))
+                .findFirst().map(line -> line.substring(9).strip()).orElse("");
+        if (base != null && !location.isEmpty() && Objects.equals(address(absolute(base, location)), asked(captured))) return true;
+        Map<String, String> old = query(target), now = query(to.target());
+        return old.keySet().equals(now.keySet()) && old.entrySet().stream().allMatch(value -> value.getValue().equals(now.get(value.getKey()))
+                || value.getValue().contains("{{") || ONE_TIME.matcher(value.getKey()).matches());
+    }
+
+    private static Address asked(StoredRequestTemplate captured) {
+        return address(captured.scheme() + "://" + host(captured.headerLines(), captured.authority()) + captured.pathAndQuery());
+    }
+
+    private static Map<String, String> query(String target) {
+        Map<String, String> values = new HashMap<>();
+        int at = target.indexOf('?');
+        if (at >= 0) for (String pair : target.substring(at + 1).split("&")) values.merge(pair.split("=", 2)[0], pair, (a, b) -> a + "&" + b);
+        return values;
+    }
+
+    /** {@code next} asks for {@code to}, so the redirect of {@code step} ends there. */
+    private void leave(FlowStep step, FlowStep next, Address to) {
+        if (step.id().equals(judged)) {
+            credentialPage = lastPage; // until that step has its answer
+            judged = next.id();
+        }
+        if (!next.requestTemplate().pathAndQuery().equals(to.target()))
+            CorestraLog.info(CorestraLog.Area.AUTH, step.name(), "Left the redirect of step '" + step.name() + "' to step '" + next.name() + "'",
+                    CorestraLog.details("Address", to, "As captured", next.requestTemplate().pathAndQuery()));
     }
 
     /** The servers that mean {@code step}'s: as captured, where its target rule connects, and its Host header. */

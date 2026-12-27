@@ -5,6 +5,10 @@ import dev.nquangit.corestra.auth.*;
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.flow.FlowStep;
 import dev.nquangit.corestra.flow.StoredRequestTemplate;
+import dev.nquangit.corestra.flow.control.ConditionMatchPolicy;
+import dev.nquangit.corestra.flow.control.StepAction;
+import dev.nquangit.corestra.flow.control.StepActionType;
+import dev.nquangit.corestra.flow.control.StepConditionActionRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.http.inject.IdentityScrubber;
@@ -54,6 +58,17 @@ class CookieJarNamesTest {
         // Access runs scrub the template, whose host need not be a header
         assertEquals(List.of("Cookie: lang=vi"), new IdentityScrubber().scrub(new StoredRequestTemplate("GET", "https", "app.test", 443, "/",
                 List.of("Cookie: XK7=a; lang=vi"), "")).headerLines());
+    }
+
+    @Test
+    void aFlowTheLoginTriggersCounts() {
+        FlowStep login = flows.getFirst().steps().getFirst();
+        FlowStep triggers = login.withLastResponseRaw("").withConditionActionRules(List.of(new StepConditionActionRule("r", "r", true, ConditionMatchPolicy.ALL, List.of(),
+                List.of(new StepAction("a", "a", true, StepActionType.TRIGGER_FLOW, Map.of("flowId", "child"))))));
+        List<FlowDefinition> nested = List.of(new FlowDefinition("child", "child", "", true, List.of(login), null, null, null),
+                new FlowDefinition("login", "login", "", true, List.of(triggers), null, null, null));
+        IdentityScrubber.installSessionCookies(new SessionCookieNames(access, () -> nested));
+        assertEquals("Cookie: lang=vi", sent(AuthInjectionRuleRenderer.anonymousRule(provider), "Cookie: loginonly=1; lang=vi", "app.test"));
     }
 
     @Test
