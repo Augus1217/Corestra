@@ -101,12 +101,17 @@ public final class AuthFlowExecutor implements AuthFlowRunner {
                     0L);
             if (!provider.keepsCookies()) return toRunResult(flowEngine.execute(flow.get(), context), variables);
             CookieJar held = CookieJar.parse(profile.state().variables().get(CookieJar.KEY));
-            FlowCookies cookies = new FlowCookies(flow.get(), purpose == AuthFlowPurpose.LOGIN ? held.forNewLogin(clock.millis()) : held, clock);
+            FlowCookies cookies = new FlowCookies(flow.get(), purpose == AuthFlowPurpose.LOGIN ? CookieJar.EMPTY : held, clock);
             ExecutionResult result = cookies.during(() -> flowEngine.execute(flow.get(), context));
             AuthFlowRunResult run = toRunResult(result, variables);
             LinkedHashMap<String, String> outputs = new LinkedHashMap<>(run.extractedVariables());
             outputs.put(CookieJar.KEY, cookies.jar().hasCookies(clock.millis()) ? cookies.jar().text() : "");
-            return AuthFlowRunResult.executed(run.success(), run.reason(), run.finalStatusCode(), outputs, run.finalResponseRaw(), run.warnings());
+            // Any page sets some cookie, so a jar alone does not show that the login worked.
+            int landed = cookies.followedStatus();
+            int status = landed == 401 || landed == 403 ? landed : run.finalStatusCode();
+            boolean refused = run.success() && status >= 400 && provider.successRules().stream().noneMatch(rule -> rule.enabled());
+            return AuthFlowRunResult.executed(run.success() && !refused, refused ? "The last step ended in status " + status : run.reason(),
+                    run.finalStatusCode(), outputs, run.finalResponseRaw(), run.warnings());
         } catch (RuntimeException exception) {
             return AuthFlowRunResult.executed(
                     false,

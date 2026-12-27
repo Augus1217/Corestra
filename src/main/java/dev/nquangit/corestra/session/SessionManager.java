@@ -2142,16 +2142,16 @@ public final class SessionManager {
         if (profile.usesLinkedAuthProfile() && accessRepository != null) {
             Optional<AuthProfile> actor = accessRepository.authProfile(profile.linkedAuthProfileId());
             if (actor.isPresent()) {
-                if (keepsCookies(profile.id()) && CookieJar.sets(responseSnapshot.headers())) {
-                    CookieJar jar = CookieJar.parse(actor.get().state().variables().get(CookieJar.KEY));
-                    updates.put(CookieJar.KEY, jar.received(host(context, requestSnapshot), target(requestSnapshot),
-                            responseSnapshot.headers(), clock.millis()).text());
-                }
+                java.util.function.UnaryOperator<CookieJar> cookies = keepsCookies(profile.id()) && CookieJar.sets(responseSnapshot.headers())
+                        ? jar -> jar.received(host(context, requestSnapshot), target(requestSnapshot), responseSnapshot.headers(), clock.millis())
+                        : jar -> jar;
+                CookieJar held = CookieJar.parse(actor.get().state().variables().get(CookieJar.KEY));
+                boolean learned = !cookies.apply(held).equals(held);
                 Map<String, String> current = actor.get().state().variables();
                 updates.entrySet().removeIf(e -> e.getValue().equals(current.get(e.getKey())));
-                if (updates.isEmpty()) return profile; // same token again: nothing to write
+                if (updates.isEmpty() && !learned) return profile; // same token again: nothing to write
                 liveUpdates.merge(profile.id(), 1L, Long::sum);
-                if (updateLinkedAuthState(profile, updates)) {
+                if (updateLinkedAuthState(profile, updates, cookies)) {
                     SessionProfile latest = synchronizeLinkedStateMarker(profile, false);
                     notifyProfileChanged(new SessionProfileChangeEvent(latest.id(), SessionProfileChangeType.STATE_UPDATED));
                     return latest;
@@ -2725,14 +2725,25 @@ public final class SessionManager {
                 state.expiresAtEpochMillis(), state.lastUpdatedAtEpochMillis());
     }
 
-    private boolean updateLinkedAuthState(SessionProfile profile, Map<String, String> updates) {
+    /** {@code cookies} runs on the jar stored now, under the actor lock: a login that ended meanwhile keeps its cookies. */
+    private boolean updateLinkedAuthState(SessionProfile profile, Map<String, String> updates, java.util.function.UnaryOperator<CookieJar> cookies) {
         long now = clock.millis();
         return changeLinkedAuthState(profile, old -> {
             LinkedHashMap<String, String> variables = new LinkedHashMap<>(old.variables());
             variables.putAll(updates);
+            CookieJar before = CookieJar.parse(old.variables().get(CookieJar.KEY)), after = cookies.apply(before);
+            if (!after.equals(before)) variables.put(CookieJar.KEY, after.text());
             return variables.equals(old.variables()) ? old : new AuthState(variables, old.headers(), old.cookies(),
-                    rolledExpiry(profile, old.expiresAtEpochMillis(), withoutOtherCookies(old, updates), variables, now), now);
+                    cookieExpiry(profile, rolledExpiry(profile, old.expiresAtEpochMillis(), updates, variables, now), before, after, now), now);
         });
+    }
+
+    /** A session whose cookies the server deleted has ended; one whose cookies it issued again lasts as long as they do. */
+    private long cookieExpiry(SessionProfile profile, long expiresAt, CookieJar before, CookieJar after, long now) {
+        if (expiresAt <= 0L || !after.changedSession(before, now)) return expiresAt;
+        if (after.lostSession(before, now)) return now;
+        long ttl = linkedProvider(profile).map(AuthProvider::stateTtlSeconds).orElse(0L) * 1_000L, end = after.capped(Long.MAX_VALUE, now);
+        return end == Long.MAX_VALUE ? expiresAt : ttl > 0L ? Math.min(now + ttl, end) : end;
     }
 
     /**
@@ -2756,15 +2767,6 @@ public final class SessionManager {
         if (tokens.isEmpty()) return current;
         long extended = Math.max(current, now + provider.stateTtlSeconds() * 1_000L);
         return JwtExpiry.enabled() ? JwtExpiry.combine(extended, JwtExpiry.refreshAt(tokens, now)) : extended;
-    }
-
-    /** {@code updates} without a jar whose session cookies did not change: a tracking or language cookie does not make the session longer. */
-    private static Map<String, String> withoutOtherCookies(AuthState old, Map<String, String> updates) {
-        if (!updates.containsKey(CookieJar.KEY)
-                || CookieJar.parse(updates.get(CookieJar.KEY)).renews(CookieJar.parse(old.variables().get(CookieJar.KEY)))) return updates;
-        LinkedHashMap<String, String> others = new LinkedHashMap<>(updates);
-        others.remove(CookieJar.KEY);
-        return others;
     }
 
     private void clearLinkedAuthState(SessionProfile profile) {

@@ -48,6 +48,7 @@ public final class FlowCookies {
     private final Map<String, String> redirectedTo = new HashMap<>();
     private final Clock clock;
     private CookieJar jar;
+    private int followedStatus;
 
     public FlowCookies(FlowDefinition flow, CookieJar start, Clock clock) {
         this.steps = flow.steps().stream().filter(FlowStep::enabled).toList();
@@ -70,6 +71,11 @@ public final class FlowCookies {
 
     public CookieJar jar() {
         return jar;
+    }
+
+    /** Status of the last page the last step was redirected to; 0 when it was not redirected. */
+    public int followedStatus() {
+        return followedStatus;
     }
 
     public <T> T during(Supplier<T> run) {
@@ -98,6 +104,7 @@ public final class FlowCookies {
 
     /** Keeps the cookies of {@code response} and follows its redirects; {@code send} may throw as any step's send. */
     void received(FlowStep step, HttpRequest request, HttpResponse response, Function<HttpRequest, HttpResponse> send) {
+        followedStatus = 0;
         for (int hop = 0; ; hop++) {
             HttpService from = request.httpService();
             jar = jar.received(host(lines(request), from.host()), request.path(), response.headers().stream()
@@ -133,10 +140,11 @@ public final class FlowCookies {
                 warn(step, "Redirect of step '" + step.name() + "' stopped after " + MAX_REDIRECTS + " addresses", target);
                 return;
             }
-            if (Thread.currentThread().isInterrupted()) return;
+            if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("Run stopped");
             request = follow(request, repeats, HttpService.httpService(host, port, secure), authority, target);
             response = send.apply(request);
             if (response == null) throw new IllegalStateException("no response from " + host + " after a redirect");
+            followedStatus = response.statusCode();
             CorestraLog.info(CorestraLog.Area.AUTH, step.name(), "Followed the redirect of step '" + step.name() + "' to " + host,
                     CorestraLog.details("Address", target, "Status", response.statusCode()));
         }
@@ -147,9 +155,10 @@ public final class FlowCookies {
         String path = target.split("\\?", 2)[0];
         int at = steps.stream().map(FlowStep::id).toList().indexOf(step.id());
         if (at < 0) return null; // a step of a triggered flow
-        return steps.stream().skip(at + 1L).filter(next -> {
+        // a POST in between needs what the page behind this redirect sets
+        return steps.stream().skip(at + 1L).takeWhile(next -> next.requestTemplate().method().equalsIgnoreCase("GET")).filter(next -> {
             StoredRequestTemplate template = next.requestTemplate();
-            return template.method().equalsIgnoreCase("GET") && template.host().equalsIgnoreCase(host) && template.port() == port
+            return template.host().equalsIgnoreCase(host) && template.port() == port
                     && template.pathAndQuery().split("\\?", 2)[0].equals(path);
         }).findFirst().orElse(null);
     }

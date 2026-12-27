@@ -216,6 +216,34 @@ class CookieJarSessionTest {
         assertFalse(action.action() == RequestAction.CONTINUE, "stopped, not sent as Alice");
     }
 
+    @Test
+    void aRefusedLoginIsNotASessionEvenWithACookie() {
+        step("login", "POST", "app.test", "/login", "", "", "");
+        server = request -> "HTTP/1.1 403 Forbidden\r\nSet-Cookie: visitor=1\r\n\r\n";
+        assertFalse(login());
+    }
+
+    @Test
+    void aSessionThatEndsByItselfLogsInBeforeTheNextRequest() {
+        step("login", "POST", "app.test", "/login", "", "", "");
+        int[] logins = {0};
+        server = request -> request.path().equals("/login") ? ok("sid=login" + ++logins[0] + "; Path=/; Max-Age=600", "device=1; Max-Age=99999") : ok();
+        assertTrue(login());
+        assertEquals(CLOCK.millis() + 600_000, access.authProfile("bob").orElseThrow().state().expiresAtEpochMillis(), "the cookie ends before the TTL of an hour");
+        HttpRequest request = send("GET /me HTTP/1.1\r\nHost: app.test\r\n\r\n");
+        receive(lastId, request, "HTTP/1.1 302 Found\r\nLocation: /login\r\nSet-Cookie: sid=; Path=/; Max-Age=0\r\n\r\n");
+        sent.clear();
+        assertEquals("sid=login2; device=1", send("GET /me HTTP/1.1\r\nHost: app.test\r\n\r\n").headerValue("Cookie"));
+        assertEquals(List.of("POST app.test/login | "), sent, "a login starts without the old cookies");
+    }
+
+    @Test
+    void aLoginThatLandsOnARefusedPageIsNotASession() {
+        step("login", "POST", "app.test", "/login", "", "", "");
+        server = request -> request.path().equals("/login") ? found("/home", "sid=1; Path=/") : status(401);
+        assertFalse(login());
+    }
+
     // ── fixtures ────────────────────────────────────────────────────────────
 
     private boolean login() {

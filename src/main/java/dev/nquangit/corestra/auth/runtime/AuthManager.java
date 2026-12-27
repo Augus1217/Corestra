@@ -1055,6 +1055,9 @@ public final class AuthManager {
             expiresAt = JwtExpiry.combine(expiresAt, JwtExpiry.refreshAt(
                     JwtExpiry.referencedValues(variables, enabledTemplates(provider)), clock.millis()));
         }
+        if (provider.keepsCookies() && expiresAt > 0L) {
+            expiresAt = dev.nquangit.corestra.http.cookie.CookieJar.parse(variables.get(dev.nquangit.corestra.http.cookie.CookieJar.KEY)).capped(expiresAt, clock.millis());
+        }
         AuthState updatedState = new AuthState(
                 variables,
                 oldState.headers(),

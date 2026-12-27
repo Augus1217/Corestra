@@ -3,7 +3,6 @@ package dev.nquangit.corestra.http.cookie;
 import dev.nquangit.corestra.http.inject.IdentityScrubber;
 
 import java.time.Instant;
-import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -63,7 +62,7 @@ public final class CookieJar {
     /** Reads {@link #text()}; lines that are no cookie are ignored. */
     public static CookieJar parse(String text) {
         List<Cookie> read = new ArrayList<>();
-        for (String line : Objects.requireNonNullElse(text, "").split("\\R")) {
+        for (String line : Objects.requireNonNullElse(text, "").split("\n")) {
             Cookie cookie = cookie(line, "", "/", 0L);
             if (cookie != null) read.add(cookie);
         }
@@ -111,12 +110,6 @@ public final class CookieJar {
         return next == null || next.equals(cookies) ? this : new CookieJar(next);
     }
 
-    /** What a new login starts with: persistent cookies (a trusted device), none that is a session. */
-    public CookieJar forNewLogin(long now) {
-        List<Cookie> kept = cookies.stream().filter(cookie -> cookie.expiresAt > now && !IDENTITY.isIdentityCookie(cookie.name)).toList();
-        return new CookieJar(kept);
-    }
-
     /** {@code name → value} of the cookies a request to {@code host} and {@code target} carries, longest path first. */
     // shortcut: one value per name (the most specific path), a browser sends both; add it when an app reads the second one
     private Map<String, String> sent(String host, String target, long now) {
@@ -162,9 +155,31 @@ public final class CookieJar {
         return new Applied(result, written, removed);
     }
 
-    /** Whether a session cookie of {@code older} has another value here, or a new one came: the session went on. */
-    public boolean renews(CookieJar older) {
-        return cookies.stream().anyMatch(cookie -> cookie.expiresAt >= 0L && IDENTITY.isIdentityCookie(cookie.name) && !older.cookies.contains(cookie));
+    /** Whether the server took every session cookie {@code older} had away: no request with this jar is logged in. */
+    public boolean lostSession(CookieJar older, long now) {
+        return older.sessionCookies(now).findAny().isPresent() && sessionCookies(now).findAny().isEmpty();
+    }
+
+    /** {@code expiresAt}, or the moment the session cookies end when that comes first; one that ends within 10 s counts as unknown (no login loop). */
+    public long capped(long expiresAt, long now) {
+        List<Cookie> session = sessionCookies(now).toList();
+        long end = session.stream().anyMatch(cookie -> cookie.expiresAt == 0L) ? 0L : session.stream().mapToLong(Cookie::expiresAt).max().orElse(0L);
+        return end < now + 10_000L ? expiresAt : Math.min(expiresAt, end);
+    }
+
+    /** Whether the session cookies here are other than in {@code older} (value or end). */
+    public boolean changedSession(CookieJar older, long now) {
+        return !sessionCookies(now).toList().equals(older.sessionCookies(now).toList());
+    }
+
+    // shortcut: known by name (sid, session, token…); the names the login sets would be exact, store them when a site's own names matter
+    private java.util.stream.Stream<Cookie> sessionCookies(long now) {
+        return cookies.stream().filter(cookie -> cookie.live(now) && IDENTITY.isIdentityCookie(cookie.name));
+    }
+
+    /** Names of every cookie it knows, deleted ones too. */
+    public Set<String> names() {
+        return cookies.stream().map(Cookie::name).collect(Collectors.toSet());
     }
 
     /** Names of the cookies these response header lines set. */
@@ -213,7 +228,7 @@ public final class CookieJar {
                 case "hostonly" -> hostOnly = true;
                 case "path" -> path = value.startsWith("/") ? value : path;
                 case "max-age" -> {
-                    try { maxAge = Long.parseLong(value); } catch (NumberFormatException ignored) { /* as a browser: attribute ignored */ }
+                    if (value.matches("-?\\d+")) maxAge = value.startsWith("-") ? 0L : value.length() > 12 ? Long.MAX_VALUE : Long.parseLong(value);
                 }
                 case "expires" -> expires = date(value);
                 case "removed" -> expires = REMOVED;
@@ -226,12 +241,24 @@ public final class CookieJar {
                 domain, hostOnly, path, until);
     }
 
+    /** RFC 6265 5.1.1: the parts in any order and with any separator, which is how browsers read a server's odd dates. */
     private static Long date(String value) {
-        try { return Instant.parse(value).toEpochMilli(); } catch (DateTimeParseException notIso) { /* an HTTP date */ }
+        try { return Instant.parse(value).toEpochMilli(); } catch (DateTimeParseException notOurs) { /* a server's date */ }
+        String time = null;
+        int day = 0, month = 0, year = -1;
+        for (String part : value.split("[^A-Za-z0-9:]+")) {
+            int named = part.length() < 3 ? -1 : "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(part.substring(0, 3).toLowerCase(Locale.ROOT));
+            if (time == null && part.matches("\\d{1,2}:\\d{1,2}:\\d{1,2}")) time = part;
+            else if (day == 0 && part.matches("\\d{1,2}")) day = Integer.parseInt(part);
+            else if (month == 0 && named >= 0 && named % 3 == 0) month = named / 3 + 1;
+            else if (year < 0 && part.matches("\\d{2}|\\d{4}")) year = Integer.parseInt(part);
+        }
+        if (time == null || year < 0) return null;
+        String[] clock = time.split(":");
         try {
-            return Instant.from(DateTimeFormatter.RFC_1123_DATE_TIME.parse(value.replace('-', ' ')
-                    .replaceFirst("^[A-Za-z]+,", "").strip().replaceFirst("^(\\d+ \\w+) (\\d\\d) ", "$1 20$2 "))).toEpochMilli();
-        } catch (RuntimeException unreadable) { return null; }
+            return java.time.LocalDateTime.of(year > 99 ? year : year >= 70 ? 1900 + year : 2000 + year, month, day,
+                    Integer.parseInt(clock[0]), Integer.parseInt(clock[1]), Integer.parseInt(clock[2])).toInstant(java.time.ZoneOffset.UTC).toEpochMilli();
+        } catch (java.time.DateTimeException noDate) { return null; }
     }
 
     private static String bare(String host) {

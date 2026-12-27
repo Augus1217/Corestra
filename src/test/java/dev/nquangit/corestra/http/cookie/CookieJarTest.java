@@ -71,12 +71,26 @@ class CookieJarTest {
     }
 
     @Test
-    void aNewLoginKeepsATrustedDeviceButNoSession() {
-        CookieJar jar = jar("app.test", "/", "sid=1; Max-Age=999", "TRUSTED=1; Max-Age=999", "plain=1");
-        assertEquals("TRUSTED", CookieJar.pairs(sent(jar.forNewLogin(NOW), "app.test", "/")).keySet().iterator().next());
-        assertEquals(1, CookieJar.pairs(sent(jar.forNewLogin(NOW), "app.test", "/")).size());
-        assertTrue(jar.received("app.test", "/", List.of("Set-Cookie: sid=2"), NOW).renews(jar));
-        assertFalse(jar.received("app.test", "/", List.of("Set-Cookie: lang=vi"), NOW).renews(jar));
-        assertFalse(jar.received("app.test", "/", List.of("Set-Cookie: sid=; Max-Age=0"), NOW).renews(jar));
+    void theSessionLastsAsLongAsItsCookies() {
+        CookieJar jar = jar("app.test", "/", "sid=1; Max-Age=60", "lang=vi");
+        assertEquals(NOW + 60_000, jar.capped(NOW + 900_000, NOW));
+        assertEquals(NOW + 30_000, jar.capped(NOW + 30_000, NOW));
+        assertEquals(NOW + 900_000, jar("app.test", "/", "sid=1; Max-Age=60", "auth_token=2").capped(NOW + 900_000, NOW), "one session cookie has no end");
+        CookieJar out = jar.received("app.test", "/", List.of("Set-Cookie: sid=; Path=/; Max-Age=0"), NOW);
+        assertTrue(out.lostSession(jar, NOW));
+        assertFalse(jar.received("app.test", "/", List.of("Set-Cookie: lang=en"), NOW).changedSession(jar, NOW));
+        assertFalse(out.lostSession(out, NOW));
+    }
+
+    @Test
+    void oddDatesDeleteAsInABrowserAndNoValueLeaksToAnotherHost() {
+        for (String date : List.of("Thu, 01-Jan-70 00:00:00 GMT", "Thu, 01 Jan 1970 00:00:00 UTC", "Thu, 01 Jan 1970 00:00:00 -0000", "Thu Jan  1 00:00:00 1970",
+                "Thu, 01 January 1970 00:00:00 GMT")) {
+            assertFalse(jar("app.test", "/", "a=1; Expires=" + date).hasCookies(NOW), date);
+        }
+        assertFalse(jar("app.test", "/", "a=1; Max-Age=-99999999999999999999").hasCookies(NOW));
+        CookieJar jar = CookieJar.parse(jar("app.test", "/", "name=Nguy\u00e1\u00bb\u0085n").text());
+        assertEquals(List.of(), sent(jar, "other.test", "/"));
+        assertEquals(List.of("Cookie: name=Nguy\u00e1\u00bb\u0085n"), sent(jar, "app.test", "/"));
     }
 }
