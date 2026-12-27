@@ -51,6 +51,8 @@ public final class CookieJar {
     }
 
     private static final long REMOVED = -1L;
+    /** Live traffic reads every user's jar on each request. */
+    private static final Map<String, CookieJar> PARSED = new java.util.concurrent.ConcurrentHashMap<>();
     public static final CookieJar EMPTY = new CookieJar(List.of());
 
     private final List<Cookie> cookies;
@@ -61,12 +63,18 @@ public final class CookieJar {
 
     /** Reads {@link #text()}; lines that are no cookie are ignored. */
     public static CookieJar parse(String text) {
+        if (text == null || text.isBlank()) return EMPTY;
+        CookieJar known = PARSED.get(text);
+        if (known != null) return known;
         List<Cookie> read = new ArrayList<>();
-        for (String line : Objects.requireNonNullElse(text, "").split("\n")) {
+        for (String line : text.split("\n")) {
             Cookie cookie = cookie(line, "", "/", 0L);
             if (cookie != null) read.add(cookie);
         }
-        return read.isEmpty() ? EMPTY : new CookieJar(read);
+        CookieJar jar = read.isEmpty() ? EMPTY : new CookieJar(read);
+        if (PARSED.size() >= 256) PARSED.clear();
+        PARSED.put(text, jar);
+        return jar;
     }
 
     /** The jar of a request a logged-in browser sent to {@code host}: its {@code Cookie} header has no paths or expiry. */
@@ -126,7 +134,8 @@ public final class CookieJar {
 
     /**
      * The jar decides every cookie it knows: its value replaces the captured one, and one it holds for another host or path,
-     * or that the server deleted, is taken out. A cookie it never saw (made by a script in the page) stays.
+     * or that the server deleted, is taken out. A cookie it never saw (made by a script in the page) stays, and so does one
+     * of bot protection: the browser that sent the request has the newer one.
      *
      * @param stale further cookies that must not go out as captured
      * @param fixed names that stay as the request has them (written by a rule)
@@ -137,7 +146,7 @@ public final class CookieJar {
         Map<String, String> before = pairs(headers), after = new LinkedHashMap<>();
         List<String> removed = new ArrayList<>();
         before.forEach((name, value) -> {
-            if (fixed.contains(name) || !known.contains(name) && !stale.test(name)) after.put(name, value);
+            if (fixed.contains(name) || IdentityScrubber.isBotProtection(name) || !known.contains(name) && !stale.test(name)) after.put(name, value);
             else if (own.containsKey(name)) after.put(name, own.get(name));
             else removed.add(name);
         });
@@ -181,6 +190,12 @@ public final class CookieJar {
     /** Names of every cookie it knows, deleted ones too. */
     public Set<String> names() {
         return cookies.stream().map(Cookie::name).collect(Collectors.toSet());
+    }
+
+    /** Names of the cookies that belong to {@code host}, on any path, deleted ones too. */
+    public Set<String> names(String host) {
+        String to = bare(host);
+        return cookies.stream().filter(cookie -> cookie.goesTo(to, cookie.path)).map(Cookie::name).collect(Collectors.toSet());
     }
 
     /** Names of the cookies these response header lines set. */

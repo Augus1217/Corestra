@@ -58,6 +58,16 @@ public final class FlowCookies {
         this.clock = Objects.requireNonNull(clock);
     }
 
+    /** The cookies the captured answers of {@code flow} set, for their names. */
+    public static CookieJar captured(FlowDefinition flow) {
+        CookieJar jar = CookieJar.EMPTY;
+        for (FlowStep step : flow.steps()) {
+            StoredRequestTemplate template = step.requestTemplate();
+            jar = jar.received(host(template.headerLines(), template.host()), template.pathAndQuery(), capturedHeaders(step.lastResponseRaw()), 0L);
+        }
+        return jar;
+    }
+
     private static List<String> capturedHeaders(String base64) {
         try {
             return new String(Base64.getDecoder().decode(Objects.requireNonNullElse(base64, "").strip()), StandardCharsets.ISO_8859_1)

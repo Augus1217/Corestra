@@ -152,8 +152,9 @@ public final class InjectionService {
                 String host = headers.stream().filter(line -> line.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
                         .map(line -> line.substring(5).strip()).orElse(request.defaultAuthority());
                 String[] line = requestLine.split(" ", 3);
+                Set<String> ofUsers = IdentityScrubber.sessionCookies(host);
                 CookieJar.Applied cookies = CookieJar.parse(rule.staticValue()).apply(host, line.length > 1 ? line[1] : "/", headers,
-                        SESSION_COOKIES::isIdentityCookie, Set.of(), clock.millis()); // the captured user's session must not stay beside this one
+                        name -> SESSION_COOKIES.isIdentityCookie(name) || ofUsers.contains(name), Set.of(), clock.millis()); // the captured user's session must not stay beside this one
                 headers = new ArrayList<>(cookies.headers());
                 // no cookie for this host is worth knowing: the request goes out without a session
                 diagnostics.add("Rule '" + rule.name() + "': " + (cookies.written().isEmpty() ? "no stored cookie belongs to " + host + " and this path"
