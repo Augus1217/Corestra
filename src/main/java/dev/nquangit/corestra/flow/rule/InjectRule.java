@@ -408,7 +408,7 @@ public final class InjectRule {
          */
         REQUEST_STRIP_IDENTITY,
 
-        /** Writes the cookies a {@code http.cookie.CookieJar} (the value) holds for the request's host and path. Generated, not offered in rule editors. */
+        /** Writes the cookies a {@code http.cookie.CookieJar} (the value) holds for the request's host and path; the selector is the Auth Provider's id. Generated, not offered in rule editors. */
         REQUEST_COOKIE_JAR;
 
         /** Returns whether this target reads the selector (name, JSON path or regex); raw body and signing targets do not. */

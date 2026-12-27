@@ -78,7 +78,7 @@ public final class SessionCsrf implements ActorCsrf {
         List<String> headers = request.headers().stream()
                 .filter(line -> !line.regionMatches(true, 0, KEEP_HEADER + ":", 0, KEEP_HEADER.length() + 1)).toList();
         if (headers.size() < request.headers().size()) return new CsrfTokens.Applied(
-                new MutableHttpRequest(request.requestLine(), headers, request.body()), List.of(),
+                new MutableHttpRequest(request.requestLine(), headers, request.body(), request.defaultAuthority()), List.of(),
                 config.enabled() ? List.of("fields sent as written (" + KEEP_HEADER + ")") : List.of(), List.of(), List.of());
         if (!config.enabled()) return new CsrfTokens.Applied(request, List.of(), List.of(), List.of(), List.of());
         CsrfTokens tokens = held(profileId, generation.applyAsLong(profileId)).tokens();
@@ -171,7 +171,7 @@ public final class SessionCsrf implements ActorCsrf {
     private Fit fit(String actorId, String host, MutableHttpRequest captured, MutableHttpRequest request) {
         List<String> headers = request.headers().stream()
                 .filter(line -> !line.regionMatches(true, 0, KEEP_HEADER + ":", 0, KEEP_HEADER.length() + 1)).toList();
-        if (headers.size() < request.headers().size()) return Fit.of(new MutableHttpRequest(request.requestLine(), headers, request.body()));
+        if (headers.size() < request.headers().size()) return Fit.of(new MutableHttpRequest(request.requestLine(), headers, request.body(), request.defaultAuthority()));
         Actor actor = actors.apply(actorId);
         List<String> names = actor.fields().names();
         List<CsrfTokens.Field> old = CsrfTokens.captured(names, captured, request);

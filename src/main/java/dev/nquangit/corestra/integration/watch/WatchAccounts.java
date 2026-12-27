@@ -73,9 +73,7 @@ public final class WatchAccounts implements MontoyaWatchProbeClient.AccountSessi
         CorestraLog.debug(CorestraLog.Area.WATCH, account, "Probe session applied", () -> CorestraLog.details(
                 "Session profile", profile.name(), "Generation", plan.authenticationGeneration(), "Rules", plan.rules().size()));
         if (plan.rules().isEmpty()) return new Applied(probe, answer -> { });
-        var mutated = injections.applyRequired(plan.rules(), Map.of(),
-                new InjectionService.MutableHttpRequest(probe.method() + " " + probe.path() + " " + probe.httpVersion(),
-                        probe.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), probe.bodyToString()));
+        var mutated = injections.applyRequired(plan.rules(), Map.of(), HttpRequestMutationAdapter.message(probe));
         SessionFlowBindingService.warnProblems(mutated);
         HttpRequest sent = HttpRequestMutationAdapter.apply(probe, mutated);
         long login = sessions.csrf().epoch(plan.profileId());

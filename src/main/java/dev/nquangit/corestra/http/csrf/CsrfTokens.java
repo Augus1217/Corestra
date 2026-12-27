@@ -386,9 +386,9 @@ public final class CsrfTokens {
         List<String> replaced = distinct(send.replaced()), kept = distinct(send.kept());
         if (send.rules().isEmpty() && multipart.equals(body)) return new Applied(request, replaced, kept, distinct(send.missing()), distinct(send.doubts()));
         RequestMutationResult result = injections.apply(send.rules(), Map.of(),
-                new MutableHttpRequest(request.requestLine(), request.headers(), multipart));
+                new MutableHttpRequest(request.requestLine(), request.headers(), multipart, request.defaultAuthority()));
         send.missing().addAll(result.problems());
-        return new Applied(new MutableHttpRequest(result.requestLine(), result.headers(), result.body()), replaced, kept, distinct(send.missing()),
+        return new Applied(new MutableHttpRequest(result.requestLine(), result.headers(), result.body(), request.defaultAuthority()), replaced, kept, distinct(send.missing()),
                 distinct(send.doubts()));
     }
 

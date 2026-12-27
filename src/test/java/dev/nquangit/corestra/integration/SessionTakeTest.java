@@ -315,5 +315,8 @@ class SessionTakeTest {
         assertTrue(RequestSessionCapture.sameCookies(mine, "sid=7; Domain=shop.test; Path=/; Expires=2030-01-01T00:00:00Z\nlang=en; Path=/"));
         assertFalse(RequestSessionCapture.sameCookies(mine, "sid=8; Domain=shop.test; Path=/\nlang=vi; Path=/"));
         assertFalse(RequestSessionCapture.sameCookies("lang=vi; Path=/", "sid=8; Path=/\nlang=vi; Path=/"), "nothing of the session in it");
+        String bob = "JUNK_ID=b0b4f1c2d3e4a5b6; Path=/\nlogin_method=password; Path=/\nAWSALB=1234567890abcdefgh; Path=/";
+        assertFalse(RequestSessionCapture.sameCookies(bob.replace("b0b4", "ca01"), bob), "another user who also signs in with a password");
+        assertTrue(RequestSessionCapture.sameCookies(bob.replace("1234567890", "0987654321"), bob), "a load balancer's cookie is new in every answer");
     }
 }

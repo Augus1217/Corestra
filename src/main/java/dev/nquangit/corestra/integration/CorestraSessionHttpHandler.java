@@ -323,7 +323,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                     decision.request.method() + " " + requestPath(decision.request) + " "
                             + requestVersion(decision.request),
                     selectionHeaders(decision.request, choosingSession && !rules.isEmpty() ? choiceConfig.stripHeader() : ""),
-                    decision.request.bodyToString());
+                    decision.request.bodyToString(), csrfHost(context));
             // Repeater request templates: {{auth.*}}, {{credentials.*}}, {{session.*}}, {{totp:...}} written in the
             // request resolve from the session chosen for this send, before its injection rules run.
             // CSRF fields first, so a value the user typed as {{…}} or an injection rule sets wins over the automatic one.
@@ -536,7 +536,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 : request.body();
         MutableHttpRequest result = new MutableHttpRequest(render.apply(line),
                 request.headers().stream().map(render).toList(),
-                WireText.edited(request.body(), render.apply(body)));
+                WireText.edited(request.body(), render.apply(body)), request.defaultAuthority());
         if (!unresolved.isEmpty()) {
             try {
                 diagnostics.accept("Corestra: request template left unresolved for this session: " + String.join(", ", unresolved));
@@ -812,7 +812,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                     marker.before().restore(initiating), plan.rules(), false, true);
             MutableHttpRequest mutable = csrf != null ? renderTemplates(csrf.request(), plan.profileId(), context).request()
                     : new MutableHttpRequest(initiating.method() + " " + requestPath(initiating) + " " + requestVersion(initiating),
-                            headerLines(initiating), initiating.bodyToString());
+                            headerLines(initiating), initiating.bodyToString(), csrfHost(context));
             RequestMutationResult resent = injectionService.apply(plan.rules(), java.util.Map.of(), mutable);
             warnProblems(resent, plan.profileId(), live.messageId(), context.host());
             HttpRequest retry = HttpRequestMutationAdapter.apply(initiating, resent);
@@ -883,7 +883,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         if (!plan.ready()) return new Probe(name, List.of(), List.of(), plan.notReady(), null, null);
         CsrfTokens.Applied csrf = sessionManager.csrf().apply(plan.profileId(), csrfHost(context),
                 new MutableHttpRequest(captured.method() + " " + requestPath(captured) + " " + requestVersion(captured),
-                        keep ? headerLines(request) : headerLines(captured), captured.bodyToString()), plan.rules(), false, true);
+                        keep ? headerLines(request) : headerLines(captured), captured.bodyToString(), csrfHost(context)), plan.rules(), false, true);
         Templated rendered = renderTemplates(csrf.request(), plan.profileId(), context);
         RequestMutationResult mutated = injectionService.apply(plan.rules(), java.util.Map.of(), rendered.request());
         HttpRequest sent = HttpRequestMutationAdapter.apply(captured, mutated);

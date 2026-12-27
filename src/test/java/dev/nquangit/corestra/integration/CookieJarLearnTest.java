@@ -303,6 +303,34 @@ class CookieJarLearnTest {
     }
 
     @Test
+    void aStepToAHostTheSessionHasNoCookieForSaysSoOnItsRow() {
+        login();
+        FlowStep elsewhere = step("1", new StoredRequestTemplate("GET", "https", "cdn.test", 443, "/a", List.of("X-Corestra-User: Bob", "Cookie: sid=alice"), ""));
+        SessionAwareHttpClient flowise = new SessionAwareHttpClient(this::target, () -> manager, new InjectionService());
+        var record = new FlowEngine(new ExtractionService(), new InjectionService(), flowise, id -> Optional.empty(), ms -> { })
+                .execute(flow("f", elsewhere), dev.nquangit.corestra.flow.execution.ExecutionContext.start("r", "f", Map.of(), 0)).stepRecords().getFirst();
+        assertTrue(record.skippedRules().toString().contains("no stored cookie belongs to cdn.test"), record.skippedRules().toString());
+
+        ManualSessionHttpClient manual = new ManualSessionHttpClient(this::target, manager,
+                new dev.nquangit.corestra.session.SessionSelectionService(manager, dev.nquangit.corestra.session.SessionSelectionConfig::disabled,
+                        (context, choices, timeout) -> Optional.empty()), new InjectionService());
+        var outcome = new dev.nquangit.corestra.manual.ManualTestRunner(new FlowEngine(new ExtractionService(), new InjectionService(), manual,
+                id -> Optional.empty(), ms -> { }), manual).run(flow("m", elsewhere), 0, 0, false, Map.of(),
+                dev.nquangit.corestra.manual.ManualTestRunner.State.empty(), new ManualRunOptions(ManualRunOptions.Mode.FIXED, bob, "REPEATER", List.of()),
+                new java.util.concurrent.atomic.AtomicBoolean());
+        assertEquals(1, outcome.result().stepRecords().getFirst().skippedRules().size(), "once: " + outcome.result().stepRecords().getFirst().skippedRules());
+        assertEquals(List.of("null", "null"), sent, "and nobody's cookie went there");
+    }
+
+    @Test
+    void aTestWithAnotherHostHeaderKeepsTheSession() {
+        login();
+        HttpRequest request = ManualTestMessages.parse(ManualTestMessages.service("app.test", 443, true),
+                "GET /reset HTTP/1.1\r\nHost: evil.test\r\nX-Corestra-User: Bob\r\nCookie: sid=alice; sid=a2\r\n\r\n");
+        assertEquals("sid=0", handler.handleHttpRequestToBeSent(toBeSent(++lastId, request)).request().headerValue("Cookie"));
+    }
+
+    @Test
     void anAutoTriggeredFlowGoesOnWithTheCookiesOfItsOwnSteps() {
         FlowStep live = step("live", request("GET", "/live", "")).withTriggerRule(new StepTriggerRule(true, List.of("REPEATER"),
                 List.of(new StepTriggerRule.MatchCriterion(StepTriggerRule.MatchCriterion.MatchType.PATH, "", "^/live$")),

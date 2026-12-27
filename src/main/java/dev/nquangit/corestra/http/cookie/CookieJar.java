@@ -5,8 +5,11 @@ import dev.nquangit.corestra.http.inject.IdentityScrubber;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -143,25 +146,28 @@ public final class CookieJar {
     public Applied apply(String host, String target, List<String> headers, Predicate<String> stale, Set<String> fixed, long now) {
         Map<String, String> own = sent(host, target, now);
         Set<String> known = cookies.stream().map(Cookie::name).collect(Collectors.toSet());
-        Map<String, String> before = pairs(headers), after = new LinkedHashMap<>();
-        List<String> removed = new ArrayList<>();
-        before.forEach((name, value) -> {
-            if (fixed.contains(name) || IdentityScrubber.isBotProtection(name) || !known.contains(name) && !stale.test(name)) after.put(name, value);
-            else if (own.containsKey(name)) after.put(name, own.get(name));
-            else removed.add(name);
-        });
-        own.forEach(after::putIfAbsent);
+        List<String> before = headers.stream().filter(CookieJar::isCookie).flatMap(line -> Arrays.stream(line.substring(7).split(";")))
+                .map(String::strip).filter(pair -> !pair.isEmpty()).toList(), after = new ArrayList<>();
+        Set<String> placed = new HashSet<>(), removed = new LinkedHashSet<>();
+        for (String pair : before) { // a name can be there twice (two paths): neither value of a session cookie stays
+            String name = pair.substring(0, Math.max(0, pair.indexOf('='))).strip();
+            if (fixed.contains(name) || IdentityScrubber.isBotProtection(name) || !known.contains(name) && !stale.test(name)) after.add(pair);
+            else if (!own.containsKey(name)) removed.add(name);
+            else if (!placed.contains(name)) after.add(name + "=" + own.get(name));
+            placed.add(name);
+        }
+        own.forEach((name, value) -> { if (placed.add(name)) after.add(name + "=" + value); });
         List<String> written = own.keySet().stream().filter(name -> !fixed.contains(name)).toList();
-        if (after.equals(before)) return new Applied(headers, written, removed);
+        if (after.equals(before)) return new Applied(headers, written, List.copyOf(removed));
         List<String> result = new ArrayList<>();
-        boolean placed = after.isEmpty();
-        String line = "Cookie: " + after.entrySet().stream().map(pair -> pair.getKey() + "=" + pair.getValue()).collect(Collectors.joining("; "));
+        boolean done = after.isEmpty();
+        String line = "Cookie: " + String.join("; ", after);
         for (String header : headers) {
             if (!isCookie(header)) result.add(header);
-            else if (!placed) placed = result.add(line);
+            else if (!done) done = result.add(line);
         }
-        if (!placed) result.add(line);
-        return new Applied(result, written, removed);
+        if (!done) result.add(line);
+        return new Applied(result, written, List.copyOf(removed));
     }
 
     /** Whether the server took every session cookie {@code older} had away: no request with this jar is logged in. */
@@ -192,8 +198,9 @@ public final class CookieJar {
         return cookies.stream().map(Cookie::name).collect(Collectors.toSet());
     }
 
-    /** Names of the cookies that belong to {@code host}, on any path, deleted ones too. */
+    /** Names of the cookies that belong to {@code host}, on any path, deleted ones too; of every host while it is not known ({@code {{env.host}}}, blank). */
     public Set<String> names(String host) {
+        if (host == null || host.isBlank() || host.contains("{{")) return names();
         String to = bare(host);
         return cookies.stream().filter(cookie -> cookie.goesTo(to, cookie.path)).map(Cookie::name).collect(Collectors.toSet());
     }

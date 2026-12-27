@@ -73,6 +73,8 @@ final class AuthProviderRequestApplier {
                         .map(line -> line.substring(5).strip()).orElse(current.host());
                 CookieJar.Applied cookies = CookieJar.parse(jar).apply(host, current.pathAndQuery(), current.headerLines(),
                         name -> false, java.util.Set.of(), System.currentTimeMillis());
+                if (cookies.written().isEmpty()) // a Host header changed for a test, as in InjectionService
+                    cookies = CookieJar.parse(jar).apply(current.host(), current.pathAndQuery(), current.headerLines(), name -> false, java.util.Set.of(), System.currentTimeMillis());
                 if (!jar.isBlank() && cookies.written().isEmpty()) {
                     warnings.add("Auth injection rule '" + rule.name() + "': no stored cookie belongs to " + host + " and this path, sent without a session");
                 }

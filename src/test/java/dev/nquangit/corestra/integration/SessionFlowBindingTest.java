@@ -542,6 +542,16 @@ class SessionFlowBindingTest {
         assertEquals("lang=en; sid=B", sent.getFirst().headerValue("Cookie"));
         assertEquals(RequestAction.SPOOF_RESPONSE, dispatchRaw(81, header("Host", "api.test")).action());
         assertTrue(answers.getLast().contains("no cookies"), answers.getLast());
+
+        flows.clear();
+        StepTriggerRule open = liveFromRequest().triggerRule();
+        flows.add(flow(step("before", "www.api.test").withRequestTemplate(step("before", "www.api.test").requestTemplate()
+                .with("GET", "https", "www.api.test", 443, "/before", List.of("Cookie: sid=A"), "")), live().withTriggerRule(new StepTriggerRule(true, open.allowedToolTypes(), open.criteria(), open.scope(), "", true,
+                List.of("https://www.api.test:443"), TriggerInputBindings.none(), StepTriggerRule.MatchMode.ALL, null, "provider"))));
+        int before = sent.size();
+        assertEquals(RequestAction.SPOOF_RESPONSE, dispatchRaw(82, header("Host", "api.test"), header("Cookie", "sid=B")).action());
+        assertEquals(before, sent.size(), "not without its session");
+        assertTrue(answers.getLast().contains("cookies are those of another host than www.api.test"), answers.getLast());
     }
 
     // ── Auth Profile "Same user as the session" ──

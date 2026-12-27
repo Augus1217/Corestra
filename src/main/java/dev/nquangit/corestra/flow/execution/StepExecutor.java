@@ -31,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -221,13 +222,19 @@ public class StepExecutor {
         String receivedResponse;
         int statusCode;
         boolean sending = false;
+        Set<String> sessionNotes = new java.util.LinkedHashSet<>();
 
         try {
             montoyaRequest = exact // a breakpoint edit is sent verbatim: no Host added, Content-Length kept as typed
                     ? HttpRequest.httpRequest(HttpService.httpService(template.host(), template.port(),
                             "https".equalsIgnoreCase(template.scheme())), WireText.keepBytes(renderedRequest))
                     : buildMontoyaRequest(template, renderedRequestLine, renderedHeaders, renderedBody);
-            if (!exact) montoyaRequest = httpClient.prepareForExecution(montoyaRequest, context);
+            if (!exact) {
+                HttpRequest built = montoyaRequest;
+                var prepared = dev.nquangit.corestra.integration.TransportOptions.capturingSent(() -> httpClient.prepareForExecution(built, context));
+                montoyaRequest = prepared.value();
+                sessionNotes.addAll(prepared.notes());
+            }
             if (step.id().equals(context.metadata().get(RENDER_ONLY_STEP))) {
                 long completedAt = System.currentTimeMillis();
                 return new StepExecutionRecord(step.id(), montoyaRequest.toString(), "", 0, false, RENDERED_MESSAGE,
@@ -246,6 +253,7 @@ public class StepExecutor {
             var sent = dev.nquangit.corestra.integration.TransportOptions.capturingSent(() ->
                     dev.nquangit.corestra.integration.TransportOptions.withSni(sendSni, () -> httpClient.send(toSend, mode, sendContext)));
             response = sent.value();
+            sessionNotes.addAll(sent.notes());
             if (sent.request() != null && sent.request() != montoyaRequest) {
                 // Session injection on unbound runs and Burp's session rules change the request after rendering:
                 // the Flow Log and request-side extractors must show what was actually sent.
@@ -297,6 +305,7 @@ public class StepExecutor {
         // 6. Apply extract rules and collect extracted variables
         Map<String, String> extractedVariables = new LinkedHashMap<>();
         List<String> skipped = new java.util.ArrayList<>(problems);
+        skipped.addAll(sessionNotes);
         for (ExtractRule rule : step.extractRules()) {
             if (!rule.enabled()) continue;
             ExtractionResult result = extractionService.extract(rule, requestSnapshot, responseSnapshot);

@@ -186,7 +186,7 @@ public final class AccessTargetRequestPreparer {
     }
 
     private static MutableHttpRequest message(StoredRequestTemplate request) {
-        return new MutableHttpRequest(request.method() + " " + requestTarget(request) + " HTTP/1.1", request.headerLines(), request.wireBody());
+        return new MutableHttpRequest(request.method() + " " + requestTarget(request) + " HTTP/1.1", request.headerLines(), request.wireBody(), request.authority());
     }
 
     /** A path may be written with spaces, which end the target of a request line. */

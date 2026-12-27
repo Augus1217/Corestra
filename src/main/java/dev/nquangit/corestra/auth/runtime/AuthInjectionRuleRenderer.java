@@ -49,7 +49,7 @@ public final class AuthInjectionRuleRenderer {
             ScopedVariableStore store = authStore(profile);
             // the jar first: a rule that names one cookie wins over it
             provider.injectionRules().stream().sorted(java.util.Comparator.comparing(rule -> rule.location() != AuthInjectionLocation.COOKIE_JAR))
-                    .forEach(rule -> renderProviderRule(rule, store, profile).ifPresent(rendered::add));
+                    .forEach(rule -> renderProviderRule(rule, store, profile, provider.id()).ifPresent(rendered::add));
         }
         profile.state().headers().forEach((name, value) -> rendered.add(staticRule(
                 "linked-header-" + name, "Manual auth header", InjectRule.Target.REQUEST_HEADER,
@@ -63,7 +63,8 @@ public final class AuthInjectionRuleRenderer {
     private java.util.Optional<InjectRule> renderProviderRule(
             AuthInjectionRule rule,
             ScopedVariableStore store,
-            AuthProfile profile) {
+            AuthProfile profile,
+            String provider) {
         if (rule == null || !rule.enabled()) {
             return java.util.Optional.empty();
         }
@@ -75,7 +76,7 @@ public final class AuthInjectionRuleRenderer {
             // rendered as written: a cookie value may hold braces
             String jar = profile.state().variables().getOrDefault(CookieJar.KEY, "");
             return jar.isBlank() ? java.util.Optional.empty() : java.util.Optional.of(staticRule("linked-provider-" + rule.id(),
-                    rule.name(), InjectRule.Target.REQUEST_COOKIE_JAR, "", jar, InjectRule.WriteStrategy.OVERWRITE));
+                    rule.name(), InjectRule.Target.REQUEST_COOKIE_JAR, provider, jar, InjectRule.WriteStrategy.OVERWRITE));
         }
         InjectRule.Target target = switch (rule.location()) {
             case HEADER -> InjectRule.Target.REQUEST_HEADER;
@@ -231,7 +232,8 @@ public final class AuthInjectionRuleRenderer {
                 if (!hasPlaceholder(name) && !"cookie".equalsIgnoreCase(name)) headers.add(name);
             });
         }
-        IdentityScrubber scrubber = new IdentityScrubber(headers, query, cookies);
+        IdentityScrubber scrubber = new IdentityScrubber(headers, query, cookies)
+                .knowingUsersOf(provider != null && provider.keepsCookies() ? provider.id() : "");
         return provider == null ? scrubber : scrubber.keeping(provider.csrf().names());
     }
 

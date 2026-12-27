@@ -91,7 +91,7 @@ record RequestSessionCapture(List<InjectRule> rules, Map<String, String> variabl
                 }
                 variables.put("auth." + CookieJar.KEY, jar);
                 variables.put(CookieJar.KEY, jar);
-                rules.addFirst(new InjectRule("request-session-" + rule.id(), rule.name(), true, InjectRule.Target.REQUEST_COOKIE_JAR, "",
+                rules.addFirst(new InjectRule("request-session-" + rule.id(), rule.name(), true, InjectRule.Target.REQUEST_COOKIE_JAR, provider.id(),
                         InjectRule.ValueSourceType.STATIC, "", jar, InjectRule.WriteStrategy.OVERWRITE, List.of())); // a rule that names one cookie wins
                 continue;
             }
@@ -116,13 +116,22 @@ record RequestSessionCapture(List<InjectRule> rules, Map<String, String> variabl
         return new RequestSessionCapture(List.copyOf(rules), Map.copyOf(variables));
     }
 
+    /** Cookies that change with every answer or stand for a browser or a server, not for a user: equal or not, they say nothing about who it is. */
+    private static final Pattern NOT_THE_USER = Pattern.compile("(?i).*(csrf|xsrf).*|awsalb.*|bigipserver.*|arraffinity.*|serverid|gclb|route");
+    private static final Pattern AN_ID = Pattern.compile("(?=.*\\d).{16,}");
+
     /**
      * Whether the cookies of a request are the session {@code stored} holds (both {@link CookieJar#text()}): each cookie named
-     * like a session is in it with the same value. Without such a name on either side, both have to hold the same cookies.
+     * like a session is in it with the same value, and no other cookie both have looks like an id and differs: that can be
+     * the session under a name of its own, while {@code login_method=password} is any user's. Without such a name on either side, both have to hold the same cookies.
      */
     static boolean sameCookies(String request, String stored) {
-        List<StateEntry> sent = StateEntry.cookies(request);
-        List<StateEntry> held = StateEntry.cookies(stored).stream().filter(cookie -> !cookie.deleted()).toList();
+        java.util.function.Predicate<StateEntry> user = cookie -> !cookie.deleted() && !NOT_THE_USER.matcher(cookie.key()).matches()
+                && !dev.nquangit.corestra.http.inject.IdentityScrubber.isBotProtection(cookie.key());
+        List<StateEntry> sent = StateEntry.cookies(request).stream().filter(user).toList();
+        List<StateEntry> held = StateEntry.cookies(stored).stream().filter(user).toList();
+        if (sent.stream().anyMatch(cookie -> held.stream().anyMatch(own -> own.key().equals(cookie.key()) && AN_ID.matcher(own.value()).matches())
+                && held.stream().noneMatch(own -> own.key().equals(cookie.key()) && own.value().equals(cookie.value())))) return false;
         java.util.function.Predicate<StateEntry> session = cookie -> IDENTITY.isIdentityCookie(cookie.key());
         boolean named = sent.stream().anyMatch(session) || held.stream().anyMatch(session);
         List<StateEntry> judged = named ? sent.stream().filter(session).toList() : sent;

@@ -136,12 +136,13 @@ public final class ManualSessionHttpClient implements HttpClient {
     }
 
     /** Removes captured identity (Authorization, token parameters, session-like cookies) the way an Anonymous profile does. */
-    private static final dev.nquangit.corestra.http.inject.IdentityScrubber CAPTURED_IDENTITY = new dev.nquangit.corestra.http.inject.IdentityScrubber();
+    private static final dev.nquangit.corestra.http.inject.IdentityScrubber CAPTURED_IDENTITY = new dev.nquangit.corestra.http.inject.IdentityScrubber()
+            .knowingUsersOf(dev.nquangit.corestra.http.inject.IdentityScrubber.ANY_PROVIDER);
 
     // shortcut: a body token written through a transform is not recognised as this run's own, compare transformed values if that comes up.
     private static HttpRequest stripIdentity(HttpRequest request, ExecutionContext context) {
         var scrubbed = CAPTURED_IDENTITY.scrub(request.method() + " " + request.path() + " " + request.httpVersion(),
-                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString(), context.variables().values());
+                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString(), context.variables().values(), HttpRequestMutationAdapter.authority(request));
         return HttpRequestMutationAdapter.apply(request, dev.nquangit.corestra.http.inject.RequestMutationResult.of(
                 scrubbed.requestLine(), scrubbed.headers(), scrubbed.body(), List.of()));
     }
@@ -200,9 +201,7 @@ public final class ManualSessionHttpClient implements HttpClient {
                 "Rules", applied.rules().size()));
         request = csrf(plan.profileId(), request, plan.rules(), context);
         if (plan.rules().isEmpty()) return request;
-        var mutated = injections.applyRequired(plan.rules(), Map.of(),
-                new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " " + request.httpVersion(),
-                        request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString()));
+        var mutated = injections.applyRequired(plan.rules(), Map.of(), HttpRequestMutationAdapter.message(request));
         SessionFlowBindingService.warnProblems(mutated);
         return HttpRequestMutationAdapter.apply(request, mutated);
     }
@@ -244,8 +243,7 @@ public final class ManualSessionHttpClient implements HttpClient {
             };
             if (id.isEmpty() || !manager.csrf().enabled(id) && !manager.keepsCookies(id)) return null;
             SessionInjectionPlan plan = manager.prepareScopedSession(id, traffic);
-            var sent = new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " " + request.httpVersion(),
-                    request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString());
+            var sent = HttpRequestMutationAdapter.message(request);
             var again = injections.apply(plan.rules(), Map.of(), sent);
             return again.requestLine().equals(sent.requestLine()) && again.headers().equals(sent.headers())
                     && again.body().equals(sent.body()) ? plan : null;

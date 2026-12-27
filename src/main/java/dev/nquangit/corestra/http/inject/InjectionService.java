@@ -141,7 +141,7 @@ public final class InjectionService {
 
             if (rule.target() == InjectRule.Target.REQUEST_STRIP_IDENTITY) {
                 IdentityScrubber.Scrubbed scrubbed = IdentityScrubber.fromConfig(rule.staticValue())
-                        .scrub(requestLine, headers, body);
+                        .scrub(requestLine, headers, body, Set.of(), request.defaultAuthority());
                 requestLine = scrubbed.requestLine();
                 headers = new ArrayList<>(scrubbed.headers());
                 body = scrubbed.body();
@@ -152,14 +152,18 @@ public final class InjectionService {
                 String host = headers.stream().filter(line -> line.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
                         .map(line -> line.substring(5).strip()).orElse(request.defaultAuthority());
                 String[] line = requestLine.split(" ", 3);
-                Set<String> ofUsers = IdentityScrubber.sessionCookies(host);
-                CookieJar.Applied cookies = CookieJar.parse(rule.staticValue()).apply(host, line.length > 1 ? line[1] : "/", headers,
-                        name -> SESSION_COOKIES.isIdentityCookie(name) || ofUsers.contains(name), Set.of(), clock.millis()); // the captured user's session must not stay beside this one
+                String target = line.length > 1 ? line[1] : "/", connected = request.defaultAuthority();
+                Set<String> ofUsers = IdentityScrubber.sessionCookies(Objects.requireNonNullElse(rule.targetSelector(), ""), host, connected);
+                java.util.function.Predicate<String> stale = name -> SESSION_COOKIES.isIdentityCookie(name) || ofUsers.contains(name); // the captured user's session must not stay beside this one
+                CookieJar jar = CookieJar.parse(rule.staticValue());
+                CookieJar.Applied cookies = jar.apply(host, target, headers, stale, Set.of(), clock.millis());
+                if (cookies.written().isEmpty() && !connected.isBlank()) // a Host header changed for a test: the session is still the one of the host it goes to
+                    cookies = jar.apply(connected, target, headers, stale, Set.of(), clock.millis());
                 headers = new ArrayList<>(cookies.headers());
                 // no cookie for this host is worth knowing: the request goes out without a session
                 diagnostics.add("Rule '" + rule.name() + "': " + (cookies.written().isEmpty() ? RequestMutationResult.NO_COOKIE + host + " and this path"
                         : "injected cookies " + String.join(", ", cookies.written()))
-                        + (cookies.removed().isEmpty() ? "" : "; took out " + String.join(", ", cookies.removed())));
+                        + (cookies.removed().isEmpty() ? "" : RequestMutationResult.TOOK_OUT + String.join(", ", cookies.removed())));
                 continue;
             }
             if (rule.target() == InjectRule.Target.REQUEST_REMOVE_HEADER) {
@@ -527,8 +531,8 @@ public final class InjectionService {
      * <p>The {@code requestLine} carries the HTTP request line
      * (e.g. {@code "GET /path?q=1 HTTP/1.1"}). The {@code headers} list holds header lines
      * in {@code "Name: Value"} format. The {@code body} carries the raw request body.
-     * {@code defaultAuthority} ({@code host[:port]}) is the Host that will be sent when the headers
-     * hold none, as for stored templates; only AWS SigV4 signing reads it.
+     * {@code defaultAuthority} ({@code host[:port]}) is the host the request is sent to: the Host when the headers
+     * hold none, as for stored templates (AWS SigV4 signing), and the one whose cookies count when they name another.
      */
     public record MutableHttpRequest(
             String requestLine,

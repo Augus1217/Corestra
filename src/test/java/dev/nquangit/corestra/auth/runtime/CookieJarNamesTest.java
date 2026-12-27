@@ -52,8 +52,33 @@ class CookieJarNamesTest {
         assertEquals("Cookie: cf_clearance=now; XSRF-TOKEN=x; other=1; lang=vi; sid=b", sent(bob, captured, "app.test"));
         assertEquals("Cookie: XK7=a; loginonly=1; cf_clearance=now; XSRF-TOKEN=x; lang=vi", sent(AuthInjectionRuleRenderer.anonymousRule(provider), captured, "else.test:8443"));
         // Access runs scrub the template, whose host need not be a header
-        assertEquals(List.of("Cookie: lang=vi"), new IdentityScrubber().scrub(new StoredRequestTemplate("GET", "https", "app.test", 443, "/",
+        assertEquals(List.of("Cookie: lang=vi"), AuthInjectionRuleRenderer.identityScrubber(null, provider).scrub(new StoredRequestTemplate("GET", "https", "app.test", 443, "/",
                 List.of("Cookie: XK7=a; lang=vi"), "")).headerLines());
+        assertEquals(List.of("Cookie: lang=vi"), AuthInjectionRuleRenderer.identityScrubber(null, provider).scrub(new StoredRequestTemplate("GET", "https", "{{env.host}}", 443, "/",
+                List.of("Cookie: XK7=a; lang=vi"), "")).headerLines(), "the host is not known yet: names of every host count");
+    }
+
+    @Test
+    void aChangedHostHeaderNeitherKeepsTheCapturedCookieNorLosesTheSession() {
+        String captured = "Cookie: XK7=a; lang=vi";
+        InjectRule bob = new AuthInjectionRuleRenderer().render(access.authProfile("bob").orElseThrow(), provider).getFirst();
+        for (String host : List.of("127.0.0.1", "evil.test")) {
+            assertEquals(List.of("Host: " + host, "Cookie: lang=vi"), headers(AuthInjectionRuleRenderer.anonymousRule(provider), captured, host, "app.test"));
+            assertEquals(List.of("Host: " + host, "Cookie: lang=vi; sid=b"), headers(bob, captured, host, "app.test"));
+        }
+        assertEquals(List.of("Host: else.test", "Cookie: XK7=a; lang=vi"), headers(bob, captured, "else.test", "else.test"));
+    }
+
+    /** A provider whose users sign in by header sends its requests as before, also when another login keeps a jar with those names. */
+    @Test
+    void usersOfAnotherProviderKeepTheCookiesThatAreNotTheirSession() {
+        AuthProvider api = provider("api", AuthInjectionLocation.HEADER);
+        access.saveAuthProvider(api);
+        user("dan", "api", "");
+        String captured = "Cookie: XK7=acme; lang=vi";
+        assertEquals(captured, sent(AuthInjectionRuleRenderer.stripCapturedIdentityRule(access.authProfile("dan").orElseThrow(), api), captured, "app.test"));
+        assertEquals(captured, sent(AuthInjectionRuleRenderer.anonymousRule(api), captured, "app.test"));
+        assertEquals("Cookie: lang=vi", sent(AuthInjectionRuleRenderer.anonymousRule(provider), captured, "app.test"));
     }
 
     @Test
@@ -75,9 +100,9 @@ class CookieJarNamesTest {
             user("u" + i, "provider", jar.toString());
         }
         SessionCookieNames names = new SessionCookieNames(access, () -> flows);
-        for (int i = 0; i < 2_000; i++) names.apply("app.test");
+        for (int i = 0; i < 2_000; i++) names.apply("provider", "app.test");
         long start = System.nanoTime();
-        for (int i = 0; i < 1_000; i++) names.apply("app.test");
+        for (int i = 0; i < 1_000; i++) names.apply("provider", "app.test");
         long micros = (System.nanoTime() - start) / 1_000_000;
         org.junit.jupiter.api.Assertions.assertTrue(micros < 1_000, micros + " us per request");
     }
@@ -85,6 +110,11 @@ class CookieJarNamesTest {
     private void user(String id, String providerId, String jar) {
         access.saveAuthProfile(new AuthProfile(id, id, "USER", providerId, Map.of(),
                 new AuthState(Map.of(CookieJar.KEY, jar), Map.of(), Map.of(), 0L, 1L), true));
+    }
+
+    private static List<String> headers(InjectRule rule, String cookies, String host, String connected) {
+        return new InjectionService().apply(List.of(rule), Map.of(),
+                new MutableHttpRequest("GET /me HTTP/1.1", List.of("Host: " + host, cookies), "", connected)).headers();
     }
 
     private static String sent(InjectRule rule, String cookies, String host) {

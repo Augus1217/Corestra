@@ -24,6 +24,8 @@ public final class RequestMutationResult {
 
     /** In the {@link #problems} line of a cookie jar without a cookie for the request's host and path. */
     public static final String NO_COOKIE = "no stored cookie belongs to ";
+    /** Before the names of cookies such a rule removed because they are not this session's. */
+    public static final String TOOK_OUT = "; took out ";
 
     /**
      * Diagnostics of rules that did not change the request: missing variable, failed transform, no match, invalid

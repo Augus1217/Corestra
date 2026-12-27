@@ -42,6 +42,8 @@ class CookieJarTest {
         assertEquals(List.of("gone", "admin"), applied.removed());
         assertEquals(List.of("sid"), applied.written());
         assertEquals(List.of("Cookie: sid=mine"), jar.apply("app.test", "/", List.of("Cookie: sid=mine"), name -> false, Set.of("sid"), NOW).headers());
+        assertEquals(List.of("Cookie: x=1; sid=bob; x=2; flag"), jar.apply("app.test", "/", List.of("Cookie: x=1; sid=bob; x=2; sid=alice; flag"),
+                name -> false, Set.of(), NOW).headers(), "no second value of a session cookie stays, other cookies stay as they are");
         assertEquals(List.of("Accept: */*"), CookieJar.EMPTY.apply("app.test", "/", List.of("Cookie: old=1", "Accept: */*"), "old"::equals, Set.of(), NOW).headers());
     }
 
