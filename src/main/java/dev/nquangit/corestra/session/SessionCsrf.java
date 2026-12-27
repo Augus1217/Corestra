@@ -172,7 +172,7 @@ public final class SessionCsrf implements ActorCsrf {
     private static String stale(List<CsrfTokens.Field> fields, MutableHttpRequest request, List<String> why) {
         return fields.stream().filter(field -> field.checked(request)).findFirst()
                 .map(field -> "the request still has the captured " + field.name() + "; " + why.stream()
-                        .filter(note -> note.startsWith(field.name())).findFirst().or(() -> why.stream().findFirst())
+                        .filter(note -> note.startsWith(field.name() + ": ")).map(note -> note.substring(field.name().length() + 2)).findFirst().or(() -> why.stream().findFirst())
                         .orElse("no token of this user is known")).orElse("");
     }
 
