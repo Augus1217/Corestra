@@ -110,6 +110,8 @@ public final class PaletteCommands {
                 () -> root.showTab("Shadow")));
         out.add(new CommandRegistry.Command(ACTIONS, "Open Global Retry", "Retry rules for live traffic"
                 + Hotkeys.hint(HotkeyAction.VIEW_GLOBAL_RETRY), () -> root.showTab("Global Retry")));
+        for (var view : root.tabViews()) out.add(new CommandRegistry.Command(ACTIONS, "Open " + view.label() + " · " + view.tab(), view.title(),
+                () -> root.showTab(view.name())));
         out.add(new CommandRegistry.Command(ACTIONS, "Toggle details", "Collapse / restore detail tabs"
                 + Hotkeys.hint(HotkeyAction.TOGGLE_DETAILS), () -> {
             CollapsibleTabs details = CommandPalette.find(root.selectedTab(), CollapsibleTabs.class);

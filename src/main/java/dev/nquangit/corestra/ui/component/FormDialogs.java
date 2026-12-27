@@ -104,14 +104,11 @@ public final class FormDialogs {
             }
         };
         acceptOnEnter(content, pane);
+        JButton ok = MessageDialogs.okCancel(pane, okText == null ? "OK" : okText);
         JDialog dialog = pane.createDialog(parent, title);
-        if (okText != null && okButton(pane, content) instanceof JButton ok) {
-            ok.setName(OK_NAME);
-            ok.setText(okText);
-        }
-        java.beans.PropertyChangeListener okState = event -> showOkState(pane, content);
+        java.beans.PropertyChangeListener okState = event -> showOkState(ok, content);
         content.addPropertyChangeListener(OK_BLOCKED, okState);
-        showOkState(pane, content);
+        showOkState(ok, content);
         dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE); // setValue above decides
         dialog.setResizable(true);
         if (screen != null) {
@@ -140,29 +137,16 @@ public final class FormDialogs {
     }
 
     private static final String OK_BLOCKED = "corestra.form.okBlocked";
-    private static final String OK_NAME = "corestra.form.ok";
 
     /** While {@code reason} is not null, OK of the dialog showing {@code content} is off and its tooltip says why. */
     public static void blockOk(JComponent content, String reason) {
         content.putClientProperty(OK_BLOCKED, reason);
     }
 
-    private static void showOkState(JOptionPane pane, JComponent content) {
+    private static void showOkState(JButton ok, JComponent content) {
         String reason = (String) content.getClientProperty(OK_BLOCKED);
-        JButton ok = okButton(pane, content);
-        if (ok == null) return; // setValue still refuses
         ok.setEnabled(reason == null);
         ok.setToolTipText(Tooltips.text(reason));
-    }
-
-    private static JButton okButton(Container root, JComponent content) {
-        for (Component child : root.getComponents()) {
-            if (child == content) continue;
-            if (child instanceof JButton button && (OK_NAME.equals(button.getName()) || Objects.equals(button.getText(),
-                    javax.swing.UIManager.getString("OptionPane.okButtonText")))) return button;
-            if (child instanceof Container container && okButton(container, content) instanceof JButton found) return found;
-        }
-        return null;
     }
 
     private static final String OPENED_WITH = "corestra.form.openedWith", PICK_ONLY = "corestra.form.pickOnly";

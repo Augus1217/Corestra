@@ -778,6 +778,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   for components added later) undoes those changes when Burp's code made them over a Corestra value; nothing extra to do.
   Buttons get `setRequestFocusEnabled(false)` (a click leaves the caret in the field) except segments; Tab leaves a table unless a cell is edited; a button repeated on every row
   is `setFocusable(false)` and the list has a key for it (step list: arrows, Home, End, Space). Check with `docs/mockups/ui-contract/focus.sh <classes>` (local).
+  `ViewRail` is one stop (`keyItem`; names out while focused); `ViewRail.tabViews()` feeds the palette's "Open <view> · <tab>", `show(name)` selects the view's own tab. Dialog buttons are
+  `StyledButton`s (`MessageDialogs.okCancel`, `showOptionDialog`): Burp's plain ones show no focus. `WrappedText` is focusable only while pressed with the mouse.
 - Painted cards/rows (Authentication lists) have no whole-cell tooltip: the paint code names hot spots via
   `ui.component.PaintedHints` (`add`, `clipped`; `at` re-runs the paint on a scratch image so spots match the screen;
   lists call `PaintedHints.inList`). Hints only where something is not written out (pill detail, chip meaning, clipped

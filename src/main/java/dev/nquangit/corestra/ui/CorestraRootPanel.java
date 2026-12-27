@@ -258,6 +258,11 @@ public final class CorestraRootPanel extends JPanel {
         return titles;
     }
 
+    /** The rail views that belong to one root tab (Trigger, Compare…), for the palette; {@link #showTab} opens them by name. */
+    public java.util.List<ViewRail.TabView> tabViews() {
+        return rail.tabViews();
+    }
+
     /** Selects the top-level tab titled {@code title}, or opens the rail view of that name (e.g. "Log"); returns its
      *  component, or null when there is neither. */
     public java.awt.Component showTab(String title) {

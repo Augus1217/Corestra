@@ -65,6 +65,41 @@ class ViewRailTest {
     }
 
     @Test
+    void theArrowsMoveBetweenIconsAndSpaceOpens() {
+        rail.addView("Log", ViewRail.Icon.LOG, "Log", new JLabel());
+        rail.addView("Trigger", ViewRail.Icon.TRIGGER, "Trigger", new JLabel(), first, null);
+        rail.addView("Compare", ViewRail.Icon.COMPARE, "Compare", new JLabel(), second, null);
+        assertTrue(rail.isFocusable());
+        press("HOME");
+        press("DOWN");
+        assertEquals("Trigger", rail.getAccessibleContext().getAccessibleName());
+        press("SPACE");
+        assertTrue(rail.shown("Trigger"));
+        press("ENTER");
+        assertFalse(rail.shown("Trigger"), "pressed again: hidden, as a click does");
+
+        tabs.setSelectedComponent(second);
+        press("END");
+        press("UP");
+        assertEquals("Compare", rail.getAccessibleContext().getAccessibleName(), "only icons of the tab on screen");
+    }
+
+    private void press(String key) {
+        Object name = rail.getInputMap().get(javax.swing.KeyStroke.getKeyStroke(key));
+        rail.getActionMap().get(name).actionPerformed(null);
+    }
+
+    @Test
+    void aViewOfAnotherTabOpensOnItsOwnTab() {
+        rail.addView("Log", ViewRail.Icon.LOG, "Log", new JLabel());
+        rail.addView("Compare", ViewRail.Icon.COMPARE, "Compare actors", new JLabel(), second, null);
+        assertEquals(List.of(new ViewRail.TabView("Compare", "Compare", "Compare actors", "Second")), rail.tabViews());
+        rail.show("Compare");
+        assertSame(second, tabs.getSelectedComponent());
+        assertTrue(rail.shown("Compare"));
+    }
+
+    @Test
     void aSecondViewWithTheSameNameIsRefused() { // Manual's If/Then once silently replaced Flowise's
         rail.addView("If/Then", ViewRail.Icon.BRANCH, "A", new JLabel(), first, null);
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
