@@ -590,7 +590,9 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         problems.removeIf(problem -> problem.contains(RequestMutationResult.NO_COOKIE) && !warnedNoCookie.add(profileId + " " + host));
         if (problems.isEmpty()) return;
         boolean noCookie = problems.stream().anyMatch(problem -> problem.contains(RequestMutationResult.NO_COOKIE));
-        log(CorestraLog.Level.WARN, problems.size() + " session rule(s) of '" + profileName(profileId) + "' did not apply" + (noCookie ? " to " + host : ""),
+        log(CorestraLog.Level.WARN, noCookie && problems.size() == 1
+                        ? "No cookie of '" + profileName(profileId) + "' belongs to " + host + " and this path: sent without a session cookie"
+                        : problems.size() + " session rule(s) of '" + profileName(profileId) + "' did not apply" + (noCookie ? " to " + host : ""),
                 () -> CorestraLog.details("Message", messageId, "Rules", String.join("\n", problems)));
     }
 

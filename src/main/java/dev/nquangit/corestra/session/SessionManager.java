@@ -1925,6 +1925,12 @@ public final class SessionManager {
             log(CorestraLog.Level.INFO, source, message, details);
             return new LiveAuthRecovery(LiveAuthRecovery.Outcome.IGNORED, false, message);
         }
+        if (profile.usesLinkedAuthProfile() && neverHadCookies(profile, request.host())) {
+            // A login can only bring the same cookies again, and its "failure" would hold up the hosts where the session is fine.
+            String message = "Session '" + profile.name() + "': no login for " + request.host() + ", its login sets no cookie for that host";
+            log(CorestraLog.Level.INFO, source, message, details);
+            return new LiveAuthRecovery(LiveAuthRecovery.Outcome.POLICY_NO_RETRY, false, message);
+        }
         String takeAgain = profile.usesLinkedAuthProfile() && authManager != null
                 ? authManager.takeAgainHint(profile.linkedAuthProfileId()).orElse("") : "";
         if (!takeAgain.isEmpty() && before != expectedAuthenticationGeneration) {
@@ -2026,6 +2032,16 @@ public final class SessionManager {
                 + request.describe() + " " + matched.get() + " (HTTP " + statusCode + ")"
                 + (status.paused() ? "" : " — next re-login in " + status.secondsLeft(clock.millis()) + " s"),
                 () -> CorestraLog.details("Message", request.messageId() > 0 ? request.messageId() : null));
+    }
+
+    /** Whether cookies are all this profile sends and none of them, ended ones included, was ever for {@code host}. */
+    private boolean neverHadCookies(SessionProfile profile, String host) {
+        AuthProvider provider = linkedProvider(profile).orElse(null);
+        if (provider == null || host.isEmpty() || !provider.keepsCookies() || provider.injectionRules().stream().anyMatch(rule -> rule.enabled()
+                && rule.location() != dev.nquangit.corestra.auth.AuthInjectionLocation.COOKIE_JAR)) return false;
+        CookieJar jar = CookieJar.parse(accessRepository.authProfile(profile.linkedAuthProfileId())
+                .map(actor -> actor.state().variables().get(CookieJar.KEY)).orElse(""));
+        return !jar.names().isEmpty() && jar.names(host).isEmpty();
     }
 
     /** The login page the target sent this session's request to; empty unless its provider keeps cookies. */

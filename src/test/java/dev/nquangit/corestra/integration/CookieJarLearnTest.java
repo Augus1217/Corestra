@@ -347,6 +347,18 @@ class CookieJarLearnTest {
     }
 
     @Test
+    void aRefusalOfAHostTheLoginGivesNoCookieForNeitherLogsInNorMarksTheSession() {
+        HttpRequest own = live("GET /a HTTP/1.1\r\nHost: app.test\r\n\r\n");
+        assertEquals("sid=0", own.headerValue("Cookie"));
+        for (int i = 0; i < 3; i++) receive(live("GET /x HTTP/1.1\r\nHost: other.test\r\n\r\n"), answer("401 Unauthorized"));
+        assertEquals(1, logins.get());
+        receive(live("GET /a HTTP/1.1\r\nHost: app.test\r\n\r\n"), answer("401 Unauthorized"));
+        assertEquals(2, logins.get(), "the session's own host still gets its login");
+        assertTrue(messages(CorestraLog.Level.WARN).stream().anyMatch(line -> line.contains("No cookie of 'Bob' belongs to other.test")),
+                messages(CorestraLog.Level.WARN).toString());
+    }
+
+    @Test
     void aJarRuleAddedWhileTheUserIsLoggedInLogsInOnTheNextUse() {
         provider(new AuthInjectionRule("h", "H", true, AuthInjectionLocation.HEADER, "X-Token", "{{auth.token}}", AuthInjectionMode.OVERRIDE));
         access.saveAuthProfile(new AuthProfile("bob", "Bob", "USER", "provider", Map.of("password", "bob-pw"),
