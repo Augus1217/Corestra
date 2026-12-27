@@ -72,8 +72,9 @@ public final class FlowCookies {
     // shortcut: known names, for a step captured without the redirect that led to it; add the app's own when one is missing
     private static final Pattern ONE_TIME = Pattern.compile("(?i)code|state|nonce|ticket|relaystate|saml\\w*|sig|signature|ts|timestamp|hash|login_hint"
             + "|execution|tab_id|client-request-id|[\\w.-]*(token|session|csrf|xsrf|challenge|verifier)[\\w.-]*");
-    /** A second factor, or what a single sign-on hands over, as a field of a form or JSON body. */
-    private static final Pattern CODE_FIELD = Pattern.compile("(?i)(?<![\\w.-])(?:[\\w.-]*(?:code|otp|pin|mfa|2fa)|saml\\w*|assertion|ticket|(?:id|access|auth|login|sso)[_-]?token)\"?\\s*[=:]");
+    /** A second factor, or what a single sign-on hands over, as a field of a form, JSON or multipart body; no CSRF token. */
+    private static final Pattern CODE_FIELD = Pattern.compile("(?i)(?<![\\w.\\[\\]%-])(?:[\\w.\\[\\]%-]*(?:otp|mfa|2fa)[\\w.\\[\\]%-]*"
+            + "|[\\w.\\[\\]%-]*(?:code|pin)(?:]|%5D)?|saml\\w*|assertion|ticket|answer|(?:(?:id|access|auth|login|sso)[_-]?)?token)(?:\"?\\s*[=:]|\"\\r?\\n)");
     private static final Pattern ERROR = Pattern.compile("(?i)\\b(error|invalid|incorrect|wrong|failed|failure|denied)\\b(?!\"\\s*:\\s*(null|false|\"\"|0|\\[]))");
     private static final IdentityScrubber IDENTITY = new IdentityScrubber();
     private static final CookieInjector COOKIES = new CookieInjector();

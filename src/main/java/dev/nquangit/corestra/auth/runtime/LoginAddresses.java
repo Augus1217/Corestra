@@ -32,7 +32,7 @@ final class LoginAddresses {
     // shortcut: known names; an app that uses another one, or names the page in the body (/graphql), has one address for everything: its answers teach no cookies
     private static final Pattern PAGE = Pattern.compile("(?i)page|p|pg|action|act|a|do|route|r|controller|c|module|mod|m|option|view|op|cmd|task|func|screen|tab|q|title|mode");
     /** What a login hands back once in an address. */
-    private static final Pattern ONE_TIME = Pattern.compile("(?i)code|state|ticket|saml\\w*|assertion|[\\w.-]*token|jwt|otp|nonce|key|hash|sig(nature)?");
+    private static final Pattern ONE_TIME = Pattern.compile("(?i)code|state|ticket|saml\\w*|assertion|[\\w.-]*token|jwt|otp");
     private static final Pattern LOGIN_NAME = Pattern.compile("(?i)log-?[io]n|(?<!de|as|re)sign-?[io]n|auth(?!ors?\\b)|(?<![a-z])(sso|idp)(?![a-z])|saml|oidc");
     /** A later step that only prolongs the session of whoever sends it. */
     private static final Pattern RENEWS = Pattern.compile("(?i)refresh|renew|extend|keep-?alive|heartbeat");
@@ -79,7 +79,7 @@ final class LoginAddresses {
         /** The same page: what chooses it in the query is the same too ({@code /login?action=timeout} is the login page all the same). */
         private boolean isPage(String host, String target) {
             Map<String, String> asked = pagesOf(queryOf(target));
-            return at(host, target) && (asked.keySet().equals(pages.keySet()) || pages.isEmpty() && LOGIN_NAME.matcher(path).find())
+            return at(host, target) && (asked.keySet().equals(pages.keySet()) || pages.isEmpty() && LOGIN_NAME.matcher(path.substring(path.lastIndexOf('/') + 1)).find())
                     && pages.entrySet().stream().allMatch(page -> page.getValue().contains("{{") || page.getValue().equals(asked.get(page.getKey())));
         }
 
@@ -123,7 +123,7 @@ final class LoginAddresses {
                 landings.clear(); // where the last of them leads, as captured
                 sent.answer().stream().filter(line -> line.regionMatches(true, 0, "Location:", 0, 9)).findFirst()
                         .flatMap(line -> resolve(sent.step().requestTemplate().host(), sent.step().requestTemplate().pathAndQuery(), line.substring(9).strip()))
-                        .ifPresent(to -> landings.add(Place.of(sent.step()).to(to)));
+                        .map(Place.of(sent.step())::to).filter(to -> !LOGIN_NAME.matcher(to.path()).find()).ifPresent(landings::add);
             }
         }
         for (int i = 0; i < steps.size(); i++) {

@@ -609,4 +609,28 @@ class CookieJarFlowTest {
                 step("portal", "GET", "https://app.test/portal?ts=0", ""));
         assertTrue(result.extractedVariables().get(CookieJar.KEY).contains("sid=REAL"), requests.stream().map(HttpRequest::path).toList() + " " + result.success());
     }
+
+    private static FlowStep body(FlowStep step, String body) {
+        StoredRequestTemplate t = step.requestTemplate();
+        return step.withRequestTemplate(t.with(t.method(), t.scheme(), t.host(), t.port(), t.pathAndQuery(), t.headerLines(), body));
+    }
+
+    /** PHP app: the session id stays, the code is asked for in a password field. */
+    private String otp(String field) {
+        server = request -> switch (request.method() + request.path()) {
+            case "GET/login" -> ok("<input type=password>", "PHPSESSID=1; Path=/");
+            case "POST/login" -> ok("Enter your code <input type=password name=x>");
+            case "POST/verify" -> found("/home");
+            default -> ok("welcome bob");
+        };
+        AuthFlowRunResult result = run(step("form", "GET", "https://app.test/login", ""), password("https://app.test/login"),
+                body(step("verify", "POST", "https://app.test/verify", ""), field), step("home", "GET", "https://app.test/home", ""));
+        return result.success() ? "" : field + " -> " + result.reason() + "\n";
+    }
+
+    @Test void theFieldsOfASecondFactor() {
+        assertEquals("", otp("otp=123456"), "control");
+        assertEquals("", otp("user%5Botp_attempt%5D=123456") + otp("token=123456") + otp("token-otp_token=123456") + otp("totpToken=123456") + otp("answer=rex")
+                + otp("{\"otpCode\":\"1\"}") + otp("--b\r\nContent-Disposition: form-data; name=\"otp\"\r\n\r\n123456\r\n--b--"));
+    }
 }

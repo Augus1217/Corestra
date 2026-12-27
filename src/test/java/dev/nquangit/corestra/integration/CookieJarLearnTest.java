@@ -1481,4 +1481,113 @@ class CookieJarLearnTest {
         run(row("bob", AccessTargetType.REQUEST_TEMPLATE, "t", ExpectedResult.DENY, TeardownConfig.none()));
         assertEquals(List.of("cA/A"), pairs);
     }
+
+    private HttpResponse receiveAs(int id, HttpRequest request, String raw) {
+        int was = lastId; lastId = id;
+        try { return receive(request, raw); } finally { lastId = was; }
+    }
+
+    private static final String SAVE = "POST /save HTTP/1.1\r\nHost: app.test\r\nContent-Length: 0\r\n\r\n", ME = "GET /me HTTP/1.1\r\nHost: app.test\r\n\r\n";
+
+    /** Session ended; a POST and a GET are both under way with it. The POST's answer comes first. */
+    @Test void aGetUnderWayWhileAPostLogsInIsResent() {
+        login();
+        logins.set(0);
+        HttpRequest post = live(SAVE); int postId = lastId;
+        HttpRequest get = live(ME); int getId = lastId;
+        server = request -> ok();
+        receiveAs(postId, post, redirect("/login"));
+        assertEquals(1, logins.get());
+        HttpResponse shown = receiveAs(getId, get, redirect("/login"));
+        assertEquals(200, shown.statusCode(), "the GET is not resent with the new session; " + messages(CorestraLog.Level.WARN));
+    }
+
+    /** Same, GET answered first: control. */
+    @Test void twoGetsUnderWayLogInOnce() {
+        login();
+        HttpRequest a = live("GET /a HTTP/1.1\r\nHost: app.test\r\n\r\n"); int aId = lastId;
+        HttpRequest get = live(ME); int getId = lastId;
+        server = request -> ok();
+        receiveAs(aId, a, redirect("/login"));
+        assertEquals(200, receiveAs(getId, get, redirect("/login")).statusCode());
+    }
+
+    /** POST re-login; the new session then really ends within 60 s; a GET could prove a login helps. */
+    @Test void aSessionThatEndsAgainWithinAMinuteIsRenewed() {
+        login();
+        logins.set(0);
+        receive(live(SAVE), redirect("/login"));
+        assertEquals(1, logins.get());
+        server = request -> ok();
+        HttpResponse shown = receive(live(ME), redirect("/login"));
+        assertEquals(2, logins.get(), "status shown " + shown.statusCode() + " " + messages(CorestraLog.Level.WARN));
+    }
+
+    @Test void aLoginThatRedirectsToItsOwnPage() {
+        loginFlow(answered(at("form", "GET", "app.test", "/login", ""), ok() + FORM),
+                answered(at("post", "POST", "app.test", "/login", PW), redirect("/login", "sid=1; Path=/")), at("home", "GET", "app.test", "/home", ""));
+        endKeepsStrangerOut("/me", "/login");
+    }
+
+    @Test void aFrontControllerBelowAnAuthFolder() {
+        loginFlow(answered(at("form", "GET", "app.test", "/auth/index.php", ""), ok() + FORM), answered(at("post", "POST", "app.test", "/auth/index.php", PW),
+                redirect("/auth/index.php?page=home", "sid=1; Path=/")));
+        assertEquals(0, storm("/auth/index.php?page=save", "/auth/index.php?page=users"));
+    }
+
+    @Test void anApiKeyInAQueryIsNoLogin() {
+        loginFlow(at("form", "GET", "app.test", "/login", ""), at("post", "POST", "app.test", "/login", PW),
+                answered(at("cfg", "GET", "app.test", "/api/config?key=pub1", ""), ok("sid=2; Path=/")));
+        assertFalse(keepsBob("GET /api/config?key=pub1 HTTP/1.1", "app.test"), "Bob's rolling cookie is lost " + messages(CorestraLog.Level.WARN));
+    }
+
+    @Test void theHostHeaderOfTheIdentityProviderGetsNoneOfItsCookies() {
+        jarOf("app=1; Domain=app.test; HostOnly; Path=/\nsid=SECRET; Domain=idp.test; HostOnly; Path=/");
+        assertEquals("app=1", cookieTo("app.test", "idp.test"));
+    }
+
+    @Test void aDenyRowWithOnlyTheLanguageWhileTheSessionIsElsewhere() {
+        jarOf("sid=bob; Domain=idp.test; HostOnly; Path=/\nlang=vi; Domain=app.test; HostOnly; Path=/");
+        server = request -> answer("403 Forbidden");
+        var row = run("bob", ExpectedResult.DENY, "/admin");
+        assertEquals(Verdict.REVIEW, row.verdict(), "sent " + sent);
+    }
+
+    /** 40 answers wait behind a holder: each late result reaches its own caller, in order, none lost. */
+    @Test void answersThatWaitKeepTheirOrderAndTheirCaller() throws Exception {
+        plainLogin("/login");
+        for (int round = 0; round < 30; round++) {
+            login();
+            long session = auth.storedSessions("bob");
+            var held = new java.util.concurrent.CountDownLatch(1);
+            var go = new java.util.concurrent.CountDownLatch(1);
+            Thread holder = new Thread(() -> auth.updateState("bob", old -> {
+                held.countDown();
+                try { go.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+                return old;
+            }));
+            holder.start();
+            held.await();
+            int n = 12;
+            var late = new java.util.concurrent.CountDownLatch(n);
+            var got = new java.util.concurrent.ConcurrentHashMap<Integer, Boolean>();
+            for (int i = 0; i < n; i++) {
+                int at = i;
+                auth.receivedCookies("bob", session, "GET", "app.test", "/a", 200, List.of("Set-Cookie: " + (i % 3 == 2 ? "sid=v" + (i - 1) : "sid=v" + i) + "; Path=/"), () -> ok(),
+                        result -> { got.put(at, result.changed()); late.countDown(); });
+            }
+            go.countDown();
+            assertTrue(late.await(5, java.util.concurrent.TimeUnit.SECONDS), "lost: " + got);
+            holder.join();
+            assertEquals("sid=v10", jar());
+            for (int i = 0; i < n; i++) assertEquals(i % 3 != 2, got.get(i), "answer " + i + " of " + got);
+        }
+    }
+
+    /** One path for every page below a folder called auth; the login form is the page without a name. */
+    @Test void theEndBelowAnAuthFolderIsSeen() {
+        loginFlow(answered(at("form", "GET", "app.test", "/auth/index.php", ""), ok() + FORM), answered(at("post", "POST", "app.test", "/auth/index.php", PW),
+                redirect("/auth/index.php?page=home", "sid=1; Path=/")));
+        endKeepsStrangerOut("/auth/index.php?page=me", "/auth/index.php");
+    }
 }

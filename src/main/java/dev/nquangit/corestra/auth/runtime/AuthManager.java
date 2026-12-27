@@ -294,7 +294,7 @@ public final class AuthManager {
         Queue<Runnable> waiting = answers.computeIfAbsent(actor.id(), ignored -> new ConcurrentLinkedQueue<>());
         waiting.add(() -> {
             try (LogTrace.Scope scope = LogTrace.open(trace)) { done.complete(changeCookies(actor, provider, login, method, host, target, responseHeaders, over)); }
-            catch (RuntimeException failed) { done.completeExceptionally(failed); }
+            catch (Throwable failed) { done.completeExceptionally(failed); }
         });
         if (!lockedAtOnce(lock)) { // Burp's response thread never waits for a login or keep-alive; of a login that succeeds the change is dropped
             Thread.ofVirtual().name("corestra-cookies").start(() -> {

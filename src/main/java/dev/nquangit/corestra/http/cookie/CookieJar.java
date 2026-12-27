@@ -202,9 +202,13 @@ public final class CookieJar {
         return own.stream().filter(cookie -> cookie.live(now) && (!named || IDENTITY.isIdentityCookie(cookie.name)));
     }
 
-    /** Cookies an app sets for a moment beside its session, whatever else their name says: {@code login_redirect}, {@code auth_state}, {@code session_flash}. */
+    /**
+     * Cookies an app sets beside its session, whatever else their name says: for a moment ({@code login_redirect}, {@code auth_state},
+     * {@code session_flash}), for taste ({@code lang}, {@code theme}) or for statistics.
+     */
     private static final java.util.regex.Pattern HELPER = java.util.regex.Pattern.compile("(?i:redirect|return|nonce|flash|csrf|xsrf|(?<![a-z])state(?![a-z])"
-            + "|(?<![a-z])next(?![a-z]|[-_.]?(auth|sess|sid)))|[a-z]State(?![a-z])");
+            + "|(?<![a-z])next(?![a-z]|[-_.]?(auth|sess|sid)))|[a-z]State(?![a-z])"
+            + "|(?i:^(?:.*[._-])?(?:lang(?:uage)?|locale|theme|time-?zone|tz|currency|country)$|^_(?:ga|gid|gat|gcl|fbp|fbc)(?![a-z])|consent|^_*utm)");
 
     /** Names of every cookie it knows, deleted ones too. */
     public Set<String> names() {
@@ -226,7 +230,7 @@ public final class CookieJar {
         if (connected == null || connected.isBlank()) return named;
         List<Cookie> here = session(connected, 0L), there = session(named, 0L);
         return here.isEmpty() && there.isEmpty() ? names(connected).isEmpty() ? named : connected
-                : there.size() > here.size() && there.containsAll(here) ? named : connected;
+                : there.size() > here.size() && there.containsAll(here) && names(named).containsAll(names(connected)) ? named : connected;
     }
 
     /** The session cookies that belong to {@code host}, on any path. */

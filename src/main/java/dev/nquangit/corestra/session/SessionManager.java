@@ -1959,13 +1959,14 @@ public final class SessionManager {
                     "Session '" + profile.name() + "': " + lost + " (HTTP " + statusCode
                             + (takeAgain.isEmpty() ? "); retry policy is NO_RETRY" : "). " + takeAgain));
         }
+        boolean resend = live.policy().allowsResend(request.method());
         String again = profile.id() + " " + rule;
-        if (redirected && clock.millis() - redirectLogins.getOrDefault(again, Long.MIN_VALUE / 2) < PAGE_OF_THE_APP_MILLIS) {
+        // a request that is resent shows whether a login helps, and one that carried the session before that login says nothing about it
+        if (redirected && !resend && before == expectedAuthenticationGeneration && clock.millis() - redirectLogins.getOrDefault(again, Long.MIN_VALUE / 2) < PAGE_OF_THE_APP_MILLIS) {
             String message = "Session '" + profile.name() + "': no other login, the target redirects to " + rule + " right after one too";
             log(CorestraLog.Level.WARN, source, message + ". If that page is part of the app, the session is fine; if not, the login does not help", details);
             return new LiveAuthRecovery(LiveAuthRecovery.Outcome.POLICY_NO_RETRY, false, message);
         }
-        boolean resend = live.policy().allowsResend(request.method());
         String notResent = "not resent: " + request.method() + " is not in the resend methods of " + live.owner();
 
         ReentrantLock lock = lockFor(profile.id());
@@ -2001,7 +2002,7 @@ public final class SessionManager {
                                 + " failed: " + failure);
             }
             log(CorestraLog.Level.INFO, source, "Re-login succeeded", details);
-            if (redirected && !resend) redirectLogins.put(again, clock.millis()); // a resent request shows itself whether the login helped
+            if (redirected && !resend) redirectLogins.put(again, clock.millis());
             if (health.reloginSucceeded(profile.id(), clock.millis())) {
                 String problem = SessionHealth.MAX_RELOGINS_PER_WINDOW + " re-logins within a minute: " + (redirected
                         ? "the target may redirect to " + rule + " although the user is logged in"
