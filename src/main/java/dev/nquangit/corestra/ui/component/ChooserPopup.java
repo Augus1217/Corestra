@@ -51,6 +51,9 @@ import java.util.stream.Stream;
  * ← or Backspace on an empty filter goes back; typing at a level also searches every level below it).
  */
 public final class ChooserPopup {
+    /** While a picked row runs: what had the focus before the popup opened (the filter is gone by then), else null. */
+    static Component pickedFrom;
+
     /** Longest detail shown in a row; the filter still searches the full text. */
     public static final int MAX_DETAIL_CHARS = 60;
     private static final int MAX_VISIBLE_ROWS = 10;
@@ -293,6 +296,7 @@ public final class ChooserPopup {
         };
         refill.run();
 
+        Component before = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
         Runnable back = () -> {
             if (path.isEmpty()) return;
             path.removeLast();
@@ -309,7 +313,14 @@ public final class ChooserPopup {
                 return;
             }
             popup.setVisible(false);
-            SwingUtilities.invokeLater(chosen.option().onPick());
+            SwingUtilities.invokeLater(() -> {
+                pickedFrom = before;
+                try {
+                    chosen.option().onPick().run();
+                } finally {
+                    pickedFrom = null;
+                }
+            });
         };
         crumb.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) { back.run(); }

@@ -780,6 +780,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   is `setFocusable(false)` and the list has a key for it (step list: arrows, Home, End, Space). Check with `docs/mockups/ui-contract/focus.sh <classes>` (local).
   `ViewRail` is one stop (`keyItem`; names out while focused); `ViewRail.tabViews()` feeds the palette's "Open <view> · <tab>", `show(name)` selects the view's own tab. Dialog buttons are
   `StyledButton`s (`MessageDialogs.okCancel`, `showOptionDialog`): Burp's plain ones show no focus. `WrappedText` is focusable only while pressed with the mouse.
+  A closed drawer returns the focus (`OverlayHost.focusContent`; `ChooserPopup.pickedFrom` = the owner before the popup, else the tab's first stop). Burp shows its ring on lists and tables only after Tab, not after a click.
 - Painted cards/rows (Authentication lists) have no whole-cell tooltip: the paint code names hot spots via
   `ui.component.PaintedHints` (`add`, `clipped`; `at` re-runs the paint on a scratch image so spots match the screen;
   lists call `PaintedHints.inList`). Hints only where something is not written out (pill detail, chip meaning, clipped
