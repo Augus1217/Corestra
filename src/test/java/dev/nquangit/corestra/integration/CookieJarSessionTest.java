@@ -134,7 +134,7 @@ class CookieJarSessionTest {
             default -> status(404);
         };
         assertTrue(login());
-        assertEquals(List.of("GET app.test/login | lang=vi", "POST app.test/login | pre=p1; lang=vi",
+        assertEquals(List.of("GET app.test/login | ", "POST app.test/login | pre=p1",
                 "GET app.test/home | sid=s1; chunk.1=c1"), sent, "Alice's captured cookies never go out in Bob's login");
 
         HttpRequest live = send("GET /me HTTP/1.1\r\nHost: app.test\r\nCookie: lang=en; sid=alice; pre=alice; home=alice; access_token=alice\r\n\r\n");

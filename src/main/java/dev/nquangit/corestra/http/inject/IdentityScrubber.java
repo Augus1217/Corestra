@@ -66,6 +66,8 @@ public final class IdentityScrubber {
     /** Login cookies of common platforms that hold none of those words; the number is a chunk of a long cookie. */
     private static final Pattern PLATFORM_LOGIN_COOKIE = Pattern.compile("\\.aspxauth|\\.aspnetcore\\.cookies(c\\d+)?"
             + "|\\.aspnet\\.applicationcookie(c\\d+)?|fedauth\\d*|rtfa|ltpatoken2?|mysapsso2|wordpress_(logged_in|sec)_.+");
+    private static final Pattern BOT_PROTECTION_COOKIE = Pattern.compile("(?i)cf_clearance|__cf_bm|_abck|bm_sz|ak_bmsc|datadome|aws-waf-token"
+            + "|incap_ses_.*|visid_incap_.*|reese84");
 
     private final Set<String> headerNames;
     private final Set<String> queryParameterNames;
@@ -373,6 +375,11 @@ public final class IdentityScrubber {
             }
         }
         return false;
+    }
+
+    /** Whether a cookie belongs to a bot protection service (Cloudflare, Akamai, DataDome, AWS WAF, Imperva): it lets a browser in, not a user. */
+    public static boolean isBotProtection(String cookieName) {
+        return BOT_PROTECTION_COOKIE.matcher(cookieName).matches();
     }
 
     private String scrubQuery(String pathAndQuery) {
