@@ -22,6 +22,7 @@ import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.flow.FlowStep;
 import dev.nquangit.corestra.flow.StoredRequestTemplate;
 import dev.nquangit.corestra.flow.control.StepActionType;
+import dev.nquangit.corestra.flow.execution.FlowCookies;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 
@@ -113,7 +114,9 @@ public final class AuthProviderFlowAnalyzer {
                             + "Add one under Failure & retry; Status 401 is the usual one."));
         }
 
-        List<AuthInjectionSuggestion> suggestions = suggestions(outputs);
+        FlowDefinition login = selected.get(AuthFlowPurpose.LOGIN);
+        if (provider.keepsCookies()) cookieIssues(provider, login, outputs, issues);
+        List<AuthInjectionSuggestion> suggestions = suggestions(outputs, provider.keepsCookies(), login == null ? 0 : cookiesAfter(login));
         return new AuthProviderFlowAnalysis(outputs, List.copyOf(requiredInputs), suggestions, issues);
     }
 
@@ -425,9 +428,49 @@ public final class AuthProviderFlowAnalyzer {
         }
     }
 
-    private List<AuthInjectionSuggestion> suggestions(List<AuthFlowOutput> outputs) {
+    /** What "All cookies" makes pointless, or cannot do with this login. */
+    private static void cookieIssues(AuthProvider provider, FlowDefinition login, List<AuthFlowOutput> outputs, List<AuthProviderFlowIssue> issues) {
+        for (AuthInjectionRule rule : provider.injectionRules()) {
+            if (rule.enabled() && rule.location() == AuthInjectionLocation.COOKIE && outputs.stream().anyMatch(output ->
+                    output.extractorType() == ExtractRule.ExtractorType.COOKIE && output.sourceSelector().equals(rule.target())
+                            && rule.valueTemplate().strip().equals("{{auth." + output.key() + "}}"))) {
+                issues.add(new AuthProviderFlowIssue(Severity.WARNING, "Cookie " + rule.target() + " has its own rule",
+                        "'All cookies' sends it already, with the newest value. Rule '" + rule.name() + "' wins over that and sends the value"
+                                + " read at login, also after the server changed the cookie: turn it off or remove it."));
+            }
+        }
+        if (login == null) return;
+        List<List<String>> answers = login.steps().stream().filter(FlowStep::enabled)
+                .map(step -> FlowCookies.capturedHeaders(step.lastResponseRaw())).filter(headers -> !headers.isEmpty()).toList();
+        if (!answers.isEmpty() && answers.stream().noneMatch(CookieJar::sets)) {
+            issues.add(new AuthProviderFlowIssue(Severity.WARNING, "The captured login sets no cookie",
+                    "'All cookies' sends what the login's answers set, and no captured answer of flow '" + login.name()
+                            + "' has a Set-Cookie header. If the browser was logged in already, capture the login again in a private window;"
+                            + " if the session is a token, use a header rule."));
+        }
+    }
+
+    /** How many cookies a browser holds after the captured login. */
+    private static long cookiesAfter(FlowDefinition login) {
+        CookieJar jar = CookieJar.EMPTY;
+        for (FlowStep step : login.steps()) {
+            if (!step.enabled()) continue;
+            StoredRequestTemplate request = step.requestTemplate();
+            // 2000-01-01: the capture may be old, its cookies had not ended then; a deletion is dated 1970
+            jar = jar.received(request.host(), request.pathAndQuery(), FlowCookies.capturedHeaders(step.lastResponseRaw()), 946_684_800_000L);
+        }
+        return jar.text().lines().filter(line -> !line.endsWith("; Removed")).count();
+    }
+
+    private List<AuthInjectionSuggestion> suggestions(List<AuthFlowOutput> outputs, boolean keepsCookies, long cookies) {
         LinkedHashMap<String, AuthInjectionSuggestion> suggestions = new LinkedHashMap<>();
+        boolean allCookies = keepsCookies || cookies > 1;
+        if (allCookies) {
+            suggestions.put("", new AuthInjectionSuggestion(AuthInjectionLocation.COOKIE_JAR, "", "{{auth." + CookieJar.KEY + "}}",
+                    "Every cookie the login sets"));
+        }
         for (AuthFlowOutput output : outputs) {
+            if (allCookies && output.extractorType() == ExtractRule.ExtractorType.COOKIE) continue;
             String lower = output.key().toLowerCase(Locale.ROOT);
             AuthInjectionSuggestion suggestion = null;
             if (output.extractorType() == ExtractRule.ExtractorType.COOKIE && !output.sourceSelector().isBlank()) {

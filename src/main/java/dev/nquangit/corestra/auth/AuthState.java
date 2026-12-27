@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import dev.nquangit.corestra.http.cookie.CookieJar;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -153,6 +155,14 @@ public final class AuthState {
                 && Objects.equals(variables, that.variables)
                 && Objects.equals(headers, that.headers)
                 && Objects.equals(cookies, that.cookies);
+    }
+
+    /** {@code variables} without the cookie jar: it is a list of cookies, no value a header or rule can hold. */
+    public static Map<String, String> withoutCookieJar(Map<String, String> variables) {
+        if (!variables.getOrDefault(CookieJar.KEY, "").contains("; Path=")) return variables; // someone's own variable of that name
+        LinkedHashMap<String, String> named = new LinkedHashMap<>(variables);
+        named.remove(CookieJar.KEY);
+        return named;
     }
 
     /**

@@ -530,6 +530,20 @@ class SessionFlowBindingTest {
         assertTrue(StoppedResponse.is(ManualTestMessages.response(answer)));
     }
 
+    @Test void allCookiesOfTheRequestAreTheSessionOfTheRunOnItsOwnHostAndNameItsUser() throws Exception {
+        wireRequestSession(new AuthInjectionRule("all", "All cookies", true, AuthInjectionLocation.COOKIE_JAR, "", "{{auth.cookieJar}}", AuthInjectionMode.OVERRIDE));
+        access.saveAuthProfile(user("alice", "a", "sid=A; Domain=api.test; HostOnly; Path=/\nlang=vi; Path=/"));
+        access.saveAuthProfile(user("bob", "b", "sid=B; Domain=api.test; HostOnly; Path=/\nlang=vi; Path=/"));
+        flows.add(flow(step("before", "api.test"), needsPin(liveFromRequest().triggerRule())));
+        var action = dispatchRaw(80, header("Host", "api.test"), header("Cookie", "lang=en; sid=B"));
+        assertEquals(RequestAction.CONTINUE, action.action(), stopped.toString());
+        assertEquals("bob-pin", action.request().headerValue("X-Pin"), "known by the session cookie, not by the language");
+        assertEquals("lang=en; sid=B", action.request().headerValue("Cookie"));
+        assertEquals("lang=en; sid=B", sent.getFirst().headerValue("Cookie"));
+        assertEquals(RequestAction.SPOOF_RESPONSE, dispatchRaw(81, header("Host", "api.test")).action());
+        assertTrue(answers.getLast().contains("no cookies"), answers.getLast());
+    }
+
     // ── Auth Profile "Same user as the session" ──
 
     private static FlowStep needsPin(StepTriggerRule rule) {
@@ -542,6 +556,10 @@ class SessionFlowBindingTest {
     private static AuthProfile user(String name, String token) {
         return new AuthProfile(name, name, "", "provider", Map.of("pin", name + "-pin"),
                 new AuthState(Map.of("token", token), Map.of(), Map.of(), 5000, 100), true);
+    }
+    private static AuthProfile user(String name, String token, String jar) {
+        return new AuthProfile(name, name, "", "provider", Map.of("pin", name + "-pin"),
+                new AuthState(Map.of("token", token, "cookieJar", jar), Map.of(), Map.of(), 5000, 100), true);
     }
 
     @Test void sameUserIsTheOneWhoseStoredTokenTheRequestCarriesAndNeverGuessed() {

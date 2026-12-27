@@ -302,4 +302,17 @@ public final class CookieJar {
     @Override public String toString() {
         return "CookieJar" + cookies.stream().map(Cookie::name).toList();
     }
+
+    /**
+     * This jar once the user's browser was seen sending these header lines to {@code host}: its cookies replace the ones held for
+     * that host. Kept: other hosts' cookies, one for every host the request does not carry, and what the server deleted.
+     */
+    public CookieJar taken(String host, List<String> headers) {
+        CookieJar shown = ofRequest(host, headers);
+        Set<String> names = shown.names();
+        List<Cookie> next = new ArrayList<>(cookies.stream().filter(cookie -> !cookie.goesTo(bare(host), cookie.path)
+                || !names.contains(cookie.name) && (cookie.domain.isEmpty() || cookie.expiresAt == REMOVED)).toList());
+        next.addAll(shown.cookies);
+        return new CookieJar(next);
+    }
 }
