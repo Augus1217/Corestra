@@ -25,11 +25,16 @@ public final class ManualRunProgress {
     private boolean finished;
     private String lastStarted;
     private String stoppedBefore;
+    private String ended;
+    private final String runId;
     private final Map<String, Integer> order = new HashMap<>();
 
     /** Resets colors for a new explicit selected-step/range/full-flow run. */
-    public ManualRunProgress(FlowDefinition flow, int first, int last, boolean singleStep) {
-        flowId = flow.id();
+    public ManualRunProgress(FlowDefinition flow, int first, int last, boolean singleStep) { this(flow, first, last, singleStep, ""); }
+
+    /** Same, for the run {@code runId}: tells its answers from those of an earlier run ({@link #earlier}). */
+    public ManualRunProgress(FlowDefinition flow, int first, int last, boolean singleStep, String runId) {
+        flowId = flow.id(); this.runId = runId;
         for (int i = 0; i < flow.steps().size(); i++) {
             var step = flow.steps().get(i); boolean enabled = i >= first && i <= last && (singleStep || step.enabled());
             states.put(step.id(), Status.initial(enabled)); order.put(step.id(), i); if (enabled) scheduled.add(step.id());
@@ -70,6 +75,10 @@ public final class ManualRunProgress {
     }
     /** Name of the step whose breakpoint ended this actor; null when it was not stopped at one. */
     public String stoppedBefore() { return stoppedBefore; }
+    /** True when this run was to send {@code stepId} but {@code answerRunId}, the run of its newest answer, is another one. */
+    public boolean earlier(String stepId, String answerRunId) { return scheduled.contains(stepId) && !runId.equals(answerRunId); }
+    /** This actor ended before the end of its range without a failed request (a Stop flow action); {@code how} as {@link ManualLaneRunner.Ended#how}. */
+    public void markEnded(String how) { ended = how; }
     /** Prevents stale events changing a completed run; unstarted steps remain gray. */
     public void finish(boolean cancelled) {
         if (finished) return; finished = true;
@@ -84,11 +93,15 @@ public final class ManualRunProgress {
         for (State severe : List.of(State.FAILED, State.RUNNING, State.STOPPED)) if (scheduledStates.contains(severe)) return severe;
         return !scheduledStates.isEmpty() && scheduledStates.stream().allMatch(s -> s == State.COMPLETED) ? State.COMPLETED : State.NOT_RUN;
     }
-    /** Compact text for an actor chip: "done/total" while running, else "3✓ 1✗ 1■" (zero counts left out), "—" when nothing ran. */
+    /**
+     * Compact text for an actor chip: "done/total" while running, else "3✓ 1✗ 1■" (zero counts left out), "3✓ ended" when a
+     * Stop flow action ended it early, "—" when nothing ran.
+     */
     public String shortSummary() {
         long done = count(State.COMPLETED), failed = count(State.FAILED), stopped = count(State.STOPPED);
         if (count(State.RUNNING) > 0) return done + "/" + scheduled.size();
-        String text = ((done == 0 ? "" : done + "✓ ") + (failed == 0 ? "" : failed + "✗ ") + (stopped == 0 ? "" : stopped + "■")).strip();
+        String text = ((done == 0 ? "" : done + "✓ ") + (failed == 0 ? "" : failed + "✗ ") + (stopped == 0 ? "" : stopped + "■ ")
+                + (ended == null ? "" : "ended")).strip();
         return text.isEmpty() ? "—" : text;
     }
     /** " · step 3 of 12" for the step started last; empty before the first one and for a single step. */
@@ -101,6 +114,7 @@ public final class ManualRunProgress {
         long done = scheduled.stream().filter(id -> states.get(id).state() == State.COMPLETED).count();
         long failed = scheduled.stream().filter(id -> states.get(id).state() == State.FAILED).count();
         long stopped = scheduled.stream().filter(id -> states.get(id).state() == State.STOPPED).count();
-        return done + "/" + scheduled.size() + " done" + (failed == 0 ? "" : " · " + failed + " failed") + (stopped == 0 ? "" : " · " + stopped + " stopped");
+        return done + "/" + scheduled.size() + " done" + (failed == 0 ? "" : " · " + failed + " failed") + (stopped == 0 ? "" : " · " + stopped + " stopped")
+                + (ended == null ? "" : " · " + ended);
     }
 }

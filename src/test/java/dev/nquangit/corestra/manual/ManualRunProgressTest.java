@@ -79,4 +79,18 @@ class ManualRunProgressTest {
         assertEquals(SKIPPED, progress.snapshot().get("off").state(), "outside-range state stays unchanged");
         assertEquals("Disabled or outside the selected range", progress.snapshot().get("off").detail());
     }
+
+    @Test void anAnswerOfAnotherRunIsEarlierOnlyForAStepThisRunWasToSend() {
+        var progress = new ManualRunProgress(flow(), 0, 1, false, "run-2");
+        assertFalse(progress.earlier("one", "run-2"));
+        assertTrue(progress.earlier("one", "run-1"));
+        assertFalse(progress.earlier("three", "run-1"), "outside the range nothing newer was expected");
+    }
+
+    @Test void aLaneThatAStopActionEndedSaysSo() {
+        var progress = new ManualRunProgress(flow(), 0, 2, false);
+        progress.markEnded("ended at step 1 · one: Flow stopped by action 'Refused'");
+        assertEquals("ended", progress.shortSummary());
+        assertTrue(progress.summary().endsWith(" · ended at step 1 · one: Flow stopped by action 'Refused'"), progress.summary());
+    }
 }

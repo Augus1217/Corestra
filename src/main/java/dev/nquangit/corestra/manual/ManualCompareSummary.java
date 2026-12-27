@@ -59,12 +59,16 @@ public final class ManualCompareSummary {
                 out.append('\n');
             }
         }
-        out.append("\n_Groups are equality classes of status and body after ignore rules (* = equal only because of them); marks are the tester's own._\n");
+        out.append("\n_Groups are equality classes of status and body after ignore rules (* = equal only because of them); \"earlier run\" = the actor's last run did not send that step; marks are the tester's own._\n");
         return out.toString();
     }
 
-    /** "200 1262 B [B] seen 5", "302 → /login [E]", or "—". */
+    /** "200 1262 B [B] seen 5", "302 → /login [E]", "200 90 B [A] (earlier run)", or "—". */
     public static String cellText(ManualLaneMatrix.Cell cell) {
+        return cell == null || !cell.earlier() ? answer(cell) : answer(cell) + " (earlier run)";
+    }
+
+    private static String answer(ManualLaneMatrix.Cell cell) {
         if (cell == null || cell.missing()) return cell == null || cell.problem().isEmpty() ? "—" : cell.problem();
         String text = cell.status() + (cell.redirect().isEmpty() ? " " + cell.size() + " B" : " → " + cell.redirect())
                 + (cell.binary() ? " binary" : "") + (cell.group().isEmpty() ? "" : " [" + cell.groupLabel() + "]");

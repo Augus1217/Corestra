@@ -1220,4 +1220,29 @@ class ManualTestingPanelTest {
             assertEquals("id", model.getValueAt(0, 0));
         });
     }
+
+    @Test void anAnswerTheLastRunDidNotBringIsShownAsEarlierRun() throws Exception {
+        SwingUtilities.invokeAndWait(() -> { copy(); invokeRun(2); }); waitIdle();
+        String flow = manual.activeFlow().id(), first = manual.activeFlow().steps().get(0).id(), second = manual.activeFlow().steps().get(1).id();
+        String laneId = lane(0).id();
+        SwingUtilities.invokeAndWait(() -> {
+            assertFalse(panel.laneResults(flow).get(laneId).get(second).earlier());
+            manual.setSelectedStep(manual.activeFlow().steps().get(1));
+            assertFalse(field("renderedInfoRight", JLabel.class).isVisible());
+            breakpointButton(1).doClick();
+            panel.pauseHandlers = (f, onSwaps) -> pause -> ManualLaneRunner.Decision.of(ManualLaneRunner.Action.STOP);
+            invokeRun(2);
+        });
+        waitIdle();
+        SwingUtilities.invokeAndWait(() -> {
+            var results = panel.laneResults(flow).get(laneId);
+            assertFalse(results.get(first).earlier());
+            assertTrue(results.get(second).earlier(), "the run stopped before this step");
+            manual.setSelectedStep(manual.activeFlow().steps().get(1));
+            var info = field("renderedInfoRight", JLabel.class);
+            assertTrue(info.isVisible() && info.getText().matches("\\d\\d:\\d\\d:\\d\\d"), info.getText());
+            manual.setSelectedStep(manual.activeFlow().steps().get(0));
+            assertFalse(info.isVisible());
+        });
+    }
 }

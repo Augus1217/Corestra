@@ -53,6 +53,8 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     private final JComboBox<String> rightView = new JComboBox<>(new String[]{"Response", "Rendered"});
     private final JLabel rightTitle = new JLabel("Response");
     private final JLabel renderedInfoLeft = new JLabel(), renderedInfoRight = new JLabel();
+    /** Time of the shown response when the last run did not send its step, so an earlier run got it; "" otherwise. */
+    private String earlierResponse = "", renderedInfo = "";
     private final JPanel leftCards = new JPanel(new CardLayout()), rightCards = new JPanel(new CardLayout());
     private final JButton targetButton = StyledButton.neutral("Target…");
     /** Shown while a manual send waits for a fresh TOTP code; sends now with the current code instead. */
@@ -276,7 +278,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         leftView.setSelectedItem(Objects.requireNonNullElse(prefs.getString(LEFT_VIEW_PREF), "Template"));
         rightView.setRenderer(new DefaultListCellRenderer() { // the title beside it already says Response
             @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
-                return super.getListCellRendererComponent(list, "Response".equals(value) ? "Last run" : value, index, selected, focus);
+                return super.getListCellRendererComponent(list, !"Response".equals(value) ? value : earlierResponse.isEmpty() ? "Last run" : "Earlier run", index, selected, focus);
             }
         });
         rightView.setSelectedItem(Objects.requireNonNullElse(prefs.getString(RIGHT_VIEW_PREF), "Response"));
@@ -1104,7 +1106,10 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
             names.put(lane.id(), lane.name());
         }
         Map<String, ManualRunProgress> progress = new LinkedHashMap<>();
-        for (var lane : chosen) { var p = new ManualRunProgress(flow, first, last, singleStep); progress.put(lane.id(), p); progressByLane.put(new LaneKey(flow.id(), lane.id()), p); }
+        for (var input : inputs) {
+            var p = new ManualRunProgress(flow, first, last, singleStep, input.runId());
+            progress.put(input.laneId(), p); progressByLane.put(new LaneKey(flow.id(), input.laneId()), p);
+        }
         // Forget runs the (bounded) Flow Log no longer holds; only one manual run is active at a time.
         var logged = log.snapshot().stream().map(FlowExecutionLog.Entry::runId).collect(java.util.stream.Collectors.toSet());
         runLanes.keySet().retainAll(logged); runAccounts.keySet().retainAll(logged);
@@ -1230,7 +1235,10 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
                 boolean failedSteps = records.stream().anyMatch(r -> !r.success());
                 boolean rendered = !records.isEmpty() && records.getLast().failureType() == ExecutionFailureType.RENDERED;
                 String stoppedBefore = progress.get(o.laneId()).stoppedBefore();
-                text = stoppedBefore != null ? "Stopped at breakpoint before ‘" + stoppedBefore + "’ after " + requests(records.size())
+                // A Stop flow action ends the run without an error, but not at the end of the range.
+                String ended = stoppedBefore == null && o.outcome().result().success() ? ManualLaneRunner.howEnded(flow, o) : null;
+                if (ended != null) progress.get(o.laneId()).markEnded(ended);
+                text = ended != null ? "E" + ended.substring(1) + ", after " + requests(records.size()) : stoppedBefore != null ? "Stopped at breakpoint before ‘" + stoppedBefore + "’ after " + requests(records.size())
                         : rendered ? "Rendered, not sent" + (records.size() > 1 ? " (after " + requests(records.size() - 1) + ")" : "") + "; see Rendered view"
                         : o.outcome().result().success() ? DONE + (failedSteps ? " with failed steps" : "") + ", " + requests(records.size())
                         : "FAILED: " + o.outcome().result().failureMessage();
@@ -1248,7 +1256,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         progress.values().forEach(p -> p.finish(cancelled.get()));
         showProgress(); showResponse(); refreshLanes();
         status(cancelled.get() && outcomes.stream().allMatch(o -> o.outcome() != null) ? "Stopped. Review the log; a request already sent cannot be recalled."
-                : String.join(" · ", parts), outcomes.stream().anyMatch(o -> o.outcome() == null || progress.get(o.laneId()) != null && progress.get(o.laneId()).overall() == ManualRunProgress.State.FAILED));
+                : String.join(" · ", parts), outcomes.stream().anyMatch(o -> o.outcome() == null || o.failure() != null || progress.get(o.laneId()) != null && progress.get(o.laneId()).overall() == ManualRunProgress.State.FAILED));
         resultFlow = flow.id();
     }
     private static final String DONE = "Completed";
@@ -1270,7 +1278,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         for (var lane : lanes(flow.id())) {
             Map<String, ManualLaneMatrix.Exchange> exchanges = new LinkedHashMap<>();
             results.getOrDefault(lane.id(), Map.of()).forEach((stepId, result) -> exchanges.put(stepId,
-                    new ManualLaneMatrix.Exchange(result.request(), result.response(), result.durationMillis(), result.completedAt(), result.problem())));
+                    new ManualLaneMatrix.Exchange(result.request(), result.response(), result.durationMillis(), result.completedAt(), result.problem(), result.earlier())));
             data.add(new ManualLaneMatrix.Lane(lane.id(), lane.name(), exchanges,
                     ManualSeenValues.beforeSwaps(laneState(flow.id(), lane.id()).variables(), lane.id(), swapEvents(flow.id()))));
         }
@@ -1445,19 +1453,33 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         response.setResponse(HttpResponse.httpResponse(entry.map(FlowExecutionLog.Entry::response).orElse("")));
         if (response.uiComponent() instanceof JComponent component)
             component.setToolTipText(Tooltips.text(entry.map(e -> e.success() ? "Last response" : e.errorMessage()).orElse("No retained response for this step")));
+        var progress = progressByLane.get(key);
+        earlierResponse = entry.filter(e -> progress != null && progress.earlier(e.stepId(), e.runId())).map(e -> clock(e.completedAtEpochMillis())).orElse("");
         var latest = entries.stream().findFirst();
         String raw = latest.map(FlowExecutionLog.Entry::request).orElse("");
         for (var editor : List.of(renderedLeft, renderedRight)) editor.setRequest(HttpRequest.httpRequest(raw));
-        String info = latest.map(ManualTestingPanel::renderedLabel).orElse("No prepared request yet: Run or Render this step");
-        renderedInfoLeft.setText(info); renderedInfoRight.setText(info);
+        renderedInfo = latest.map(ManualTestingPanel::renderedLabel).orElse("No prepared request yet: Run or Render this step");
+        renderedInfoLeft.setText(renderedInfo);
+        showRightInfo();
+    }
+    /** Beside the right combo: where the prepared request came from, or that the last run did not bring this response. */
+    private void showRightInfo() {
+        boolean rendered = "Rendered".equals(rightView.getSelectedItem());
+        renderedInfoRight.setText(rendered ? renderedInfo : earlierResponse);
+        renderedInfoRight.setToolTipText(rendered || earlierResponse.isEmpty() ? null : "The last run did not send this step. This answer is from an earlier run.");
+        renderedInfoRight.setVisible(rendered || !earlierResponse.isEmpty());
+        rightView.revalidate(); rightView.repaint(); // "Last run" or "Earlier run"
+    }
+    private static String clock(long epochMillis) {
+        return java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss").format(java.time.LocalTime.ofInstant(
+                java.time.Instant.ofEpochMilli(epochMillis), java.time.ZoneId.systemDefault()));
     }
     static boolean isRenderOnly(FlowExecutionLog.Entry entry) {
         return !entry.success() && entry.errorMessage().startsWith(StepExecutor.RENDERED_MESSAGE);
     }
     /** Where the shown prepared request came from: sent (with status) or render-only, and when. */
     static String renderedLabel(FlowExecutionLog.Entry entry) {
-        String time = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss").format(java.time.LocalTime.ofInstant(
-                java.time.Instant.ofEpochMilli(entry.startedAtEpochMillis()), java.time.ZoneId.systemDefault()));
+        String time = clock(entry.startedAtEpochMillis());
         if (isRenderOnly(entry)) return "Rendered, not sent · " + time;
         if (entry.request().isEmpty()) return "Not retained (over the Flow Log size limit) · " + time;
         return "Sent " + time + (entry.statusCode() > 0 ? " · " + entry.statusCode() : " · no response");
@@ -1466,7 +1488,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         String left = (String) leftView.getSelectedItem(), right = (String) rightView.getSelectedItem();
         ((CardLayout) leftCards.getLayout()).show(leftCards, left); ((CardLayout) rightCards.getLayout()).show(rightCards, right);
         rightTitle.setText("Rendered".equals(right) ? "Request" : "Response");
-        renderedInfoLeft.setVisible("Rendered".equals(left)); renderedInfoRight.setVisible("Rendered".equals(right));
+        renderedInfoLeft.setVisible("Rendered".equals(left)); showRightInfo();
         prefs.setString(LEFT_VIEW_PREF, left); prefs.setString(RIGHT_VIEW_PREF, right);
     }
     /** Ctrl+Alt+L: Template│Response → Template│Rendered → Rendered│Response → … */
@@ -1526,7 +1548,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     /** A lane of a flow; the key of all per-lane runtime state. */
     record LaneKey(String flowId, String laneId) { }
     /** Latest retained exchange and status of one step for one lane (raw values). */
-    record LaneStepResult(String request, String response, ManualRunProgress.Status status, long durationMillis, long completedAt, String problem) { }
+    record LaneStepResult(String request, String response, ManualRunProgress.Status status, long durationMillis, long completedAt, String problem, boolean earlier) { }
 
     List<ManualLane> lanes(String flowId) { return laneCache.computeIfAbsent(flowId, laneStore::lanes); }
     private Optional<ManualLane> lane(String flowId, String laneId) { return lanes(flowId).stream().filter(l -> l.id().equals(laneId)).findFirst(); }
@@ -1546,7 +1568,8 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
             for (var e : entries) if (flowId.equals(e.flowId()) && !e.stepId().isEmpty()
                     && !dev.nquangit.corestra.flow.execution.StepExecutor.RENDERED_MESSAGE.equals(e.errorMessage()) // a render hides no real answer
                     && key.equals(runLanes.get(e.runId())))
-                steps.putIfAbsent(e.stepId(), new LaneStepResult(e.request(), e.response(), statuses.get(e.stepId()), e.durationMillis(), e.completedAtEpochMillis(), e.errorMessage()));
+                steps.putIfAbsent(e.stepId(), new LaneStepResult(e.request(), e.response(), statuses.get(e.stepId()), e.durationMillis(), e.completedAtEpochMillis(), e.errorMessage(),
+                        progress != null && progress.earlier(e.stepId(), e.runId())));
             out.put(lane.id(), steps);
         }
         return out;

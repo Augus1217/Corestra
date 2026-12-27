@@ -17,6 +17,7 @@ public final class ManualSwapModel {
 
     private final String stepId;
     private final List<String> laneIds;
+    private final List<ManualLaneRunner.Ended> ended;
     private final List<String> usedKeys;
     private final Map<String, Map<String, String>> original = new LinkedHashMap<>();
     private final Map<String, Map<String, String>> current = new LinkedHashMap<>();
@@ -26,6 +27,7 @@ public final class ManualSwapModel {
     public ManualSwapModel(ManualLaneRunner.Pause pause) {
         stepId = pause.nextStep().id();
         usedKeys = usedKeys(pause.nextStep());
+        ended = List.copyOf(pause.ended());
         laneIds = pause.lanes().stream().map(s -> s.lane().laneId()).toList();
         for (var snapshot : pause.lanes()) {
             original.put(snapshot.lane().laneId(), Map.copyOf(snapshot.lane().variables()));
@@ -42,6 +44,8 @@ public final class ManualSwapModel {
 
     public String stepId() { return stepId; }
     public List<String> laneIds() { return laneIds; }
+    /** Lanes of this run that ended before this pause. */
+    public List<ManualLaneRunner.Ended> ended() { return ended; }
 
     /** Row keys: the step's keys first, then (unless {@code onlyUsed}) every other key any lane has, sorted. */
     public List<String> rows(boolean onlyUsed, boolean includeAuth) {

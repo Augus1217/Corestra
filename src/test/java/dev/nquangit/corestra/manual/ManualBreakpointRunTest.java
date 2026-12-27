@@ -325,4 +325,40 @@ class ManualBreakpointRunTest {
         }
         assertEquals(2, sent.size(), "nothing more was sent");
     }
+
+    @Test void aPauseNamesTheLanesThatEndedBeforeItWithTheStepAndTheReason() {
+        var stop = new dev.nquangit.corestra.flow.control.StepConditionActionRule("r", "stop", true, null,
+                List.of(), List.of(new dev.nquangit.corestra.flow.control.StepAction("a", "Refused", true,
+                dev.nquangit.corestra.flow.control.StepActionType.BREAK_FLOW, Map.of())));
+        var one = FLOW.steps().get(0); var two = FLOW.steps().get(1);
+        List<Pause> pauses = new ArrayList<>();
+        // bob has no {{who}}: his first request cannot be made.
+        var bob = new Lane("bob", Map.of(), ManualTestRunner.State.empty(), new ManualRunOptions(ManualRunOptions.Mode.FIXED, "bob", "REPEATER", List.of()));
+        lanes.runWithBreakpoints(FLOW, 0, 2, false, Set.of("two", "three"), List.of(bob, lane("alice")), Order.ONE_AFTER_ANOTHER, new AtomicBoolean(), e -> { },
+                pause -> { pauses.add(pause); return Decision.of(Action.CONTINUE); });
+        assertEquals(2, pauses.size());
+        for (var pause : pauses) {
+            assertEquals(List.of("alice"), pause.lanes().stream().map(l -> l.lane().laneId()).toList());
+            assertEquals(List.of("bob"), pause.ended().stream().map(Ended::laneId).toList());
+            String how = pause.ended().getFirst().how();
+            assertTrue(how.startsWith("ended at step 1 · one: ") && how.contains("who"), how);
+            assertFalse(how.contains("Step 'one' failed"), "the step is named once: " + how);
+        }
+
+        pauses.clear();
+        var stopping = new FlowDefinition("flow", "Flow", "", true, List.of(one, two.withConditionActionRules(List.of(stop)), FLOW.steps().get(2)), null, null, null);
+        var outcomes = lanes.runWithBreakpoints(stopping, 0, 2, false, Set.of("two", "three"), List.of(lane("alice"), lane("bob")), Order.ONE_AFTER_ANOTHER,
+                new AtomicBoolean(), e -> { }, pause -> { pauses.add(pause); return new Decision(Action.CONTINUE, Map.of(), Map.of(), Map.of(), Set.of("bob")); });
+        assertEquals(1, pauses.size(), "both ended before the second breakpoint");
+        assertEquals(List.of(), pauses.getFirst().ended());
+        assertEquals("ended at step 2 · two: Flow stopped by action 'Refused'", ManualLaneRunner.howEnded(stopping, outcomes.getFirst()));
+    }
+
+    @Test void aLaneTheUserStoppedIsNamedAtTheNextPause() {
+        List<Pause> pauses = new ArrayList<>();
+        run(Set.of("two", "three"), pause -> { pauses.add(pause);
+            return new Decision(Action.CONTINUE, Map.of(), Map.of(), Map.of(), pauses.size() == 1 ? Set.of("bob") : Set.of()); },
+                new AtomicBoolean(), new ArrayList<>(), lane("alice"), lane("bob"));
+        assertEquals(List.of(new Ended("bob", "ended at the breakpoint before step 2 · two: you stopped it there")), pauses.getLast().ended());
+    }
 }

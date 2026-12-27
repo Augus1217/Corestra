@@ -328,7 +328,7 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
         steps.forEach(st -> s.append('|').append(st.id()).append(':').append(st.name()));
         for (var lane : lanes) {
             s.append("||").append(lane.id()).append(':').append(lane.name()).append(':').append(lane.variables().hashCode());
-            new TreeMap<>(lane.exchanges()).forEach((step, ex) -> s.append(';').append(step).append('=').append(ex.completedAt()).append('/').append(ex.response().length()));
+            new TreeMap<>(lane.exchanges()).forEach((step, ex) -> s.append(';').append(step).append('=').append(ex.completedAt()).append('/').append(ex.response().length()).append(ex.earlier() ? "e" : ""));
         }
         return s.toString();
     }
@@ -350,7 +350,7 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
                 showMatrix();
                 if (onResult != null) onResult.accept(built.rows().stream().anyMatch(r -> !r.allEqual()));
                 status.setText("Same letter = same answer · * after ignore rules · ⚑ reference values seen");
-                status.setToolTipText(Tooltips.text("Facts only, no verdict. Same letter = equal status and body after the ignore rules; * = equal only because of them. ⚑ = values of the reference seen."));
+                status.setToolTipText(Tooltips.text("Facts only, no verdict. Same letter = equal status and body after the ignore rules; * = equal only because of them. ⚑ = values of the reference seen. Grey with \"earlier run\" = the actor's last run did not send this step."));
                 if (pairStep != null) schedulePair(); // refresh the open pair with the new exchanges
             });
         });
@@ -387,7 +387,7 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
         var metrics = matrix.getFontMetrics(matrix.getFont());
         for (int row = 0; row < matrixModel.rows.size(); row++)
             if (matrixModel.getValueAt(row, column) instanceof ManualLaneMatrix.Cell cell) widest = Math.max(widest, metrics.stringWidth(cellText(cell)));
-        return Math.clamp(widest + 18, 110, 200);
+        return Math.clamp(widest + 18, 110, 260);
     }
 
     private int ignoreHits() {
@@ -469,7 +469,11 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
                         + (diff.truncated() ? " (first " + ResponseDiff.MAX_FIELDS + " fields)" : "")));
         else f.add("Body not JSON or over 1 MiB: SHA-256 " + diff.refHash() + " / " + diff.otherHash()
                 + (diff.bodiesIdentical() ? " (identical bytes)" : " (different bytes); use Send pair to Comparer"));
-        setPills(facts, null, f.stream().map(text -> Map.entry(text, UiPalette.Tone.MUTED)).toList());
+        List<Map.Entry<String, UiPalette.Tone>> pills = new ArrayList<>();
+        if (ea.earlier()) pills.add(Map.entry(name(d.left()) + ": earlier run, " + clock(ea), UiPalette.Tone.WARN));
+        if (eb.earlier()) pills.add(Map.entry(name(d.right()) + ": earlier run, " + clock(eb), UiPalette.Tone.WARN));
+        f.forEach(text -> pills.add(Map.entry(text, UiPalette.Tone.MUTED)));
+        setPills(facts, null, pills);
         setPills(identity, "Request identity", d.identity().isEmpty()
                 ? List.of(Map.entry("no Authorization, session cookie or token parameter in either request", UiPalette.Tone.MUTED))
                 : d.identity().stream().map(fact -> Map.entry(fact.toString(), fact.state() == ManualRequestIdentity.State.IDENTICAL
@@ -663,8 +667,14 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
         return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024));
     }
 
-    /** Compact cell text: "200 · 1.3 KB  A  ⚑5", "302 → /login  E", "—". */
+    private static String clock(ManualLaneMatrix.Exchange exchange) { return CLOCK.format(Instant.ofEpochMilli(exchange.completedAt())); }
+
+    /** Compact cell text: "200 · 1.3 KB  A  ⚑5", "302 → /login  E", "earlier run: 200 · 90 B  A", "—". */
     static String cellText(ManualLaneMatrix.Cell cell) {
+        return cell == null || !cell.earlier() ? answer(cell) : "earlier run: " + answer(cell);
+    }
+
+    private static String answer(ManualLaneMatrix.Cell cell) {
         if (cell == null || cell.missing()) return cell == null || cell.problem().isEmpty() ? "—" : cell.problem();
         String text = cell.status() + (cell.redirect().isEmpty() ? " · " + size(cell.size()) : " → " + cell.redirect())
                 + (cell.binary() ? " binary" : "") + "  " + cell.groupLabel();
@@ -723,20 +733,23 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
                 return this;
             }
             var lane = lanes.get(column - 2);
+            var exchange = lane.exchanges().get(matrixModel.rows.get(row).stepId());
+            boolean earlier = cell != null && cell.earlier();
+            String when = exchange == null ? "" : (earlier ? ". The last run did not send this step; this is from an earlier run, " : ", at ") + clock(exchange);
             if (cell != null && !cell.missing()) {
                 int index = cell.group().isEmpty() ? 0 : Math.min(cell.group().charAt(0) - 'A', GROUP_LIGHT.length - 1);
-                if (!selected) setBackground(UiTheme.pick(GROUP_LIGHT[Math.max(0, index)], GROUP_DARK[Math.max(0, index)]));
-                if (!selected) setForeground(cell.status() >= 400 ? UiPalette.Tone.BAD.foreground()
+                if (!selected) setBackground(earlier ? table.getBackground() : UiTheme.pick(GROUP_LIGHT[Math.max(0, index)], GROUP_DARK[Math.max(0, index)]));
+                if (!selected) setForeground(earlier ? UiPalette.muted() : cell.status() >= 400 ? UiPalette.Tone.BAD.foreground()
                         : cell.status() >= 300 ? UiPalette.Tone.WARN.foreground() : table.getForeground());
                 setToolTipText(Tooltips.text(name(lane.id()) + " · " + matrixModel.rows.get(row).stepName() + ": HTTP " + cell.status() + ", " + cell.size() + " bytes"
                         + (cell.redirect().isEmpty() ? "" : ", Location " + cell.redirect()) + ", body group " + cell.group() + (cell.afterRules() ? " (equal only after the ignore rules)" : "")
                         + ", " + cell.durationMillis() + " ms" + (cell.seen() > 0 ? ", " + cell.seen() + " reference value(s) seen ("
-                        + cell.seenEcho() + " also in its request)" : "") + ". Facts only."));
+                        + cell.seenEcho() + " also in its request)" : "") + when + ". Facts only."));
             } else if (!selected) {
                 setBackground(table.getBackground()); setForeground(table.getForeground());
-                if (cell != null && !cell.problem().isEmpty()) setForeground(UiPalette.Tone.WARN.foreground());
+                if (cell != null && !cell.problem().isEmpty()) setForeground(earlier ? UiPalette.muted() : UiPalette.Tone.WARN.foreground());
                 setToolTipText(Tooltips.text(name(lane.id()) + " has no retained response for this step"
-                        + (cell == null || cell.problem().isEmpty() ? "." : ": " + cell.problem())));
+                        + (cell == null || cell.problem().isEmpty() ? "." : ": " + cell.problem() + when)));
             }
             return this;
         }
