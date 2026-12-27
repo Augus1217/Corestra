@@ -1260,7 +1260,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         });
         List<String> parts = new ArrayList<>();
         texts.forEach((text, who) -> parts.add(multi ? String.join(", ", who) + ": " + text : text));
-        parts.sort(Comparator.comparing(part -> part.contains(DONE + ", "))); // what needs a look comes first
+        parts.sort(Comparator.comparing(part -> part.contains("FAILED") ? 0 : part.contains(DONE + ", ") ? 2 : 1)); // what needs a look comes first
         progress.values().forEach(p -> p.finish(stopped));
         showProgress(); showResponse(); refreshLanes();
         if (stopped) parts.addFirst("Stopped. Review the log; a request already sent cannot be recalled.");
