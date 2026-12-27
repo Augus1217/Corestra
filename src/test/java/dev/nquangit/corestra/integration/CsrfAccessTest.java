@@ -366,6 +366,20 @@ class CsrfAccessTest {
         assertTrue(run("bob", ExpectedResult.DENY, form("_token=alices")).warnings().isEmpty(), "still unsent");
     }
 
+    /** Else a rerun of a row that found a bug reads OK, and Retest says "Fixed". */
+    @ParameterizedTest
+    @CsvSource({"200, /pay, REVIEW", "302, /pay, REVIEW", "403, /pay, OK", "200, /pay?x=1, REVIEW", "200, /other, OK"})
+    void aTokenThisPathAlreadyTookProvesNothingWhenRefused(int first, String path, Verdict verdict) {
+        knows("bob", "bobs");
+        server = request -> status(first, "");
+        run("bob", ExpectedResult.DENY, form("_token=alices"));
+        server = request -> status(403, "");
+        AccessTestResult row = run("bob", ExpectedResult.DENY, request("POST", path, "_token=alices", FORM));
+        assertEquals(verdict, row.verdict(), row.reason());
+        assertEquals(verdict == Verdict.REVIEW, row.reason().contains("because this path already took this user's _token once"), row.reason());
+        assertEquals(verdict == Verdict.OK ? 1 : 0, row.warnings().size());
+    }
+
     @Test
     void aTokenTakenTwiceIsNoOneTimeToken() {
         knows("bob", "bobs");

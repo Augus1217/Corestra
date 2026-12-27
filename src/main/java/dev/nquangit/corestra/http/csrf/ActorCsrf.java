@@ -27,7 +27,7 @@ public interface ActorCsrf {
     /**
      * @param replaced   what was replaced, for people
      * @param stale      why a refusal of this request does not prove anything about the actor's rights; blank = every CSRF field
-     *                   holds a value the actor's session received for this request
+     *                   holds a value the actor's session received for this request and has not used here
      * @param doubt      a weaker reason a refusal may still be the CSRF check, for a warning; blank = none
      * @param session    Session profile the tokens belong to; blank = none, the answer is not read
      * @param fields     its CSRF fields, null without a session

@@ -553,7 +553,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   captured value (`CsrfTokens.captured`), nothing marked as sent; `received(fit, status, …)` after the answer marks, logs and learns (never a
   foreign token the page only repeats), unless the login changed (generation + `AuthManager.storedSessions`: advances after a new state is stored,
   so a failed login keeps the tokens and an Access login drops them for live traffic too; read `csrf().epoch` before a send). `Fit.stale` = still the
-  captured token and never received by this actor, a guess from another form, or its cookie missing → `access.evaluate.CsrfRefusal`: DENY→OK and ALLOW→SUSPICIOUS become REVIEW (not 401/404/5xx, not
+  captured token and never received by this actor, a guess from another form, its cookie missing, or already
+  taken once by this path (`usedUp`; else a rerun reads OK and Retest "Fixed") → `access.evaluate.CsrfRefusal`: DENY→OK and ALLOW→SUSPICIOUS become REVIEW (not 401/404/5xx, not
   when a deny indicator other than status/absence matches; also with the switch off); `Fit.doubt` = warning (sent once already; old header on a read). Post-checks and 0-success limited races too.
   A CSRF field named `token` is kept by `IdentityScrubber.keeping`. Shadow `Result.csrf/unproven` → note / "CSRF?".
 - Auth success/failure/keep-alive rules (Auth Provider, Session Handler standalone): `auth.runtime.AuthRuleMatcher` is the

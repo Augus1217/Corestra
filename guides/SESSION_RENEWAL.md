@@ -146,6 +146,8 @@ Request capture từ Alice mang CSRF token của Alice. Gửi bằng Bob thì se
 - Trang chỉ lặp lại token đã capture thì không được tính là token của actor.
 - Để kết luận mà không cần token: thêm Deny Indicator khớp nội dung từ chối quyền của app, hoặc header `X-Corestra-Csrf: keep` vào
   template nếu bạn cố ý gửi đúng token đó.
+- Đường dẫn này đã nhận token đó một lần (2xx/3xx), nay lại từ chối: **REVIEW**, vì token có thể chỉ dùng một lần. Mở lại trang có token rồi chạy lại;
+  nhờ vậy Retest không báo "Fixed" nhầm.
 - Token đã gửi một lần (và server chưa từng nhận nó hai lần): row giữ verdict, thêm cảnh báo (Shadow: ở dòng chi tiết) rằng app dùng token một lần thì cần mở lại trang.
 
 **Giới hạn:**

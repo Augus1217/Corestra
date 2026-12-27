@@ -148,6 +148,9 @@ public final class SessionCsrf implements ActorCsrf {
         List<CsrfTokens.Field> left = CsrfTokens.captured(names, captured, sent).stream().filter(field -> !tokens.received(field.value())).toList();
         String stale = stale(left, sent, notes);
         if (stale.isEmpty() && old.stream().anyMatch(field -> field.checked(sent))) stale = String.join("; ", doubts);
+        if (stale.isEmpty()) stale = CsrfTokens.fields(names, sent).stream().filter(field -> field.checked(sent) && tokens.usedUp(field.value(), sent)).findFirst()
+                .map(field -> "this path already took this user's " + field.name() + " once, and some apps take a token only once; open the page that has it "
+                        + "again and rerun").orElse("");
         String spent = CsrfTokens.fields(names, sent).stream().filter(field -> field.checked(sent) && tokens.spent(field.value())).findFirst()
                 .map(field -> "this user's " + field.name() + " was already sent once, and some apps take a token only once; open the page that has it "
                         + "again and rerun").orElse("");
@@ -179,7 +182,7 @@ public final class SessionCsrf implements ActorCsrf {
         if (held.generation() != fit.generation() || held.epoch() != fit.epoch()) return;
         Set<String> foreign = CsrfTokens.fields(fit.fields().names(), fit.request()).stream().map(CsrfTokens.Field::value)
                 .filter(value -> !held.tokens().received(value)).collect(Collectors.toSet());
-        held.tokens().sent(fit.fields().names(), fit.request(), status >= 200 && status < 300);
+        held.tokens().sent(fit.fields().names(), fit.request(), status);
         learn(fit.session(), held.tokens(), fit.fields(), fit.host(), line.length > 1 ? line[1] : "/", fit.request().headers(), foreign, headers, body);
     }
 

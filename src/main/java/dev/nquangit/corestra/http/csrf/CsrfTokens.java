@@ -53,10 +53,10 @@ public final class CsrfTokens {
 
     /**
      * A value this session received: where first, on which page, under which names; {@code shared} = it was in two places, so it is
-     * one token for the whole session; {@code accepted} = a request with it got 2xx; {@code again} = a page still showed it after it was sent, or
-     * it was accepted twice, so it is no one-time token.
+     * one token for the whole session; {@code accepted} = path of the last request with it that was not refused, or blank; {@code again} = a page still showed it after it was sent, or
+     * it was accepted before and now got 2xx, so it is no one-time token.
      */
-    private record Issued(Key first, String page, Set<String> names, boolean shared, boolean sent, boolean accepted, boolean again) { }
+    private record Issued(Key first, String page, Set<String> names, boolean shared, boolean sent, String accepted, boolean again) { }
 
     /** {@code foreign} = values never kept: another session's, which the page only repeats. */
     private record Page(String host, String target, Set<String> foreign, Map<String, String> cookies, Map<String, String> values, Set<String> found) { }
@@ -308,7 +308,7 @@ public final class CsrfTokens {
         } else { // right when the browser sends it, but no page decides what another host is sent
             unread = key.host() + path(key.form()) + " has a form on " + page.host() + ", but a token is only taken from its own host";
         }
-        issued.put(value, known == null ? new Issued(key, page.target(), Set.of(field), false, false, false, false)
+        issued.put(value, known == null ? new Issued(key, page.target(), Set.of(field), false, false, "", false)
                 : new Issued(known.first(), known.page(), Stream.concat(known.names().stream(), Stream.of(field)).limit(20).collect(Collectors.toSet()),
                         known.shared() || !known.first().equals(key), known.sent(), known.accepted(),
                         known.again() || known.sent() && known.names().contains(field)));
@@ -365,7 +365,7 @@ public final class CsrfTokens {
                 }
             }
         }
-        if (sending) send.used().forEach(value -> sent(value, false));
+        if (sending) send.used().forEach(value -> sent(value, "", 0));
         List<String> replaced = distinct(send.replaced()), kept = distinct(send.kept());
         if (send.rules().isEmpty() && multipart.equals(body)) return new Applied(request, replaced, kept, distinct(send.missing()), distinct(send.doubts()));
         RequestMutationResult result = injections.apply(send.rules(), Map.of(),
@@ -459,19 +459,26 @@ public final class CsrfTokens {
         return known != null && known.sent() && !known.again();
     }
 
+    /** Whether the path of {@code request} took {@code value} once, which uses up a one-time token. */
+    public synchronized boolean usedUp(String value, MutableHttpRequest request) {
+        return spent(value) && issued.get(value).accepted().equals(path(request.requestLine().split(" ", 3)[1]));
+    }
+
     /** The fields called {@code names} of {@code request}. */
     public static List<Field> fields(List<String> names, MutableHttpRequest request) {
         return captured(names, request, request);
     }
 
-    /** Counts the tokens in {@code request}, which was sent, as sent; {@code accepted} = its answer was 2xx. */
-    public synchronized void sent(List<String> names, MutableHttpRequest request, boolean accepted) {
-        fields(names, request).stream().map(Field::value).distinct().forEach(value -> sent(value, accepted));
+    /** Counts the tokens in {@code request}, which was sent, as sent; {@code status} = its answer. */
+    public synchronized void sent(List<String> names, MutableHttpRequest request, int status) {
+        String path = path(request.requestLine().split(" ", 3)[1]);
+        fields(names, request).stream().map(Field::value).distinct().forEach(value -> sent(value, path, status));
     }
 
-    private void sent(String value, boolean accepted) {
+    private void sent(String value, String path, int status) {
         issued.computeIfPresent(value, (same, known) -> new Issued(known.first(), known.page(), known.names(), known.shared(), true,
-                known.accepted() || accepted, known.again() || known.accepted() && accepted));
+                status >= 200 && status < 400 ? path : known.accepted(), // a form is often answered with a redirect
+                known.again() || !known.accepted().isEmpty() && status >= 200 && status < 300));
     }
 
     /** Values of the multipart fields called {@code name}; {@code delimiter} = the pattern before the next part, null = no multipart body. */
