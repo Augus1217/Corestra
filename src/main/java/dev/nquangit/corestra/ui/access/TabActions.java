@@ -6,7 +6,7 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import java.awt.FlowLayout;
 
-/** The "+" / "⋯" buttons of a list's header bar, moved to the Authentication sub-tab strip (no title row). */
+/** The "+" / "⋯" buttons of a list's header bar, moved to the Authentication bar (no title row). */
 final class TabActions {
     private TabActions() { }
 

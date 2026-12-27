@@ -52,6 +52,8 @@ class UiKitTest {
         assertFalse(control.getComponent(2).isEnabled()); // stays disabled per segment
         assertTrue(control.getComponent(1).isEnabled());
         assertEquals(List.of("a", "b", "c"), control.values());
+        control.getComponent(1).setFont(new java.awt.Font(java.awt.Font.DIALOG, java.awt.Font.BOLD, 13)); // as Burp's look does
+        assertFalse(control.getComponent(1).getFont().isBold());
     }
 
     @Test

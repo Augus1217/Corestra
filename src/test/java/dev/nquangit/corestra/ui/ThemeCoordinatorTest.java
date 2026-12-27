@@ -95,6 +95,8 @@ class ThemeCoordinatorTest {
         javax.swing.JTabbedPane tabs = new javax.swing.JTabbedPane();
         tabs.putClientProperty(dev.nquangit.corestra.ui.component.RecordStrip.STYLED, Boolean.TRUE);
         root.add(tabs);
+        var segments = new dev.nquangit.corestra.ui.component.SegmentedControl<String>().addSegment("a", "A", null).addSegment("b", "B", null);
+        root.add(segments);
 
         ThemeCoordinator.keepCorestraUi(root);
         ThemeCoordinator.keepCorestraUi(root); // guards install once
@@ -107,6 +109,7 @@ class ThemeCoordinatorTest {
         assertSame(ownCombo, combo.getRenderer());
         assertTrue(combo.isFocusable(), "Tab and the arrow keys need a focusable combo");
         assertTrue(tabs.isFocusable(), "and a focusable record strip");
+        for (java.awt.Component segment : segments.getComponents()) assertTrue(segment.isFocusable(), "and focusable segments");
         assertEquals(28, table.getRowHeight());
         assertSame(mono, log.getFont());
         assertEquals(Font.DIALOG, defaultArea.getFont().getFamily());

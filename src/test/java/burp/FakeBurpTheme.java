@@ -26,6 +26,8 @@ public final class FakeBurpTheme {
             combo.setRenderer(new Renderer());
         } else if (component instanceof javax.swing.JTabbedPane tabs) {
             tabs.setFocusable(false);
+        } else if (component instanceof javax.swing.JToggleButton || component instanceof javax.swing.JButton) {
+            component.setFocusable(false);
         } else if (component instanceof JTable table) {
             table.setRowHeight(18);
         } else if (component instanceof JTextArea area) {

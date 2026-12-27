@@ -69,10 +69,10 @@ public final class PaletteCommands {
             List<CommandRegistry.Command> out = new ArrayList<>();
             for (AuthProvider provider : access.activeAuthProviders()) out.add(new CommandRegistry.Command(GO_TO,
                     "Authentication › " + provider.name(), "Auth Provider",
-                    () -> select(root, "Authentication", "Auth Providers", named(provider.id(), provider.name()))));
+                    () -> select(root, "Auth Providers", named(provider.id(), provider.name()))));
             for (AuthProfile profile : access.activeAuthProfiles()) if (!profile.anonymous()) out.add(new CommandRegistry.Command(GO_TO,
                     "Authentication › " + profile.name(), "Auth Profile",
-                    () -> select(root, "Authentication", "Auth Profiles", named(profile.id(), profile.name()))));
+                    () -> select(root, "Auth Profiles", named(profile.id(), profile.name()))));
             return out;
         });
     }
@@ -142,12 +142,11 @@ public final class PaletteCommands {
                 : name.equals(String.valueOf(value));
     }
 
-    /** Opens a tab (and sub-tab), then selects the row {@code matches} picks, as a click would. */
-    private static void select(CorestraRootPanel root, String tab, String subTab, Predicate<Object> matches) {
+    /** Opens a tab or a page of Authentication, then selects the row {@code matches} picks, as a click would. */
+    private static void select(CorestraRootPanel root, String tab, Predicate<Object> matches) {
         Component shown = root.showTab(tab);
         if (shown == null) return;
-        Component area = subTab == null ? shown : CommandPalette.selectTab(shown, subTab);
-        if (!CommandPalette.selectRow(area == null ? shown : area, matches)) Toast.show(root, "Opened " + tab + "; select the row there");
+        if (!CommandPalette.selectRow(shown, matches)) Toast.show(root, "Opened " + tab + "; select the row there");
     }
 
     /** Selects the flow in Flowise and clicks its ▶ Run flow, so the run shares the toolbar's state (Stop, Run Context). */

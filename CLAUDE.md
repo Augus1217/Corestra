@@ -62,8 +62,8 @@ Corestra (`dev.nquangit.corestra`) is a Burp Suite extension with four feature a
    runs, evaluation, evidence, findings.
 4. **Manual Testing** — editable request templates (`{{var}}`) run with session selection.
 
-Root UI (`CorestraRootPanel`) uses `JTabbedPane.TOP`: Flowise, Manual Testing, Authentication (sub-tabs Auth Providers,
-Auth Profiles, Session Handler; `showTab("Session Handler")` selects the sub-tab), Access Testing, Project. Right edge (outside the host): `ui.component.ViewRail` (36 px icon rail, Burp's panel colour a shade darker, `KitColors.rail/railTile/railHover/railGlyph/railSelected/railCount`;
+Root UI (`CorestraRootPanel`) uses `JTabbedPane.TOP`: Flowise, Manual Testing, Authentication (a `SegmentedControl`, not tabs: Auth Providers,
+Auth Profiles, Session Handler; `showTab("Session Handler")` selects that page), Access Testing, Project. Right edge (outside the host): `ui.component.ViewRail` (36 px icon rail, Burp's panel colour a shade darker, `KitColors.rail/railTile/railHover/railGlyph/railSelected/railCount`;
 every icon orange on a grey tile (`railGlyph`; names `railName`), view on screen = Burp-orange tile + white glyph, stashed = orange outline; `setCount(name, n)` = neutral dark/light pill top-right ("9+" above 9),
 `setNews` = amber dot bottom-right; order: Search, global views in fixed sections (`arrange(heading, names…)` in `CorestraRootPanel`: Live traffic · Diagnostics · Help; unlisted = "More"), then views of the selected tab via `addView(name, icon, title, view, tab, region)` (`setLabel` when the shown name differs from the unique one), then stashes ("Waiting"). Names (`Labels` NEVER | HOVER default | ALWAYS, menu of the last button, pref `corestra.rail.labels`) run to the left of icons that never move; group titles = small plain capitals on the left + a line, names plain (`nameFont`/`headingFont`, `KitColors.railHeading/railRule`), only the open view stands out; HOVER keeps 36 px in the layout and `CorestraRootPanel.doLayout` → `placeOverlay` widens the rail over the content (polled `hoverTick`: ~250 ms to open, ~300 ms outside to close; a click on a bare icon keeps it shut until the pointer leaves). Inside `Item` write `ViewRail.WIDTH`: `Component` inherits a `WIDTH` = 1. Global views are toggled by
 `HotkeyAction.VIEW_WATCH/VIEW_GLOBAL_RETRY/VIEW_LOG/VIEW_SESSIONS` Ctrl+Alt+W/G/N/U; `setAlert(name, note)` = lasting "!" disc + tooltip note (kept while shown); `showTab(name)` falls back to `rail.show`). Rail views
@@ -655,12 +655,12 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
 - Authentication lists are painted JLists, not tables: Auth Providers = card grid (`HORIZONTAL_WRAP`, `ui.access.ProviderCardRenderer`:
   kind glyph inferred from injection rules, Login/Refresh/Validate/Keep-alive chips, Health pill, rule counts, "Used by" avatars);
   Auth Profiles = groups by provider, foldable (heading click; folded = valid/expired/JWT ended pills), two layouts switched by the ☰/▦
-  button on the sub-tab strip, last used kept in pref `corestra.authProfiles.layout` (absent = cards), folds in
+  button on the bar of `AuthenticationPanel`, last used kept in pref `corestra.authProfiles.layout` (absent = cards), folds in
   `corestra.authProfiles.collapsed`: rows (one JList, `ProfileRows.rows` header items, `ProfileRows.SelectionModel` skips
   headers, zebra) and cards (`ProfileCardGroups`: per group a heading strip + its own
   HORIZONTAL_WRAP JList; one wrap JList gives every cell one height, headings included; one selection across groups, ↑/↓ hop
-  groups); `ProfileRowRenderer` paints all, pill = relative expiry, 30 s repaint while shown; the list reloads from the repository when a stored profile differs (`AuthProfilesPanel.reloadIfChanged`: that tick, and `AuthenticationPanel.authStateChanged` on every Session profile event, wired in bootstrap) so a live login shows on the card as in Sessions. "+"/"⋯" sit on the sub-tab strip
-  (`AccessTabPanel.tabActions`, FlatLaf trailing component), no title row. Auth Profile "Open session profile" ↔ Session
+  groups); `ProfileRowRenderer` paints all, pill = relative expiry, 30 s repaint while shown; the list reloads from the repository when a stored profile differs (`AuthProfilesPanel.reloadIfChanged`: that tick, and `AuthenticationPanel.authStateChanged` on every Session profile event, wired in bootstrap) so a live login shows on the card as in Sessions. "+"/"⋯" sit at the right of that bar
+  (`AccessTabPanel.tabActions`), no title row. Auth Profile "Open session profile" ↔ Session
   profile "Open Auth Profile" (wired in bootstrap); Session Handler list = two-line avatar rows + painted enabled switch
   (`SessionHandlerPanel.ProfileCellRenderer`, `text()` unchanged). Avatars via `ui.component.ActorAvatar` (initials, colour by
   role else name, glyphs for anonymous/General/standalone/empty slot). On/off controls (owner decision 2026-12-21, #334):
@@ -774,7 +774,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   `JOptionPane.show*` directly: long text (URLs, step names) wraps/scrolls and inputs have a bounded width, so buttons stay
   on screen. Menu items built from names are clipped with `ChooserPopup.clip` (full text in the tooltip).
 - Burp's `applyThemeToComponent` (now and on every theme change) replaces JList/JComboBox renderers, makes both
-  unfocusable (JTabbedPane too: given back only to `RecordStrip` strips), resets JTextArea fonts and JTable row heights. `ThemeCoordinator.keepCorestraUi` (run by `applyTheme`, also
+  unfocusable (JTabbedPane, JButton, JToggleButton, JCheckBox and JRadioButton too: given back only to `RecordStrip` strips and `SegmentedControl`), resets JTextArea fonts and JTable row heights. `ThemeCoordinator.keepCorestraUi` (run by `applyTheme`, also
   for components added later) undoes those changes when Burp's code made them over a Corestra value; nothing extra to do.
 - Painted cards/rows (Authentication lists) have no whole-cell tooltip: the paint code names hot spots via
   `ui.component.PaintedHints` (`add`, `clipped`; `at` re-runs the paint on a scratch image so spots match the screen;
