@@ -1272,4 +1272,30 @@ class ManualTestingPanelTest {
             assertTrue(status.startsWith("FAILED at step " + manual.activeFlow().steps().size() + " · "), status);
         });
     }
+
+    @Test void stopDoesNotHideAnActorThatHadFailedByItself() throws Exception {
+        var bobSends = new CountDownLatch(1); var calls = new java.util.concurrent.atomic.AtomicInteger();
+        SwingUtilities.invokeAndWait(() -> {
+            twoLanes(); var flow = manual.activeFlow(); var steps = new ArrayList<>(flow.steps());
+            var gone = new dev.nquangit.corestra.flow.control.StepConditionActionRule("r", "again", true, null, List.of(),
+                    List.of(new dev.nquangit.corestra.flow.control.StepAction("a", "Gone", true, dev.nquangit.corestra.flow.control.StepActionType.TRIGGER_FLOW, Map.of("flowId", "gone"))));
+            steps.set(0, steps.getFirst().withConditionActionRules(List.of(gone)));
+            manual.updateFlow(new FlowDefinition(flow.id(), flow.name(), flow.description(), true, steps, null, null, null));
+        });
+        responder.set(r -> {
+            if (calls.incrementAndGet() == 1) return ManualTestMessages.response("ok");
+            bobSends.countDown();
+            try { Thread.sleep(5_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new RuntimeException("cancelled"); }
+            return ManualTestMessages.response("late");
+        });
+        SwingUtilities.invokeAndWait(() -> { field("runMode", JComboBox.class).setSelectedIndex(0); invokeRun(2); });
+        assertTrue(bobSends.await(5, TimeUnit.SECONDS));
+        SwingUtilities.invokeAndWait(() -> field("runStop", JButton.class).doClick());
+        waitIdle();
+        SwingUtilities.invokeAndWait(() -> {
+            String status = field("status", JTextField.class).getText();
+            assertTrue(status.startsWith("Stopped. ") && status.contains(lane(0).name() + ": FAILED at step 1 · ") && !status.contains(lane(1).name() + ":"), status);
+            assertEquals("1✓ failed", ((Map<ManualTestingPanel.LaneKey, ManualRunProgress>) field("progressByLane", Map.class)).get(new ManualTestingPanel.LaneKey(manual.activeFlow().id(), lane(0).id())).shortSummary());
+        });
+    }
 }

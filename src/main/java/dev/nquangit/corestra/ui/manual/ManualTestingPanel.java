@@ -1226,11 +1226,14 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
 
     private void finishRun(FlowDefinition flow, List<ManualLaneRunner.LaneOutcome> outcomes, Map<String, ManualRunProgress> progress,
                            Map<String, String> names, boolean multi) {
+        boolean stopped = cancelled.get();
         Map<String, List<String>> texts = new LinkedHashMap<>(); // what happened → the actors it happened to
         for (var o : outcomes) {
             var key = new LaneKey(flow.id(), o.laneId()); runLanes.put(o.runId(), key);
-            String text;
-            if (o.outcome() == null) text = "Stopped: " + Objects.requireNonNullElse(o.failure().getMessage(), o.failure().toString());
+            var p = progress.get(o.laneId());
+            String text, ended = howEnded(flow, o, p, stopped);
+            if (ended != null) p.markEnded(ended, failed(o));
+            if (o.outcome() == null) text = ended == null ? null : "FAILED" + ended.substring("ended".length());
             else {
                 states.put(key, o.outcome().state());
                 if (key.equals(displayedKey())) {
@@ -1240,32 +1243,43 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
                 var records = o.outcome().result().stepRecords();
                 boolean failedSteps = records.stream().anyMatch(r -> !r.success());
                 boolean rendered = !records.isEmpty() && records.getLast().failureType() == ExecutionFailureType.RENDERED;
-                var p = progress.get(o.laneId());
                 String stoppedBefore = p.stoppedBefore();
-                boolean bad = o.failure() != null || !o.outcome().result().success();
-                // A Stop flow action on the last request left nothing out.
-                String ended = stoppedBefore != null || rendered || cancelled.get() || !bad && !p.unreached() ? null : ManualLaneRunner.howEnded(flow, o);
-                if (ended != null) p.markEnded(ended, bad);
+                boolean bad = failed(o);
                 text = ended != null ? (bad ? "FAILED" : "Ended") + ended.substring("ended".length()) + (bad ? "" : ", after " + requests(records.size())) : stoppedBefore != null ? "Stopped at breakpoint before ‘" + stoppedBefore + "’ after " + requests(records.size())
                         : rendered ? "Rendered, not sent" + (records.size() > 1 ? " (after " + requests(records.size() - 1) + ")" : "") + "; see Rendered view"
                         : o.outcome().result().success() ? DONE + (failedSteps ? " with failed steps" : "") + ", " + requests(records.size())
                         : "FAILED: " + o.outcome().result().failureMessage();
             }
-            texts.computeIfAbsent(text, t -> new ArrayList<>()).add(names.get(o.laneId()));
+            // After Stop only what ended by itself before is worth a word.
+            if (text != null && (!stopped || ended != null)) texts.computeIfAbsent(text, t -> new ArrayList<>()).add(names.get(o.laneId()));
         }
         // An actor stopped before its first request has no outcome.
         progress.forEach((lane, p) -> {
-            if (p.stoppedBefore() != null && outcomes.stream().noneMatch(o -> o.laneId().equals(lane)))
+            if (!stopped && p.stoppedBefore() != null && outcomes.stream().noneMatch(o -> o.laneId().equals(lane)))
                 texts.computeIfAbsent("Stopped at breakpoint before ‘" + p.stoppedBefore() + "’, nothing sent", t -> new ArrayList<>()).add(names.get(lane));
         });
         List<String> parts = new ArrayList<>();
         texts.forEach((text, who) -> parts.add(multi ? String.join(", ", who) + ": " + text : text));
         parts.sort(Comparator.comparing(part -> part.contains(DONE + ", "))); // what needs a look comes first
-        progress.values().forEach(p -> p.finish(cancelled.get()));
+        progress.values().forEach(p -> p.finish(stopped));
         showProgress(); showResponse(); refreshLanes();
-        status(cancelled.get() && outcomes.stream().allMatch(o -> o.outcome() != null) ? "Stopped. Review the log; a request already sent cannot be recalled."
-                : String.join(" · ", parts), outcomes.stream().anyMatch(o -> o.outcome() == null || progress.get(o.laneId()) != null && progress.get(o.laneId()).overall() == ManualRunProgress.State.FAILED));
+        if (stopped) parts.addFirst("Stopped. Review the log; a request already sent cannot be recalled.");
+        status(String.join(" · ", parts), outcomes.stream().anyMatch(o -> progress.get(o.laneId()).overall() == ManualRunProgress.State.FAILED));
         resultFlow = flow.id();
+    }
+    private static boolean failed(ManualLaneRunner.LaneOutcome o) { return o.failure() != null || !o.outcome().result().success(); }
+
+    /** How an actor ended by itself before the end of its range; null when it did not, or when the user stopped or rendered it. */
+    private static String howEnded(FlowDefinition flow, ManualLaneRunner.LaneOutcome o, ManualRunProgress p, boolean stopped) {
+        if (p.stoppedBefore() != null) return null;
+        if (o.outcome() != null) {
+            var last = o.outcome().result().stepRecords().isEmpty() ? null : o.outcome().result().stepRecords().getLast().failureType();
+            if (last == ExecutionFailureType.RENDERED || stopped && last == ExecutionFailureType.CANCELLED) return null;
+            if (!failed(o) && !p.unreached()) return null; // a Stop flow action on the last request left nothing out
+        }
+        String why = o.failure() != null ? o.failure().getMessage() : o.outcome().result().failureMessage();
+        if (stopped && why != null && (why.contains("Run stopped") || why.contains("Manual run cancelled"))) return null;
+        return ManualLaneRunner.howEnded(flow, o);
     }
     private static final String DONE = "Completed";
     private static String requests(int count) { return count == 1 ? "1 request" : count + " requests"; }

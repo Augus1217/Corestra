@@ -121,7 +121,7 @@ public final class ManualRunProgress {
         long done = count(State.COMPLETED), failed = count(State.FAILED), stopped = count(State.STOPPED);
         if (count(State.RUNNING) > 0) return done + "/" + scheduled.size();
         String text = ((done == 0 ? "" : done + "✓ ") + (failed == 0 ? "" : failed + "✗ ") + (stopped == 0 ? "" : stopped + "■ ")
-                + (ended == null || failed > 0 ? "" : endedBadly ? "failed" : "ended")).strip();
+                + (ended == null || endedBadly && failed > 0 ? "" : endedBadly ? "failed" : "ended")).strip();
         return text.isEmpty() ? "—" : text;
     }
     /** " · step 3 of 12" for the step started last; empty before the first one and for a single step. */
