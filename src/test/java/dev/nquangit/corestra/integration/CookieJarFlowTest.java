@@ -116,8 +116,8 @@ class CookieJarFlowTest {
     @Test
     void aRuleThatWritesTheCapturedValueStillCounts() {
         server = request -> ok("");
-        run(step("a", "GET", "https://app.test/a", "Cookie: tenant=t1; sid=alice", rule("tenant", "t1")));
-        assertEquals("tenant=t1", cookie(0));
+        run(step("a", "GET", "https://app.test/a", "Cookie: session=t1; sid=alice", rule("session", "t1")));
+        assertEquals("session=t1", cookie(0));
     }
 
     @Test
