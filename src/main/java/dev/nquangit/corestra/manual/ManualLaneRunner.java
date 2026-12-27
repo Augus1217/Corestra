@@ -52,8 +52,42 @@ public final class ManualLaneRunner {
      * its run id and its latest segment result (null before it sent anything).
      */
     public record LaneSnapshot(Lane lane, String runId, LaneOutcome lastOutcome) { }
-    /** Paused before {@code nextStep} (flow index {@code nextIndex}); {@code lanes} = lanes still running, in input order. */
-    public record Pause(FlowDefinition flow, int nextIndex, FlowStep nextStep, List<LaneSnapshot> lanes) { }
+    /** A lane that ended before a pause; {@code how} reads after its name: "ended at step 5 · Quote: missing variable: token". */
+    public record Ended(String laneId, String how) { }
+    /**
+     * Paused before {@code nextStep} (flow index {@code nextIndex}); {@code lanes} = lanes still running, {@code ended} = lanes of
+     * this run that are not, both in input order.
+     */
+    public record Pause(FlowDefinition flow, int nextIndex, FlowStep nextStep, List<LaneSnapshot> lanes, List<Ended> ended) {
+        public Pause(FlowDefinition flow, int nextIndex, FlowStep nextStep, List<LaneSnapshot> lanes) { this(flow, nextIndex, nextStep, lanes, List.of()); }
+    }
+
+    /** How a lane ended before the end of its range, see {@link Ended#how}; null when it completed the range. */
+    public static String howEnded(FlowDefinition flow, LaneOutcome outcome) {
+        var result = outcome.outcome() == null ? null : outcome.outcome().result();
+        if (outcome.failure() == null && result != null && result.success() && COMPLETED.equals(result.completionReason())) return null;
+        if (outcome.failure() != null) return (result == null || result.stepRecords().isEmpty() ? "ended before its first request: "
+                : "ended after " + numbered(flow, result.stepRecords().getLast().stepId()) + ": ") + reason(outcome.failure());
+        String why = Objects.requireNonNullElse(result.success() ? result.completionReason() : result.failureMessage(), "no reason given");
+        if (result.stepRecords().isEmpty()) return "ended: " + why;
+        String stepId = result.stepRecords().getLast().stepId(), label = flow.stepLabel(stepId);
+        // The step stands in front already.
+        String failed = "Step '" + label + "' failed: ", stopped = " on step '" + label + "'";
+        if (why.startsWith(failed)) why = why.substring(failed.length());
+        else if (why.endsWith(stopped)) why = why.substring(0, why.length() - stopped.length());
+        return "ended at " + numbered(flow, stepId) + ": " + why;
+    }
+    private static final String COMPLETED = "COMPLETED";
+
+    private static String numbered(FlowDefinition flow, String stepId) {
+        for (int i = 0; i < flow.steps().size(); i++) if (flow.steps().get(i).id().equals(stepId)) return "step " + (i + 1) + " · " + flow.steps().get(i).name();
+        return "a step that is no longer in the flow";
+    }
+
+    private static String reason(RuntimeException failure) {
+        return failure.getMessage() == null ? failure.getClass().getSimpleName()
+                : failure.getMessage().replace(dev.nquangit.corestra.session.SessionBindingException.PREFIX, "");
+    }
     /**
      * Answer to a pause. {@code variables}: laneId to that lane's full new variable map (absent = unchanged).
      * {@code sessionFrom}: laneId to the lane whose session (run options + session binding) it uses for the rest of the
@@ -161,6 +195,7 @@ public final class ManualLaneRunner {
         Map<String, Lane> original = new HashMap<>();
         Map<String, String> holder = new HashMap<>(); // lane → lane whose session it uses now
         Map<String, Map<String, String>> bindings = new HashMap<>(); // session owner → binding its session ended with
+        Map<String, String> ended = new HashMap<>(); // lane → how it ended
         for (Lane lane : lanes) {
             runIds.put(lane.laneId(), lane.runId()); active.put(lane.laneId(), lane); parts.put(lane.laneId(), new ArrayList<>());
             original.put(lane.laneId(), lane); holder.put(lane.laneId(), lane.laneId());
@@ -173,7 +208,8 @@ public final class ManualLaneRunner {
                 List<LaneSnapshot> snapshots = active.values().stream().map(l -> new LaneSnapshot(l, runIds.get(l.laneId()),
                         parts.get(l.laneId()).isEmpty() ? null : parts.get(l.laneId()).getLast())).toList();
                 Decision decision;
-                try { decision = onPause.onPause(new Pause(flow, from, flow.steps().get(from), snapshots)); }
+                try { decision = onPause.onPause(new Pause(flow, from, flow.steps().get(from), snapshots, lanes.stream()
+                        .filter(l -> ended.containsKey(l.laneId())).map(l -> new Ended(l.laneId(), ended.get(l.laneId()))).toList())); }
                 catch (InterruptedException interrupted) { cancelled.set(true); Thread.currentThread().interrupt(); break; }
                 if (decision == null || decision.action() == Action.STOP || cancelled.get()) break;
                 if (!active.keySet().containsAll(decision.stopped())) throw new IllegalArgumentException("Pause decision stops unknown lanes");
@@ -183,6 +219,7 @@ public final class ManualLaneRunner {
                 // After the swap: a lane that goes on may use the session of one that stops here.
                 for (String laneId : decision.stopped()) {
                     String name = active.remove(laneId).name();
+                    ended.put(laneId, "ended at the breakpoint before " + numbered(flow, flow.steps().get(segment.first()).id()) + ": you stopped it there");
                     log(CorestraLog.Level.INFO, "Manual run stopped at breakpoint: " + name, () -> CorestraLog.details("Flow", flow.name(), "Actor", name,
                             "Before step", (segment.first() + 1) + " · " + flow.steps().get(segment.first()).name()));
                 }
@@ -194,9 +231,9 @@ public final class ManualLaneRunner {
             for (LaneOutcome outcome : runSegment(flow, from, segment.last(), singleStep, List.copyOf(active.values()), runIds, order, cancelled, progress, overrides)) {
                 parts.get(outcome.laneId()).add(outcome);
                 if (outcome.outcome() != null) bindings.put(holder.get(outcome.laneId()), outcome.outcome().state().binding());
-                var result = outcome.outcome() == null ? null : outcome.outcome().result();
                 // A failed (FAIL_FLOW) or broken (BREAK_FLOW reason) segment ends the lane, as it would end a plain run.
-                if (result == null || !result.success() || !"COMPLETED".equals(result.completionReason())) active.remove(outcome.laneId());
+                String how = howEnded(flow, merge(parts.get(outcome.laneId())));
+                if (how != null) { active.remove(outcome.laneId()); ended.put(outcome.laneId(), how); }
                 else {
                     var state = outcome.outcome().state();
                     active.put(outcome.laneId(), new Lane(outcome.laneId(), state.variables(), state, state.options(), null,
@@ -345,8 +382,7 @@ public final class ManualLaneRunner {
             }
             return new LaneOutcome(lane.laneId(), runId, outcome, null);
         } catch (RuntimeException failure) {
-            String reason = failure.getMessage() == null ? failure.getClass().getSimpleName()
-                    : failure.getMessage().replace(dev.nquangit.corestra.session.SessionBindingException.PREFIX, "");
+            String reason = reason(failure);
             boolean cancelledRun = reason.equals("Manual run cancelled");
             log(cancelledRun ? CorestraLog.Level.INFO : CorestraLog.Level.ERROR,
                     "Manual run " + (cancelledRun ? "cancelled: " + label : "failed: " + label + ": " + reason),

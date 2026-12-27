@@ -232,4 +232,16 @@ class ManualSwapDialogTest {
         assertTrue(all(single).noneMatch(c -> c instanceof JButton b && b.getText().contains("Swap")));
         assertEquals(2, cells(single).size());
     }
+
+    @Test void actorsThatEndedBeforeThePauseAreNamedWithTheReasonAndWithoutOnesNothingIsSaid() {
+        var snapshot = new LaneSnapshot(new Lane("alice", Map.of("to", "a"), ManualTestRunner.State.empty(), ManualRunOptions.defaults()), "r", null);
+        var flow = new FlowDefinition("f", "F", "", true, List.of(STEP), null, null, null);
+        var model = new ManualSwapModel(new Pause(flow, 0, STEP, List.of(snapshot), List.of(new Ended("bob", "ended at step 5 · Quote: E409"),
+                new Ended("carol", "ended at step 5 · Quote: E409"), new Ended("dave", "ended: no session"))));
+        assertEquals("No longer in this run, so not shown below:\nBOB, CAROL ended at step 5 · Quote: E409\nDAVE ended: no session",
+                ManualSwapDialog.endedText(model, String::toUpperCase));
+        var dialog = new ManualSwapDialog(model, "Paused", String::toUpperCase, id -> Color.RED, d -> { });
+        assertTrue(all(dialog).anyMatch(c -> "endedActors".equals(c.getName())));
+        assertTrue(all(new ManualSwapDialog(model("alice"), "Paused", id -> id, id -> Color.RED, d -> { })).noneMatch(c -> "endedActors".equals(c.getName())));
+    }
 }

@@ -163,4 +163,28 @@ class ManualCompareViewTest {
         }
         return null;
     }
+
+    @Test void anAnswerOfAnEarlierRunIsMarkedAndNeverCountsAsEqual() throws Exception {
+        onEdt(() -> {
+            var view = new ManualCompareView(x -> { }, step -> { }, null);
+            view.worker = Runnable::run; view.edt = Runnable::run;
+            var alice = lane("alice", "{\"id\":1}", 1, Map.of()); var bob = lane("bob", "{\"id\":1}", 2, Map.of());
+            view.setData("Flow", List.of(STEP), List.of(alice, bob), new HashMap<>(), () -> { });
+            assertTrue(view.result().rows().getFirst().allEqual());
+            var e = bob.exchanges().get("s1");
+            var old = new ManualLaneMatrix.Lane("bob", "bob", Map.of("s1", new ManualLaneMatrix.Exchange(e.request(), e.response(), 5, 2, "", true)), Map.of());
+            view.setData("Flow", List.of(STEP), List.of(alice, old), new HashMap<>(), () -> { }); // the same answer, but a later run did not send the step
+            var row = view.result().rows().getFirst();
+            assertFalse(row.allEqual(), "an old answer proves nothing about this run");
+            assertEquals("A", row.cells().get("bob").group(), "still a fact");
+            assertTrue(ManualCompareView.cellText(row.cells().get("bob")).startsWith("earlier run: 200"));
+            assertTrue(dev.nquangit.corestra.manual.ManualCompareSummary.cellText(row.cells().get("bob")).endsWith("(earlier run)"));
+            assertTrue(ManualCompareView.cellText(row.cells().get("alice")).startsWith("200"));
+            JTable table = findTable(view);
+            var cell = (javax.swing.JComponent) table.prepareRenderer(table.getCellRenderer(0, 3), 0, 3);
+            assertTrue(cell.getToolTipText().contains("The last run did not send this step"), cell.getToolTipText());
+            view.close();
+            return null;
+        });
+    }
 }
