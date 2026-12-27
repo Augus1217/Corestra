@@ -91,13 +91,18 @@ public final class TargetAuthFailureDetector {
             var request = step.requestTemplate();
             String path = path(request.pathAndQuery());
             if (!path.equals("/")) upTo.add(page(request.host(), path));
-            boolean sendsCredential = CREDENTIAL.matcher(request.pathAndQuery() + "\n" + request.headerLines() + "\n" + request.body()).find()
-                    || FlowStepEffective.of(login, step).injectRules().stream().anyMatch(rule -> rule.enabled()
-                    && (CREDENTIAL.matcher(rule.staticValue()).find() || rule.referencedVariableKeys().stream()
-                            .anyMatch(key -> key.startsWith("credentials.") || credentials.contains(key))));
-            if (sendsCredential) pages.addAll(upTo);
+            if (sendsCredentials(login, step, credentials)) pages.addAll(upTo);
         }
         return pages;
+    }
+
+    /** Whether {@code step} of {@code flow} sends a user's credential; {@code credentialKeys} = their names, which a rule may read without {@code credentials.} */
+    public static boolean sendsCredentials(FlowDefinition flow, FlowStep step, java.util.Set<String> credentialKeys) {
+        var request = step.requestTemplate();
+        return CREDENTIAL.matcher(request.pathAndQuery() + "\n" + request.headerLines() + "\n" + request.body()).find()
+                || FlowStepEffective.of(flow, step).injectRules().stream().anyMatch(rule -> rule.enabled()
+                && (CREDENTIAL.matcher(rule.staticValue()).find() || rule.referencedVariableKeys().stream()
+                        .anyMatch(key -> key.startsWith("credentials.") || credentialKeys.contains(key))));
     }
 
     private static final java.util.regex.Pattern CREDENTIAL = java.util.regex.Pattern.compile("\\{\\{\\s*(totp:\\s*)?credentials\\.");

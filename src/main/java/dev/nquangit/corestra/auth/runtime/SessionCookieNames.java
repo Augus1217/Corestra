@@ -19,11 +19,12 @@ import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 /**
- * The cookies that are the session of a provider's user on a host, whatever they are called: those in the jar of any of them, and those the
- * captured answers of its login flow set. A request captured with one must not carry it as another user of that provider or Anonymous.
+ * The cookies that are the session of a provider's user on a host, whatever they are called: those in the jar of any of them, and
+ * those the captured answers of its login flow, or of a flow it triggers, set. A request captured with one must not carry it as
+ * another user of that provider or Anonymous.
  */
 public final class SessionCookieNames implements BiFunction<String, String, Set<String>> {
-    private record Captured(FlowDefinition flow, CookieJar jar) { }
+    private record Captured(FlowDefinition flow, CookieJar jar, List<String> triggered) { }
 
     private final AuthStore store;
     private final Supplier<List<FlowDefinition>> flows;
@@ -44,11 +45,18 @@ public final class SessionCookieNames implements BiFunction<String, String, Set<
             loginFlows.add(provider.loginFlowId());
         }
         if (loginFlows.isEmpty()) return Set.of();
-        for (FlowDefinition flow : flows.get()) {
-            if (loginFlows.contains(flow.id())) names.addAll(captured.compute(flow.id(), (id, old) -> old != null && old.flow() == flow ? old
-                    : new Captured(flow, FlowCookies.captured(flow))).jar().names(host));
+        List<FlowDefinition> all = flows.get();
+        while (all.stream().filter(flow -> loginFlows.contains(flow.id())).flatMap(flow -> read(flow).triggered().stream()).toList()
+                .stream().anyMatch(id -> loginFlows.add(id))) { /* until no triggered flow is new */ }
+        for (FlowDefinition flow : all) {
+            if (loginFlows.contains(flow.id())) names.addAll(read(flow).jar().names(host));
         }
         names.removeIf(name -> IdentityScrubber.isBotProtection(name) || name.toLowerCase(Locale.ROOT).matches(".*(csrf|xsrf).*"));
         return names;
+    }
+
+    private Captured read(FlowDefinition flow) {
+        return captured.compute(flow.id(), (id, old) -> old != null && old.flow() == flow ? old
+                : new Captured(flow, FlowCookies.captured(flow), FlowCookies.triggered(flow)));
     }
 }

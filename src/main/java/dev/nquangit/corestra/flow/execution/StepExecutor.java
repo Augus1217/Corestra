@@ -250,7 +250,9 @@ public class StepExecutor {
             ExecutionContext sendContext = exact ? sendExact(context) : context;
             var mode = step.sendModeOverride();
             String sendSni = sni;
-            var sent = dev.nquangit.corestra.integration.TransportOptions.capturingSent(() ->
+            FlowCookies.Answer answered = cookies == null ? null : cookies.answered(step);
+            var sent = answered != null ? new dev.nquangit.corestra.integration.TransportOptions.Sent<>(answered.response(), answered.request(), Set.of())
+                    : dev.nquangit.corestra.integration.TransportOptions.capturingSent(() ->
                     dev.nquangit.corestra.integration.TransportOptions.withSni(sendSni, () -> httpClient.send(toSend, mode, sendContext)));
             response = sent.value();
             sessionNotes.addAll(sent.notes());
@@ -269,7 +271,7 @@ public class StepExecutor {
             if (statusCode <= 0) throw new HttpTransportException(ExecutionFailureType.NO_RESPONSE, "No valid HTTP response status received", null);
             OrganizerLog.sent(context, montoyaRequest, response);
             if (cookies != null) {
-                String followed = cookies.received(step, montoyaRequest, response, sni, variables, request -> httpClient.send(request, mode, sendContext));
+                String followed = answered != null ? answered.note() : cookies.received(step, montoyaRequest, response, sni, variables, request -> httpClient.send(request, mode, sendContext));
                 if (followed != null) target = target == null ? followed : target + " · " + followed;
             }
         } catch (Exception e) {

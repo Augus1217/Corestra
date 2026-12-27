@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.auth.analysis;
 
 import dev.nquangit.corestra.http.cookie.CookieJar;
+import dev.nquangit.corestra.http.inject.IdentityScrubber;
 import dev.nquangit.corestra.auth.AuthFallbackPolicy;
 import dev.nquangit.corestra.auth.AuthInjectionLocation;
 import dev.nquangit.corestra.auth.AuthInjectionRule;
@@ -115,8 +116,11 @@ public final class AuthProviderFlowAnalyzer {
         }
 
         FlowDefinition login = selected.get(AuthFlowPurpose.LOGIN);
-        if (provider.keepsCookies()) cookieIssues(provider, login, outputs, issues);
-        List<AuthInjectionSuggestion> suggestions = suggestions(outputs, provider.keepsCookies(), login == null ? 0 : cookiesAfter(login));
+        List<FlowStep> loginSteps = login == null ? List.of() : withTriggered(login, byId);
+        if (provider.keepsCookies()) cookieIssues(provider, login, loginSteps, outputs, issues);
+        // a provider that names its cookies has made its choice
+        boolean ownCookies = provider.injectionRules().stream().anyMatch(rule -> rule.enabled() && rule.location() == AuthInjectionLocation.COOKIE);
+        List<AuthInjectionSuggestion> suggestions = suggestions(outputs, provider.keepsCookies() || !ownCookies && cookiesAfter(loginSteps) > 1);
         return new AuthProviderFlowAnalysis(outputs, List.copyOf(requiredInputs), suggestions, issues);
     }
 
@@ -429,7 +433,8 @@ public final class AuthProviderFlowAnalyzer {
     }
 
     /** What "All cookies" makes pointless, or cannot do with this login. */
-    private static void cookieIssues(AuthProvider provider, FlowDefinition login, List<AuthFlowOutput> outputs, List<AuthProviderFlowIssue> issues) {
+    private static void cookieIssues(AuthProvider provider, FlowDefinition login, List<FlowStep> steps, List<AuthFlowOutput> outputs,
+                                     List<AuthProviderFlowIssue> issues) {
         for (AuthInjectionRule rule : provider.injectionRules()) {
             if (rule.enabled() && rule.location() == AuthInjectionLocation.COOKIE && outputs.stream().anyMatch(output ->
                     output.extractorType() == ExtractRule.ExtractorType.COOKIE && output.sourceSelector().equals(rule.target())
@@ -440,8 +445,7 @@ public final class AuthProviderFlowAnalyzer {
             }
         }
         if (login == null) return;
-        List<List<String>> answers = login.steps().stream().filter(FlowStep::enabled)
-                .map(step -> FlowCookies.capturedHeaders(step.lastResponseRaw())).filter(headers -> !headers.isEmpty()).toList();
+        List<List<String>> answers = steps.stream().map(step -> FlowCookies.capturedHeaders(step.lastResponseRaw())).filter(headers -> !headers.isEmpty()).toList();
         if (!answers.isEmpty() && answers.stream().noneMatch(CookieJar::sets)) {
             issues.add(new AuthProviderFlowIssue(Severity.WARNING, "The captured login sets no cookie",
                     "'All cookies' sends what the login's answers set, and no captured answer of flow '" + login.name()
@@ -450,21 +454,30 @@ public final class AuthProviderFlowAnalyzer {
         }
     }
 
-    /** How many cookies a browser holds after the captured login. */
-    private static long cookiesAfter(FlowDefinition login) {
+    /** The enabled steps of {@code login}, then those of the flows it triggers. */
+    private static List<FlowStep> withTriggered(FlowDefinition login, Map<String, FlowDefinition> byId) {
+        LinkedHashSet<FlowDefinition> flows = new LinkedHashSet<>(List.of(login));
+        java.util.ArrayDeque<FlowDefinition> open = new java.util.ArrayDeque<>(flows);
+        while (!open.isEmpty()) {
+            FlowCookies.triggered(open.pop()).stream().map(byId::get).filter(flow -> flow != null && flows.add(flow)).forEach(open::add);
+        }
+        return flows.stream().flatMap(flow -> flow.steps().stream()).filter(FlowStep::enabled).toList();
+    }
+
+    /** How many cookies of the application a browser holds after the captured login; bot protection and load balancers set theirs for everybody. */
+    private static long cookiesAfter(List<FlowStep> steps) {
         CookieJar jar = CookieJar.EMPTY;
-        for (FlowStep step : login.steps()) {
-            if (!step.enabled()) continue;
+        for (FlowStep step : steps) {
             StoredRequestTemplate request = step.requestTemplate();
             // 2000-01-01: the capture may be old, its cookies had not ended then; a deletion is dated 1970
             jar = jar.received(request.host(), request.pathAndQuery(), FlowCookies.capturedHeaders(step.lastResponseRaw()), 946_684_800_000L);
         }
-        return jar.text().lines().filter(line -> !line.endsWith("; Removed")).count();
+        return jar.text().lines().filter(line -> !line.endsWith("; Removed")).map(line -> line.substring(0, line.indexOf('=')))
+                .filter(name -> !IdentityScrubber.isBotProtection(name) && !name.startsWith("AWSALB")).count();
     }
 
-    private List<AuthInjectionSuggestion> suggestions(List<AuthFlowOutput> outputs, boolean keepsCookies, long cookies) {
+    private List<AuthInjectionSuggestion> suggestions(List<AuthFlowOutput> outputs, boolean allCookies) {
         LinkedHashMap<String, AuthInjectionSuggestion> suggestions = new LinkedHashMap<>();
-        boolean allCookies = keepsCookies || cookies > 1;
         if (allCookies) {
             suggestions.put("", new AuthInjectionSuggestion(AuthInjectionLocation.COOKIE_JAR, "", "{{auth." + CookieJar.KEY + "}}",
                     "Every cookie the login sets"));

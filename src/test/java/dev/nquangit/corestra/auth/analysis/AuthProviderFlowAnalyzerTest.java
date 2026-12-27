@@ -243,6 +243,18 @@ class AuthProviderFlowAnalyzerTest {
     }
 
     @Test
+    void allCookiesIsNotSuggestedForBotProtectionOrBesideACookieRule() {
+        FlowStep login = step(List.of(extract("sid", ExtractRule.ExtractorType.COOKIE, "sid", "sid")), List.of());
+        var api = analyzer.analyze(provider("login", List.of()), List.of(flow("login", true, List.of(answered(login,
+                "Set-Cookie: __cf_bm=1; Path=/", "Set-Cookie: _cfuvid=2; Path=/", "Set-Cookie: AWSALBCORS=3; Path=/", "Set-Cookie: sid=4; Path=/")))));
+        assertEquals(List.of(AuthInjectionLocation.COOKIE), api.suggestions().stream().map(s -> s.location()).toList());
+        AuthInjectionRule own = new AuthInjectionRule("s", "sid", true, AuthInjectionLocation.COOKIE, "sid", "{{auth.sid}}", AuthInjectionMode.OVERRIDE);
+        var chosen = analyzer.analyze(provider("login", List.of(own)), List.of(flow("login", true, List.of(
+                answered(login, "Set-Cookie: sid=1; Path=/", "Set-Cookie: pre=2; Path=/")))));
+        assertFalse(chosen.suggestions().stream().anyMatch(s -> s.location() == AuthInjectionLocation.COOKIE_JAR), chosen.suggestions().toString());
+    }
+
+    @Test
     void allCookiesNamesTheRuleItMakesPointlessAndALoginThatSetsNone() {
         AuthInjectionRule sid = new AuthInjectionRule("s", "Injection sid", true, AuthInjectionLocation.COOKIE, "sid", "{{auth.sid}}", AuthInjectionMode.OVERRIDE);
         FlowStep login = step(List.of(extract("sid", ExtractRule.ExtractorType.COOKIE, "sid", "sid")), List.of());

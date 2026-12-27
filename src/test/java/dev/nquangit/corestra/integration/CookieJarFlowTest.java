@@ -37,6 +37,7 @@ import dev.nquangit.corestra.flow.control.StepConditionSource;
 import dev.nquangit.corestra.flow.execution.ExecutionResult;
 import dev.nquangit.corestra.flow.execution.FlowEngine;
 import dev.nquangit.corestra.flow.execution.ThreadSleeper;
+import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.http.extract.ExtractionService;
@@ -166,6 +167,77 @@ class CookieJarFlowTest {
         assertFalse(run(AuthFlowPurpose.VALIDATE, step("ping", "GET", "https://app.test/account", "")).success());
     }
 
+    @Test
+    void thePageAfterTheCredentialsDecidesToo() {
+        FlowStep form = step("form", "GET", "https://app.test/login", ""), home = step("home", "GET", "https://app.test/home", "");
+        server = request -> switch (request.method() + request.path()) {
+            case "GET/login" -> ok("<input type=password>", "sid=anon; Path=/");
+            case "POST/login" -> found("/login?error=1");
+            case "GET/login?error=1" -> ok("Wrong password <input type=password>");
+            default -> ok("Welcome to the shop");
+        };
+        assertEquals("The page after the credentials of step 'login' still asks for a password: https://app.test/login?error=1. "
+                + "If that is normal here, add a success rule to the Auth Provider", run(form, password("https://app.test/login"), home).reason());
+
+        server = request -> request.method().equals("POST") ? status(401) : ok("Welcome", "sid=anon; Path=/");
+        assertTrue(run(form, password("https://app.test/login"), home).reason().startsWith("The page after the credentials of step 'login' answered with status 401"));
+
+        // the redirect is left to the step 'home', whose answer is then the one to the password
+        server = request -> request.method().equals("POST") ? found("/home", "sid=1; Path=/") : request.path().equals("/home") ? status(403) : ok("");
+        assertTrue(run(password("https://app.test/login"), home, step("news", "GET", "https://app.test/news", "")).reason().contains("answered with status 403"));
+    }
+
+    @Test
+    void anErrorOfAnotherStepIsNoRefusal() {
+        server = request -> request.path().equals("/beacon") ? status(404) : ok("", "sid=1; Path=/");
+        AuthFlowRunResult result = run(password("https://app.test/login"), step("beacon", "GET", "https://app.test/beacon", ""), step("home", "GET", "https://app.test/home", ""));
+        assertTrue(result.success(), result.reason());
+    }
+
+    @Test
+    void redirectsWithoutAnEndAreNoLogin() {
+        server = request -> found("/login", "visitor=1; Path=/");
+        assertEquals("The redirects did not end after 20 addresses: https://app.test/login. If that is normal here, add a success rule to the Auth Provider",
+                run(step("login", "POST", "https://app.test/login", "")).reason());
+    }
+
+    @Test
+    void aLoginThatChangesNoCookieIsSaid() {
+        server = request -> request.method().equals("GET") ? ok("", "sid=anon; Path=/")
+                : "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"error\":\"wrong password\"}";
+        FlowStep form = step("form", "GET", "https://app.test/login", "");
+        assertTrue(run(form, password("https://app.test/login")).success());
+        assertEquals(List.of("The login of 'Login' set no new cookie after the password: Corestra cannot tell whether it worked. Add a success rule to the Auth Provider"), warnings());
+
+        log.clear();
+        successRules = List.of(new AuthSuccessRule("s", "200", true, AuthRuleType.STATUS_CODE, "200", ""));
+        run(form, password("https://app.test/login"));
+        successRules = List.of();
+        server = request -> ok("", "sid=" + requests.size() + "; Path=/");
+        run(form, password("https://app.test/login"));
+        // a second factor that sets nothing: the password did
+        server = request -> request.path().equals("/otp") ? ok("") : ok("", "sid=" + requests.size() + "; Path=/");
+        run(form, password("https://app.test/login"), password("https://app.test/otp"));
+        assertEquals(List.of(), warnings());
+    }
+
+    @Test
+    void aRunThatLosesTheSessionCookiesFailsWhateverItsRulesSay() {
+        held = "sid=dead; Domain=app.test; HostOnly; Path=/";
+        FlowStep ping = step("ping", "GET", "https://app.test/refresh", "");
+        for (AuthFlowPurpose purpose : List.of(AuthFlowPurpose.REFRESH, AuthFlowPurpose.VALIDATE, AuthFlowPurpose.KEEP_ALIVE)) {
+            for (List<AuthSuccessRule> rules : List.of(List.<AuthSuccessRule>of(), List.of(new AuthSuccessRule("s", "302", true, AuthRuleType.STATUS_CODE, "302", "")))) {
+                successRules = rules;
+                server = request -> request.path().equals("/refresh") ? found("/login", "sid=; Path=/; Max-Age=0") : ok("<div id=app></div>");
+                AuthFlowRunResult result = run(purpose, ping);
+                assertFalse(result.success());
+                assertEquals("The target deleted the session cookies: the session is over", result.reason());
+                server = request -> ok("", "sid=next; Path=/");
+                assertTrue(run(purpose, ping).success());
+            }
+        }
+    }
+
     // ── 3: redirects ────────────────────────────────────────────────────────
 
     @Test
@@ -237,10 +309,10 @@ class CookieJarFlowTest {
 
     @Test
     void aRepeatedPostThatALaterStepSendsGoesOutOnce() {
-        server = request -> request.path().equals("/login") ? "HTTP/1.1 307 X\r\nLocation: /v2/login?t=fresh\r\n\r\n" : ok("");
+        server = request -> request.path().equals("/login") ? "HTTP/1.1 307 X\r\nLocation: /v2/login?token=fresh\r\n\r\n" : ok("");
         run(step("login", "POST", "https://app.test/login", ""), step("page", "GET", "https://app.test/page", ""),
-                step("v2", "POST", "https://app.test/v2/login?t=old", ""));
-        assertEquals(List.of("/login", "/page", "/v2/login?t=fresh"), requests.stream().map(HttpRequest::path).toList());
+                step("v2", "POST", "https://app.test/v2/login?token=old", ""));
+        assertEquals(List.of("/login", "/page", "/v2/login?token=fresh"), requests.stream().map(HttpRequest::path).toList());
 
         requests.clear();
         run(step("login", "POST", "https://app.test/login", ""));
@@ -305,6 +377,46 @@ class CookieJarFlowTest {
         assertEquals(List.of("Host", "Accept"), requests.get(2).headers().stream().map(HttpHeader::name).toList());
     }
 
+    @Test
+    void aStepOfAnAppWithOnePathForAllPagesKeepsItsOwnAddress() {
+        server = request -> request.method().equals("POST") ? found("/index.php?route=account/home", "sid=1; Path=/") : ok("");
+        FlowStep login = step("login", "POST", "https://app.test/index.php?route=login", ""), token = step("token", "GET", "https://app.test/index.php?route=token", "");
+        run(login, token);
+        assertEquals(List.of("/index.php?route=login", "/index.php?route=account/home", "/index.php?route=token"), requests.stream().map(HttpRequest::path).toList());
+
+        // captured as the page the login led to: the step gets the page it leads to now
+        requests.clear();
+        run(login.withLastResponseRaw(java.util.Base64.getEncoder().encodeToString(found("?route=token").getBytes(StandardCharsets.ISO_8859_1))), token);
+        assertEquals(List.of("/index.php?route=login", "/index.php?route=account/home"), requests.stream().map(HttpRequest::path).toList());
+        assertTrue(log.snapshot().stream().anyMatch(entry -> entry.message().equals("Left the redirect of step 'login' to step 'token'")
+                && entry.level() == CorestraLog.Level.INFO && entry.details().contains("route=account/home") && entry.details().contains("route=token")));
+    }
+
+    @Test
+    void aOneTimeAddressBehindAnotherPostIsAskedOnceAndItsAnswerIsTheSteps() {
+        server = request -> switch (request.path()) {
+            case "/login" -> found("https://app.test/cb?code=fresh", "idp=1; Path=/");
+            case "/cb?code=fresh" -> found("/", "sid=bob; Path=/");
+            case "/stats" -> status(404);
+            case "/cb?code=old" -> status(400);
+            default -> ok("");
+        };
+        ExtractRule to = new ExtractRule("e", "to", true, ExtractRule.SourceSide.RESPONSE, ExtractRule.ExtractorType.HEADER, "Location", "to", List.of());
+        AuthFlowRunResult result = run(password("https://idp.test/login"), step("stats", "POST", "https://idp.test/stats", ""),
+                step("cb", "GET", "https://app.test/cb?code=old", "").withExtractRules(List.of(to)));
+        assertTrue(result.success(), result.reason());
+        assertEquals(List.of("/login", "/cb?code=fresh", "/", "/stats"), requests.stream().map(HttpRequest::path).toList());
+        assertEquals("/", result.extractedVariables().get("to"));
+        assertEquals("redirect followed to https://app.test/cb?code=fresh by step 'login', not sent again", results.getFirst().stepRecords().get(2).target());
+        assertTrue(log.snapshot().stream().anyMatch(entry -> entry.message().equals("Step 'cb' not sent again: the redirect of step 'login' led to it")));
+
+        // a page that may be asked twice is: the POST in between may have changed it
+        requests.clear();
+        server = request -> request.path().equals("/login") ? found("https://app.test/home") : ok("");
+        run(password("https://idp.test/login"), step("terms", "POST", "https://idp.test/terms", ""), step("home", "GET", "https://app.test/home", ""));
+        assertEquals(List.of("/login", "/home", "/terms", "/home"), requests.stream().map(HttpRequest::path).toList());
+    }
+
     // ── 5: the step's record ────────────────────────────────────────────────
 
     @Test
@@ -351,7 +463,7 @@ class CookieJarFlowTest {
         AuthProvider provider = new AuthProvider("provider", "Login", "", true, "flow", "", "",
                 List.of(new AuthInjectionRule("jar", "All cookies", true, AuthInjectionLocation.COOKIE_JAR, "", "{{auth.cookieJar}}", AuthInjectionMode.OVERRIDE)),
                 successRules, List.of(), AuthFallbackPolicy.LOGIN_ONLY, AuthRetryPolicy.LOGIN_AND_RETRY_ONCE, 3_600L, AuthKeepAliveConfig.disabled());
-        AuthProfile bob = new AuthProfile("bob", "Bob", "USER", "provider", Map.of(),
+        AuthProfile bob = new AuthProfile("bob", "Bob", "USER", "provider", Map.of("password", "pw"),
                 new AuthState(held.isEmpty() ? Map.of() : Map.of(CookieJar.KEY, held), Map.of(), Map.of(), 0L, 0L), true);
         return new AuthFlowExecutor(flows, engine, CLOCK).runAuthFlow("flow", bob, provider, Map.of(), purpose, RenderMode.STRICT);
     }
@@ -365,6 +477,16 @@ class CookieJarFlowTest {
         return new FlowStep(id, id, true, "", new StoredRequestTemplate(method, "https", uri.getHost(), 443,
                 uri.getRawPath() + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery()), header.isEmpty() ? List.of() : List.of(header),
                 method.equals("POST") ? "user=bob" : ""), List.of(), List.of(rules), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW, "");
+    }
+
+    /** A POST that sends the user's password, named after its path. */
+    private static FlowStep password(String url) {
+        return step(url.substring(url.lastIndexOf('/') + 1), "POST", url, "", new InjectRule("pw", "password", true, InjectRule.Target.REQUEST_FORM_FIELD, "password",
+                InjectRule.ValueSourceType.VARIABLE, "credentials.password", "", InjectRule.WriteStrategy.OVERWRITE, List.of()));
+    }
+
+    private List<String> warnings() {
+        return log.snapshot().stream().filter(entry -> entry.level() == CorestraLog.Level.WARN).map(CorestraLog.Entry::message).toList();
     }
 
     private static InjectRule rule(String cookie, String value) {
