@@ -1,7 +1,9 @@
 package dev.nquangit.corestra.ui.component;
 
 import javax.swing.JCheckBox;
+import javax.swing.plaf.basic.BasicGraphicsUtils;
 import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -27,6 +29,13 @@ public class SwitchBox extends JCheckBox {
         super(text, selected);
         setOpaque(false);
         setFocusPainted(false);
+    }
+
+    /** The room a switch without a label needs at {@code font}; use it instead of a number of pixels. */
+    public static int width(Font font) {
+        SwitchBox box = new SwitchBox();
+        box.setFont(font);
+        return box.getPreferredSize().width;
     }
 
     private Rectangle track(int fontHeight) {
@@ -84,7 +93,7 @@ public class SwitchBox extends JCheckBox {
                 FontMetrics metrics = g.getFontMetrics();
                 g.setColor(isEnabled() ? getForeground() : UiPalette.disabled());
                 int x = track.x + track.width + Math.max(4, fh / 3);
-                g.drawString(text, x, (getHeight() - metrics.getHeight()) / 2 + metrics.getAscent());
+                g.drawString(BasicGraphicsUtils.getClippedString(this, metrics, text, getWidth() - x), x, (getHeight() - metrics.getHeight()) / 2 + metrics.getAscent());
             }
         } finally {
             g.dispose();

@@ -185,7 +185,7 @@ public final class AnswerRuleDialog extends JPanel {
         JPanel line = new JPanel(new BorderLayout(8, 1));
         JLabel label = new JLabel(name), help = new JLabel(hint);
         label.setLabelFor(field);
-        label.setPreferredSize(new Dimension(104, label.getPreferredSize().height));
+        label.setPreferredSize(new Dimension(Math.max(104, label.getPreferredSize().width), label.getPreferredSize().height));
         help.setForeground(UiPalette.muted());
         help.setBorder(BorderFactory.createEmptyBorder(0, 112, 0, 0));
         line.add(label, BorderLayout.WEST); line.add(field, BorderLayout.CENTER); line.add(help, BorderLayout.SOUTH);

@@ -119,7 +119,9 @@ public final class AccessTestingPanel extends JPanel {
 
         steps.setSelectionModel(new LockingSelectionModel());
         steps.setCellRenderer(new StepRenderer());
-        steps.setFixedCellHeight(46);
+        Runnable rowHeight = () -> steps.setFixedCellHeight(Math.max(46, 2 * steps.getFontMetrics(steps.getFont()).getHeight() + 12)); // two lines
+        steps.addPropertyChangeListener("font", event -> rowHeight.run());
+        rowHeight.run();
         steps.setBorder(BorderFactory.createEmptyBorder(6, 0, 6, 0));
         steps.addListSelectionListener(event -> {
             if (!event.getValueIsAdjusting()) showSelected();

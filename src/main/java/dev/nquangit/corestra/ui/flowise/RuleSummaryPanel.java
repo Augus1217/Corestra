@@ -326,7 +326,7 @@ public final class RuleSummaryPanel extends JPanel {
             @Override public void mousePressed(java.awt.event.MouseEvent event) {
                 int row = table.rowAtPoint(event.getPoint());
                 if (row < 0 || !javax.swing.SwingUtilities.isLeftMouseButton(event) || event.getClickCount() != 1
-                        || event.getX() > RuleRowRenderer.CHECK_WIDTH) return;
+                        || event.getX() > RuleRowRenderer.checkWidth(table)) return;
                 toggle(extract, new int[]{row});
                 event.consume();
             }

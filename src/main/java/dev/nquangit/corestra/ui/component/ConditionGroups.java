@@ -216,7 +216,7 @@ public final class ConditionGroups<R> extends JPanel implements Scrollable {
             JLabel and = new JLabel(ri == 0 ? "" : "AND", SwingConstants.LEFT);
             ThemeChanges.foreground(and, KitColors::muted);
             if (f != null) and.setFont(f.deriveFont(Font.BOLD, Math.max(9f, f.getSize2D() - 2f)));
-            and.setPreferredSize(new Dimension(34, and.getPreferredSize().height));
+            and.setPreferredSize(new Dimension(Math.max(34, new JLabel("AND").getPreferredSize().width), and.getPreferredSize().height));
             line.add(and, BorderLayout.WEST);
             line.add(editors.create(rows.get(ri), edited ->
                     apply(ConditionGrouping.replaceRow(groups, gi, rowIndex, edited), false)), BorderLayout.CENTER);

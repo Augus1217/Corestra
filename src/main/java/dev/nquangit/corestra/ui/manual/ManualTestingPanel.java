@@ -287,7 +287,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         for (JLabel info : List.of(renderedInfoLeft, renderedInfoRight)) dev.nquangit.corestra.ui.component.ThemeChanges.foreground(info, dev.nquangit.corestra.ui.component.UiPalette::muted);
         leftCards.add(request.uiComponent(), "Template"); leftCards.add(renderedLeft.uiComponent(), "Rendered");
         rightCards.add(response.uiComponent(), "Response"); rightCards.add(renderedRight.uiComponent(), "Rendered");
-        JPanel leftHeader = new JPanel(new BorderLayout());
+        var leftHeader = new dev.nquangit.corestra.ui.component.EditorBar(new BorderLayout());
         JPanel leftViewRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0)); leftViewRow.add(new JLabel("Request")); leftViewRow.add(leftView); leftViewRow.add(renderedInfoLeft);
         JPanel targetRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0)); targetRow.add(targetButton);
         leftHeader.add(leftViewRow, BorderLayout.CENTER); leftHeader.add(targetRow, BorderLayout.EAST);
@@ -309,13 +309,11 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
             }
         });
         responseLaneRow.add(new JLabel("Actor")); responseLaneRow.add(responseLane); responseLaneRow.setVisible(false);
-        JPanel rightHeader = new JPanel(new BorderLayout());
+        var rightHeader = new dev.nquangit.corestra.ui.component.EditorBar(new BorderLayout());
         JPanel rightViewRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0)); rightViewRow.add(rightTitle); rightViewRow.add(rightView); rightViewRow.add(renderedInfoRight);
         rightHeader.add(rightViewRow, BorderLayout.CENTER); rightHeader.add(responseLaneRow, BorderLayout.EAST);
         responseView.add(rightHeader, BorderLayout.NORTH);
-        for (JPanel header : List.of(leftHeader, rightHeader)) { // the same over both, so the editors start on one line
-            header.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 8)); header.setPreferredSize(new Dimension(100, 36));
-        }
+        dev.nquangit.corestra.ui.component.EditorBar.pair(leftHeader, rightHeader);
         viewChanged();
         for (JPanel view : List.of(requestView, responseView)) { view.setMinimumSize(new Dimension(0, 0)); view.setPreferredSize(new Dimension(100, 100)); }
         // Keeps its ratio when a pinned drawer or a theme change resizes the area (a plain JSplitPane drifts to one side).

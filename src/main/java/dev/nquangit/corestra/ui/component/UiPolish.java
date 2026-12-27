@@ -50,7 +50,8 @@ public final class UiPolish {
 
     private static void polish(Component component) {
         if (component instanceof JTable table) {
-            table.setRowHeight(Math.max(table.getRowHeight(), TABLE_ROW_HEIGHT));
+            int line = table.getFont() == null ? 0 : table.getFontMetrics(table.getFont()).getHeight();
+            table.setRowHeight(Math.max(table.getRowHeight(), Math.max(TABLE_ROW_HEIGHT, line + 6))); // a large Burp font needs more
             table.setIntercellSpacing(new Dimension(0, 1));
             table.setShowVerticalLines(false);
             table.setShowHorizontalLines(true);
@@ -85,7 +86,8 @@ public final class UiPolish {
         } else if (component instanceof JComboBox<?> comboBox) {
             comboBox.setMaximumRowCount(Math.max(comboBox.getMaximumRowCount(), 16));
         } else if (component instanceof JList<?> list) {
-            list.setFixedCellHeight(Math.max(list.getFixedCellHeight(), 28));
+            int line = list.getFont() == null ? 0 : list.getFontMetrics(list.getFont()).getHeight();
+            list.setFixedCellHeight(Math.max(list.getFixedCellHeight(), Math.max(28, line + 6)));
         }
 
         if (component instanceof JComponent swingComponent) {

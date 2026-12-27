@@ -409,7 +409,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         name.setForeground(UiPalette.muted());
         name.setVerticalAlignment(JLabel.TOP);
         name.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
-        name.setPreferredSize(new Dimension(74, 24));
+        name.setPreferredSize(new Dimension(Math.max(74, name.getPreferredSize().width), Math.max(24, name.getPreferredSize().height)));
         row.add(name, BorderLayout.WEST);
         row.add(content, BorderLayout.CENTER);
         return row;
