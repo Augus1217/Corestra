@@ -71,7 +71,7 @@ public final class CookieJar {
         if (known != null) return known;
         List<Cookie> read = new ArrayList<>();
         for (String line : text.split("\n")) {
-            Cookie cookie = cookie(line, "", "/", 0L);
+            Cookie cookie = cookie(line, "", "/", 0L, 0L);
             if (cookie != null) read.add(cookie);
         }
         CookieJar jar = read.isEmpty() ? EMPTY : new CookieJar(read);
@@ -104,9 +104,12 @@ public final class CookieJar {
     /** This jar after {@code host} answered a request for {@code target} with these header lines. */
     public CookieJar received(String host, String target, List<String> responseHeaders, long now) {
         List<Cookie> next = null;
+        // an end is meant by the server's clock, which may be hours from ours
+        long ahead = responseHeaders.stream().filter(line -> line.regionMatches(true, 0, "Date:", 0, 5)).findFirst()
+                .map(line -> date(line.substring(5).strip())).map(date -> now - date).orElse(0L);
         for (String line : responseHeaders) {
             if (!line.regionMatches(true, 0, "Set-Cookie:", 0, 11)) continue;
-            Cookie set = cookie(line.substring(11), bare(host), defaultPath(path(target)), now);
+            Cookie set = cookie(line.substring(11), bare(host), defaultPath(path(target)), now, ahead);
             if (set == null) continue;
             if (next == null) next = new ArrayList<>(cookies);
             int at = -1;
@@ -189,9 +192,14 @@ public final class CookieJar {
 
     // shortcut: known by name (sid, session, token…), any cookie when none has such a name; store the names the login sets to be exact
     private java.util.stream.Stream<Cookie> sessionCookies(long now) {
-        boolean named = cookies.stream().anyMatch(cookie -> IDENTITY.isIdentityCookie(cookie.name));
-        return cookies.stream().filter(cookie -> cookie.live(now) && (!named || IDENTITY.isIdentityCookie(cookie.name)));
+        List<Cookie> own = cookies.stream().filter(cookie -> !HELPER.matcher(cookie.name).find() && !IdentityScrubber.isBotProtection(cookie.name)).toList();
+        boolean named = own.stream().anyMatch(cookie -> IDENTITY.isIdentityCookie(cookie.name));
+        return own.stream().filter(cookie -> cookie.live(now) && (!named || IDENTITY.isIdentityCookie(cookie.name)));
     }
+
+    /** Cookies an app sets for a moment beside its session, whatever else their name says: {@code login_redirect}, {@code auth_state}, {@code session_flash}. */
+    private static final java.util.regex.Pattern HELPER = java.util.regex.Pattern.compile("(?i:redirect|return|nonce|flash|csrf|xsrf|(?<![a-z])state(?![a-z])"
+            + "|(?<![a-z])next(?![a-z]|[-_.]?(auth|sess|sid)))|[a-z]State(?![a-z])");
 
     /** Names of every cookie it knows, deleted ones too. */
     public Set<String> names() {
@@ -222,8 +230,8 @@ public final class CookieJar {
         return header.regionMatches(true, 0, "Cookie:", 0, 7);
     }
 
-    /** One {@code Set-Cookie} value, or a line of {@link #text()} when {@code host} is empty; null = refused, as a browser would. */
-    private static Cookie cookie(String line, String host, String path, long now) {
+    /** One {@code Set-Cookie} value, or a line of {@link #text()} when {@code host} is empty; {@code ahead} = our clock before the server's; null = refused, as a browser would. */
+    private static Cookie cookie(String line, String host, String path, long now, long ahead) {
         String[] parts = line.split(";");
         int equals = parts[0].indexOf('=');
         if (equals <= 0 || parts[0].substring(0, equals).isBlank()) return null;
@@ -247,7 +255,10 @@ public final class CookieJar {
                 case "max-age" -> {
                     if (value.matches("-?\\d+")) maxAge = value.startsWith("-") ? 0L : value.length() > 12 ? Long.MAX_VALUE : Long.parseLong(value);
                 }
-                case "expires" -> expires = date(value);
+                case "expires" -> {
+                    Long end = date(value);
+                    expires = end == null ? null : (Long) (end + ahead);
+                }
                 case "removed" -> expires = REMOVED;
                 default -> { }
             }
@@ -323,14 +334,13 @@ public final class CookieJar {
         return new CookieJar(next);
     }
 
-    /** Whether both hold the same cookies, whenever they end: a server that only renews {@code Expires} has not started a session. */
-    public boolean sameCookies(CookieJar other) {
+    /** Whether both hold the same session cookies, whenever they end: a renewed {@code Expires} or another cookie (a last visit) starts no session. */
+    public boolean sameSession(CookieJar other) {
         return endless().equals(other.endless());
     }
 
     private List<Cookie> endless() {
-        return cookies.stream().map(cookie -> cookie.expiresAt <= 0L ? cookie
-                : new Cookie(cookie.name, cookie.value, cookie.domain, cookie.hostOnly, cookie.path, 0L)).toList();
+        return sessionCookies(0L).map(cookie -> new Cookie(cookie.name, cookie.value, cookie.domain, cookie.hostOnly, cookie.path, 0L)).toList();
     }
 
     /** Values of the session cookies, one of which may be a JWT with an end of its own. */

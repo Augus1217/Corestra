@@ -70,7 +70,7 @@ public final class TargetAuthFailureDetector {
     // shortcut: a page the login flow only passes on its way (/home before /login) counts too, exclude it when an app redirects there while logged in
     public java.util.Optional<String> loginRedirect(FlowDefinition login, java.util.Set<String> credentials, String host, String target,
                                                     int status, String rawResponse) {
-        if (status != 301 && status != 302 && status != 303 && status != 307) return java.util.Optional.empty();
+        if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) return java.util.Optional.empty();
         String location = rawResponse.lines().takeWhile(line -> !line.isBlank()).filter(line -> line.regionMatches(true, 0, "Location:", 0, 9))
                 .findFirst().map(line -> line.substring(9).strip().split("[?#]", 2)[0]).orElse("");
         if (location.isEmpty()) return java.util.Optional.empty();
@@ -80,8 +80,18 @@ public final class TargetAuthFailureDetector {
             to = from.resolve(location);
         } catch (IllegalArgumentException unreadable) { return java.util.Optional.empty(); }
         java.util.Set<String> pages = loginPages(login, credentials);
-        return pages.contains(page(to.getAuthority(), to.getPath())) && !pages.contains(page(host, path(target)))
+        return holds(pages, to.getAuthority(), to.getPath()) && !holds(pages, host, path(target))
                 ? java.util.Optional.of(to.getPath()) : java.util.Optional.empty();
+    }
+
+    /**
+     * Whether a request is one {@code login} sends a credential with: its answer is about whoever logs in with it, not about
+     * the user it was sent as.
+     */
+    // shortcut: known by method, host and path, so an app with one address for everything (/graphql) learns nothing from its answers; compare the body when that matters
+    public static boolean isLogin(FlowDefinition login, java.util.Set<String> credentialKeys, String method, String host, String target) {
+        return login.steps().stream().filter(FlowStep::enabled).anyMatch(step -> step.requestTemplate().method().equalsIgnoreCase(method)
+                && holds(java.util.Set.of(page(step.requestTemplate().host(), path(step.requestTemplate().pathAndQuery()))), host, path(target)) && sendsCredentials(login, step, credentialKeys));
     }
 
     private static java.util.Set<String> loginPages(FlowDefinition login, java.util.Set<String> credentials) {
@@ -107,8 +117,14 @@ public final class TargetAuthFailureDetector {
 
     private static final java.util.regex.Pattern CREDENTIAL = java.util.regex.Pattern.compile("\\{\\{\\s*(totp:\\s*)?credentials\\.");
 
+    private static boolean holds(java.util.Set<String> pages, String authority, String path) {
+        return pages.contains(page(authority, path)) || pages.contains(page("{{", path));
+    }
+
+    /** Without a session id written into the path ({@code /login;jsessionid=…}); a templated host ({@code {{env.host}}}) stands for any. */
     private static String page(String authority, String path) {
-        return Objects.requireNonNullElse(authority, "").toLowerCase(java.util.Locale.ROOT).replaceFirst(":\\d+$", "") + " " + path;
+        String host = Objects.requireNonNullElse(authority, "");
+        return (host.contains("{{") ? "*" : host.toLowerCase(java.util.Locale.ROOT).replaceFirst(":\\d+$", "")) + " " + path.replaceAll(";[^/]*", "");
     }
 
     private static String path(String target) {

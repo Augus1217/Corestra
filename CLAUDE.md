@@ -543,7 +543,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   Auth flows: `flow.execution.FlowCookies` (`during`, thread-bound; login starts empty, refresh/validate/keep-alive with the held jar): follows redirects
   to hosts the flow names, leaves one to the later step that asks for it, `refusal()` = no success rule and the page after the credentials or the
   last page refuses. Learning: every sender calls `SessionManager.receivedCookies` / `AuthManager.receivedCookies` with the login read before
-  sending (`epoch` / `cookieLogin`); a new sender must too. `TargetAuthFailureDetector.loginRedirect` = a redirect to the login flow's credential page.
+  sending (`epoch` / `cookieLogin`); a new sender must too, and shows the returned note. Never from the answer to a login request (`isLogin`: somebody else's
+  session) nor while a login runs (Burp's thread does not wait). `TargetAuthFailureDetector.loginRedirect` = a redirect to the login flow's credential page.
   Names: `auth.runtime.SessionCookieNames` (installed into `IdentityScrubber` by bootstrap) = cookies the users of ONE provider hold or its captured
   login sets; stripped for its other users and its Anonymous only (`IdentityScrubber.knowingUsersOf`), never for another provider's users.
 - CSRF tokens by live extract: `AuthProvider.csrf` = `http.csrf.CsrfFields` (switch + field names, absent = off with `COMMON`; `ALSO` = alias

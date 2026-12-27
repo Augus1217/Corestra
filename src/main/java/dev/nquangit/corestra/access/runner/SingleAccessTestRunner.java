@@ -279,7 +279,7 @@ public final class SingleAccessTestRunner {
         this.teardownFlowRunner = teardownFlowRunner;
         this.preparer = new AccessTargetRequestPreparer(
                 templateRenderer, storeFactory, authApplier, providerAuthApplier, requestAdapter);
-        this.targetSender = new TargetSender(httpClient, requestAdapter, authManager, targetAuthFailureDetector, preparer);
+        this.targetSender = new TargetSender(httpClient, requestAdapter, authManager, targetAuthFailureDetector, preparer, this::whoami);
         this.postCheckRunner = new PostCheckRunner(preparer, targetSender, redactionService, authManager);
         this.teardownSteps = new TeardownSteps(teardownFlowRunner);
         this.flowTargetRunner = new FlowTargetRunner(storeFactory, httpClient, evaluator, redactionService,
@@ -478,10 +478,10 @@ public final class SingleAccessTestRunner {
                 if (retryResult.status() == AuthEnsureStatus.LOGGED_IN || retryResult.status() == AuthEnsureStatus.REFRESHED) {
                     targetSender.resent(authProfile, authProvider, sent);
                 }
-                return completed(testCase, workspace, startedAt, sent, targetSender.noted(retryPrepared.warnings(), authProfile, authProvider, sent),
+                return completed(testCase, workspace, startedAt, sent, TargetSender.noted(retryPrepared.warnings(), sent),
                         authProfile, dataProfile, env, targetScenario, legacy, mode, teardown);
             }
-            return completed(testCase, workspace, startedAt, sent, targetSender.noted(prepared.warnings(), authProfile, authProvider, sent),
+            return completed(testCase, workspace, startedAt, sent, TargetSender.noted(prepared.warnings(), sent),
                     authProfile, dataProfile, env, targetScenario, legacy, mode, teardown);
         } catch (RuntimeException exception) {
             return requestFailed(testCase, workspace, startedAt, prepared.rawRequest(), prepared.warnings(), exception,
@@ -771,12 +771,12 @@ public final class SingleAccessTestRunner {
             TeardownSteps.Once teardownOnce) {
         long finishedAt = Math.max(System.currentTimeMillis(), startedAt);
         EvaluationProfile profile = evaluationProfile(testCase, workspace).orElse(null);
-        EvaluationResult evaluation = CsrfRefusal.checked(RunnerSupport.sessionChecked(PostCheckAssertions.rowChecked(evaluator.evaluate(
+        EvaluationResult evaluation = CsrfRefusal.checked(targetSender.sessionChecked(PostCheckAssertions.rowChecked(evaluator.evaluate(
                 testCase.expected(),
                 sent.response().statusCode(),
                 sent.rawResponse(),
                 profile), testCase, sent.response().statusCode(), sent.rawResponse()),
-                targetSender.deadSession(authProfile, providerFor(authProfile, workspace), testCase.expected(), sent)),
+                authProfile, providerFor(authProfile, workspace), testCase.expected(), sent, env, mode),
                 testCase.expected(), sent.response().statusCode(), sent.rawResponse(), profile, sent.csrf());
         PostCheckRunSummary postChecks = postCheckRunner.run(
                 testCase,

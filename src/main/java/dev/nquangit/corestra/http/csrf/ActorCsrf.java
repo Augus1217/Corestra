@@ -14,7 +14,7 @@ public interface ActorCsrf {
     /** Knows no tokens and judges nothing. */
     ActorCsrf NONE = new ActorCsrf() {
         @Override public Fit fit(String actorId, long stateUpdatedAt, String host, MutableHttpRequest captured, MutableHttpRequest request) { return Fit.of(request); }
-        @Override public void received(Fit fit, int status, List<String> headers, String body) { }
+        @Override public String received(Fit fit, int status, List<String> headers, String body) { return ""; }
     };
 
     /**
@@ -24,8 +24,11 @@ public interface ActorCsrf {
      */
     Fit fit(String actorId, long stateUpdatedAt, String host, MutableHttpRequest captured, MutableHttpRequest request);
 
-    /** The answer to a request made by {@link #fit}: its tokens count as sent, those in the answer are remembered for the same login, and so are its cookies. */
-    void received(Fit fit, int status, List<String> headers, String body);
+    /**
+     * The answer to a request made by {@link #fit}: its tokens count as sent, those in the answer are remembered for the same login, and so are its cookies.
+     * Returns what it did to the actor's session when the user should know; blank = nothing.
+     */
+    String received(Fit fit, int status, List<String> headers, String body);
 
     /** The actor's cookie jar as it is now, when {@code held} is what a longer run read when it started; {@code held} after another login. */
     default String cookies(String actorId, long stateUpdatedAt, String held) { return held; }

@@ -214,7 +214,7 @@ public final class FlowCookies {
 
     /** Whether the user's credentials were sent and no cookie was set or changed from then on. */
     public boolean credentialsChangedNothing() {
-        return beforeCredentials != null && jar.sameCookies(beforeCredentials);
+        return beforeCredentials != null && jar.sameSession(beforeCredentials);
     }
 
     /** {@code flow} starts, as the login flow or triggered by a step of the flow that runs now. */
