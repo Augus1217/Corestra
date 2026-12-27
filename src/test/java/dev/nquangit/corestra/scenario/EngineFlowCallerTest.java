@@ -90,4 +90,30 @@ class EngineFlowCallerTest {
         assertTrue(problem.contains("it needs orderId"), problem);
         assertEquals(List.of(), sent);
     }
+
+    @Test void aValueOfASkippedStepIsLeftOutOrSentEmptyThroughTheRealEngine() {
+        var flow = new FlowDefinition("pay", "Pay", "", true, List.of(
+                new FlowStep("a", "Authorize", true, "", new StoredRequestTemplate("POST", "https", "api.test", 443, "/authorize", List.of(), "{}"),
+                        List.of(new dev.nquangit.corestra.flow.rule.ExtractRule("t", "t", true, dev.nquangit.corestra.flow.rule.ExtractRule.SourceSide.RESPONSE, dev.nquangit.corestra.flow.rule.ExtractRule.ExtractorType.STATUS_CODE, "", "token", List.of())), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW),
+                new FlowStep("b", "Submit", true, "", new StoredRequestTemplate("POST", "https", "api.test", 443, "/submit?t={{token}}&x=1", List.of("Content-Type: application/json", "X-Token: {{token}}"), "{\"n\":1.10,\"auth\":{\"token\":\"{{token}}\"}}"),
+                        List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW)), null, null, null);
+        var names = LostValue.of(flow, flow.steps(), 0);
+        assertEquals(java.util.Set.of("token"), names);
+        var none = LostValue.send(flow.steps(), 0, names, false).get(1).requestTemplate();
+        assertEquals("/submit?x=1 [Content-Type: application/json] {\"n\":1.10,\"auth\":{}}", none.pathAndQuery() + " " + none.headerLines() + " " + none.body());
+        var empty = LostValue.send(flow.steps(), 0, names, true).get(1).requestTemplate();
+        assertEquals("/submit?t=&x=1 [Content-Type: application/json, X-Token:] {\"n\":1.10,\"auth\":{\"token\":\"\"}}", empty.pathAndQuery() + " " + empty.headerLines() + " " + empty.body());
+    }
+
+    @Test void aRuleThatWroteTheValueIsTakenBackWithItsField() {
+        java.util.function.BiFunction<dev.nquangit.corestra.flow.rule.InjectRule.Target, String, dev.nquangit.corestra.flow.rule.InjectRule> rule = (target, selector) -> new dev.nquangit.corestra.flow.rule.InjectRule(target + selector, "r", true, target, selector,
+                dev.nquangit.corestra.flow.rule.InjectRule.ValueSourceType.TEMPLATE, "", "v-{{ token | urlencode }}", dev.nquangit.corestra.flow.rule.InjectRule.WriteStrategy.OVERWRITE, List.of());
+        var target = dev.nquangit.corestra.flow.rule.InjectRule.Target.class;
+        FlowStep first = new FlowStep("a", "A", true, "", new StoredRequestTemplate("GET", "https", "api.test", 443, "/", List.of(), ""), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
+        FlowStep second = new FlowStep("b", "B", true, "", new StoredRequestTemplate("POST", "https", "api.test", 443, "/x?q=old&k=1", List.of("Content-Type: application/x-www-form-urlencoded", "X-T: old", "Cookie: a=1; t=old"), "f=old&g=2"), List.of(),
+                List.of(rule.apply(Enum.valueOf(target, "REQUEST_QUERY_PARAMETER"), "q"), rule.apply(Enum.valueOf(target, "REQUEST_HEADER"), "x-t"), rule.apply(Enum.valueOf(target, "REQUEST_COOKIE"), "t"), rule.apply(Enum.valueOf(target, "REQUEST_FORM_FIELD"), "f")), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
+        FlowStep none = LostValue.send(List.of(first, second), 0, java.util.Set.of("token"), false).get(1);
+        assertEquals("/x?k=1 [Content-Type: application/x-www-form-urlencoded, Cookie: a=1] g=2 []", none.requestTemplate().pathAndQuery() + " " + none.requestTemplate().headerLines() + " " + none.requestTemplate().body() + " " + none.injectRules());
+        assertEquals(List.of("v-", "v-", "v-", "v-"), LostValue.send(List.of(first, second), 0, java.util.Set.of("token"), true).get(1).injectRules().stream().map(each -> each.staticValue()).toList());
+    }
 }

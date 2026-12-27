@@ -268,6 +268,12 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
         return sidebar;
     }
 
+    /** Adds a page for data of this project that is kept elsewhere. */
+    public void addProjectPage(String name, String description, JComponent page, boolean fill) {
+        sidebar.addPage(PROJECT_GROUP, name, description, page, fill);
+        sidebar.moveLast("Danger Zone");
+    }
+
     /** Adds a page for settings stored in Burp preferences (all projects), not in project data. */
     public void addExtensionPage(String name, String description, JComponent page, boolean fill) {
         sidebar.addPage(EXTENSION_GROUP, name, description, page, fill);

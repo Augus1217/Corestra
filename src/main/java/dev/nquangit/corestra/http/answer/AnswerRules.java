@@ -32,6 +32,7 @@ import java.util.regex.PatternSyntaxException;
  */
 public final class AnswerRules {
     public static final String STORAGE_KEY = "corestra.answers";
+    private static final String BY_STATUS_KEY = STORAGE_KEY + ".status";
     /** Starts {@link Answer#why()} of an answer that a rule decided. */
     public static final String WHY = "answer rule for ";
     private static final String WHAT = "Answer rules";
@@ -76,10 +77,14 @@ public final class AnswerRules {
         /** Whether the refusal is told by the status too, so that the user has decided about statuses such as 401. */
         public boolean namesStatus() { return refused.stream().anyMatch(condition -> condition.enabled() && condition.source() == RetryConditionSource.STATUS); }
 
-        private boolean covers(String requestHost, String requestPath) {
+        /** Whether it is about this server, on any path: a rule without a port is for every port. */
+        public boolean isFor(String requestHost) {
             String asked = requestHost.toLowerCase(Locale.ROOT);
-            if (!host.equals(asked) && !host.equals(asked.replaceFirst(":\\d+$", ""))) return false;
-            return path.isEmpty() || Regexes.find(Regexes.compile(path, 0), requestPath, false, CorestraLog.Area.EXTENSION, WHAT);
+            return host.equals(asked) || host.equals(asked.replaceFirst(":\\d+$", ""));
+        }
+
+        private boolean covers(String requestHost, String requestPath) {
+            return isFor(requestHost) && ( path.isEmpty() || Regexes.find(Regexes.compile(path, 0), requestPath, false, CorestraLog.Area.EXTENSION, WHAT));
         }
     }
 
@@ -195,10 +200,16 @@ public final class AnswerRules {
     /** The rules of the open project, kept in memory until the stored text changes (an import writes it directly). */
     public static final class Store {
         private final PersistedObject data;
+        /** Hosts whose unknown codes the user leaves unclear, until Burp closes. */
+        public final Set<String> leftUnclear = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        private final List<Runnable> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
         private String read;
         private AnswerRules rules = NONE;
 
         public Store(PersistedObject data) { this.data = Objects.requireNonNull(data, "data"); }
+
+        /** Runs after a choice was stored, on the thread that stored it. */
+        public void onChange(Runnable listener) { listeners.add(listener); }
 
         public synchronized AnswerRules rules() {
             String raw = data.getString(STORAGE_KEY);
@@ -225,10 +236,29 @@ public final class AnswerRules {
 
         public synchronized void remove(Rule rule) { save(rules().rules().stream().filter(each -> !each.equals(rule)).toList()); }
 
+        /** Hosts for which the user said that the HTTP status is enough: they are not asked about again. */
+        public synchronized List<String> byStatus() {
+            String raw = data.getString(BY_STATUS_KEY);
+            return raw == null || raw.isBlank() ? List.of() : raw.lines().filter(line -> !line.isBlank()).toList();
+        }
+
+        public synchronized void keepByStatus(String host) {
+            Set<String> hosts = new LinkedHashSet<>(byStatus());
+            hosts.add(host.strip().toLowerCase(Locale.ROOT));
+            data.setString(BY_STATUS_KEY, String.join("\n", hosts));
+            listeners.forEach(Runnable::run);
+        }
+
+        public synchronized void askAgain(String host) {
+            List<String> hosts = byStatus().stream().filter(each -> !each.equals(host)).toList();
+            if (hosts.isEmpty()) data.deleteString(BY_STATUS_KEY); else data.setString(BY_STATUS_KEY, String.join("\n", hosts));
+        }
+
         private void save(List<Rule> next) {
             try {
                 if (next.isEmpty()) data.deleteString(STORAGE_KEY); else data.setString(STORAGE_KEY, JSON.writeValueAsString(next));
             } catch (Exception failed) { throw new IllegalStateException("Could not save the answer rules", failed); }
+            listeners.forEach(Runnable::run);
         }
     }
 }

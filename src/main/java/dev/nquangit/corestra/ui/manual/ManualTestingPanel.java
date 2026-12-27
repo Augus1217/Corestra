@@ -357,7 +357,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         split.setMinSidebarWidth(340); split.setMaxSidebarRatio(0.45); // the editors keep at least 55% of the width
         split.setName("manualRequestListSplit");
         collapseList = split.collapseButton();
-        JPanel body = new JPanel(new BorderLayout()); body.setName("manualBody"); body.add(bar = toolbar(), BorderLayout.NORTH); body.add(split, BorderLayout.CENTER);
+        JPanel body = new JPanel(new BorderLayout()); body.setName("manualBody"); JPanel top = new JPanel(new BorderLayout()); top.add(bar = toolbar(), BorderLayout.NORTH); top.add(answerQuestion, BorderLayout.CENTER); body.add(top, BorderLayout.NORTH); body.add(split, BorderLayout.CENTER);
         JPanel work = new JPanel(new BorderLayout()); work.add(flowTabs, BorderLayout.NORTH); work.add(body, BorderLayout.CENTER);
         cards.add(work, "work"); cards.add(emptyState(), "empty");
         add(cards, BorderLayout.CENTER);
@@ -1126,9 +1126,10 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
                             status("Running ‘" + (multi ? names.get(event.laneId()) + ": " : "") + e.flowName() + " / " + e.stepName() + "’"
                                     + (e.attempt() > 1 ? " — attempt " + e.attempt() : "") + "…");
                     }), progress);
+                var refused = refusals(flow, outcomes);
                 SwingUtilities.invokeLater(() -> {
                     if (closed) return;
-                    finishRun(flow, outcomes, progress, names, multi);
+                    finishRun(flow, outcomes, progress, names, multi, refused);
                     Runnable after = afterRun; afterRun = null;
                     if (after != null) after.run();
                     if (renderStep != null && rendered(outcomes) && !"Rendered".equals(leftView.getSelectedItem()) && !"Rendered".equals(rightView.getSelectedItem()))
@@ -1213,27 +1214,68 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         return null;
     }
 
+    private final dev.nquangit.corestra.ui.retry.AnswerQuestion answerQuestion = new dev.nquangit.corestra.ui.retry.AnswerQuestion();
+    private volatile dev.nquangit.corestra.http.answer.AnswerRules.Store answerRules;
+
+    /** What the answers of a server mean, for the run status and the question about it. */
+    public void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules) {
+        answerRules = rules;
+        answerQuestion.setStore(rules, () -> readAgain.run());
+    }
+
+    /** What the server refused in 200 answers, by run id; read on the run's thread. */
+    private Map<String, String> refusals(FlowDefinition flow, List<ManualLaneRunner.LaneOutcome> outcomes) {
+        Map<String, String> refused = new HashMap<>();
+        if (answerRules != null) for (var o : outcomes) if (o.outcome() != null)
+            dev.nquangit.corestra.http.answer.AnswerGuess.refused(answerRules.rules(), flow, o.outcome().result().stepRecords()).ifPresent(no -> refused.put(o.runId(), no.text()));
+        return refused;
+    }
+
     private void finishRun(FlowDefinition flow, List<ManualLaneRunner.LaneOutcome> outcomes, Map<String, ManualRunProgress> progress,
-                           Map<String, String> names, boolean multi) {
-        Map<String, List<String>> texts = new LinkedHashMap<>(); // what happened → the actors it happened to
+                           Map<String, String> names, boolean multi, Map<String, String> refused) {
+        answerQuestion.offer(() -> outcomes.stream().filter(o -> o.outcome() != null).flatMap(o -> dev.nquangit.corestra.http.answer.AnswerGuess.samples(o.outcome().result().stepRecords()).stream()).toList());
         for (var o : outcomes) {
             var key = new LaneKey(flow.id(), o.laneId()); runLanes.put(o.runId(), key);
+            if (o.outcome() == null) continue;
+            states.put(key, o.outcome().state());
+            if (key.equals(displayedKey())) {
+                Map<String, String> before = tableValues(), after = o.outcome().state().variables();
+                showVariables(after); variablesView.markChanges(before, after);
+            }
+        }
+        boolean stopped = cancelled.get();
+        progress.values().forEach(p -> p.finish(stopped));
+        showProgress(); showResponse(); refreshLanes();
+        showOutcome(flow, outcomes, progress, names, multi, refused, stopped);
+        readAgain = () -> {
+            if (running || !flow.id().equals(resultFlow)) return;
+            new SwingWorker<Map<String, String>, Void>() {
+                @Override protected Map<String, String> doInBackground() { return refusals(flow, outcomes); }
+                @Override protected void done() {
+                    try { Map<String, String> now = get(); if (!running && flow.id().equals(resultFlow)) showOutcome(flow, outcomes, progress, names, multi, now, stopped); }
+                    catch (Exception failed) { dev.nquangit.corestra.diagnostics.CorestraLog.report(dev.nquangit.corestra.diagnostics.CorestraLog.Area.MANUAL_TESTING, "Answer rules", "Answers could not be read: " + failed.getMessage()); }
+                }
+            }.execute();
+        };
+    }
+    /** Says what the last run means by the rule the user has just chosen; sends nothing. */
+    private Runnable readAgain = () -> { };
+
+    private void showOutcome(FlowDefinition flow, List<ManualLaneRunner.LaneOutcome> outcomes, Map<String, ManualRunProgress> progress,
+                             Map<String, String> names, boolean multi, Map<String, String> refused, boolean stopped) {
+        Map<String, List<String>> texts = new LinkedHashMap<>(); // what happened → the actors it happened to
+        for (var o : outcomes) {
             String text;
             if (o.outcome() == null) text = "Stopped: " + Objects.requireNonNullElse(o.failure().getMessage(), o.failure().toString());
             else {
-                states.put(key, o.outcome().state());
-                if (key.equals(displayedKey())) {
-                    Map<String, String> before = tableValues(), after = o.outcome().state().variables();
-                    showVariables(after); variablesView.markChanges(before, after);
-                }
                 var records = o.outcome().result().stepRecords();
                 boolean failedSteps = records.stream().anyMatch(r -> !r.success());
                 boolean rendered = !records.isEmpty() && records.getLast().failureType() == ExecutionFailureType.RENDERED;
                 String stoppedBefore = progress.get(o.laneId()).stoppedBefore();
                 text = stoppedBefore != null ? "Stopped at breakpoint before ‘" + stoppedBefore + "’ after " + requests(records.size())
                         : rendered ? "Rendered, not sent" + (records.size() > 1 ? " (after " + requests(records.size() - 1) + ")" : "") + "; see Rendered view"
-                        : o.outcome().result().success() ? DONE + (failedSteps ? " with failed steps" : "") + ", " + requests(records.size())
-                        : "FAILED: " + o.outcome().result().failureMessage();
+                        : o.outcome().result().success() ? DONE + (failedSteps ? " with failed steps" : "") + (refused.containsKey(o.runId()) ? ". " + refused.get(o.runId()) : "") + ", " + requests(records.size())
+                        : "FAILED: " + o.outcome().result().failureMessage() + (refused.containsKey(o.runId()) ? " · " + refused.get(o.runId()) : "");
             }
             texts.computeIfAbsent(text, t -> new ArrayList<>()).add(names.get(o.laneId()));
         }
@@ -1245,10 +1287,8 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         List<String> parts = new ArrayList<>();
         texts.forEach((text, who) -> parts.add(multi ? String.join(", ", who) + ": " + text : text));
         parts.sort(Comparator.comparing(part -> part.contains(DONE + ", "))); // what needs a look comes first
-        progress.values().forEach(p -> p.finish(cancelled.get()));
-        showProgress(); showResponse(); refreshLanes();
-        status(cancelled.get() && outcomes.stream().allMatch(o -> o.outcome() != null) ? "Stopped. Review the log; a request already sent cannot be recalled."
-                : String.join(" · ", parts), outcomes.stream().anyMatch(o -> o.outcome() == null || progress.get(o.laneId()) != null && progress.get(o.laneId()).overall() == ManualRunProgress.State.FAILED));
+        status(stopped && outcomes.stream().allMatch(o -> o.outcome() != null) ? "Stopped. Review the log; a request already sent cannot be recalled."
+                : String.join(" · ", parts), outcomes.stream().anyMatch(o -> o.outcome() == null || progress.get(o.laneId()) != null && progress.get(o.laneId()).overall() == ManualRunProgress.State.FAILED) || !refused.isEmpty());
         resultFlow = flow.id();
     }
     private static final String DONE = "Completed";

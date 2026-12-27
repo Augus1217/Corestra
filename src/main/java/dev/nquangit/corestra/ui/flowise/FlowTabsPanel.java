@@ -263,6 +263,13 @@ public final class FlowTabsPanel extends JTabbedPane {
     // Refresh
     // ─────────────────────────────────────────────────────────────────────────
 
+    private dev.nquangit.corestra.http.answer.AnswerRules.Store answerRules;
+
+    void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules) {
+        answerRules = rules;
+        if (workspace != null) workspace.setAnswerRules(rules);
+    }
+
     private void refresh() {
         if (refreshing) return;
         refreshing = true;
@@ -279,6 +286,7 @@ public final class FlowTabsPanel extends JTabbedPane {
                 workspace = new FlowWorkspacePanel(controller, api, accessController, executionLog);
                 workspace.bindRunKeys(this); // switching flows leaves the focus on the tabs
                 if (rail != null) workspace.setViewRail(rail, railTab);
+                if (answerRules != null) workspace.setAnswerRules(answerRules);
             }
             if (rebuild) {
                 for (FlowDefinition flow : flows) {

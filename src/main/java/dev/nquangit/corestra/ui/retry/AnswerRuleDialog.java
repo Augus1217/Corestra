@@ -49,7 +49,9 @@ public final class AnswerRuleDialog extends JPanel {
     private int asked;
     private boolean deleted;
 
-    AnswerRuleDialog(AnswerRules.Rule existing, String request, int status, String response) {
+    AnswerRuleDialog(AnswerRules.Rule existing, String request, int status, String response) { this(existing, existing != null, request, status, response); }
+
+    private AnswerRuleDialog(AnswerRules.Rule existing, boolean stored, String request, int status, String response) {
         this.existing = existing;
         this.request = request; this.status = status; this.response = response;
         setLayout(new BorderLayout());
@@ -69,7 +71,7 @@ public final class AnswerRuleDialog extends JPanel {
         fields.add(section("Refused when")); fields.add(refused);
         fields.add(line("Server's words", message, "JSON path of its message, e.g. error.message; shown with the answer. Optional"));
         result.add(section("This answer reads as"), BorderLayout.NORTH); result.add(reading, BorderLayout.CENTER);
-        if (existing != null) {
+        if (stored) {
             JButton delete = StyledButton.danger("Delete this rule");
             delete.addActionListener(event -> { deleted = true; SwingUtilities.getWindowAncestor(this).dispose(); });
             JPanel row = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 0, 8));
@@ -91,7 +93,7 @@ public final class AnswerRuleDialog extends JPanel {
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.getVerticalScrollBar().setUnitIncrement(16);
         add(scroll, BorderLayout.CENTER);
-        add(result, BorderLayout.SOUTH); // below the scrolled part: how the answer reads is always in sight
+        if (status > 0) add(result, BorderLayout.SOUTH); // below the scrolled part: how the answer reads is always in sight
     }
 
     /** One line per condition, room for the scroll bar and a second line of the reading. */
@@ -107,8 +109,19 @@ public final class AnswerRuleDialog extends JPanel {
      */
     public static boolean ask(Component parent, AnswerRules.Store store, String request, int status, String response) {
         AnswerRules.Rule existing = store.rules().covering(AnswerRules.host(request), AnswerRules.path(request)).orElse(null);
-        AnswerRuleDialog form = new AnswerRuleDialog(existing, request, status, response);
-        boolean save = FormDialogs.showForm(parent, form, "What does this answer mean?", "answers.rule", "Save rule");
+        return edit(parent, store, existing, request, status, response);
+    }
+
+    /**
+     * Edits {@code start}: a stored rule, a proposed one, or null for a new one.
+     *
+     * @param status 0 = there is no answer to try it on
+     * @return whether the rules changed
+     */
+    static boolean edit(Component parent, AnswerRules.Store store, AnswerRules.Rule start, String request, int status, String response) {
+        AnswerRules.Rule existing = start != null && store.rules().rules().contains(start) ? start : null;
+        AnswerRuleDialog form = new AnswerRuleDialog(start, existing != null, request, status, response);
+        boolean save = FormDialogs.showForm(parent, form, status > 0 ? "What does this answer mean?" : "How the answers of a server are read", "answers.rule", "Save rule");
         form.later.stop();
         try {
             if (form.deleted) {
@@ -118,6 +131,7 @@ public final class AnswerRuleDialog extends JPanel {
             }
             if (!save) return false;
             store.put(form.rule());
+            store.askAgain(form.rule().host()); // a rule says more than "by status"
             return true;
         } catch (RuntimeException failed) {
             Toast.error(parent, "The answer rule was not saved: " + failed.getMessage());

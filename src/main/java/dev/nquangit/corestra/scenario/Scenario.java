@@ -71,24 +71,25 @@ public record Scenario(String corestra, int version, String id, String name, Str
      * REPEAT runs its blocks {@code repeat} times, one after the other or, with {@code together}, all at the same moment;
      * VARY gives {@code {{vary}}} one value per case for its blocks; ORDERS makes one case per sequence of 1 to
      * {@code orders} of its blocks, each usable more than once (looks for loops that leave a gain).
+     * {@code allow} of a CALL is how many of its calls may be accepted in one case: "0" = it must be refused; null = not judged.
      */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
-    @JsonPropertyOrder({"call", "mutate", "repeat", "together", "vary", "values", "orders", "as", "with", "changes", "do"})
+    @JsonPropertyOrder({"call", "mutate", "repeat", "together", "vary", "values", "orders", "as", "with", "allow", "changes", "do"})
     public record Block(@JsonInclude(JsonInclude.Include.NON_NULL) String call, @JsonInclude(JsonInclude.Include.NON_NULL) String mutate,
                         @JsonInclude(JsonInclude.Include.NON_NULL) String repeat, @JsonInclude(JsonInclude.Include.NON_NULL) String vary,
                         String values, Who as, Map<String, String> with,
                         List<Change> changes, @JsonProperty("do") List<Block> blocks,
                         @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean together,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) String orders) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) String orders, @JsonInclude(JsonInclude.Include.NON_NULL) String allow) {
         public enum Kind { CALL, MUTATE, REPEAT, VARY, ORDERS }
 
         public Block { values = vary == null ? values : text(values); with = map(with); changes = list(changes); blocks = list(blocks); together &= repeat != null; }
 
-        public static Block call(String fn, Who as, Map<String, String> with) { return new Block(fn, null, null, null, null, as, with, null, null, false, null); }
-        public static Block mutate(String fn, List<Change> changes) { return new Block(null, fn, null, null, null, Who.ME, null, changes, null, false, null); }
-        public static Block repeat(String times, List<Block> blocks) { return new Block(null, null, times, null, null, null, null, null, blocks, false, null); }
-        public static Block vary(String name, String values, List<Block> blocks) { return new Block(null, null, null, name, values, null, null, null, blocks, false, null); }
-        public static Block orders(String longest, List<Block> blocks) { return new Block(null, null, null, null, null, null, null, null, blocks, false, longest); }
+        public static Block call(String fn, Who as, Map<String, String> with) { return new Block(fn, null, null, null, null, as, with, null, null, false, null, null); }
+        public static Block mutate(String fn, List<Change> changes) { return new Block(null, fn, null, null, null, Who.ME, null, changes, null, false, null, null); }
+        public static Block repeat(String times, List<Block> blocks) { return new Block(null, null, times, null, null, null, null, null, blocks, false, null, null); }
+        public static Block vary(String name, String values, List<Block> blocks) { return new Block(null, null, null, name, values, null, null, null, blocks, false, null, null); }
+        public static Block orders(String longest, List<Block> blocks) { return new Block(null, null, null, null, null, null, null, null, blocks, false, longest, null); }
 
         /** The kind, or null when the block names none or more than one. */
         @JsonIgnore public Kind kind() {
@@ -100,28 +101,33 @@ public record Scenario(String corestra, int version, String id, String name, Str
         /** Function called or mutated, else null. */
         @JsonIgnore public String function() { return call != null ? call : mutate; }
         @JsonIgnore public boolean container() { return repeat != null || vary != null || orders != null; }
-        public Block withBlocks(List<Block> blocks) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders); }
-        public Block withTogether(boolean together) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders); }
-        public Block withAs(Who as) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders); }
-        public Block withArgs(Map<String, String> with) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders); }
-        public Block withChanges(List<Change> changes) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders); }
+        public Block withBlocks(List<Block> blocks) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow); }
+        public Block withTogether(boolean together) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow); }
+        public Block withAs(Who as) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow); }
+        public Block withArgs(Map<String, String> with) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow); }
+        public Block withAllow(String allow) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow); }
+        public Block withChanges(List<Change> changes) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow); }
     }
 
-    /** One summand of a checked value: result {@code get} of {@code call}, multiplied by {@code times} (blank = 1). */
+    /** One summand of a checked value: result {@code get} of {@code call}, multiplied by {@code times} (blank = 1), read as {@code of} (null = as the rule says). */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
-    public record Term(String call, String get, String times) {
+    public record Term(String call, String get, String times, Who of) {
+        public Term(String call, String get, String times) { this(call, get, times, null); }
         public Term { call = text(call); get = text(get); times = text(times); }
     }
 
     public enum Measure { @JsonProperty("change") CHANGE, @JsonProperty("end") END }
     public enum Compare {
         @JsonProperty("at-most") AT_MOST("at most"), @JsonProperty("at-least") AT_LEAST("at least"),
-        @JsonProperty("exactly") EXACTLY("exactly"), @JsonProperty("not") NOT("anything but");
+        @JsonProperty("exactly") EXACTLY("exactly"), @JsonProperty("not") NOT("anything but"),
+        /** The text a value ends as; {@code than} lists what it may, or may not, be. */
+        @JsonProperty("is") IS("one of"), @JsonProperty("is-not") IS_NOT("not one of");
         public final String words;
         Compare(String words) { this.words = words; }
+        public boolean text() { return this == IS || this == IS_NOT; }
         public boolean holds(java.math.BigDecimal value, java.math.BigDecimal limit) {
             int c = value.compareTo(limit);
-            return switch (this) { case AT_MOST -> c <= 0; case AT_LEAST -> c >= 0; case EXACTLY -> c == 0; case NOT -> c != 0; };
+            return switch (this) { case AT_MOST -> c <= 0; case AT_LEAST -> c >= 0; case EXACTLY -> c == 0; case NOT -> c != 0; case IS, IS_NOT -> throw new IllegalStateException("A text has no size"); };
         }
     }
     /** When a rule counts: always, only after the last request was accepted (status &lt; 400), or only after it was refused. */
@@ -131,13 +137,18 @@ public record Scenario(String corestra, int version, String id, String name, Str
      * Something that must always hold. Either {@code refuse} is set (that person must be refused on the other's objects)
      * or the sum of {@code value}, read as {@code of} (null = me) with arguments {@code with}, is compared with {@code than}: a
      * number text or {@link #NORMAL} (the same measure in the unchanged run; needs a Mutate block and measure CHANGE).
+     *
+     * @param fee what may get lost between two people whose changes are added up; more than that is worth a look. Blank = nothing
      */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
-    @JsonPropertyOrder({"value", "of", "with", "measure", "must", "than", "when", "refuse"})
-    public record Rule(List<Term> value, Who of, Map<String, String> with, Measure measure, Compare must, String than, When when, Who refuse) {
+    @JsonPropertyOrder({"value", "of", "with", "measure", "must", "than", "fee", "when", "refuse"})
+    public record Rule(List<Term> value, Who of, Map<String, String> with, Measure measure, Compare must, String than, When when, Who refuse, String fee) {
         public static final String NORMAL = "normal";
+        public Rule(List<Term> value, Who of, Map<String, String> with, Measure measure, Compare must, String than, When when, Who refuse) {
+            this(value, of, with, measure, must, than, when, refuse, "");
+        }
         public Rule {
-            value = list(value); with = map(with);
+            value = list(value); with = map(with); fee = text(fee);
             if (refuse == null) {
                 measure = measure == null ? Measure.CHANGE : measure; must = must == null ? Compare.AT_MOST : must;
                 than = than == null ? "0" : than; when = when == null ? When.ALWAYS : when;
@@ -147,7 +158,13 @@ public record Scenario(String corestra, int version, String id, String name, Str
             return new Rule(List.of(new Term(fn, get, "")), Who.ME, null, Measure.CHANGE, must, than, when, null);
         }
         public static Rule refused(Who who) { return new Rule(null, null, null, null, null, null, null, who); }
-        @JsonIgnore public boolean againstNormal() { return refuse == null && NORMAL.equals(than); }
+        @JsonIgnore public boolean againstNormal() { return refuse == null && !must.text() && NORMAL.equals(than); }
+        /** Whose value a term of this rule is. */
+        public Who person(Term term) { return term.of() != null ? term.of() : of == null ? Who.ME : of; }
+        /** Whether it is about what changed since before the case; a text is compared as it is at the end. */
+        @JsonIgnore public boolean changes() { return refuse == null && measure == Measure.CHANGE && !must.text(); }
+        /** Whether it adds up what two people gain and lose. */
+        @JsonIgnore public boolean twoPeople() { return changes() && value.stream().map(this::person).distinct().count() > 1; }
     }
 
     private static String text(String value) { return value == null ? "" : value; }

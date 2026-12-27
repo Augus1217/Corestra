@@ -323,7 +323,7 @@ class ScenarioRunnerTest {
         ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id)));
         List<ScenarioResult> results = new ArrayList<>();
 
-        assertEquals(new ScenarioPlanner.Estimate(List.of(), 3, 11), planner.estimate(scenario, setup));
+        assertEquals(new ScenarioPlanner.Estimate(List.of(), 3, 11, java.util.Map.of("First", 4L, "Second", 1L), java.util.Set.of()), planner.estimate(scenario, setup));
         assertEquals(ScenarioRunner.End.DONE, runner(planner, caller).run(scenario, setup, results::add, ignored -> { }).end());
         assertEquals(List.of("first", "first → first", "first → second"), results.stream().map(ScenarioResult::label).toList());
         assertEquals(List.of("first", "first", "first", "first", "second"), calls);
@@ -614,8 +614,8 @@ class ScenarioRunnerTest {
         var sent = new ScenarioResult.Sent("1 Pay", "me", 200, "POST /pay HTTP/1.1\r\n\r\na=1", "HTTP/1.1 200 OK\r\n\r\n```\n# not a heading", "", false, "https://example.test:443");
         var bad = new ScenarioResult(2, "Repeat a|b", "", ScenarioResult.Verdict.PROVEN, List.of("balance changed by +5"), List.of(new ScenarioResult.Value("balance", "1", "6")), List.of(sent), 0);
         var ok = new ScenarioResult(1, "Normal run", "", ScenarioResult.Verdict.OK, List.of("fine"), List.of(), List.of(), 0);
-        String report = ScenarioReport.run("Pay", "", new ScenarioRunner.Summary(ScenarioRunner.End.REQUEST_LIMIT, 2, 9, "", List.of("Odd")), List.of(ok, bad));
-        assertTrue(report.contains("Stopped at the request limit, before the end: 2 cases, 9 requests.") && report.contains("**Warning:** Odd"), report);
+        String report = ScenarioReport.run("Pay", "", new ScenarioRunner.Summary(ScenarioRunner.End.REQUEST_LIMIT, 2, 9, "Request limit reached", List.of("Odd")), List.of(ok, bad));
+        assertTrue(report.contains("Stopped before the end (Request limit reached): 2 cases, 9 requests.") && report.contains("**Warning:** Odd"), report);
         assertTrue(report.contains("| 2 | Repeat a\\|b | Rule broken | balance changed by +5 |") && report.contains("| 1 | Normal run | OK | fine |"), report);
         assertTrue(report.contains("````http\nHTTP/1.1 200 OK") && report.contains("https://example.test:443"), report);
         assertFalse(report.contains("## #1 "), "an OK case needs no evidence");

@@ -36,14 +36,14 @@ final class ScenarioRefactor {
                 name(block.call(), oldName, newName), name(block.mutate(), oldName, newName),
                 text(block.repeat(), oldName, newName), block.vary(), text(block.values(), oldName, newName), block.as(),
                 texts(block.with(), oldName, newName), block.changes(), blocks(block.blocks(), oldName, newName),
-                block.together(), text(block.orders(), oldName, newName))).toList();
+                block.together(), text(block.orders(), oldName, newName), text(block.allow(), oldName, newName))).toList();
     }
 
     private static List<Scenario.Rule> rules(List<Scenario.Rule> rules, String oldName, String newName) {
         return rules.stream().map(rule -> new Scenario.Rule(rule.value().stream().map(term -> new Scenario.Term(
-                        term.call().equals(oldName) ? newName : term.call(), term.get(), text(term.times(), oldName, newName))).toList(),
+                        term.call().equals(oldName) ? newName : term.call(), term.get(), text(term.times(), oldName, newName), term.of())).toList(),
                 rule.of(), texts(rule.with(), oldName, newName), rule.measure(), rule.must(),
-                text(rule.than(), oldName, newName), rule.when(), rule.refuse())).toList();
+                text(rule.than(), oldName, newName), rule.when(), rule.refuse(), text(rule.fee(), oldName, newName))).toList();
     }
 
     private static Map<String, String> texts(Map<String, String> values, String oldName, String newName) {

@@ -28,14 +28,19 @@ public record ScenarioResult(int number, String label, String cell, Verdict verd
     /**
      * One request to {@code origin} (scheme://host:port); texts are blank when dropped to save memory ({@code dropped}) or when it was not sent ({@code problem}).
      *
+     * @param at     when it was sent, epoch milliseconds; 0 = not known
+     * @param millis how long the answer took
+     * @param person the name of that session then; blank = not known
      * @param answer how the answer was understood, e.g. "refused: 200, E409 Duplicate request"; blank when there was none
      */
-    public record Sent(String step, String who, int status, String request, String response, String problem, boolean dropped, String origin, String answer) {
-        public Sent { answer = answer == null ? "" : answer; } // runs stored before answers were read
+    public record Sent(String step, String who, int status, String request, String response, String problem, boolean dropped, String origin, String answer, long at, long millis, String person) {
+        public Sent { answer = answer == null ? "" : answer; person = person == null ? "" : person; } // runs stored before answers were read
         public Sent(String step, String who, int status, String request, String response, String problem, boolean dropped, String origin) {
-            this(step, who, status, request, response, problem, dropped, origin, "");
+            this(step, who, status, request, response, problem, dropped, origin, "", 0, 0, "");
         }
         /** The same request without its texts. */
-        Sent bare() { return new Sent(step, who, status, "", "", problem, true, origin, answer); }
+        Sent bare() { return new Sent(step, who, status, "", "", problem, true, origin, answer, at, millis, person); }
+        /** "me (Alice)": who a reader of the report has to look for. */
+        public String whom() { return person.isBlank() ? who : who + " (" + person + ")"; }
     }
 }

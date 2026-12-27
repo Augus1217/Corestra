@@ -85,9 +85,9 @@ final class SentView {
         @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
             ScenarioResult.Sent sent = (ScenarioResult.Sent) value;
             String status = sent.status() > 0 ? String.valueOf(sent.status()) : sent.request().isBlank() && !sent.dropped() ? "not sent" : "no answer";
-            JLabel label = (JLabel) super.getListCellRendererComponent(list, (index + 1) + ". " + sent.step() + " · " + sent.who() + " · " + status + (sent.answer().isBlank() ? "" : " · " + sent.answer())
+            JLabel label = (JLabel) super.getListCellRendererComponent(list, (index + 1) + ". " + sent.step() + " · " + sent.whom() + " · " + status + (sent.answer().isBlank() ? "" : " · " + sent.answer())
                     + (sent.dropped() ? " · text not kept" : ""), index, selected, focus);
-            label.setToolTipText(Tooltips.text(sent.problem()));
+            label.setToolTipText(Tooltips.text(sent.at() > 0 ? "Sent " + dev.nquangit.corestra.scenario.ScenarioReport.time(sent.at()) + ", answered in " + sent.millis() + " ms" + (sent.problem().isBlank() ? "" : "\n" + sent.problem()) : sent.problem()));
             return label;
         }
     }

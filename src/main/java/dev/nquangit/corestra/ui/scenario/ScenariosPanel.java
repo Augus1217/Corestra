@@ -120,6 +120,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private final JComboBox<Person> before = new JComboBox<>();
     private final JLabel otherLabel = new JLabel("and the other person");
     private final JTextField maxRequests = new JTextField(5);
+    /** Blank = as often as planned. */
+    private final JTextField maxDeciding = new JTextField(4);
+    private final JLabel decidingLabel = new JLabel();
     private final JTextField waitMillis = new JTextField(5);
     private final JLabel title = new JLabel(" ");
     private final JLabel about = new JLabel(" ");
@@ -228,7 +231,10 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         view.setSelected(View.PLAN);
         JPanel main = new JPanel(new BorderLayout());
         StableSidebarSplitPane split = new StableSidebarSplitPane(side, main, 250).rememberWidth("sidebar.scenarios");
-        main.add(head(split.collapseButton()), BorderLayout.NORTH);
+        JPanel top = new JPanel(new BorderLayout());
+        top.add(head(split.collapseButton()), BorderLayout.NORTH);
+        top.add(answerQuestion, BorderLayout.CENTER);
+        main.add(top, BorderLayout.NORTH);
         main.add(page, BorderLayout.CENTER);
         add(split, BorderLayout.CENTER);
         bindKeys();
@@ -241,8 +247,22 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         reloadFromDisk(null);
     }
 
+    private final dev.nquangit.corestra.ui.retry.AnswerQuestion answerQuestion = new dev.nquangit.corestra.ui.retry.AnswerQuestion();
+
+    /** Asks before anything is sent, from the answers saved with the flows this scenario calls. */
+    private void offerAnswerQuestion() {
+        java.util.Set<String> used = setup.functions().values().stream().map(ScenarioSetup.Passed::functionId).collect(java.util.stream.Collectors.toSet());
+        java.util.Set<String> ids = project.functions().stream().filter(function -> used.contains(function.id())).map(ProjectFunction::flowId).collect(java.util.stream.Collectors.toSet());
+        List<FlowDefinition> called = safeFlows().stream().filter(flow -> ids.contains(flow.id())).toList();
+        answerQuestion.offer(() -> called.stream().flatMap(flow -> dev.nquangit.corestra.http.answer.AnswerGuess.samples(flow).stream()).toList());
+    }
+
     /** Lets the user say what the answers of a server mean, from any request shown here. */
     public void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules) {
+        answerQuestion.setStore(rules, () -> {
+            if (!results.rows().isEmpty() && !running) Toast.show(this, UiPalette.Tone.INFO, "The results on screen were judged before; test again to judge them this way", null, null);
+        });
+        offerAnswerQuestion();
         results.sent.meaning = sent -> {
             if (dev.nquangit.corestra.ui.retry.AnswerRuleDialog.ask(this, rules, sent.request(), sent.status(), sent.response()))
                 Toast.show(this, UiPalette.Tone.INFO, "Answers are read this way from now on. The results on screen were judged before", "Run this case again", results::runAgain);
@@ -327,10 +347,14 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         JPanel limits = wrap();
         limits.add(new JLabel("Stop after"));
         limits.add(maxRequests);
-        limits.add(new JLabel("requests, wait"));
+        limits.add(decidingLabel);
+        limits.add(maxDeciding);
+        limits.add(new JLabel("times (blank = as planned), wait"));
         limits.add(waitMillis);
         limits.add(new JLabel("ms before values are read again"));
-        for (JTextField field : List.of(maxRequests, waitMillis)) onCommit(field, this::limitsChanged);
+        decidingLabel.setLabelFor(maxDeciding);
+        maxDeciding.setToolTipText(Tooltips.text("The step that decides is the last one that changes something, for example the payment. The run stops before it would be sent once more than this."));
+        for (JTextField field : List.of(maxRequests, maxDeciding, waitMillis)) onCommit(field, this::limitsChanged);
         JPanel reset = wrap();
         reset.add(before);
         reset.add(new JLabel("runs before each case, to put things back"));
@@ -483,6 +507,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             String name = fn.name() + "." + result;
             options.add(option(name + " must not grow", "Its change is at most 0", () -> addRule(Scenario.Rule.change(fn.name(), result, Scenario.Compare.AT_MOST, "0", Scenario.When.ALWAYS), index)).inGroup("A value"));
             options.add(option(name + " must not shrink", "Its change is at least 0", () -> addRule(Scenario.Rule.change(fn.name(), result, Scenario.Compare.AT_LEAST, "0", Scenario.When.ALWAYS), index)).inGroup("A value"));
+            options.add(option(name + " must not become…", "The text it must not end as, such as COMPLETED", () -> addRule(new Scenario.Rule(List.of(new Scenario.Term(fn.name(), result, "")), null, null, null, Scenario.Compare.IS_NOT, "", null, null), index)).inGroup("A value"));
+            options.add(option(name + ": what one gains, the other loses", "The change of both people together is at most 0", () -> addRule(new Scenario.Rule(List.of(new Scenario.Term(fn.name(), result, "", Scenario.Who.ME),
+                    new Scenario.Term(fn.name(), result, "", Scenario.Who.OTHER)), null, null, null, Scenario.Compare.AT_MOST, "0", null, null), index)).inGroup("A value"));
             if (changes) options.add(option(name + " as in the normal run", "Compared with the unchanged flow", () -> addRule(Scenario.Rule.change(fn.name(), result, Scenario.Compare.AT_MOST, Scenario.Rule.NORMAL, Scenario.When.ALWAYS), index)).inGroup("A value"));
         }
         options.add(option("The other person must be refused", "Every success as the other person is marked to check", () -> addRule(Scenario.Rule.refused(Scenario.Who.OTHER), index)).inGroup("Access"));
@@ -542,12 +569,14 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         inputRow.setVisible(!scenario.inputs().isEmpty());
         maxRequests.setText(String.valueOf(setup.maxRequests()));
         waitMillis.setText(String.valueOf(setup.waitMillis()));
-        setupControls.addAll(List.of(maxRequests, waitMillis, me, other, before));
+        maxDeciding.setText(setup.maxDeciding() == 0 ? "" : String.valueOf(setup.maxDeciding()));
+        setupControls.addAll(List.of(maxRequests, maxDeciding, waitMillis, me, other, before));
         fillBefore(projectFunctions);
         boolean two = ScenarioPlanner.usesOther(scenario);
         otherLabel.setVisible(two);
         other.setVisible(two);
         setupControls.forEach(component -> component.setEnabled(!running));
+        offerAnswerQuestion();
     }
 
     private void fillBefore(Map<String, ProjectFunction> functions) {
@@ -570,12 +599,18 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private void limitsChanged() {
         try {
             int most = Integer.parseInt(maxRequests.getText().strip()), wait = Integer.parseInt(waitMillis.getText().strip());
-            changeSetup(setup.withLimits(most, wait));
+            String times = maxDeciding.getText().strip();
+            int deciding = times.isEmpty() ? 0 : Integer.parseInt(times);
+            boolean none = !times.isEmpty() && deciding < 1; // 0 is stored for "no limit", the opposite of what was typed
+            changeSetup(setup.withLimits(most, wait).withMaxDeciding(none ? setup.maxDeciding() : deciding));
+            if (none || setup.maxDeciding() != deciding)
+                Toast.warn(this, none ? "Not changed: this limit goes from 1 to 20000, and empty means no limit" : "This limit goes up to 20000; now " + setup.maxDeciding());
             if (setup.maxRequests() != most || setup.waitMillis() != wait)
                 Toast.warn(this, "Limits go from 1 to 20000 requests and from 0 to 60000 ms; now " + setup.maxRequests() + " requests, " + setup.waitMillis() + " ms");
         }
         catch (NumberFormatException notANumber) { Toast.warn(this, "Limits are whole numbers"); }
         maxRequests.setText(String.valueOf(setup.maxRequests())); // also when it was out of range
+        maxDeciding.setText(setup.maxDeciding() == 0 ? "" : String.valueOf(setup.maxDeciding()));
         waitMillis.setText(String.valueOf(setup.waitMillis()));
     }
 
@@ -779,7 +814,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         if (known.contains(setup.me()) && (!ScenarioPlanner.usesOther(scenario) || known.contains(setup.other()))) return value;
         List<String> problems = new ArrayList<>(value.problems());
         problems.add("The session chosen under Run as was deleted; choose another");
-        return new ScenarioPlanner.Estimate(problems, value.cases(), value.requests());
+        return new ScenarioPlanner.Estimate(problems, value.cases(), value.requests(), value.deciding(), value.again());
     }
 
     private java.util.Set<String> knownPeople() {
@@ -948,8 +983,18 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         edit.setEnabled(!running);
         canvas.setEditing(!running);
         matrix.setEditing(!running);
+        decidingLabel.setText("requests, or when " + (estimate.deciding().size() == 1 ? estimate.deciding().keySet().iterator().next() : "a step that decides") + " was sent");
         setupControls.forEach(component -> component.setEnabled(!running));
         updateStatus();
+    }
+
+    private boolean overDeciding() { return setup.maxDeciding() > 0 && estimate.deciding().values().stream().anyMatch(times -> times > setup.maxDeciding()); }
+
+    /** The step that moves the money comes first: how often it is sent is what a tester has to agree to. */
+    private String deciding() {
+        return estimate.deciding().entrySet().stream().map(step -> step.getKey() + " is sent up to " + step.getValue() + (step.getValue() == 1 ? " time" : " times")
+                + (estimate.again().contains(step.getKey()) ? ", or more" : "")
+                + (setup.maxDeciding() > 0 && step.getValue() > setup.maxDeciding() ? " (stops at " + setup.maxDeciding() + ")" : "") + " · ").collect(java.util.stream.Collectors.joining());
     }
 
     private void updateStatus() {
@@ -962,11 +1007,13 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         else if (running) text = (batch == null ? "" : "Scenario " + batch.started + " of " + batch.total + " · ") + (progress == null ? "Running…" : "Running · " + progress.cases() + " cases · "
                 + progress.requests() + " requests · " + progress.running());
         else if (!estimate.problems().isEmpty()) text = "Not ready: " + estimate.problems().getFirst();
-        else text = "Ready · " + estimate.cases() + (estimate.cases() == 1 ? " case, about " : " cases, about ") + estimate.requests() + " requests"
+        else text = "Ready · " + deciding() + estimate.cases() + (estimate.cases() == 1 ? " case, about " : " cases, about ") + estimate.requests() + " requests"
                 + (estimate.requests() > setup.maxRequests() ? ", but it stops after " + setup.maxRequests() : "");
-        if (!saveFailed && !running && ready && estimate.requests() > setup.maxRequests()) status.setIcon(new ToneDot(UiPalette.Tone.WARN));
+        if (!saveFailed && !running && ready && (estimate.requests() > setup.maxRequests() || overDeciding())) status.setIcon(new ToneDot(UiPalette.Tone.WARN));
         status.setText(text);
-        status.setToolTipText(Tooltips.text(!estimate.problems().isEmpty() ? String.join("\n", estimate.problems()) : text));
+        status.setToolTipText(Tooltips.text(!estimate.problems().isEmpty() ? String.join("\n", estimate.problems()) : estimate.deciding().isEmpty() || running ? text
+                : text + "\nAfter a sign-in in the middle, the request that found the session ended is sent once more"
+                + (estimate.again().isEmpty() ? "" : "\n“Or more”: an If/Then rule can send it again, or an answer says how often to repeat")));
     }
 
     private void toggleRun() {
@@ -1081,7 +1128,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         String prefix = switch (summary.end()) {
             case DONE -> "Done";
             case STOPPED -> "Stopped";
-            case REQUEST_LIMIT -> "Request limit reached";
+            case REQUEST_LIMIT -> summary.note().isBlank() ? "Request limit reached" : summary.note();
             case FAILED -> "Failed";
         };
         String done = prefix + " · " + summary.cases() + (summary.cases() == 1 ? " case · " : " cases · ") + count(summary.requests()) + " · "
@@ -1095,6 +1142,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         status.setIcon(new ToneDot(proven > 0 ? UiPalette.Tone.BAD : check + unanswered + summary.warnings().size() > 0 || summary.end() != ScenarioRunner.End.DONE ? UiPalette.Tone.WARN : UiPalette.Tone.OK));
         status.setToolTipText(Tooltips.text(done));
         CorestraLog.info(CorestraLog.Area.SCENARIOS, tested.name(), "Scenario run " + prefix.toLowerCase(), String.join("\n", java.util.stream.Stream.concat(java.util.stream.Stream.of(summary.note()), summary.warnings().stream()).filter(line -> !line.isBlank()).toList()));
+        List<ScenarioResult> rows = results.rows();
+        answerQuestion.offer(() -> rows.stream().flatMap(row -> row.sent().stream()).filter(sent -> !sent.dropped())
+                .map(sent -> new dev.nquangit.corestra.http.answer.AnswerGuess.Sample(sent.request(), sent.status(), sent.response())).toList());
         if (batch != null) nextOfBatch();
     }
 

@@ -30,4 +30,15 @@ class ScenarioSentencesTest {
         assertEquals("balance of me changes by at most as in the normal run, when accepted", ScenarioSentences.rule(normal));
         assertEquals("The other person must be refused", ScenarioSentences.rule(Scenario.Rule.refused(Scenario.Who.OTHER)));
     }
+
+    @Test
+    void saysWhoseValueWhatTextAndHowManyCalls() {
+        Scenario.Rule both = new Scenario.Rule(List.of(new Scenario.Term("balance", "vnd", ""), new Scenario.Term("balance", "usd", "{{quote.rate}}", Scenario.Who.OTHER)),
+                null, null, null, Scenario.Compare.AT_MOST, "0", null, null, "{{quote.fee}}");
+        assertEquals("vnd of me + usd × {{quote.rate}} of other changes by at most 0, fee {{quote.fee}}", ScenarioSentences.rule(both));
+        assertEquals("state of me never ends as COMPLETED", ScenarioSentences.rule(new Scenario.Rule(List.of(new Scenario.Term("order", "state", "")),
+                null, null, null, Scenario.Compare.IS_NOT, "COMPLETED", null, null)));
+        assertEquals("As other, must be refused", ScenarioSentences.block(Scenario.Block.call("approve", Scenario.Who.OTHER, Map.of()).withAllow("0")).detail());
+        assertEquals("As me, at most 1 accepted", ScenarioSentences.block(Scenario.Block.call("pay", null, Map.of()).withAllow("1")).detail());
+    }
 }

@@ -88,6 +88,12 @@ public final class SettingsSidebar extends JPanel {
         add(cards, BorderLayout.CENTER);
     }
 
+    /** Lists page {@code name} after every page added so far. */
+    void moveLast(String name) {
+        pages.put(name, pages.remove(name));
+        filter(search.getText());
+    }
+
     /**
      * Adds a page under {@code group}. {@code fill} pages (tables, the note area) take the whole height; others sit
      * at the top and scroll when the window is short.

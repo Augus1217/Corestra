@@ -239,18 +239,42 @@ final class ScenarioForms {
             Scenario.Fn fn = scenario.get().function(next);
             Map<String, String> args = new LinkedHashMap<>();
             if (fn != null) fn.params().forEach(param -> args.put(param, block(path).with().getOrDefault(param, "")));
-            replace(path, Scenario.Block.call(next, block(path).as(), args), "call.function", false);
+            replace(path, Scenario.Block.call(next, block(path).as(), args).withAllow(block(path).allow()), "call.function", false);
         });
         form.add("Function", function);
         SegmentedControl<Scenario.Who> who = who(block.as());
         who.addChangeListener(value -> replace(path, block(path).withAs(value), "call.person", false));
         form.add("Person", who);
+        allowed(form, block, path);
         Scenario.Fn fn = scenario.get().function(block.call());
         if (fn != null) for (String param : fn.params()) {
             JComboBox<String> value = commit(expression(block.with().getOrDefault(param, ""), ScenarioScope.names(scenario.get(), path)),
                     next -> replace(path, block(path).withArgs(with(block(path).with(), param, next)), "call." + param, true));
             form.add(param, value);
         }
+    }
+
+    private enum Allowed { ANY, NONE, SOME }
+
+    /** How many of the calls of this block may be accepted in one case. */
+    private void allowed(Form form, Scenario.Block block, List<Integer> path) {
+        Allowed now = block.allow() == null ? Allowed.ANY : block.allow().strip().equals("0") ? Allowed.NONE : Allowed.SOME;
+        SegmentedControl<Allowed> choice = new SegmentedControl<Allowed>()
+                .addSegment(Allowed.ANY, "Not judged", "Only the checks decide")
+                .addSegment(Allowed.NONE, "Must be refused", "Accepted once = Rule broken")
+                .addSegment(Allowed.SOME, "At most…", "More accepted calls than this in one case are marked to check, or broken when a value proves it");
+        choice.setSelected(now);
+        choice.addChangeListener(value -> replace(path, block(path).withAllow(switch (value) { case ANY -> null; case NONE -> "0"; case SOME -> "1"; }), "call.allow", false));
+        form.add("Accepted", choice);
+        if (now != Allowed.SOME) return;
+        form.add("Times", commit(expression(block.allow(), ScenarioScope.names(scenario.get(), path)), next -> replace(path, block(path).withAllow(next.strip()), "call.allow.times", true)));
+    }
+
+    private static JLabel hint(String text) {
+        JLabel hint = new JLabel(text);
+        hint.setForeground(UiPalette.muted());
+        hint.setToolTipText(Tooltips.text(text));
+        return hint;
     }
 
     private void mutateFields(Form form, Scenario.Block block, List<Integer> path) {
@@ -295,9 +319,10 @@ final class ScenarioForms {
             String fn = scenario.get().functions().isEmpty() ? "function" : scenario.get().functions().getFirst().name();
             Scenario.Fn declared = scenario.get().function(fn);
             terms.add(new Scenario.Term(fn, declared == null || declared.returns().isEmpty() ? "value" : declared.returns().getFirst(), ""));
-            actions.rule(index, copy(terms, now.of(), now.with(), now.measure(), now.must(), now.than(), now.when()), "rule.terms", false);
+            actions.rule(index, copy(terms, now.of(), now.with(), now.measure(), now.must(), now.than(), now.when(), now.fee()), "rule.terms", false);
         });
-        body.add(add);
+        boolean text = rule.must().text();
+        if (!text) body.add(add);
         Form form = new Form();
         Set<String> params = new LinkedHashSet<>();
         for (Scenario.Term term : rule.value()) {
@@ -313,49 +338,59 @@ final class ScenarioForms {
             commit(argument, value -> {
                 Scenario.Rule now = rule(index);
                 actions.rule(index, copy(now.value(), now.of(), with(now.with(), param, value), now.measure(), now.must(), now.than(),
-                        now.when()), "rule.arg." + param, true);
+                        now.when(), now.fee()), "rule.arg." + param, true);
             });
             form.add(param, argument);
         }
         SegmentedControl<Scenario.Who> who = who(rule.of());
         who.addChangeListener(value -> {
             Scenario.Rule now = rule(index);
-            actions.rule(index, copy(now.value(), value, now.with(), now.measure(), now.must(), now.than(), now.when()), "rule.person", false);
+            actions.rule(index, copy(now.value(), value, now.with(), now.measure(), now.must(), now.than(), now.when(), now.fee()), "rule.person", false);
         });
-        form.add("Of", who);
+        if (rule.value().size() < 2) form.add("Of", who); // else every value has its own
         JComboBox<Scenario.Measure> measure = new JComboBox<>(Scenario.Measure.values());
         measure.setSelectedItem(rule.measure());
         measure.setRenderer(new LabelRenderer<Scenario.Measure>(value -> value == Scenario.Measure.END ? "value at the end" : "change since before the case"));
         measure.addActionListener(event -> {
             Scenario.Rule now = rule(index);
             actions.rule(index, copy(now.value(), now.of(), now.with(), (Scenario.Measure) measure.getSelectedItem(), now.must(),
-                    now.than(), now.when()), "rule.measure", false);
+                    now.than(), now.when(), now.fee()), "rule.measure", false);
         });
-        form.add("Measure", measure);
+        if (!text) form.add("Measure", measure);
         JComboBox<Scenario.Compare> compare = new JComboBox<>(Scenario.Compare.values());
         compare.setRenderer(new LabelRenderer<Scenario.Compare>(value -> value.words));
         compare.setSelectedItem(rule.must());
         compare.addActionListener(event -> {
             Scenario.Rule now = rule(index);
             actions.rule(index, copy(now.value(), now.of(), now.with(), now.measure(), (Scenario.Compare) compare.getSelectedItem(),
-                    now.than(), now.when()), "rule.compare", false);
+                    now.than(), now.when(), now.fee()), "rule.compare", false);
         });
         form.add("Must be", compare);
-        JComboBox<String> than = expression(rule.than(), limits(ruleNames));
+        JComboBox<String> than = expression(rule.than(), text ? ruleNames : limits(ruleNames));
         commit(than, value -> {
             Scenario.Rule now = rule(index);
-            actions.rule(index, copy(now.value(), now.of(), now.with(), now.measure(), now.must(), value, now.when()), "rule.than", true);
+            actions.rule(index, copy(now.value(), now.of(), now.with(), now.measure(), now.must(), value, now.when(), now.fee()), "rule.than", true);
         });
-        form.add("Than", than);
+        form.add(text ? "Texts" : "Than", than);
+        if (text) form.add("", hint("Separate them with commas, for example COMPLETED, PAID. Upper and lower case are the same."));
+        if (hasFee(rule)) {
+            JComboBox<String> fee = expression(rule.fee(), ruleNames);
+            commit(fee, value -> {
+                Scenario.Rule now = rule(index);
+                actions.rule(index, copy(now.value(), now.of(), now.with(), now.measure(), now.must(), now.than(), now.when(), value), "rule.fee", true);
+            });
+            form.add("Fee", fee);
+            form.add("", hint("What may get lost between the two. Losing more is marked to check; blank = nothing."));
+        }
         JComboBox<Scenario.When> when = new JComboBox<>(Scenario.When.values());
         when.setRenderer(new LabelRenderer<Scenario.When>(value -> switch (value) { case ALWAYS -> "always"; case ACCEPTED -> "only when the server accepted it"; case REFUSED -> "only when the server refused it"; }));
         when.setSelectedItem(rule.when());
         when.addActionListener(event -> {
             Scenario.Rule now = rule(index);
             actions.rule(index, copy(now.value(), now.of(), now.with(), now.measure(), now.must(), now.than(),
-                    (Scenario.When) when.getSelectedItem()), "rule.when", false);
+                    (Scenario.When) when.getSelectedItem(), now.fee()), "rule.when", false);
         });
-        when.setToolTipText(Tooltips.text("Accepted: at least one call of the case was answered below 400. Refused: every call was answered 400 or more."));
+        when.setToolTipText(Tooltips.text("Accepted: at least one call of the case went through. Refused: every call was refused. The status decides, or your answer rule for that request."));
         form.add("When", when);
         body.add(form.panel);
         return body;
@@ -372,25 +407,34 @@ final class ScenarioForms {
             int dot = value.indexOf('.');
             if (dot < 1) return;
             replaceTerm(ruleIndex, termIndex, new Scenario.Term(value.substring(0, dot), value.substring(dot + 1),
-                    rule(ruleIndex).value().get(termIndex).times()), false);
+                    rule(ruleIndex).value().get(termIndex).times(), rule(ruleIndex).value().get(termIndex).of()), false);
         });
         row.add(result);
-        row.add(new JLabel("times"));
+        if (rule.value().size() > 1) {
+            SegmentedControl<Scenario.Who> who = who(rule.person(term));
+            who.addChangeListener(value -> {
+                Scenario.Term now = rule(ruleIndex).value().get(termIndex);
+                replaceTerm(ruleIndex, termIndex, new Scenario.Term(now.call(), now.get(), now.times(), value), false);
+            });
+            row.add(new JLabel("of"));
+            row.add(who);
+        }
+        if (!rule.must().text()) row.add(new JLabel("times"));
         JTextField times = text(term.times(), value -> {
             Scenario.Term now = rule(ruleIndex).value().get(termIndex);
-            replaceTerm(ruleIndex, termIndex, new Scenario.Term(now.call(), now.get(), value), true);
+            replaceTerm(ruleIndex, termIndex, new Scenario.Term(now.call(), now.get(), value, now.of()), true);
         }, "Times (blank = 1)");
         times.setColumns(7);
-        row.add(times);
+        if (!rule.must().text() || !term.times().isBlank()) row.add(times);
         JButton remove = StyledButton.ghost("×");
         remove.setToolTipText(Tooltips.text("Remove term"));
         remove.addActionListener(event -> {
             Scenario.Rule now = rule(ruleIndex);
             List<Scenario.Term> terms = new ArrayList<>(now.value());
             terms.remove(termIndex);
-            actions.rule(ruleIndex, copy(terms, now.of(), now.with(), now.measure(), now.must(), now.than(), now.when()), "rule.terms", false);
+            actions.rule(ruleIndex, copy(terms, now.of(), now.with(), now.measure(), now.must(), now.than(), now.when(), now.fee()), "rule.terms", false);
         });
-        row.add(remove);
+        if (rule.value().size() > 1) row.add(remove);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         return row;
     }
@@ -399,7 +443,7 @@ final class ScenarioForms {
         Scenario.Rule rule = rule(ruleIndex);
         List<Scenario.Term> terms = new ArrayList<>(rule.value());
         terms.set(termIndex, term);
-        actions.rule(ruleIndex, copy(terms, rule.of(), rule.with(), rule.measure(), rule.must(), rule.than(), rule.when()),
+        actions.rule(ruleIndex, copy(terms, rule.of(), rule.with(), rule.measure(), rule.must(), rule.than(), rule.when(), rule.fee()),
                 "rule.term." + termIndex, typing);
     }
 
@@ -536,9 +580,17 @@ final class ScenarioForms {
 
     private static Scenario.Rule copy(List<Scenario.Term> terms, Scenario.Who who,
                                       Map<String, String> args, Scenario.Measure measure, Scenario.Compare compare,
-                                      String than, Scenario.When when) {
-        return new Scenario.Rule(terms, who, args, measure, compare, than, when, null);
+                                      String than, Scenario.When when, String fee) {
+        if (terms.size() == 1 && terms.getFirst().of() != null) { // one value: its person is the one of the rule again
+            Scenario.Term only = terms.getFirst();
+            who = only.of();
+            terms = List.of(new Scenario.Term(only.call(), only.get(), only.times()));
+        }
+        Scenario.Rule next = new Scenario.Rule(terms, who, args, measure, compare, than, when, null, fee);
+        // A fee that no longer counts goes with its field, or it could not be found again.
+        return fee.isBlank() || hasFee(next) ? next : new Scenario.Rule(terms, who, args, measure, compare, than, when, null);
     }
+    private static boolean hasFee(Scenario.Rule rule) { return rule.twoPeople() && rule.must() == Scenario.Compare.AT_MOST; }
 
     static String change(Scenario.Change change) {
         return switch (change) {
@@ -583,7 +635,7 @@ final class ScenarioForms {
             left.insets = new Insets(3, 0, 3, 8);
             panel.add(new JLabel(label), left);
             GridBagConstraints right = new GridBagConstraints();
-            right.gridx = 1; right.gridy = row++; right.weightx = 1; right.fill = GridBagConstraints.HORIZONTAL;
+            right.gridx = 1; right.gridy = row++; right.weightx = 1; right.fill = field instanceof SegmentedControl ? GridBagConstraints.NONE : GridBagConstraints.HORIZONTAL;
             right.anchor = GridBagConstraints.NORTHWEST; right.insets = new Insets(3, 0, 3, 0);
             panel.add(field, right);
         }

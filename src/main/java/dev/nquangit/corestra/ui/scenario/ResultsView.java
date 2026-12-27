@@ -180,7 +180,7 @@ final class ResultsView extends JPanel {
         save.setEnabled(!all.isEmpty());
         List<String> lines = new ArrayList<>(summary.warnings());
         if (summary.end() == ScenarioRunner.End.FAILED) lines.addFirst((summary.note().startsWith("Nothing was tested") ? "" : "Not finished: ") + summary.note());
-        if (summary.end() == ScenarioRunner.End.REQUEST_LIMIT) lines.addFirst("Not finished: the request limit was reached, so the cases after #" + all.stream().mapToInt(ScenarioResult::number).max().orElse(0) + " were not tested. Raise “Stop after” to run them all.");
+        if (summary.end() == ScenarioRunner.End.REQUEST_LIMIT) lines.addFirst("Not finished: " + (summary.note().isBlank() ? "Request limit reached" : summary.note()) + ". This run tested " + summary.cases() + (summary.cases() == 1 ? " case" : " cases") + "; raise the limit to run the others.");
         warn(lines);
         refreshRows(false);
     }
@@ -299,7 +299,7 @@ final class ResultsView extends JPanel {
             @Override protected Integer doInBackground() {
                 int copied = 0;
                 for (ScenarioResult.Sent one : kept) if (OrganizerLog.copy(HttpRequest.httpRequest(HttpService.httpService(one.origin()), one.request()),
-                        HttpResponse.httpResponse(one.response()), title + "\n" + one.step() + " as " + one.who() + (row.reasons().isEmpty() ? "" : "\n" + String.join("\n", row.reasons())))) copied++;
+                        HttpResponse.httpResponse(one.response()), title + "\n" + one.step() + " as " + one.whom() + (row.reasons().isEmpty() ? "" : "\n" + String.join("\n", row.reasons())))) copied++;
                 return copied;
             }
             @Override protected void done() {

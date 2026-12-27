@@ -850,7 +850,7 @@ class ManualTestingPanelTest {
             copy(); for(int i=1;i<ManualLane.MAX_LANES;i++)panel.addLane();
             for(int i=0;i<ManualLane.MAX_LANES;i++){var l=lane(i);panel.updateLane(new ManualLane(l.id(),"very.long.actor.name."+i+"@corp.example.test",l.authProfileId(),l.dataProfileId(),l.sessionMode(),l.sessionProfileId()));}
             var north=(JPanel)((java.awt.BorderLayout)findNamed(panel,"manualBody").getLayout()).getLayoutComponent(java.awt.BorderLayout.NORTH);
-            north.setSize(1240,200);north.doLayout();
+            north.setSize(1240,200);north.doLayout();for(var row:north.getComponents())row.doLayout();
             var bar=field("laneBar",JPanel.class);bar.setSize(bar.getWidth(),bar.getPreferredSize().height);bar.doLayout();
             assertEquals(ManualLane.MAX_LANES,chips());
             int rowHeight=findNamed(bar,"laneChip").getPreferredSize().height;

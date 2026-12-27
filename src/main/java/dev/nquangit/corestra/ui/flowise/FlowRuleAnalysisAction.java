@@ -4,6 +4,7 @@ import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.intel.flow.CorrelationSuggestion;
 import dev.nquangit.corestra.intel.flow.FlowRuleAutoApplier;
+import dev.nquangit.corestra.intel.flow.OneTimeValues;
 
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -52,6 +53,7 @@ public final class FlowRuleAnalysisAction {
             return;
         }
         analyze(parent, flow, List.of(), plan -> {
+            if (plan.isEmpty() && askOneTime(parent, controller, flow.id(), finish, true)) return;
             if (plan.isEmpty()) {
                 MessageDialogs.showMessageDialog(parent, "No new extract/inject rules found." + lowNote(plan),
                         TITLE, JOptionPane.INFORMATION_MESSAGE);
@@ -66,6 +68,7 @@ public final class FlowRuleAnalysisAction {
                 }
                 includeConflicts = choice == 1;
             }
+            askOneTime(parent, controller, flow.id(), finish, true);
             apply(parent, controller, flow, plan, includeConflicts, -1, finish, "");
         });
     }
@@ -91,7 +94,43 @@ public final class FlowRuleAnalysisAction {
         if (flow == null || newStepIds.isEmpty()) {
             return;
         }
-        analyze(parent, flow, newStepIds, plan -> apply(parent, controller, flow, plan, false, newStepIds.size(), finish, note));
+        analyze(parent, flow, newStepIds, plan -> {
+            // First, or the same field would also be matched as a value of an earlier request.
+            String renewed = askOneTime(parent, controller, flowId, finish, false) ? "The ids you chose are made new for each request, by one more rule per request." : "";
+            apply(parent, controller, flow, plan, false, newStepIds.size(), finish, renewed + (renewed.isEmpty() || note.isEmpty() ? "" : "\n\n") + note);
+        });
+    }
+
+    /** Fields the user wants sent as captured, by flow id; until Burp closes. */
+    private static final java.util.Map<String, java.util.Set<String>> KEPT = new java.util.HashMap<>();
+
+    /**
+     * Offers to make ids such as X-Request-Id new for every request, when each captured request had its own.
+     *
+     * @param again also ask about fields the user already chose to keep
+     * @return whether the flow was changed
+     */
+    public static boolean askOneTime(Component parent, FlowWorkspaceController controller, String flowId, BinaryOperator<FlowDefinition> finish, boolean again) {
+        FlowDefinition flow = current(controller, flowId);
+        if (flow == null) return false;
+        java.util.Set<String> kept = KEPT.computeIfAbsent(flowId, ignored -> new java.util.HashSet<>());
+        List<OneTimeValues.Field> fields = OneTimeValues.find(flow).stream().filter(field -> again || !kept.contains(field.place())).toList();
+        if (fields.isEmpty()) return false;
+        if (!MessageDialogs.ask(parent, oneTimeQuestion(fields, OneTimeValues.signature(flow, fields)), "Send a new one each time?", "New one each time", "Send as captured")) {
+            fields.forEach(field -> kept.add(field.place()));
+            return false;
+        }
+        FlowDefinition now = current(controller, flowId);
+        if (now == null) return false;
+        controller.updateFlow(finish.apply(now, OneTimeValues.apply(now, fields)));
+        return true;
+    }
+
+    static String oneTimeQuestion(List<OneTimeValues.Field> fields, String signature) {
+        StringBuilder text = new StringBuilder("The captured requests each have their own value here, and no saved answer gave it:\n");
+        fields.forEach(field -> text.append("\n   ").append(field.place()).append(", in ").append(field.stepIds().size()).append(field.stepIds().size() == 1 ? " request" : " requests"));
+        return text.append("\n\nA server that accepts such a value only once refuses the captured one. Send a new one each time? This adds one inject rule per request, which you can edit or remove.")
+                .append(signature.isEmpty() ? "" : "\n\nThese requests also carry " + signature + ", which looks like a signature. If it covers one of these values, a new value makes the server refuse the request: then send them as captured.").toString();
     }
 
     private static void analyze(Component parent, FlowDefinition flow, List<String> stepIds,

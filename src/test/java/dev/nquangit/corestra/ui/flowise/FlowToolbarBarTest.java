@@ -200,6 +200,23 @@ class FlowToolbarBarTest {
         });
     }
 
+    @Test void aFailedRunNamesTheRefusalBeforeItOnceARuleSaysSo() throws Exception {
+        var store = new dev.nquangit.corestra.http.answer.AnswerRules.Store(FlowisePerformanceTest.persistence().extensionData());
+        String request = "POST /a HTTP/1.1\r\nHost: bank.test\r\n\r\n", no = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"code\":\"E409\"}";
+        SwingUtilities.invokeAndWait(() -> {
+            bar.setAnswerRules(store, result -> { });
+            bar.showResult("A", ExecutionResult.failure("A", "A", List.of(new StepExecutionRecord("s2", request, no, 200, true, "", 0L, 1L, Map.of()),
+                    new StepExecutionRecord("s3", "", "", 0, false, "Missing variable orderId", 0L, 1L, Map.of())), "Missing variable orderId"));
+            assertFalse(bar.status.getText().contains("Refused"), bar.status.getText());
+            var code = dev.nquangit.corestra.http.retry.RetryCondition.of(dev.nquangit.corestra.http.retry.RetryConditionSource.RESPONSE_JSON_PATH, "code", dev.nquangit.corestra.flow.control.StepConditionOperator.MATCHES_REGEX, "^E");
+            store.put(new dev.nquangit.corestra.http.answer.AnswerRules.Rule("bank.test", "", "", List.of(), List.of(code)));
+            bar.readAgain();
+        });
+        String[] text = {""};
+        for (int i = 0; i < 100 && !text[0].contains("Refused"); i++) { Thread.sleep(20); SwingUtilities.invokeAndWait(() -> text[0] = bar.status.getText()); }
+        assertTrue(text[0].contains("Missing variable orderId · Refused at step 2"), text[0]);
+    }
+
     private static void layout(java.awt.Container root) {
         root.doLayout();
         for (Component c : root.getComponents()) if (c instanceof java.awt.Container k) layout(k);

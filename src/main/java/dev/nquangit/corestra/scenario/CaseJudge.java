@@ -46,7 +46,7 @@ final class CaseJudge {
     static Judged judge(CaseState state, Readings before, Readings after, boolean normal) {
         CaseJudge judge = new CaseJudge(state, before, after);
         String unchanged = null;
-        state.run.moved |= differ(before, after); // the values themselves: a sum such as sent + received may rightly stay the same
+        state.run.moved |= differ(state.run, before, after); // the values themselves: a sum such as sent + received may rightly stay the same
         if (normal) unchanged = judge.normalRun(); else judge.changedCase();
         judge.unknown.addAll(state.problems);
         if (unchanged != null) judge.unknown.add(unchanged);
@@ -63,10 +63,16 @@ final class CaseJudge {
 
     /** Null when the other cases can be compared with this one, else why not. */
     private String normalRun() {
-        boolean compared = false;
+        boolean compared = false; run.normalBreaks.clear();
         for (int i = 0; i < run.scenario.rules().size(); i++) {
             Scenario.Rule rule = run.scenario.rules().get(i);
-            if (rule.refuse() == null) measure(i, rule);
+            if (rule.refuse() == null && rule.must().text()) {
+                String ended = ended(rule);
+                if (ended != null && rule.when() != Scenario.When.REFUSED && !allows(rule, ended)) { // the unchanged flow is accepted
+                    run.normalBreaks.add(i);
+                    state.notes.add("The normal run itself ends with " + valueLabel(rule, state.context) + " “" + ended + "”, which a rule does not allow: a case that ends the same way is a Check, not a broken rule");
+                }
+            } else if (rule.refuse() == null) measure(i, rule);
             compared |= rule.againstNormal();
         }
         String broken = "The unchanged flow does not work yet: step ";
@@ -74,17 +80,20 @@ final class CaseJudge {
             Answer answer = effective(run, sent);
             boolean decides = state.calls.stream().anyMatch(call -> call.at() == sent);
             if (answer.is(ACCEPTED) || answer.is(UNCLEAR) && !decides && !answer.byStatus()) continue;
+            if (answer.is(REFUSED) && state.calls.stream().anyMatch(call -> refusedAsItMust(call) && call.sent().contains(sent))) continue;
             return broken + sent.label() + (answer.is(NOT_SENT) ? " was not sent" + (state.problems.isEmpty() ? "" : ": " + state.problems.getFirst())
                     : answer.is(NO_ANSWER) ? " got no answer" + (state.problems.isEmpty() ? "" : ": " + state.problems.getFirst())
                     : " answered " + answer.shown() + (answer.is(SESSION_LOST) ? ". " + sessionGone(sent.who()) : answer.is(UNCLEAR) ? ", and that says neither accepted nor refused; " + ASK_RULE : ""));
         }
-        var missing = state.blockExpected.stream().filter(expected -> state.blockSent.stream().noneMatch(sent -> sent.record().stepId().equals(expected.id()))).findFirst();
+        var missing = state.blockExpected.stream().filter(expected -> state.blockSent.stream().noneMatch(sent -> sent.record().stepId().equals(expected.id())))
+                .filter(expected -> state.calls.stream().noneMatch(call -> refusedAsItMust(call) && call.steps().stream().anyMatch(step -> step.id().equals(expected.id())))).findFirst();
         if (missing.isPresent()) return broken + missing.get().label() + " was not sent" + (state.problems.isEmpty() ? "" : ": " + state.problems.getFirst());
         if (!state.problems.isEmpty()) return "The normal run cannot be judged: " + state.problems.getFirst();
         if (!unknown.isEmpty()) return "The normal run cannot be judged: " + unknown.getFirst();
-        if (compared && !differ(before, after)) return "The normal run changed none of the values, so there is nothing to compare the other cases with. Choose a value that this flow changes, or raise the wait under Limits if the server needs more time";
+        if (compared && !differ(run, before, after)) return "The normal run changed none of the values, so there is nothing to compare the other cases with. Choose a value that this flow changes, or raise the wait under Limits if the server needs more time";
         for (Call call : state.calls) if (call.at() != null && redirected(call.at()))
             state.notes.add(call.at().label() + " answered " + call.at().record().responseStatusCode() + "; that is taken as accepted, because the normal run got it");
+        allowed();
         return null;
     }
 
@@ -105,6 +114,7 @@ final class CaseJudge {
             else if (rule.refuse() == Scenario.Who.OTHER) otherPerson();
             else meRefused();
         }
+        allowed();
         change(through);
         atOnce();
     }
@@ -148,7 +158,7 @@ final class CaseJudge {
         else if (call.copy() != null && !effective(run, call.copy()).is(ACCEPTED)) {
             Answer copy = effective(run, call.copy());
             if (copy.is(REFUSED)) held.add("The second " + call.copy().label().replaceFirst("^\\d+ ", "") + " was refused with " + copy.shown());
-            else unclear(new Call(call.name(), call.who(), call.steps(), call.sent(), call.mutation(), call.copy(), copy, null, null, false, 0));
+            else unclear(new Call(call.name(), call.who(), call.steps(), call.sent(), call.mutation(), call.copy(), copy, null, null, false, 0, null, Map.of()));
         } else if (call.copy() == null && call.repeats() && state.problems.isEmpty()) unknown.add("The second request was not sent");
     }
 
@@ -157,11 +167,54 @@ final class CaseJudge {
         return call.repeats() && call.sent().stream().noneMatch(sent -> sent.record().stepId().equals(call.mutation().stepId()) && effective(run, sent).is(ACCEPTED));
     }
 
+    /** A rule on a text: only what the case itself brought about breaks it. */
+    private void textRule(int i, Scenario.Rule rule, boolean through, boolean allRefused, boolean unclear) {
+        String ended = ended(rule), label = valueLabel(rule, state.context), first = ScenarioRunner.value(before, rule, rule.value().getFirst(), state.context);
+        if (ended == null) return;
+        String moved = label + " ended as “" + ended + "”", finding = moved + " (must " + (rule.must() == Scenario.Compare.IS_NOT ? "not " : "") + "be one of: " + ScenarioPlanner.render(rule.than(), state.context) + ")";
+        boolean holds = allows(rule, ended);
+        if (!applies(rule, through, allRefused)) notApplied(rule, finding, moved, holds, through, unclear);
+        else if (holds && through && !run.moved && first != null) unknown.add(moved + " as before, and no value has changed in any accepted case so far: it may be the wrong value, or the server needs more time (raise the wait under Limits)");
+        else if (holds) held.add(finding);
+        else if (first == null && !before.success()) unknown.add(finding + "; it could not be read before this case, so the case does not show who did that");
+        else if (first != null && ended.equals(first.strip())) unknown.add(finding + "; it was already “" + ended + "” before this case, so the case does not show who did that. Use “Before each case” or a new object");
+        else if (run.normalBreaks.contains(i)) checks.add(finding + ", and so did the normal run");
+        else broken(rule, finding);
+    }
+
+    /** The text a value has after the case; null when it was not read, which is then said. */
+    private String ended(Scenario.Rule rule) {
+        String from = ScenarioRunner.value(before, rule, rule.value().getFirst(), state.context), to = ScenarioRunner.value(after, rule, rule.value().getFirst(), state.context);
+        shown.add(new ScenarioResult.Value(valueLabel(rule, state.context), from == null ? "" : from, to == null ? "" : to));
+        if (to == null) notRead(rule);
+        try { if (to != null) ScenarioPlanner.render(rule.than(), state.context); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return null; }
+        return to == null ? null : to.strip();
+    }
+
+    /** Upper and lower case are the same, and so are 1 and 1.0. */
+    private boolean allows(Scenario.Rule rule, String ended) {
+        boolean named = ScenarioPlanner.texts(ScenarioPlanner.render(rule.than(), state.context)).stream().anyMatch(text -> text.equalsIgnoreCase(ended)
+                || text.matches(PLAIN) && ended.matches(PLAIN) && new BigDecimal(text).compareTo(new BigDecimal(ended)) == 0);
+        return named == (rule.must() == Scenario.Compare.IS);
+    }
+    private static final String PLAIN = "-?\\d{1,30}(\\.\\d{1,30})?";
+
+    private static boolean applies(Scenario.Rule rule, boolean through, boolean allRefused) {
+        return rule.when() == Scenario.When.ALWAYS || rule.when() == Scenario.When.ACCEPTED && through || rule.when() == Scenario.When.REFUSED && allRefused;
+    }
+
+    private void notApplied(Scenario.Rule rule, String finding, String moved, boolean holds, boolean through, boolean unclear) {
+        String only = rule.when() == Scenario.When.ACCEPTED ? "accepted" : "refused";
+        if (unclear && !through) { if (!holds) checks.add(finding + ". This breaks the rule if the request was " + only + ", which its answer does not say"); }
+        else held.add((through ? "It was accepted" : "It was not accepted") + "; " + moved + " (only checked when " + only + ")");
+    }
+
     private void value(int i, Scenario.Rule rule, boolean through, boolean allRefused, boolean unclear) {
+        if (rule.must().text()) { textRule(i, rule, through, allRefused, unclear); return; }
         BigDecimal measured = measure(i, rule);
         if (measured == null) return;
         String label = valueLabel(rule, state.context), moved = label + " " + ScenarioRunner.changed(rule, measured);
-        boolean change = rule.measure() == Scenario.Measure.CHANGE;
+        boolean change = rule.changes();
         BigDecimal limit;
         if (rule.againstNormal()) limit = run.normal.get(i);
         else try { limit = number(ScenarioPlanner.render(rule.than(), state.context)); }
@@ -169,27 +222,90 @@ final class CaseJudge {
         if (limit == null) { unknown.add("Rule limit is not a number"); return; }
         boolean holds = rule.must().holds(measured, limit);
         String finding = moved + " (" + (rule.againstNormal() ? "normal run: " : "limit: " + rule.must().words + " ") + plain(limit) + times(rule, measured, limit) + ")";
-        if (rule.againstNormal()) { againstNormal(finding, moved, measured, limit, holds, through, unclear); return; }
+        if (rule.againstNormal() && through && !holds && oneSide(rule, finding)) return;
+        if (rule.againstNormal()) { againstNormal(rule, finding, moved, measured, limit, holds, through, unclear); return; }
 
-        boolean applies = rule.when() == Scenario.When.ALWAYS || rule.when() == Scenario.When.ACCEPTED && through || rule.when() == Scenario.When.REFUSED && allRefused;
-        if (!applies) {
-            String only = rule.when() == Scenario.When.ACCEPTED ? "accepted" : "refused";
-            if (unclear && !through) { if (!holds) checks.add(finding + ". This breaks the rule if the request was " + only + ", which its answer does not say"); }
-            else held.add((through ? "It was accepted" : "It was not accepted") + "; " + moved + " (only checked when " + only + ")");
-        } else if (!holds) broken(finding);
+        if (!applies(rule, through, allRefused)) notApplied(rule, finding, moved, holds, through, unclear);
+        else if (rule.twoPeople() && differ(run, before, after)) between(rule, finding, measured, limit, holds);
+        else if (!holds) broken(rule, finding);
         else if (change && measured.signum() == 0 && through && !run.moved)
             unknown.add(label + " did not change, and it has not changed in any accepted case so far: it may be the wrong value, or the server needs more time (raise the wait under Limits)");
         else held.add(finding);
     }
 
+    /** What two people gained and lost together. While only one side moved, the other may be late: that is neither proof nor OK. */
+    private void between(Scenario.Rule rule, String finding, BigDecimal measured, BigDecimal limit, boolean holds) {
+        if (oneSide(rule, finding)) return;
+        if (!holds) { broken(rule, finding); return; }
+        BigDecimal fee = BigDecimal.ZERO;
+        if (!rule.fee().isBlank()) try { fee = number(ScenarioPlanner.render(rule.fee(), state.context)); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return; }
+        if (fee == null) { unknown.add("The fee is not a number"); return; }
+        BigDecimal lost = limit.min(BigDecimal.ZERO).subtract(measured); // a gain that is allowed but did not come is no loss
+        if (rule.must() == Scenario.Compare.AT_MOST && lost.compareTo(fee.abs().add(unit(rule, state.context, before, after))) > 0)
+            checks.add(finding + ": " + plain(lost) + " was lost on the way, more than the fee" + (rule.fee().isBlank() ? " (none is filled in)" : " of " + plain(fee.abs())) + " and rounding explain");
+        else held.add(finding);
+    }
+
+    /** Whether only one of two people had a change, which is then for a person to judge. */
+    private boolean oneSide(Scenario.Rule rule, String finding) {
+        List<Scenario.Who> moved = rule.value().stream().filter(term -> { BigDecimal from = number(ScenarioRunner.value(before, rule, term, state.context)), to = number(ScenarioRunner.value(after, rule, term, state.context)); return from != null && to != null && from.compareTo(to) != 0; })
+                .map(rule::person).distinct().toList();
+        if (rule.twoPeople() && moved.size() == 1) { checks.add("Only " + (moved.getFirst() == Scenario.Who.ME ? "my" : "the other person's") + " value moved: " + finding + ". The other side may need more time (raise the wait under Limits), or the money went somewhere else"); return true; }
+        return false;
+    }
+
+    /** Calls that say themselves how many of them may be accepted. */
+    private void allowed() {
+        java.util.Set<Scenario.Block> blocks = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Call each : state.calls) {
+            if (each.block() == null || each.block().allow() == null || !blocks.add(each.block())) continue;
+            int most;
+            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(each.block().allow(), state.context)); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
+            if (most < 0) { unknown.add("How many calls of " + each.block().call() + " may be accepted is not a whole number"); continue; }
+            List<Call> calls = state.calls.stream().filter(call -> call.block() == each.block()).toList(), accepted = calls.stream().filter(call -> call.decision().is(ACCEPTED)).toList();
+            if (most == 0) {
+                if (!accepted.isEmpty()) proofs.add(acceptedAnyway(accepted.getFirst()));
+                continue;
+            }
+            String count = accepted.size() + " of " + calls.size() + (calls.size() == 1 ? " call of " : " calls of ") + each.block().call() + (accepted.size() == 1 ? " was" : " were") + " accepted, at most " + most + " may be";
+            if (accepted.size() <= most) held.add(count); else checks.add(count + ids(accepted));
+        }
+        for (Scenario.Block block : ScenarioPlanner.flatten(state.planned()))
+            if (block.allow() != null && !blocks.contains(block)) unknown.add(block.function() + " was not called, so nothing shows whether it would be accepted");
+    }
+
+    private static String acceptedAnyway(Call call) { return call.label() + (call.who() == Scenario.Who.OTHER ? " as other" : "") + " was accepted (" + call.decision().shown() + "), and it must be refused"; }
+
+    private static boolean mustRefuse(CaseState state, Call call) {
+        try { return call.block() != null && call.block().allow() != null && ScenarioPlanner.whole(ScenarioPlanner.render(call.block().allow(), state.context)) == 0; }
+        catch (IllegalArgumentException missing) { return false; }
+    }
+    private boolean refusedAsItMust(Call call) { return call.decision().is(REFUSED) && mustRefuse(state, call); }
+
+    /** What a case that was cut short has proved already, or null: a call that must be refused was accepted. */
+    static String alreadyProved(CaseState state) { return state.calls.stream().filter(call -> call.decision().is(ACCEPTED) && mustRefuse(state, call)).findFirst().map(CaseJudge::acceptedAnyway).orElse(null); }
+
+    /** Different ids are different objects; one id again is what a safe reply to a repeated request looks like. */
+    private static String ids(List<Call> calls) {
+        for (String name : calls.getFirst().outputs().keySet()) {
+            if (!name.matches("(?i)id|ref|.*([_-](id|ref)|reference|number)") && !name.matches(".*[a-z](Id|ID|Ref|No)")) continue;
+            List<String> ids = calls.stream().map(call -> call.outputs().get(name)).filter(java.util.Objects::nonNull).toList();
+            if (ids.size() < calls.size()) continue; // one without an id may be anything
+            ids = ids.stream().distinct().toList();
+            if (ids.size() == 1) return "; all gave the same " + name + " (" + ids.getFirst() + "), so the later ones may only repeat the first answer";
+            if (ids.size() == calls.size()) return "; each gave another " + name + " (" + ids.stream().limit(5).collect(java.util.stream.Collectors.joining(", ")) + (ids.size() > 5 ? ", …" : "") + ")";
+        }
+        return "";
+    }
+
     /** ", 10 × the limit" when a change is a whole multiple of what is allowed: that many effects instead of one. */
     private static String times(Scenario.Rule rule, BigDecimal measured, BigDecimal limit) {
-        if (rule.againstNormal() || rule.measure() == Scenario.Measure.END || limit.signum() == 0) return "";
+        if (rule.againstNormal() || !rule.changes() || limit.signum() == 0) return "";
         BigDecimal[] parts = measured.divideAndRemainder(limit);
         return parts[1].signum() == 0 && parts[0].compareTo(BigDecimal.ONE) > 0 ? ", " + plain(parts[0]) + " × the limit" : "";
     }
 
-    private void againstNormal(String finding, String moved, BigDecimal measured, BigDecimal normal, boolean holds, boolean through, boolean unclear) {
+    private void againstNormal(Scenario.Rule rule, String finding, String moved, BigDecimal measured, BigDecimal normal, boolean holds, boolean through, boolean unclear) {
         if (!through) {
             if (measured.signum() != 0) checks.add((unclear ? "The answer does not say whether it was accepted, but " : "It was not accepted, but ") + finding);
             else held.add("It was not accepted, and " + moved);
@@ -201,14 +317,15 @@ final class CaseJudge {
             boolean refusedCopy = call.copy() != null && effective(run, call.copy()).is(REFUSED);
             String shared = sharedValue(call);
             String text = "The repeated step counted more than once: " + finding + (shared.isEmpty() ? "" : ", with the same " + shared);
-            if (!holds && (refusedCopy || !shared.isEmpty())) broken(refusedCopy ? text + ", although the second one was refused" : text);
+            if (!holds && (refusedCopy || !shared.isEmpty())) broken(rule, refusedCopy ? text + ", although the second one was refused" : text);
             else checks.add(text + ". Repeating it may be allowed; if it is not, choose “This must be refused”");
-        } else if (!holds) broken(finding);
+        } else if (!holds) broken(rule, finding);
         else if (measured.compareTo(normal) != 0) checks.add("It went through with another result: " + finding);
         else held.add(finding);
     }
 
-    private void broken(String finding) {
+    private void broken(Scenario.Rule rule, String finding) {
+        if (run.restless.stream().anyMatch(key -> rule.value().stream().anyMatch(term -> key.reads(rule, term)))) { unknown.add(finding + ". This value also changed while nothing was sent, so the case proves nothing"); return; }
         proofs.add(finding);
         state.notes.add("Seen once. If someone else uses these accounts, run this case again before you report it");
     }
@@ -278,7 +395,7 @@ final class CaseJudge {
         String went = " went through (" + call.label() + " answered " + call.decision().shown() + ")";
         String text = switch (mutation.change()) {
             case OTHER_PERSON -> { otherAccepted(call); yield null; }
-            case SKIP -> "The flow" + went + " although " + step.name() + " was left out";
+            case SKIP -> "The flow" + went + " although " + step.name() + " was left out" + (mutation.lost().isEmpty() ? "" : " and " + String.join(", ", mutation.lost()) + (mutation.lost().size() == 1 ? " was" : " were") + (mutation.empty() ? " sent empty" : mutation.partly() ? " sent empty where it cannot be left out" : " not sent"));
             case BORROW -> "The flow" + went + " with a value from an earlier run in place of " + step.name();
             case SWAP -> "The flow" + went + " in the wrong order";
             case REPEAT, AGAIN_LATER -> firstNotAccepted(call) || call.copy() == null || !effective(run, call.copy()).is(ACCEPTED) ? null : step.name() + " was accepted twice";
@@ -286,7 +403,7 @@ final class CaseJudge {
         if (text == null) return;
         if (mustBeRefused()) { proofs.add(text + ". You said this must be refused"); return; }
         boolean harmless = switch (mutation.change()) {
-            case SKIP -> !ScenarioPlanner.changesState(step);
+            case SKIP -> !ScenarioPlanner.changesState(step) && mutation.lost().isEmpty(); // a server that takes the request without its value never looks at it
             case SWAP -> !mutation.bothChange();
             case REPEAT, AGAIN_LATER -> secondDidNotCount();
             default -> false;
@@ -304,7 +421,7 @@ final class CaseJudge {
         boolean one = false;
         for (var each : measures.entrySet()) {
             Scenario.Rule rule = run.scenario.rules().get(each.getKey()); BigDecimal normal = run.normal.get(each.getKey()), measured = each.getValue();
-            if (rule.measure() != Scenario.Measure.CHANGE) return false;
+            if (!rule.changes()) return false;
             if (normal == null) continue;
             if (!rule.againstNormal() && measured.compareTo(normal) != 0) return false;
             one |= normal.signum() != 0 && measured.signum() != 0;
@@ -336,20 +453,24 @@ final class CaseJudge {
 
     /** What a rule measures; null when it could not be read, which is then said. */
     private BigDecimal measure(int i, Scenario.Rule rule) {
-        boolean end = rule.measure() == Scenario.Measure.END;
+        boolean end = !rule.changes();
         BigDecimal from = sum(rule, before, state.context, end ? new ArrayList<>() : unknown), to = sum(rule, after, state.context, unknown);
         boolean total = rule.value().size() > 1 || !rule.value().getFirst().times().isBlank();
         shown.add(new ScenarioResult.Value(valueLabel(rule, state.context), text(before, rule, state.context) + (total && from != null ? " → " + plain(from) : ""),
                 text(after, rule, state.context) + (total && to != null ? " → " + plain(to) : "")));
         if (to == null || !end && from == null) {
-            boolean nothingToRead = !state.through() && state.calls.stream().anyMatch(call -> call.decision().is(REFUSED)) && rule.with().values().stream().anyMatch(text -> !renders(text, state.context));
-            if (nothingToRead) held.add(valueLabel(rule, state.context) + " was not read, because the refused request created nothing to read");
-            else if (unknown.isEmpty() && state.problems.isEmpty()) unknown.add(valueLabel(rule, state.context) + " could not be read");
+            notRead(rule);
             return null;
         }
         BigDecimal measured = end ? to : to.subtract(from);
         measures.put(i, measured);
         return measured;
+    }
+
+    private void notRead(Scenario.Rule rule) {
+        boolean nothingToRead = !state.through() && state.calls.stream().anyMatch(call -> call.decision().is(REFUSED)) && rule.with().values().stream().anyMatch(text -> !renders(text, state.context));
+        if (nothingToRead) held.add(valueLabel(rule, state.context) + " was not read, because the refused request created nothing to read");
+        else if (unknown.isEmpty() && state.problems.isEmpty()) unknown.add(valueLabel(rule, state.context) + " could not be read");
     }
 
     // --- answers ------------------------------------------------------------------------------------------------------

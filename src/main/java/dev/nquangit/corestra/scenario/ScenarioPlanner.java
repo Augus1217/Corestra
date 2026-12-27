@@ -8,6 +8,7 @@ import dev.nquangit.corestra.flow.rule.ExtractRule;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -17,6 +18,7 @@ import java.util.Optional;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.ToLongFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -92,50 +94,58 @@ public final class ScenarioPlanner {
         return distinct(out);
     }
 
-    /** @param problems why Test cannot start (scenario and setup), empty = ready; cases/requests count the whole plan incl. value reads */
-    public record Estimate(List<String> problems, long cases, long requests) { }
+    /**
+     * @param problems why Test cannot start (scenario and setup), empty = ready; cases/requests count the whole plan incl. value reads
+     * @param deciding how often the step that decides is sent, by its name; without a sign-in in the middle, which sends it once more
+     * @param again    those of them that may be sent more often: by an If/Then rule, or a number of repeats only an answer gives
+     */
+    public record Estimate(List<String> problems, long cases, long requests, Map<String, Long> deciding, Set<String> again) {
+        public Estimate(List<String> problems, long cases, long requests) { this(problems, cases, requests, Map.of(), Set.of()); }
+    }
     public Estimate estimate(Scenario scenario, ScenarioSetup setup) {
         setup = setup == null ? ScenarioSetup.empty() : setup;
         List<String> out = new ArrayList<>(problems(scenario));
         Map<String, String> inputs = inputValues(scenario, setup);
         long combinations = countVary(scenario.run(), inputs, out);
-        long mutationCases = 0;
-        long baseRequests = countCalls(scenario.run(), setup, inputs);
-        long mutationRequests = 0;
-        boolean hasMutation = false;
-        for (Scenario.Block block : flatten(scenario.run())) if (block.kind() == Scenario.Block.Kind.MUTATE) {
-            hasMutation = true;
-            List<Cell> cells = cells(block.mutate(), setup).stream()
-                    .filter(Cell::on).filter(c -> block.changes().contains(c.change())).toList();
-            // Without a function there is nothing to change yet: that problem is named below.
-            if (cells.isEmpty() && !cells(block.mutate(), setup).isEmpty()) out.add("Turn on at least one mutation");
-            for (Cell cell : cells) {
-                long copies = mutationMultiplicity(cell, block.mutate(), setup);
-                mutationCases += copies;
-                mutationRequests += copies * (baseRequests + mutationDelta(cell, block.mutate(), setup));
-            }
-        }
-        long orderCases = 0, orderRequests = 0;
+        long mutationCases = 0, orderCases = 0;
         for (Scenario.Block block : flatten(scenario.run())) {
+            if (block.kind() == Scenario.Block.Kind.MUTATE) {
+                List<Cell> cells = chosen(block, setup);
+                // Without a function there is nothing to change yet: that problem is named below.
+                if (cells.isEmpty() && !cells(block.mutate(), setup).isEmpty()) out.add("Turn on at least one mutation");
+                for (Cell cell : cells) mutationCases += mutationMultiplicity(cell, block.mutate(), setup);
+            }
             if (block.together() && number(block.repeat(), inputs) > MAX_TOGETHER) out.add("At the same time allows at most 30 calls");
-            if (block.kind() != Scenario.Block.Kind.ORDERS || hasMutation) continue;
+            if (block.kind() != Scenario.Block.Kind.ORDERS || mutation(scenario) != null) continue;
             int longest = longest(block, inputs);
             if (longest < 1) { out.add("Every order: longest must be between 1 and 6"); continue; }
-            long[] each = new long[block.blocks().size()];
-            for (int i = 0; i < each.length; i++) each[i] = countCalls(List.of(block.blocks().get(i)), setup, inputs);
-            for (List<Integer> order : orders(scenario, block, longest)) {
-                if (++orderCases > MAX_CASES) break;
-                for (int index : order) orderRequests += each[index];
-            }
+            for (List<Integer> order : orders(scenario, block, longest)) if (++orderCases > MAX_CASES) break;
             if (orderCases == 0) out.add("Every order needs a value that no step gives");
         }
-        long cases = saturatingMultiply(combinations, Math.max(1, Math.max(mutationCases, orderCases)));
-        if (mutationCases > 0) cases = saturatingMultiply(combinations, mutationCases + 1); // a normal run for every value
-        long reads = valueReadRequests(scenario, setup);
-        long requests = hasMutation && mutationCases > 0
-                ? saturatingMultiply(combinations, baseRequests + reads + mutationRequests + mutationCases * reads)
-                : orderCases > 0 ? saturatingMultiply(combinations, orderCases * (baseRequests + reads) + orderRequests)
-                : saturatingMultiply(combinations, baseRequests + reads);
+        long each = mutationCases > 0 ? mutationCases + 1 : Math.max(1, orderCases); // a normal run for every value
+        long cases = saturatingMultiply(combinations, each);
+        ScenarioSetup chosen = setup;
+        ToLongFunction<String> steps = function -> enabledSteps(function, chosen);
+        long requests = overValues(scenario, inputs, combinations, values -> sent(scenario, chosen, values, steps, cell -> mutationDelta(cell, mutation(scenario).mutate(), chosen)))
+                + saturatingMultiply(cases, valueReads(scenario, steps));
+        Map<String, Long> deciding = new LinkedHashMap<>(); Set<String> again = new LinkedHashSet<>(), counted = new HashSet<>();
+        ProjectFunction reset = setup.before().isBlank() ? null : functions.apply(setup.before()).orElse(null);
+        List<FlowStep> resetSteps = reset == null ? List.of() : flows.apply(reset.flowId()).map(FlowDefinition::steps).orElse(List.of());
+        for (String function : flatten(scenario.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull).distinct().toList()) {
+            List<FlowStep> own = steps(function, setup); FlowStep decider = decider(own);
+            if (decider == null) continue;
+            long times = overValues(scenario, inputs, combinations, values -> sent(scenario, chosen, values, name -> name.equals(function) ? 1 : 0,
+                    cell -> function.equals(mutation(scenario).mutate()) ? more(cell, own, decider) : NOTHING_MORE));
+            if (counted.add(decider.id())) { // the same step also counts where it reads a value or puts things back
+                times += saturatingMultiply(cases + 1, resetSteps.stream().filter(step -> step.enabled() && step.id().equals(decider.id())).count());
+                times += saturatingMultiply(cases, valueReads(scenario, name -> steps(name, chosen).stream().filter(step -> step.id().equals(decider.id())).count()));
+            }
+            deciding.merge(decider.name(), times, Long::sum);
+            String repeats = sendsAgain(own, decider);
+            if (repeats != null) again.add(decider.name());
+            if (repeats != null && setup.maxDeciding() > 0) out.add("If/Then on " + repeats + " can send " + decider.name() + " again, so its limit cannot be kept. Turn that rule off, or clear the limit");
+            if (flatten(scenario.run()).stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.REPEAT && fromAnswer(block.repeat(), scenario, inputs))) again.add(decider.name());
+        }
         if (cases > MAX_CASES) out.add("Scenario makes more than 5000 cases");
         if (!setup.before().isBlank()) {
             ProjectFunction before = functions.apply(setup.before()).orElse(null);
@@ -169,10 +179,103 @@ public final class ScenarioPlanner {
             fn.params().forEach(param -> slotProblem(fn, param, project.params().get(passed.name(param)), on, out));
             fn.returns().forEach(result -> slotProblem(fn, result, project.returns().get(passed.name(result)), on, out));
         }
+        numbers(scenario, inputs, out);
         boolean other = usesOther(scenario);
         if (other && setup.other().isBlank()) out.add("Choose who the other person is");
         if (!setup.me().isBlank() && setup.me().equals(setup.other())) out.add("Me and the other person must be different");
-        return new Estimate(distinct(out), Math.min(cases, Long.MAX_VALUE), Math.min(requests, Long.MAX_VALUE));
+        return new Estimate(distinct(out), Math.min(cases, Long.MAX_VALUE), Math.min(requests, Long.MAX_VALUE), java.util.Collections.unmodifiableMap(deciding), again);
+    }
+
+    /** A rate or limit that is still open would leave every case without a verdict, after everything was sent. */
+    private static void numbers(Scenario scenario, Map<String, String> inputs, List<String> out) {
+        for (Scenario.Rule rule : scenario.rules()) if (rule.refuse() == null) {
+            for (Scenario.Term term : rule.value()) numbers(term.times(), "multiplies with it", inputs, out);
+            if (rule.must().text()) {
+                for (String name : TEMPLATE.matcher(rule.than()).results().map(match -> match.group(1).strip()).toList())
+                    if (inputs.containsKey(name) && inputs.get(name).isBlank()) out.add("Fill in " + name + ": a rule compares with it");
+            } else if (!rule.againstNormal()) numbers(rule.than(), "compares with it", inputs, out);
+            numbers(rule.fee(), "takes it as the fee", inputs, out);
+        }
+    }
+    private static void numbers(String text, String use, Map<String, String> inputs, List<String> out) {
+        for (String name : TEMPLATE.matcher(text).results().map(match -> match.group(1).strip()).toList()) {
+            String value = inputs.get(name);
+            if (value != null && value.isBlank()) out.add("Fill in " + name + ": a rule " + use);
+            else if (value != null && ScenarioRunner.number(value) == null) out.add(name + " must be one number, because a rule " + use);
+        }
+    }
+
+    /** The enabled steps of the flow behind {@code function}, with what they share; empty while it is not bound. */
+    List<FlowStep> steps(String function, ScenarioSetup setup) {
+        ScenarioSetup.Passed passed = setup.functions().get(function); ProjectFunction project = passed == null ? null : functions.apply(passed.functionId()).orElse(null);
+        return project == null ? List.of() : flows.apply(project.flowId()).map(flow -> FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of());
+    }
+
+    /** The last step that changes something; null when all only read. */
+    static FlowStep decider(List<FlowStep> steps) { return steps.stream().filter(ScenarioPlanner::changesState).reduce((first, second) -> second).orElse(null); }
+
+    /** The step whose If/Then rule may send {@code decider} once more; null = none. */
+    private static String sendsAgain(List<FlowStep> steps, FlowStep decider) {
+        for (FlowStep step : steps.subList(steps.indexOf(decider), steps.size())) for (var rule : step.conditionActionRules()) if (rule.enabled()) for (var action : rule.actions())
+            if (action.enabled() && (action.type() == dev.nquangit.corestra.flow.control.StepActionType.RETRY_FLOW_FROM_START
+                    || step == decider && action.type() == dev.nquangit.corestra.flow.control.StepActionType.RETRY_CURRENT_STEP)) return step.name();
+        return null;
+    }
+
+    private static boolean fromAnswer(String repeat, Scenario scenario, Map<String, String> inputs) {
+        Set<String> tried = flatten(scenario.run()).stream().map(Scenario.Block::vary).filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        return TEMPLATE.matcher(repeat).results().map(match -> match.group(1).strip()).anyMatch(name -> !inputs.containsKey(name) && !tried.contains(name));
+    }
+
+    /** {@code count} for every set of tried values, added up; how often a block repeats may depend on them. */
+    private static long overValues(Scenario scenario, Map<String, String> inputs, long combinations, ToLongFunction<Map<String, String>> count) {
+        List<String> repeats = flatten(scenario.run()).stream().map(Scenario.Block::repeat).filter(Objects::nonNull).toList();
+        if (combinations > MAX_CASES || repeats.stream().noneMatch(ScenarioPlanner::hasTemplate)) return saturatingMultiply(combinations, count.applyAsLong(inputs));
+        Map<List<Integer>, Long> known = new HashMap<>(); long total = 0;
+        for (Map<String, String> values : ScenarioRunner.combinations(ScenarioRunner.varies(scenario.run()), inputs))
+            total += known.computeIfAbsent(repeats.stream().map(text -> number(text, values)).toList(), same -> count.applyAsLong(values));
+        return total;
+    }
+
+    private static final long[] NOTHING_MORE = {0, 0};
+
+    /** How much more often than in an unchanged run the deciding step is sent in the case of one cell: once, and with every changed call. */
+    private static long[] more(Cell cell, List<FlowStep> steps, FlowStep decider) {
+        boolean same = cell.stepId().equals(decider.id());
+        return switch (cell.change()) {
+            case SKIP -> new long[]{0, same ? -1 : 0};
+            case REPEAT, AGAIN_LATER -> new long[]{0, same ? 1 : 0};
+            case BORROW -> new long[]{same || steps.stream().map(FlowStep::id).filter(id -> id.equals(cell.stepId()) || id.equals(decider.id())).findFirst().orElse("").equals(decider.id()) ? 1 : 0, same ? -1 : 0};
+            case SWAP, OTHER_PERSON -> NOTHING_MORE;
+        };
+    }
+
+    private List<Cell> chosen(Scenario.Block mutate, ScenarioSetup setup) { return cells(mutate.mutate(), setup).stream().filter(Cell::on).filter(cell -> mutate.changes().contains(cell.change())).toList(); }
+
+    /**
+     * What all cases of one set of values send together, value reads aside.
+     *
+     * @param perCall what one call of a function counts for
+     * @param more    what the case of a cell sends more than the unchanged flow: once, and with every changed call
+     */
+    private long sent(Scenario scenario, ScenarioSetup setup, Map<String, String> inputs, ToLongFunction<String> perCall, java.util.function.Function<Cell, long[]> more) {
+        long base = countCalls(scenario.run(), inputs, perCall), total = base;
+        Scenario.Block mutate = mutation(scenario);
+        if (mutate != null) {
+            long changed = changedCalls(scenario.run(), inputs);
+            for (Cell cell : chosen(mutate, setup)) { long[] extra = more.apply(cell); total += mutationMultiplicity(cell, mutate.mutate(), setup) * (base + extra[0] + changed * extra[1]); }
+            return total;
+        }
+        for (Scenario.Block block : flatten(scenario.run())) {
+            int longest = block.kind() == Scenario.Block.Kind.ORDERS ? longest(block, inputs) : 0;
+            if (longest < 1) continue;
+            long[] each = block.blocks().stream().mapToLong(child -> countCalls(List.of(child), inputs, perCall)).toArray(); int cases = 0; total = 0;
+            for (List<Integer> order : orders(scenario, block, longest)) {
+                if (++cases > MAX_CASES) break;
+                total += base; for (int index : order) total += each[index];
+            }
+        }
+        return total;
     }
 
     private static void slotProblem(Scenario.Fn fn, String name, ProjectFunction.Slot slot, Set<String> enabledSteps, List<String> out) {
@@ -382,9 +485,12 @@ public final class ScenarioPlanner {
                     for (String arg : block.with().keySet()) if (!fn.params().contains(arg)) out.add(block.function() + ": unknown argument " + arg);
                     for (String arg : fn.params()) if (!block.with().containsKey(arg)) out.add(block.function() + ": add argument " + arg);
                     block.with().values().forEach(value -> templates(value, supplied, out));
+                    templates(block.allow(), supplied, out);
                     if (kind == Scenario.Block.Kind.CALL) fn.returns().forEach(result -> supplied.add(fn.name() + "." + result));
                 }
             }
+            if (block.allow() != null && kind != Scenario.Block.Kind.CALL) out.add("Only a call can say how many may be accepted");
+            else if (block.allow() != null && !hasTemplate(block.allow()) && whole(block.allow()) < 0) out.add("How many calls may be accepted must be a whole number, 0 or more");
             if (kind == Scenario.Block.Kind.MUTATE) {
                 mutations[0]++;
                 if (block.changes().isEmpty()) out.add("Choose at least one change of the flow");
@@ -445,9 +551,15 @@ public final class ScenarioPlanner {
         for (String arg : rule.with().keySet()) if (!params.contains(arg)) out.add("Rule has unknown argument " + arg);
         rule.with().values().forEach(value -> templates(value, supplied, out));
         Set<String> made = scenario.functions().stream().flatMap(fn -> fn.returns().stream().map(result -> fn.name() + "." + result)).collect(java.util.stream.Collectors.toSet());
-        if (rule.measure() == Scenario.Measure.CHANGE) rule.with().values().stream().flatMap(value -> TEMPLATE.matcher(value).results()).map(match -> match.group(1).strip()).filter(made::contains).findFirst()
+        if (rule.changes()) rule.with().values().stream().flatMap(value -> TEMPLATE.matcher(value).results()).map(match -> match.group(1).strip()).filter(made::contains).findFirst()
                 .ifPresent(name -> out.add("A value read with {{" + name + "}} does not exist before the case, so it has no change: use “ends at”"));
-        if (rule.againstNormal() && (!mutate || rule.measure() != Scenario.Measure.CHANGE))
+        templates(rule.fee(), supplied, out);
+        if (!rule.fee().isBlank() && !hasTemplate(rule.fee()) && decimal(rule.fee()) == null) out.add("The fee must be a number or template");
+        if (!rule.fee().isBlank() && !(rule.twoPeople() && rule.must() == Scenario.Compare.AT_MOST)) out.add("A fee only counts when the changes of two people may be “at most” something; clear it");
+        if (rule.must().text()) {
+            if (rule.value().size() > 1 || !rule.value().getFirst().times().isBlank()) out.add("A text is compared on its own: use one value, without “times”");
+            if (texts(rule.than()).isEmpty()) out.add("Name at least one text to compare with");
+        } else if (rule.againstNormal() && (!mutate || !rule.changes()))
             out.add("\"As in the normal run\" needs a Change the flow step");
         else if (!rule.againstNormal() && !hasTemplate(rule.than()) && decimal(rule.than()) == null)
             out.add("Rule limit must be a number, template, or normal");
@@ -477,10 +589,15 @@ public final class ScenarioPlanner {
     public static boolean usesOther(Scenario scenario) {
         if (flatten(scenario.run()).stream().anyMatch(b -> b.as() == Scenario.Who.OTHER
                 || b.changes().contains(Scenario.Change.OTHER_PERSON))) return true;
-        return scenario.rules().stream().anyMatch(r -> r.of() == Scenario.Who.OTHER || r.refuse() == Scenario.Who.OTHER);
+        return scenario.rules().stream().anyMatch(r -> r.value().stream().anyMatch(term -> r.person(term) == Scenario.Who.OTHER) || r.refuse() == Scenario.Who.OTHER);
     }
 
     private static long countVary(List<Scenario.Block> blocks, Map<String, String> inputs, List<String> problems) {
+        if (flatten(blocks).stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.VARY && hasTemplate(block.values()))) try { // the values of one block may depend on those of another
+            long all = 0;
+            for (var each : ScenarioRunner.combinations(ScenarioRunner.varies(blocks), inputs)) if (++all > MAX_CASES) break;
+            return all;
+        } catch (IllegalArgumentException bad) { /* named below */ }
         long count = 1;
         for (Scenario.Block block : flatten(blocks)) if (block.kind() == Scenario.Block.Kind.VARY) {
             try { count = saturatingMultiply(count, values(block.values(), inputs).size()); }
@@ -490,17 +607,25 @@ public final class ScenarioPlanner {
     }
 
     /** Requests of the blocks; a Try orders block counts as none here, its sequences are counted one by one. */
-    private long countCalls(List<Scenario.Block> blocks, ScenarioSetup setup, Map<String, String> inputs) {
+    private static long countCalls(List<Scenario.Block> blocks, Map<String, String> inputs, ToLongFunction<String> perCall) {
         long count = 0;
         for (Scenario.Block block : blocks) {
             if (block.kind() == null) continue;
             count += switch (block.kind()) {
-                case CALL, MUTATE -> enabledSteps(block.function(), setup);
-                case REPEAT -> Math.clamp(number(block.repeat(), inputs), 1, 200) * countCalls(block.blocks(), setup, inputs);
-                case VARY -> countCalls(block.blocks(), setup, inputs);
+                case CALL, MUTATE -> perCall.applyAsLong(block.function());
+                case REPEAT -> Math.clamp(number(block.repeat(), inputs), 1, 200) * countCalls(block.blocks(), inputs, perCall);
+                case VARY -> countCalls(block.blocks(), inputs, perCall);
                 case ORDERS -> 0;
             };
         }
+        return count;
+    }
+
+    /** How often the block that changes a flow runs in one case. */
+    private static long changedCalls(List<Scenario.Block> blocks, Map<String, String> inputs) {
+        long count = 0;
+        for (Scenario.Block block : blocks) if (block.kind() != null) count += block.kind() == Scenario.Block.Kind.MUTATE ? 1
+                : (block.kind() == Scenario.Block.Kind.REPEAT ? Math.clamp(number(block.repeat(), inputs), 1, 200) : 1) * changedCalls(block.blocks(), inputs);
         return count;
     }
 
@@ -511,32 +636,31 @@ public final class ScenarioPlanner {
     }
 
     private long mutationMultiplicity(Cell cell, String function, ScenarioSetup setup) {
-        if (cell.change() != Scenario.Change.AGAIN_LATER) return 1;
-        ScenarioSetup.Passed passed = setup.functions().get(function); if (passed == null) return 1;
-        ProjectFunction pf = functions.apply(passed.functionId()).orElse(null); if (pf == null) return 1;
-        List<FlowStep> steps = flows.apply(pf.flowId()).map(f -> FlowStepEffective.materialize(f).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of());
-        for (int i = 0; i < steps.size(); i++) if (steps.get(i).id().equals(cell.stepId())) return Math.max(1, steps.size() - i - 1);
+        if (cell.change() != Scenario.Change.AGAIN_LATER && cell.change() != Scenario.Change.SKIP) return 1;
+        List<FlowStep> steps = steps(function, setup);
+        for (int i = 0; i < steps.size(); i++) if (steps.get(i).id().equals(cell.stepId())) {
+            if (cell.change() == Scenario.Change.AGAIN_LATER) return Math.max(1, steps.size() - i - 1);
+            Set<String> lost = LostValue.of(flows.apply(functions.apply(setup.functions().get(function).functionId()).orElseThrow().flowId()).orElseThrow(), steps, i);
+            return !lost.isEmpty() && LostValue.canLeaveOut(steps, i, lost) ? 2 : 1;
+        }
         return 1;
     }
 
-    private long mutationDelta(Cell cell, String function, ScenarioSetup setup) {
-        if (cell.change() == Scenario.Change.SKIP) return -1;
-        if (cell.change() == Scenario.Change.REPEAT || cell.change() == Scenario.Change.AGAIN_LATER) return 1;
-        if (cell.change() != Scenario.Change.BORROW) return 0;
-        ScenarioSetup.Passed passed = setup.functions().get(function); if (passed == null) return 0;
-        ProjectFunction pf = functions.apply(passed.functionId()).orElse(null); if (pf == null) return 0;
-        List<FlowStep> steps = flows.apply(pf.flowId()).map(f -> FlowStepEffective.materialize(f).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of());
-        for (int i = 0; i < steps.size(); i++) if (steps.get(i).id().equals(cell.stepId())) return i;
-        return 0;
+    private long[] mutationDelta(Cell cell, String function, ScenarioSetup setup) {
+        if (cell.change() == Scenario.Change.SKIP) return new long[]{0, -1};
+        if (cell.change() == Scenario.Change.REPEAT || cell.change() == Scenario.Change.AGAIN_LATER) return new long[]{0, 1};
+        if (cell.change() != Scenario.Change.BORROW) return NOTHING_MORE;
+        List<FlowStep> steps = steps(function, setup);
+        for (int i = 0; i < steps.size(); i++) if (steps.get(i).id().equals(cell.stepId())) return new long[]{i + 1, -1}; // the flow up to that step first, once
+        return NOTHING_MORE;
     }
 
-    private long valueReadRequests(Scenario scenario, ScenarioSetup setup) {
+    /** What reading all values before and after one case counts for. */
+    static long valueReads(Scenario scenario, ToLongFunction<String> perCall) {
         Set<String> reads = new LinkedHashSet<>();
         for (Scenario.Rule rule : scenario.rules()) if (rule.refuse() == null) for (Scenario.Term term : rule.value())
-            reads.add(term.call() + "|" + Objects.toString(rule.of(), "ME") + "|" + rule.with());
-        long requests = 0;
-        for (String read : reads) requests += enabledSteps(read.substring(0, read.indexOf('|')), setup) * 2;
-        return requests;
+            reads.add(term.call() + "|" + rule.person(term) + "|" + rule.with());
+        return reads.stream().mapToLong(read -> perCall.applyAsLong(read.substring(0, read.indexOf('|'))) * 2).sum();
     }
 
     private static void add(List<Cell> result, ScenarioSetup setup, Scenario.Change change, FlowStep step, String label) {
@@ -570,6 +694,13 @@ public final class ScenarioPlanner {
         }
         parts.add(part.toString()); return parts;
     }
+
+    /** The texts of a comma list; quotes keep a comma or an empty text. */
+    static List<String> texts(String source) {
+        return splitValues(source).stream().map(String::strip).filter(item -> !item.isEmpty()).map(item -> item.matches("(?s)\"[^\"]*\"|'[^']*'") ? item.substring(1, item.length() - 1) : item).toList();
+    }
+    /** A whole number from 0 on, or -1. */
+    static int whole(String text) { try { return Math.max(-1, new BigDecimal(text.strip()).intValueExact()); } catch (ArithmeticException | NumberFormatException other) { return -1; } }
 
     private static boolean hasTemplate(String text) { return text != null && TEMPLATE.matcher(text).find(); }
     private static BigDecimal decimal(String text) { try { return new BigDecimal(text.strip()); } catch (Exception ignored) { return null; } }

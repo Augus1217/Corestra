@@ -517,7 +517,8 @@ public final class CorestraBootstrap {
         var scenariosPanel = new dev.nquangit.corestra.ui.scenario.ScenariosPanel(scenarioProject, scenarioPlanner,
                 new dev.nquangit.corestra.scenario.ScenarioRunner(scenarioPlanner,
                         new dev.nquangit.corestra.scenario.EngineFlowCaller(scenarioEngine, scenarioTransport, scenarioFlows::manual, sessionManager::signInAgain),
-                        (profileId, record) -> sessionManager.answer(profileId, answerRules.rules(), record.renderedRequest(), record.responseStatusCode(), record.receivedResponse())),
+                        (profileId, record) -> sessionManager.answer(profileId, answerRules.rules(), record.renderedRequest(), record.responseStatusCode(), record.receivedResponse()),
+                        profileId -> sessionManager.profiles().stream().filter(profile -> profile.id().equals(profileId)).map(dev.nquangit.corestra.session.SessionProfile::displayName).findFirst().orElse("")),
                 scenarioFlows,
                 () -> sessionManager.profilesAnonymousLast().stream()
                         .map(profile -> new dev.nquangit.corestra.ui.scenario.ScenariosPanel.Person(profile.id(), profile.displayName())).toList(),
@@ -528,6 +529,10 @@ public final class CorestraBootstrap {
                 },
                 folder -> api.persistence().preferences().setString(scenarioFolderPref, folder.toString()), api);
         scenariosPanel.setAnswerRules(answerRules);
+        flowisePanel.setAnswerRules(answerRules);
+        manualPanel.setAnswerRules(answerRules);
+        projectPanel.addProjectPage(dev.nquangit.corestra.ui.retry.AnswerRulesPage.NAME, "What the answers of a server mean: accepted or refused. Used by Scenarios, Access Testing, Shadow replay and the run status of a flow",
+                new dev.nquangit.corestra.ui.retry.AnswerRulesPage(answerRules), true);
         registry.registerCloseable(scenariosPanel);
         rootPanel.installScenarios(scenariosPanel, api);
 
