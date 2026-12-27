@@ -40,6 +40,8 @@ public final class EnumLabels {
         put(InjectRule.Target.REQUEST_AWS_SIGV4, "AWS SigV4 signature");
         put(InjectRule.Target.REQUEST_REMOVE_HEADER, "Remove header");
         put(InjectRule.Target.REQUEST_STRIP_IDENTITY, "Remove auth (Anonymous)");
+        put(InjectRule.Target.REQUEST_COOKIE_JAR, "All cookies");
+        put(dev.nquangit.corestra.auth.AuthInjectionLocation.COOKIE_JAR, "All cookies");
         put(InjectRule.ValueSourceType.STATIC, "Static value");
         put(InjectRule.ValueSourceType.INTERACTIVE, "Ask when sending");
         put(InjectRule.WriteStrategy.SKIP_IF_PRESENT, "Skip if present");

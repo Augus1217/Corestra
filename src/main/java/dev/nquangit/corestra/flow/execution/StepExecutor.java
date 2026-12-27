@@ -148,6 +148,7 @@ public class StepExecutor {
             }
         }
 
+        FlowCookies cookies = FlowCookies.current();
         // 1. Build MutableHttpRequest from template
         StoredRequestTemplate template = step.requestTemplate();
         if (!exact && "true".equals(context.metadata().get(ManualRequestTemplate.ENABLED))) {
@@ -180,7 +181,8 @@ public class StepExecutor {
             mutableRequest = parseRaw(context.metadata().getOrDefault(REQUEST_OVERRIDE, ""), template.authority());
             if (mutableRequest == null) return injectionFailure(step, startedAt, "the edited request has no request line");
         } else {
-            String requestLine = template.method() + " " + template.pathAndQuery() + " " + template.httpVersion();
+            String requestLine = template.method() + " " + (cookies == null ? template.pathAndQuery() : cookies.target(step, template))
+                    + " " + template.httpVersion();
             mutableRequest = new MutableHttpRequest(requestLine, template.headerLines(), template.wireBody(), template.authority());
         }
 
@@ -206,7 +208,8 @@ public class StepExecutor {
                     String.join("\n", problems));
         }
         String renderedRequestLine = mutationResult.requestLine();
-        List<String> renderedHeaders = mutationResult.headers();
+        List<String> renderedHeaders = cookies == null ? mutationResult.headers()
+                : cookies.apply(template, renderedRequestLine, mutationResult.headers());
         String renderedBody = mutationResult.body();
 
         // Build rendered request text for recording
@@ -257,6 +260,7 @@ public class StepExecutor {
             statusCode = response.statusCode();
             if (statusCode <= 0) throw new HttpTransportException(ExecutionFailureType.NO_RESPONSE, "No valid HTTP response status received", null);
             OrganizerLog.sent(context, montoyaRequest, response);
+            if (cookies != null) cookies.received(step, montoyaRequest, response, request -> httpClient.send(request, mode, sendContext));
         } catch (Exception e) {
             long completedAt = System.currentTimeMillis();
             boolean interrupted = Thread.currentThread().isInterrupted() || HttpTransportException.wasInterrupted(e);

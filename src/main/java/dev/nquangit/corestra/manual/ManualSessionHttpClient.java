@@ -290,7 +290,7 @@ public final class ManualSessionHttpClient implements HttpClient {
                     var rules = manager.liveExtractionRules(plan.profileId(), run.options.tool());
                     if (Thread.currentThread().isInterrupted()) return response;
                     learnCsrf(plan, epoch, request, response);
-                    if (rules.isEmpty()) return response;
+                    if (rules.isEmpty() && !manager.keepsCookies(plan.profileId())) return response;
                     if (!plan.rules().isEmpty()) {
                         var current = manager.prepareScopedSession(plan.profileId(), SessionTrafficContexts.fromRequest(request, run.options.tool()));
                         if (!SessionInjectionFingerprint.sameSession(SessionInjectionFingerprint.of(plan), SessionInjectionFingerprint.of(current))) return response;

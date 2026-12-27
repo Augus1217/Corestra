@@ -1,5 +1,7 @@
 package dev.nquangit.corestra.http.inject;
 
+import dev.nquangit.corestra.http.cookie.CookieJar;
+import java.util.Set;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.flow.rule.InjectValueTemplate;
 import dev.nquangit.corestra.flow.rule.InjectRule.WriteStrategy;
@@ -41,6 +43,7 @@ import java.util.regex.Pattern;
  */
 public final class InjectionService {
 
+    private static final IdentityScrubber SESSION_COOKIES = new IdentityScrubber();
     private final HeaderInjector headerInjector;
     private final CookieInjector cookieInjector;
     private final JsonBodyInjector jsonBodyInjector;
@@ -143,6 +146,19 @@ public final class InjectionService {
                 headers = new ArrayList<>(scrubbed.headers());
                 body = scrubbed.body();
                 diagnostics.add("Rule '" + rule.name() + "': " + (scrubbed.changed() ? "removed auth material" : "removed nothing (no auth material present)"));
+                continue;
+            }
+            if (rule.target() == InjectRule.Target.REQUEST_COOKIE_JAR) {
+                String host = headers.stream().filter(line -> line.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
+                        .map(line -> line.substring(5).strip()).orElse(request.defaultAuthority());
+                String[] line = requestLine.split(" ", 3);
+                CookieJar.Applied cookies = CookieJar.parse(rule.staticValue()).apply(host, line.length > 1 ? line[1] : "/", headers,
+                        SESSION_COOKIES::isIdentityCookie, Set.of(), clock.millis()); // the captured user's session must not stay beside this one
+                headers = new ArrayList<>(cookies.headers());
+                // no cookie for this host is worth knowing: the request goes out without a session
+                diagnostics.add("Rule '" + rule.name() + "': " + (cookies.written().isEmpty() ? "no stored cookie belongs to " + host + " and this path"
+                        : "injected cookies " + String.join(", ", cookies.written()))
+                        + (cookies.removed().isEmpty() ? "" : "; took out " + String.join(", ", cookies.removed())));
                 continue;
             }
             if (rule.target() == InjectRule.Target.REQUEST_REMOVE_HEADER) {
@@ -267,7 +283,7 @@ public final class InjectionService {
                         body = value;
                         diagnostics.add("Rule '" + rule.name() + "': replaced raw body content");
                     }
-                    case REQUEST_REMOVE_HEADER, REQUEST_STRIP_IDENTITY -> { } // handled before value resolution
+                    case REQUEST_REMOVE_HEADER, REQUEST_STRIP_IDENTITY, REQUEST_COOKIE_JAR -> { } // handled before value resolution
                     case REQUEST_AWS_SIGV4 -> {
                         body = dev.nquangit.corestra.http.WireText.edited(request.body(), body); // sign the bytes that are sent
                         AwsSigV4Signer.Result signed;

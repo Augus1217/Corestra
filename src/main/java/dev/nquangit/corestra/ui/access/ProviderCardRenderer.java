@@ -110,7 +110,8 @@ public final class ProviderCardRenderer extends JComponent implements ListCellRe
         }
         if (provider.injectionRules().stream().anyMatch(rule -> rule.location() == AuthInjectionLocation.HEADER
                 && "Authorization".equalsIgnoreCase(rule.target()))) return Kind.TOKEN;
-        if (provider.injectionRules().stream().anyMatch(rule -> rule.location() == AuthInjectionLocation.COOKIE)) {
+        if (provider.injectionRules().stream().anyMatch(rule -> rule.location() == AuthInjectionLocation.COOKIE
+                || rule.location() == AuthInjectionLocation.COOKIE_JAR)) {
             return Kind.COOKIE;
         }
         return Kind.FLOW;

@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.access.runner;
 
+import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.auth.AuthInjectionLocation;
 import dev.nquangit.corestra.auth.AuthInjectionMode;
 import dev.nquangit.corestra.auth.AuthInjectionRule;
@@ -51,6 +52,13 @@ final class AuthProviderRequestApplier {
         for (AuthInjectionRule rule : provider.injectionRules()) {
             if (!rule.enabled() || rule.location() == AuthInjectionLocation.AWS_SIGV4) {
                 continue; // signed by sign(...) once the request is final
+            }
+            if (rule.location() == AuthInjectionLocation.COOKIE_JAR) {
+                String jar = store.resolve("auth." + CookieJar.KEY).orElse("");
+                if (jar.isBlank()) warnings.add("Auth injection rule '" + rule.name() + "': skipped because the user has no cookies");
+                current = copyWithHeaders(current, CookieJar.parse(jar).apply(current.host(), current.pathAndQuery(), current.headerLines(),
+                        name -> false, java.util.Set.of(), System.currentTimeMillis()).headers());
+                continue;
             }
             RenderedRuleText target = renderRuleText(rule, "target", rule.target(), store, mode, warnings);
             if (target.hasUnresolvedVariables() || target.value().isBlank()) {
@@ -110,7 +118,7 @@ final class AuthProviderRequestApplier {
             case HEADER -> withHeader(request, target, value, rule.mode());
             case COOKIE -> withCookie(request, target, value, rule.mode());
             case QUERY -> withQueryParameter(request, target, value, rule.mode());
-            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4 -> {
+            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4, COOKIE_JAR -> {
                 warnings.add("Auth injection rule '" + rule.name() + "': " + location
                         + " injection is not supported; use HEADER, COOKIE, or QUERY");
                 yield request;

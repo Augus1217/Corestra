@@ -50,7 +50,7 @@ record RequestSessionCapture(List<InjectRule> rules, Map<String, String> variabl
             case HEADER -> InjectRule.Target.REQUEST_HEADER;
             case COOKIE -> InjectRule.Target.REQUEST_COOKIE;
             case QUERY -> InjectRule.Target.REQUEST_QUERY_PARAMETER;
-            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4 -> null;
+            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4, COOKIE_JAR -> null;
         };
         List<String> keys = placeholders(rule.valueTemplate());
         if (target == null || name.isBlank() || name.contains("{{")
@@ -145,7 +145,7 @@ record RequestSessionCapture(List<InjectRule> rules, Map<String, String> variabl
             case HEADER -> headerValues(headers, name);
             case COOKIE -> cookieValues(headers, name);
             case QUERY -> queryValues(pathAndQuery, name);
-            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4 -> List.of();
+            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4, COOKIE_JAR -> List.of();
         };
         return all.stream().distinct().toList();
     }

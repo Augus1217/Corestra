@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.auth.analysis;
 
+import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.auth.AuthFallbackPolicy;
 import dev.nquangit.corestra.auth.AuthInjectionLocation;
 import dev.nquangit.corestra.auth.AuthInjectionRule;
@@ -86,7 +87,7 @@ public final class AuthProviderFlowAnalyzer {
         }
 
         for (Map.Entry<AuthFlowPurpose, FlowDefinition> entry : selected.entrySet()) {
-            analyzeFlow(entry.getKey(), entry.getValue(), outputs, requiredInputs, issues);
+            analyzeFlow(entry.getKey(), entry.getValue(), provider.keepsCookies(), outputs, requiredInputs, issues);
         }
 
         LinkedHashSet<String> producedKeys = new LinkedHashSet<>();
@@ -119,6 +120,7 @@ public final class AuthProviderFlowAnalyzer {
     /** State keys (without {@code auth.}) the provider's login and refresh flows extract, flows they trigger included. */
     public static Set<String> loginOutputs(AuthProvider provider, List<FlowDefinition> flows) {
         LinkedHashSet<String> keys = new LinkedHashSet<>();
+        if (provider.keepsCookies()) keys.add(CookieJar.KEY);
         java.util.HashSet<String> seen = new java.util.HashSet<>();
         java.util.ArrayDeque<String> open = new java.util.ArrayDeque<>(List.of(provider.loginFlowId(), provider.refreshFlowId()));
         while (!open.isEmpty()) {
@@ -226,6 +228,7 @@ public final class AuthProviderFlowAnalyzer {
     private void analyzeFlow(
             AuthFlowPurpose purpose,
             FlowDefinition flow,
+            boolean keepsCookies,
             List<AuthFlowOutput> outputs,
             Set<String> requiredInputs,
             List<AuthProviderFlowIssue> issues) {
@@ -293,7 +296,7 @@ public final class AuthProviderFlowAnalyzer {
                 availableInsideFlow.add("auth." + key);
             }
         }
-        if ((purpose == AuthFlowPurpose.LOGIN || purpose == AuthFlowPurpose.REFRESH) && producedInFlow.isEmpty()) {
+        if ((purpose == AuthFlowPurpose.LOGIN || purpose == AuthFlowPurpose.REFRESH) && producedInFlow.isEmpty() && !keepsCookies) {
             issues.add(new AuthProviderFlowIssue(
                     Severity.WARNING,
                     label(purpose) + " Flow produces no Auth State",
@@ -345,6 +348,7 @@ public final class AuthProviderFlowAnalyzer {
             if (!rule.enabled()) {
                 continue;
             }
+            if (rule.location() == AuthInjectionLocation.COOKIE_JAR) continue; // needs no target, value or extractor
             if (rule.target().isBlank() && rule.location() != AuthInjectionLocation.AWS_SIGV4) {
                 issues.add(new AuthProviderFlowIssue(Severity.ERROR, "Injection target is blank",
                         "Rule '" + rule.name() + "' needs a header, cookie, or query target."));

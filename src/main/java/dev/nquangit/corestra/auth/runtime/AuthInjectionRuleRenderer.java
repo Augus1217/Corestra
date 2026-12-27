@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.auth.runtime;
 
+import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.auth.AuthInjectionLocation;
 import dev.nquangit.corestra.auth.AuthInjectionRule;
 import dev.nquangit.corestra.auth.AuthProfile;
@@ -46,9 +47,9 @@ public final class AuthInjectionRuleRenderer {
         ArrayList<InjectRule> rendered = new ArrayList<>();
         if (provider != null && provider.enabled()) {
             ScopedVariableStore store = authStore(profile);
-            for (AuthInjectionRule rule : provider.injectionRules()) {
-                renderProviderRule(rule, store, profile).ifPresent(rendered::add);
-            }
+            // the jar first: a rule that names one cookie wins over it
+            provider.injectionRules().stream().sorted(java.util.Comparator.comparing(rule -> rule.location() != AuthInjectionLocation.COOKIE_JAR))
+                    .forEach(rule -> renderProviderRule(rule, store, profile).ifPresent(rendered::add));
         }
         profile.state().headers().forEach((name, value) -> rendered.add(staticRule(
                 "linked-header-" + name, "Manual auth header", InjectRule.Target.REQUEST_HEADER,
@@ -70,11 +71,17 @@ public final class AuthInjectionRuleRenderer {
             return renderSigV4Config(rule, profile).map(config -> staticRule("linked-provider-" + rule.id(),
                     rule.name(), InjectRule.Target.REQUEST_AWS_SIGV4, "", config, InjectRule.WriteStrategy.OVERWRITE));
         }
+        if (rule.location() == AuthInjectionLocation.COOKIE_JAR) {
+            // rendered as written: a cookie value may hold braces
+            String jar = profile.state().variables().getOrDefault(CookieJar.KEY, "");
+            return jar.isBlank() ? java.util.Optional.empty() : java.util.Optional.of(staticRule("linked-provider-" + rule.id(),
+                    rule.name(), InjectRule.Target.REQUEST_COOKIE_JAR, "", jar, InjectRule.WriteStrategy.OVERWRITE));
+        }
         InjectRule.Target target = switch (rule.location()) {
             case HEADER -> InjectRule.Target.REQUEST_HEADER;
             case COOKIE -> InjectRule.Target.REQUEST_COOKIE;
             case QUERY -> InjectRule.Target.REQUEST_QUERY_PARAMETER;
-            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4 -> null;
+            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4, COOKIE_JAR -> null;
         };
         if (target == null) {
             return java.util.Optional.empty();

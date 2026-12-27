@@ -720,7 +720,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 return ResponseReceivedAction.continueWith(responseReceived);
             }
             learnCsrf(marker.profileId(), marker.authenticationGeneration(), marker.epoch(), context, responseReceived.initiatingRequest(), responseReceived, liveResponse);
-            if (liveRules.isEmpty()) return ResponseReceivedAction.continueWith(responseReceived);
+            if (liveRules.isEmpty() && !sessionManager.keepsCookies(marker.profileId())) return ResponseReceivedAction.continueWith(responseReceived);
             Map<String, String> before = CorestraLog.isEnabled(CorestraLog.Level.DEBUG) ? stateValues(marker.profileId()) : null;
             sessionManager.applyExtractionRulesIfCurrent(
                     marker.profileId(),

@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.session;
 
+import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.interaction.InteractionAbortedException;
 import dev.nquangit.corestra.auth.AuthProfile;
 import dev.nquangit.corestra.auth.AuthProvider;
@@ -1088,7 +1089,7 @@ public final class SessionManager {
     /** Provider injection locations that change requests (Body JSON / Form / Path rules of old data do nothing). */
     private static boolean liveLocation(dev.nquangit.corestra.auth.AuthInjectionLocation location) {
         return switch (location) {
-            case HEADER, COOKIE, QUERY, AWS_SIGV4 -> true;
+            case HEADER, COOKIE, QUERY, AWS_SIGV4, COOKIE_JAR -> true;
             case BODY_JSON, BODY_FORM, PATH -> false;
         };
     }
@@ -2083,6 +2084,22 @@ public final class SessionManager {
         return List.copyOf(rules);
     }
 
+    /** Whether live responses may change the cookies of this profile's session ({@link AuthProvider#keepsCookies()}). */
+    public boolean keepsCookies(String profileId) {
+        return repository.profile(profileId).filter(SessionProfile::usesLinkedAuthProfile).flatMap(this::linkedProvider)
+                .filter(provider -> provider.enabled() && provider.keepsCookies()).isPresent();
+    }
+
+    private static String host(SessionTrafficContext context, HttpMessageSnapshot request) {
+        return request.headers().stream().filter(line -> line.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
+                .map(line -> line.substring(5).strip()).orElse(context.host());
+    }
+
+    private static String target(HttpMessageSnapshot request) {
+        String[] line = request.statusLine().split(" ", 3);
+        return line.length > 1 ? line[1] : "/";
+    }
+
     /**
      * Applies enabled extraction rules and immediately updates the selected profile state.
      *
@@ -2125,6 +2142,11 @@ public final class SessionManager {
         if (profile.usesLinkedAuthProfile() && accessRepository != null) {
             Optional<AuthProfile> actor = accessRepository.authProfile(profile.linkedAuthProfileId());
             if (actor.isPresent()) {
+                if (keepsCookies(profile.id()) && CookieJar.sets(responseSnapshot.headers())) {
+                    CookieJar jar = CookieJar.parse(actor.get().state().variables().get(CookieJar.KEY));
+                    updates.put(CookieJar.KEY, jar.received(host(context, requestSnapshot), target(requestSnapshot),
+                            responseSnapshot.headers(), clock.millis()).text());
+                }
                 Map<String, String> current = actor.get().state().variables();
                 updates.entrySet().removeIf(e -> e.getValue().equals(current.get(e.getKey())));
                 if (updates.isEmpty()) return profile; // same token again: nothing to write
@@ -2709,7 +2731,7 @@ public final class SessionManager {
             LinkedHashMap<String, String> variables = new LinkedHashMap<>(old.variables());
             variables.putAll(updates);
             return variables.equals(old.variables()) ? old : new AuthState(variables, old.headers(), old.cookies(),
-                    rolledExpiry(profile, old.expiresAtEpochMillis(), updates, variables, now), now);
+                    rolledExpiry(profile, old.expiresAtEpochMillis(), withoutOtherCookies(old, updates), variables, now), now);
         });
     }
 
@@ -2734,6 +2756,15 @@ public final class SessionManager {
         if (tokens.isEmpty()) return current;
         long extended = Math.max(current, now + provider.stateTtlSeconds() * 1_000L);
         return JwtExpiry.enabled() ? JwtExpiry.combine(extended, JwtExpiry.refreshAt(tokens, now)) : extended;
+    }
+
+    /** {@code updates} without a jar whose session cookies did not change: a tracking or language cookie does not make the session longer. */
+    private static Map<String, String> withoutOtherCookies(AuthState old, Map<String, String> updates) {
+        if (!updates.containsKey(CookieJar.KEY)
+                || CookieJar.parse(updates.get(CookieJar.KEY)).renews(CookieJar.parse(old.variables().get(CookieJar.KEY)))) return updates;
+        LinkedHashMap<String, String> others = new LinkedHashMap<>(updates);
+        others.remove(CookieJar.KEY);
+        return others;
     }
 
     private void clearLinkedAuthState(SessionProfile profile) {

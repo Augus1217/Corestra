@@ -1316,6 +1316,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                     .setCellEditor(new DefaultCellEditor(EnumLabels.combo(new AuthInjectionLocation[]{
                             AuthInjectionLocation.HEADER,
                             AuthInjectionLocation.COOKIE,
+                            AuthInjectionLocation.COOKIE_JAR,
                             AuthInjectionLocation.QUERY,
                             AuthInjectionLocation.AWS_SIGV4})));
             JComboBox<String> values = new JComboBox<>();
@@ -1336,6 +1337,7 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
             RowActions actions = RowActions.on(table)
                     .add("Add Bearer header", () -> addPreset(AuthInjectionLocation.HEADER,
                             "Authorization", "Bearer {{auth.accessToken}}"))
+                    .add("Add all cookies of the session", this::addAllCookies)
                     .add("Add session cookie", () -> addPreset(AuthInjectionLocation.COOKIE, "SESSION", "{{auth.sessionId}}"))
                     .add("Add CSRF header", () -> addPreset(AuthInjectionLocation.HEADER, "X-CSRF-Token", "{{auth.csrfToken}}"))
                     .add("Generate from flow", this::addSuggestedRules).group(MenuGroup.SUGGEST)
@@ -1352,10 +1354,15 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
             add(actions.headerBar("Injection rules").addTrailing(generate), BorderLayout.NORTH);
             add(EmptyHint.wrap(table, "No injection rules yet.",
                     EmptyHint.action("Generate from flow", this::addSuggestedRules),
+                    EmptyHint.action("+ All cookies", this::addAllCookies),
                     EmptyHint.action("+ Bearer header", () -> addPreset(AuthInjectionLocation.HEADER,
                             "Authorization", "Bearer {{auth.accessToken}}"))), BorderLayout.CENTER);
             setRules(rules);
             model.addTableModelListener(event -> changeListener.run());
+        }
+
+        private void addAllCookies() {
+            addPreset(AuthInjectionLocation.COOKIE_JAR, "", "{{auth." + dev.nquangit.corestra.http.cookie.CookieJar.KEY + "}}");
         }
 
         private void editSigV4() {
@@ -1396,14 +1403,16 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
             for (int row = 0; row < model.getRowCount(); row++) {
                 String target = stringAt(row, 2);
                 String valueTemplate = stringAt(row, 3);
-                if (target.isBlank() && valueTemplate.isBlank()) {
+                if (target.isBlank() && valueTemplate.isBlank()
+                        && enumAt(row, 1, AuthInjectionLocation.class, AuthInjectionLocation.HEADER) != AuthInjectionLocation.COOKIE_JAR) {
                     continue;
                 }
                 AuthInjectionLocation location = enumAt(row, 1, AuthInjectionLocation.class, AuthInjectionLocation.HEADER);
                 rules.add(new AuthInjectionRule(
                         idAt(row, "injection"),
                         // The SigV4 block may hold a hard-coded secret; rule names reach logs and warnings.
-                        location == AuthInjectionLocation.AWS_SIGV4 ? "AWS SigV4" : nameFor("Injection", target, valueTemplate),
+                        location == AuthInjectionLocation.AWS_SIGV4 ? "AWS SigV4"
+                                : location == AuthInjectionLocation.COOKIE_JAR ? "All cookies" : nameFor("Injection", target, valueTemplate),
                         booleanAt(row, 0),
                         location,
                         target,

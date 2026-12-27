@@ -1,5 +1,7 @@
 package dev.nquangit.corestra.auth.runtime;
 
+import dev.nquangit.corestra.http.cookie.CookieJar;
+import dev.nquangit.corestra.flow.execution.FlowCookies;
 import dev.nquangit.corestra.auth.AuthProfile;
 import dev.nquangit.corestra.auth.AuthProvider;
 import dev.nquangit.corestra.variable.RenderMode;
@@ -97,8 +99,14 @@ public final class AuthFlowExecutor implements AuthFlowRunner {
                     Map.of(),
                     clock.millis(),
                     0L);
-            ExecutionResult result = flowEngine.execute(flow.get(), context);
-            return toRunResult(result, variables);
+            if (!provider.keepsCookies()) return toRunResult(flowEngine.execute(flow.get(), context), variables);
+            CookieJar held = CookieJar.parse(profile.state().variables().get(CookieJar.KEY));
+            FlowCookies cookies = new FlowCookies(flow.get(), purpose == AuthFlowPurpose.LOGIN ? held.forNewLogin(clock.millis()) : held, clock);
+            ExecutionResult result = cookies.during(() -> flowEngine.execute(flow.get(), context));
+            AuthFlowRunResult run = toRunResult(result, variables);
+            LinkedHashMap<String, String> outputs = new LinkedHashMap<>(run.extractedVariables());
+            outputs.put(CookieJar.KEY, cookies.jar().hasCookies(clock.millis()) ? cookies.jar().text() : "");
+            return AuthFlowRunResult.executed(run.success(), run.reason(), run.finalStatusCode(), outputs, run.finalResponseRaw(), run.warnings());
         } catch (RuntimeException exception) {
             return AuthFlowRunResult.executed(
                     false,

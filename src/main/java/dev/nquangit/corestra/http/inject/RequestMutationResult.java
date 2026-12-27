@@ -18,7 +18,7 @@ public final class RequestMutationResult {
     private final List<String> diagnostics;
 
     /** Diagnostics of rules that did change the request, or skipped on purpose (SKIP_IF_PRESENT). */
-    private static final Pattern APPLIED = Pattern.compile("^Rule '.*?': (injected |removed |regex replacement applied"
+    private static final Pattern APPLIED = Pattern.compile("^Rule '.*?': (injected |no stored cookie belongs |removed |regex replacement applied"
             + "|appended raw |replaced raw |signed with |skipped query parameter '.*' — already present"
             + "|skipped form field '.*' — already present|Path '.*' already has a value; skipped \\(SKIP_IF_PRESENT)");
 
