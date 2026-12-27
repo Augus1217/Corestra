@@ -93,6 +93,17 @@ class RuleSummaryPanelTest {
             assertEquals("flow", panel.rowAt(false, 3).pill());
             assertEquals("Inject · 1", panel.headerTitle(false), "the count is the step's own rules");
             assertEquals(0, panel.rowCount(true));
+
+            panel.selectRows(false, 1, 1);
+            panel.toggleSelected(false); // Space on the heading folds the group and changes no rule
+            assertEquals(2, panel.rowCount(false));
+            assertEquals("⚙ From flow settings · 2", panel.rowAt(false, 1).text());
+            assertEquals(flow.rules(), controller.activeFlow().rules());
+            controller.updateActiveFlowRules(RuleSummaryPanel.withApplies(flow.rules(), "lang", step.id(), false));
+            assertEquals("1 skipped here", panel.rowAt(false, 1).pill(), "a folded group says what it holds");
+            panel.selectRows(false, 1, 1);
+            panel.editSelectedInjectRule(); // Enter opens it again
+            assertEquals(4, panel.rowCount(false));
         });
     }
 

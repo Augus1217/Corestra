@@ -365,12 +365,13 @@ public final class FormDialogs {
         return size.width + "x" + size.height;
     }
 
-    static String read(String key) {
+    /** A small remembered layout choice (sizes, folds); null = nothing stored. */
+    public static String read(String key) {
         Function<String, String> reader = sizeReader;
         return reader == null ? null : reader.apply(SIZE_PREFIX + key);
     }
 
-    static void write(String key, String value) {
+    public static void write(String key, String value) {
         BiConsumer<String, String> writer = sizeWriter;
         if (writer != null) writer.accept(SIZE_PREFIX + key, value);
     }

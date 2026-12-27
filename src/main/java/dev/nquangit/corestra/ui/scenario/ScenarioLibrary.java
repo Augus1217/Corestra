@@ -23,19 +23,45 @@ import java.awt.Graphics;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 /**
  * The scenario files as a list: the user's own first, then the basic templates. Each row shows what the scenario does
- * (picture), and whether it still needs functions, is running, or how its last run ended.
+ * (picture), and whether it still needs functions, is running, or how its last run ended. A group folds with a click on
+ * its heading, or with ← → Space Enter once the heading is selected (← on a scenario goes to its heading).
  */
 final class ScenarioLibrary {
     record Outcome(String text, UiPalette.Tone tone) { }
 
-    private final DefaultListModel<ScenarioFolder.Entry> model = new DefaultListModel<>();
-    final JList<ScenarioFolder.Entry> list = new JList<>(model) {
+    private record Heading(String key, String title, int count, boolean folded) { }
+
+    /** Headings and scenarios, as shown. */
+    private final DefaultListModel<Object> model = new DefaultListModel<>();
+    final JList<Object> list = new JList<>(model) {
+        /** The left button went down on a heading: the drag, release and click that follow belong to it too. */
+        private boolean onHeading;
+        @Override protected void processMouseEvent(java.awt.event.MouseEvent event) {
+            int id = event.getID();
+            if (id == java.awt.event.MouseEvent.MOUSE_PRESSED) {
+                Heading heading = javax.swing.SwingUtilities.isLeftMouseButton(event) && !event.isPopupTrigger() ? headingAt(event.getPoint()) : null;
+                onHeading = heading != null;
+                if (onHeading) {
+                    requestFocusInWindow();
+                    fold(heading, !heading.folded(), false); // the open scenario stays the selected one
+                    return;
+                }
+            }
+            if (onHeading && (id == java.awt.event.MouseEvent.MOUSE_RELEASED || id == java.awt.event.MouseEvent.MOUSE_CLICKED)) return;
+            super.processMouseEvent(event);
+        }
+        @Override protected void processMouseMotionEvent(java.awt.event.MouseEvent event) {
+            if (!onHeading || event.getID() != java.awt.event.MouseEvent.MOUSE_DRAGGED) super.processMouseMotionEvent(event);
+        }
         @Override public boolean getScrollableTracksViewportWidth() { return true; } // long names are clipped, not scrolled
         @Override public String getToolTipText(java.awt.event.MouseEvent event) { // a hint would cover the menu or picker opened over the row
             return javax.swing.MenuSelectionManager.defaultManager().getSelectedPath().length > 0 ? null : super.getToolTipText(event);
@@ -45,33 +71,128 @@ final class ScenarioLibrary {
     private final Map<String, Outcome> outcomes = new HashMap<>();
     private Map<String, List<String>> missing = Map.of();
     private String running;
-    private List<String> names = List.of();
+    private List<ScenarioFolder.Entry> entries = List.of();
+    private ScenarioFolder.Entry current;
+    /** Names of the user's own scenarios as shown, unique; by file. */
+    private Map<java.nio.file.Path, String> names = Map.of();
+    private final Set<String> folded = new LinkedHashSet<>();
+    private Consumer<String> saveFolded = value -> { };
     private boolean filling;
+    private boolean begun;
 
     ScenarioLibrary(Consumer<ScenarioFolder.Entry> open) {
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(new Row());
         list.addListSelectionListener(event -> {
-            if (!filling && !event.getValueIsAdjusting() && list.getSelectedValue() != null) open.accept(list.getSelectedValue());
+            if (!filling && !event.getValueIsAdjusting() && selected() != null) open.accept(selected());
+        });
+        key("LEFT", () -> {
+            if (list.getSelectedValue() instanceof Heading heading) fold(heading, true, true);
+            else if (selected() != null) select(headingOf(selected()));
+        });
+        key("RIGHT", () -> { if (list.getSelectedValue() instanceof Heading heading) fold(heading, false, true); });
+        key("SPACE", this::toggleSelected);
+    }
+
+    private void key(String key, Runnable action) {
+        list.getInputMap().put(javax.swing.KeyStroke.getKeyStroke(key), "corestra.group" + key);
+        list.getActionMap().put("corestra.group" + key, new javax.swing.AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent event) { if (list.isEnabled()) action.run(); }
         });
     }
 
-    ScenarioFolder.Entry selected() { return list.getSelectedValue(); }
+    /** Reads the folded groups and keeps them across restarts. */
+    void rememberFolds(String stored, Consumer<String> save) {
+        if (stored != null) stored.lines().filter(key -> !key.isBlank()).forEach(folded::add);
+        saveFolded = save;
+    }
+
+    /** The selected scenario; null when nothing or a group heading is selected. */
+    ScenarioFolder.Entry selected() { return list.getSelectedValue() instanceof ScenarioFolder.Entry entry ? entry : null; }
+    boolean headingSelected() { return list.getSelectedValue() instanceof Heading; }
+    boolean anyFolded() { return entries.stream().anyMatch(entry -> folded.contains(key(entry))); }
+    boolean allFolded() { return entries.stream().allMatch(entry -> folded.contains(key(entry))); }
+
+    /** Folds or opens the group whose heading is selected; false when none is. */
+    boolean toggleSelected() {
+        if (!(list.getSelectedValue() instanceof Heading heading)) return false;
+        fold(heading, !heading.folded(), true);
+        return true;
+    }
+
+    /** A new scenario was begun: its group opens once it has a file and so a row. */
+    void begun() { begun = true; }
+
+    void foldAll(boolean fold) {
+        if (fold) entries.forEach(entry -> folded.add(key(entry))); else folded.clear();
+        foldsChanged();
+        select(current);
+    }
+
+    /** @param stay the heading keeps the selection (keys); otherwise the open scenario gets it back */
+    private void fold(Heading heading, boolean fold, boolean stay) {
+        if (fold ? folded.add(heading.key()) : folded.remove(heading.key())) foldsChanged();
+        select(stay ? headingOf(heading.key()) : current, stay); // with the mouse the view stays under the pointer
+    }
+
+    private void foldsChanged() { saveFolded.accept(String.join("\n", folded)); fill(); }
 
     /** Fills the list and selects {@code current} (null = nothing) without opening it again. */
     void show(List<ScenarioFolder.Entry> entries, ScenarioFolder.Entry current) {
-        List<ScenarioFolder.Entry> order = new ArrayList<>(entries.stream().filter(entry -> !entry.bundled()).toList());
-        entries.stream().filter(ScenarioFolder.Entry::bundled).forEach(order::add);
-        names = new ArrayList<>(UniqueLabels.of(order.stream().filter(entry -> !entry.bundled()).map(ScenarioLibrary::name).toList()));
-        order.stream().filter(ScenarioFolder.Entry::bundled).map(ScenarioLibrary::name).forEach(names::add);
+        List<ScenarioFolder.Entry> own = entries.stream().filter(entry -> !entry.bundled()).toList();
+        this.entries = Stream.concat(own.stream(), entries.stream().filter(ScenarioFolder.Entry::bundled)).toList();
+        List<String> unique = UniqueLabels.of(own.stream().map(ScenarioLibrary::name).toList());
+        names = new HashMap<>();
+        for (int i = 0; i < own.size(); i++) names.put(own.get(i).path(), unique.get(i));
+        // Another scenario was opened, so its group opens too; at the start the groups stay as the user left them.
+        boolean another = begun || this.current != null && current != null && !id(this.current).equals(id(current));
+        if (current != null && another && folded.remove(key(current))) saveFolded.accept(String.join("\n", folded));
+        if (current != null) begun = false;
+        this.current = current;
+        fill();
+        select(current);
+    }
+
+    private void fill() {
+        List<Object> rows = new ArrayList<>();
+        String group = null;
+        for (ScenarioFolder.Entry entry : entries) {
+            String key = key(entry);
+            if (!key.equals(group)) {
+                group = key;
+                rows.add(new Heading(key, group(entry), (int) entries.stream().filter(other -> key(other).equals(key)).count(), folded.contains(key)));
+            }
+            if (!folded.contains(key)) rows.add(entry);
+        }
+        if (rows.equals(Collections.list(model.elements()))) return;
+        filling = true;
+        try { model.clear(); model.addAll(rows); } finally { filling = false; }
+    }
+
+    /** Selects a row without opening it; a scenario in a folded group is stood for by its heading. */
+    private void select(Object row) { select(row, true); }
+    private void select(Object row, boolean reveal) {
         filling = true;
         try {
-            if (!order.equals(Collections.list(model.elements()))) { model.clear(); model.addAll(order); }
-            int at = order.indexOf(current);
+            int at = model.indexOf(row);
+            if (at < 0 && row instanceof ScenarioFolder.Entry entry) at = model.indexOf(headingOf(entry));
             if (at < 0) list.clearSelection();
-            else { list.setSelectedIndex(at); list.ensureIndexIsVisible(at); }
+            else { list.setSelectedIndex(at); if (reveal) list.ensureIndexIsVisible(at); }
         } finally { filling = false; }
     }
+
+    private Heading headingOf(ScenarioFolder.Entry entry) { return headingOf(key(entry)); }
+    private Heading headingOf(String key) {
+        return Collections.list(model.elements()).stream().filter(row -> row instanceof Heading heading && heading.key().equals(key)).map(Heading.class::cast).findFirst().orElse(null);
+    }
+
+    private Heading headingAt(java.awt.Point point) {
+        int at = list.isEnabled() ? list.locationToIndex(point) : -1;
+        return at >= 0 && list.getCellBounds(at, at).contains(point) && model.get(at) instanceof Heading heading ? heading : null;
+    }
+
+    private static String key(ScenarioFolder.Entry entry) { return entry.bundled() ? "templates" : "group:" + entry.group(); }
+    private static String id(ScenarioFolder.Entry entry) { return entry.scenario() == null ? String.valueOf(entry.path()) : entry.scenario().id(); }
 
     void forget(String scenarioId) { outcomes.remove(scenarioId); list.repaint(); }
     void outcome(String scenarioId, Outcome outcome) { outcomes.put(scenarioId, outcome); list.repaint(); }
@@ -112,7 +233,17 @@ final class ScenarioLibrary {
         return entry.scenario() != null ? entry.scenario().name() : entry.path() == null ? "Broken scenario" : entry.path().getFileName().toString();
     }
 
-    private final class Row extends JPanel implements ListCellRenderer<ScenarioFolder.Entry> {
+    /** What a folded group hides that the user should not miss: a run going on, else broken rules. */
+    Outcome hidden(String key) {
+        List<Outcome> shown = entries.stream().filter(entry -> key(entry).equals(key)).map(this::shown).filter(java.util.Objects::nonNull).toList();
+        long bad = shown.stream().filter(outcome -> outcome.tone() == UiPalette.Tone.BAD).count();
+        return shown.stream().filter(outcome -> outcome.tone() == UiPalette.Tone.INFO).findFirst()
+                .orElse(bad == 0 ? null : new Outcome(bad + " with a broken rule", UiPalette.Tone.BAD));
+    }
+
+    private final class Row extends JPanel implements ListCellRenderer<Object> {
+        private final StatusPill inside = new StatusPill("", UiPalette.Tone.MUTED);
+        private Color bar;
         private final JLabel group = new JLabel();
         private final JLabel count = new JLabel();
         private final JPanel heading = new JPanel(new BorderLayout(6, 0));
@@ -121,12 +252,9 @@ final class ScenarioLibrary {
         private final JLabel about = new JLabel();
         private final StatusPill pill = new StatusPill("", UiPalette.Tone.MUTED);
         private final JPanel body = new JPanel(new BorderLayout(8, 0));
-        private boolean chosen;
-
         Row() {
             super(new BorderLayout());
-            heading.setOpaque(false);
-            heading.setBorder(BorderFactory.createEmptyBorder(12, 10, 4, 10));
+            heading.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, 10));
             heading.add(group, BorderLayout.WEST);
             heading.add(new JComponent() {
                 @Override protected void paintComponent(Graphics g) {
@@ -134,7 +262,11 @@ final class ScenarioLibrary {
                     g.drawLine(0, getHeight() / 2, getWidth(), getHeight() / 2);
                 }
             }, BorderLayout.CENTER);
-            heading.add(count, BorderLayout.EAST);
+            JPanel facts = new JPanel(new BorderLayout(6, 0));
+            facts.setOpaque(false);
+            facts.add(inside, BorderLayout.CENTER);
+            facts.add(count, BorderLayout.EAST);
+            heading.add(facts, BorderLayout.EAST);
             JPanel second = new JPanel(new BorderLayout(6, 0)) {
                 @Override public Dimension getPreferredSize() { // as high with a pill as without, so rows do not jump when a run ends
                     Dimension size = super.getPreferredSize();
@@ -155,24 +287,39 @@ final class ScenarioLibrary {
             add(body, BorderLayout.CENTER);
         }
 
-        @Override public Component getListCellRendererComponent(JList<? extends ScenarioFolder.Entry> list, ScenarioFolder.Entry entry,
-                                                                int index, boolean selected, boolean focus) {
+        @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
             Font font = list.getFont();
             Color text = list.getForeground();
-            chosen = selected;
+            boolean isHeading = value instanceof Heading;
+            heading.setVisible(isHeading);
+            body.setVisible(!isHeading);
             setBackground(list.getBackground());
-            String title = group(entry);
-            heading.setVisible(index <= 0 || !group(model.get(index - 1)).equals(title));
-            group.setText(title);
-            group.setFont(font.deriveFont(Font.BOLD));
-            group.setForeground(UiPalette.Tone.MUTED.foreground());
-            count.setText(String.valueOf(Collections.list(model.elements()).stream().filter(other -> group(other).equals(title)).count()));
-            count.setFont(font);
-            count.setForeground(UiPalette.Tone.MUTED.foreground());
+            bar = selected ? UiPalette.selectionBar() : null;
+            if (value instanceof Heading row) {
+                Color ink = selected ? text : UiPalette.Tone.MUTED.foreground();
+                heading.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, dev.nquangit.corestra.ui.component.RowMore.covers(list, index) ? dev.nquangit.corestra.ui.component.RowMore.ROOM : 10));
+                heading.setBackground(selected ? UiPalette.selectionBackground() : list.getBackground());
+                group.setText(row.title());
+                group.setFont(font.deriveFont(Font.BOLD));
+                group.setForeground(ink);
+                group.setIcon(new dev.nquangit.corestra.ui.component.Chevron(row.folded(), Math.max(6, list.getFontMetrics(font).getHeight() / 2)));
+                count.setText(String.valueOf(row.count()));
+                count.setFont(font);
+                count.setForeground(ink);
+                Outcome missed = row.folded() ? hidden(row.key()) : null;
+                inside.setFont(font);
+                inside.setVisible(missed != null);
+                if (missed != null) { inside.setText(missed.text()); inside.setTone(missed.tone()); }
+                setToolTipText(null);
+                getAccessibleContext().setAccessibleName(row.title() + ", " + row.count() + (row.count() == 1 ? " scenario, " : " scenarios, ") + (row.folded() ? "folded" : "open")
+                        + (missed == null ? "" : ", " + missed.text()));
+                return this;
+            }
+            ScenarioFolder.Entry entry = (ScenarioFolder.Entry) value;
             body.setBackground(selected ? UiPalette.selectionBackground() : list.getBackground());
             picture.setIcon(ScenarioKind.of(entry.scenario()).icon(Math.round(list.getFontMetrics(font).getHeight() * 1.8f)));
             name.setFont(font.deriveFont(Font.BOLD));
-            name.setText(index >= 0 && index < names.size() ? names.get(index) : name(entry));
+            name.setText(names.getOrDefault(entry.path(), name(entry)));
             name.setForeground(text);
             String detail = !entry.problem().isBlank() || entry.scenario() == null ? entry.problem() : entry.scenario().about();
             if (detail.isBlank()) detail = ScenarioKind.of(entry.scenario()).words;
@@ -190,9 +337,9 @@ final class ScenarioLibrary {
 
         @Override public void paint(Graphics g) {
             super.paint(g);
-            if (!chosen) return;
-            g.setColor(UiPalette.selectionBar());
-            g.fillRect(0, body.getY(), 3, body.getHeight());
+            if (bar == null) return;
+            g.setColor(bar);
+            g.fillRect(0, 0, 3, getHeight());
         }
     }
 }

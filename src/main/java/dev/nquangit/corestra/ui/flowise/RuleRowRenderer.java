@@ -2,12 +2,12 @@ package dev.nquangit.corestra.ui.flowise;
 
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
+import dev.nquangit.corestra.ui.component.Chevron;
 import dev.nquangit.corestra.ui.component.RowMore;
 import dev.nquangit.corestra.ui.component.StatusPill;
 import dev.nquangit.corestra.ui.component.UiPalette;
 
 import javax.swing.BorderFactory;
-import javax.swing.Box;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -42,7 +42,10 @@ final class RuleRowRenderer implements TableCellRenderer {
                     !applies ? "skipped here" : overridden ? "overridden" : "flow", UiPalette.Tone.MUTED);
         }
 
-        static final Row SHARED_HEADER = new Row(null, "⚙ From flow settings", true, true, false, null, null);
+        /** The heading of the Flow settings rules; {@code enabled} = open, not folded. */
+        static Row heading(int count, boolean folded, String pill) {
+            return new Row(null, "⚙ From flow settings · " + count, !folded, true, false, pill, UiPalette.Tone.MUTED);
+        }
 
         /** A row for an extract or inject rule, its text from {@link RuleRowText#line}. */
         static Row of(Object rule, boolean shared, boolean overridden, String pill, UiPalette.Tone tone) {
@@ -56,7 +59,7 @@ final class RuleRowRenderer implements TableCellRenderer {
 
     private final JPanel row = new JPanel(new BorderLayout(4, 0));
     private final JCheckBox box = new dev.nquangit.corestra.ui.component.SwitchBox();
-    private final Component boxSpace = Box.createRigidArea(new Dimension(CHECK_WIDTH - 4, 1));
+    private final JLabel fold = new JLabel();
     private final JPanel boxColumn = new JPanel(new BorderLayout());
     private final JLabel text = new JLabel();
     private final StatusPill pill = new StatusPill("", UiPalette.Tone.MUTED);
@@ -83,7 +86,11 @@ final class RuleRowRenderer implements TableCellRenderer {
         Row shown = value instanceof Row given ? given : Row.of(value, false, false, null, null);
         boolean enabled = shown.enabled();
         boxColumn.removeAll();
-        boxColumn.add(shown.header() ? boxSpace : box, BorderLayout.CENTER);
+        boxColumn.add(shown.header() ? fold : box, BorderLayout.CENTER);
+        if (shown.header()) {
+            fold.setIcon(new Chevron(!enabled, Math.max(6, table.getFontMetrics(table.getFont()).getHeight() / 2)));
+            fold.setForeground(selected ? table.getSelectionForeground() : UiPalette.muted());
+        }
         box.setSelected(enabled);
         text.setText(shown.text());
         Font font = table.getFont();
@@ -102,7 +109,7 @@ final class RuleRowRenderer implements TableCellRenderer {
             pill.setTone(shown.tone() == null ? UiPalette.Tone.MUTED : shown.tone());
         }
         row.setBorder(BorderFactory.createEmptyBorder(0, 2, 0, 6 + (RowMore.covers(table, r) ? RowMore.ROOM : 0))); // the pill stays readable beside "⋯"
-        row.setBackground(selected && !shown.header() ? table.getSelectionBackground() : table.getBackground());
+        row.setBackground(selected ? table.getSelectionBackground() : table.getBackground());
         return row;
     }
 }

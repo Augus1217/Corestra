@@ -72,6 +72,8 @@ public final class ConditionActionPanel extends JPanel implements UnsavedChanges
         return new ConditionActionPanel(controller, true, Objects.requireNonNull(excludeSteps, "excludeSteps"));
     }
 
+    private SharedRows sharedRows;
+
     private ConditionActionPanel(FlowWorkspaceController controller, boolean flowSettings,
                                  java.util.function.Consumer<StepConditionActionRule> excludeSteps) {
         super(new BorderLayout());
@@ -89,6 +91,14 @@ public final class ConditionActionPanel extends JPanel implements UnsavedChanges
             @Override public String getToolTipText(java.awt.event.MouseEvent event) {
                 int row = rowAtPoint(event.getPoint());
                 return row < 0 ? null : tooltip(row);
+            }
+
+            @Override protected void processMouseMotionEvent(java.awt.event.MouseEvent event) {
+                if (sharedRows == null || !sharedRows.mouse(event)) super.processMouseMotionEvent(event);
+            }
+
+            @Override protected void processMouseEvent(java.awt.event.MouseEvent event) {
+                if (sharedRows == null || !sharedRows.mouse(event)) super.processMouseEvent(event);
             }
         };
         javax.swing.ToolTipManager.sharedInstance().registerComponent(table);
@@ -110,7 +120,9 @@ public final class ConditionActionPanel extends JPanel implements UnsavedChanges
                 event.consume();
             }
         });
+        sharedRows = new SharedRows(table, "ifThen", this::refresh);
         RowActions actions = RowActions.on(table).add("Add rule", this::addRule).edit(this::editRule)
+                .shownAs(() -> !sharedRows.headingSelected() ? "Edit" : sharedRows.folded() ? "Expand" : "Collapse")
                 .item("Duplicate", this::duplicateRule)
                 .item("Enable / disable", this::toggleRule);
         if (flowSettings) {
@@ -307,11 +319,8 @@ public final class ConditionActionPanel extends JPanel implements UnsavedChanges
             }
             List<StepConditionActionRule> shared = flow == null ? List.of()
                     : flow.rules().sharedConditionActionRules().stream().filter(StepConditionActionRule::enabled).toList();
-            if (!shared.isEmpty()) model.addRow(new Object[]{RuleRowRenderer.Row.SHARED_HEADER});
-            for (StepConditionActionRule rule : shared) {
-                model.addRow(new Object[]{RuleRowRenderer.Row.shared(rule, ConditionActionText.line(rule, this::flowName),
-                        !flow.rules().excludedSteps(rule.id()).contains(step.id()), false)});
-            }
+            sharedRows.add(model, shared.stream().map(rule -> RuleRowRenderer.Row.shared(rule, ConditionActionText.line(rule, this::flowName),
+                    !flow.rules().excludedSteps(rule.id()).contains(step.id()), false)).toList());
         }
         if (selected >= 0 && selected < model.getRowCount()) table.setRowSelectionInterval(selected, selected);
     }
@@ -357,7 +366,7 @@ public final class ConditionActionPanel extends JPanel implements UnsavedChanges
     /** Name, then each enabled condition and action on its own line. */
     private String tooltip(int row) {
         if (row >= model.getRowCount() || !(model.getValueAt(row, 0) instanceof RuleRowRenderer.Row shown)) return null;
-        if (shown.header()) return "If/Then rules from ⚙ Flow settings, run after this step's own; untick one to skip it here";
+        if (shown.header()) return "If/Then rules from ⚙ Flow settings, run after this step's own; untick one to skip it here. Click to fold";
         if (!(shown.rule() instanceof StepConditionActionRule rule)) return null;
         List<String> lines = new ArrayList<>();
         lines.add(rule.name() + (shown.shared() ? shown.enabled() ? " (from ⚙ Flow settings)" : " (from ⚙ Flow settings, skipped here)"
@@ -389,6 +398,7 @@ public final class ConditionActionPanel extends JPanel implements UnsavedChanges
     }
 
     void editRule() {
+        if (sharedRows.toggleHeading()) return;
         int row = table.getSelectedRow();
         if (row >= own().size() && row < model.getRowCount()) {
             controller.showFlowSettings(true); // a Flow settings rule: edit it there
@@ -399,6 +409,7 @@ public final class ConditionActionPanel extends JPanel implements UnsavedChanges
 
     /** Turns the selected rule on or off; on a Flow settings row of a step, applies it to or skips it for this step. */
     void toggleRule() {
+        if (sharedRows.toggleHeading()) return;
         int row = table.getSelectedRow();
         List<StepConditionActionRule> own = own();
         if (row < 0 || row >= model.getRowCount()) {

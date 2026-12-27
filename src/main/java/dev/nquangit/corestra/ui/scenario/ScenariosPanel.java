@@ -141,6 +141,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private final JPanel page = new JPanel(pages);
     private final ScenarioLibrary library = new ScenarioLibrary(this::switchTo);
     private final RowActions libraryActions;
+    private static final String UNTITLED = "Untitled scenario";
+    private static final String FOLDED_PREF = "corestra.scenarios.collapsed";
+    private final StyledButton create = StyledButton.neutral("+ New scenario");
     private final ResultsView results;
     private final MutationMatrix matrix = new MutationMatrix(this::toggleCell, this::openResult);
     private final ScenarioCanvas plan;
@@ -159,7 +162,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private ScenarioFolder folder;
     private List<ScenarioFolder.Entry> entries = List.of();
     private ScenarioFolder.Entry entry;
-    private Scenario scenario = Scenario.create(UUID.randomUUID().toString(), "New scenario");
+    private Scenario scenario = Scenario.create(UUID.randomUUID().toString(), UNTITLED);
     private ScenarioSetup setup = ScenarioSetup.empty();
     private ScenarioCanvas.Selection selection;
     private ScenarioPlanner.Estimate estimate = new ScenarioPlanner.Estimate(List.of("Loading"), 0, 0);
@@ -210,19 +213,32 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         libraryActions = RowActions.on(library.list)
                 .add("New scenario", this::newScenario)
                 .add("Import file…", this::importFile)
-                .edit("Edit", () -> onSelected(() -> openEditor(null))).hiddenWhen(this::brokenSelected)
+                .edit("Edit", () -> { if (!library.toggleSelected()) onSelected(() -> openEditor(null)); }).hiddenWhen(() -> brokenSelected() || library.headingSelected())
                 .add("Duplicate", () -> onSelected(() -> duplicate(false))).hiddenWhen(() -> library.selected() == null || brokenSelected())
                 .item("Rename…", () -> onSelected(this::rename)).hiddenWhen(() -> templateSelected() || brokenSelected())
                 .item("Move to group…", () -> onSelected(this::chooseGroup)).hiddenWhen(() -> templateSelected() || brokenSelected())
                 .item("Rename group…", () -> onSelected(this::renameGroup)).hiddenWhen(() -> templateSelected() || brokenSelected() || library.selected().group().isBlank())
-                .item("Export file…", () -> onSelected(this::exportFile)).group(MenuGroup.CLIPBOARD).hiddenWhen(this::brokenSelected)
+                .item("Export file…", () -> onSelected(this::exportFile)).group(MenuGroup.CLIPBOARD).hiddenWhen(() -> brokenSelected() || library.headingSelected())
+                .add("Collapse all groups", () -> library.foldAll(true)).group(MenuGroup.EDIT).hiddenWhen(library::allFolded)
+                .add("Expand all groups", () -> library.foldAll(false)).group(MenuGroup.EDIT).hiddenWhen(() -> !library.anyFolded())
                 .add("Scenario folder…", this::chooseFolder).group(MenuGroup.EDIT)
                 .add("Test several…", this::chooseBatch).group(MenuGroup.RUN)
                 .add("Reload from disk", () -> flushThen(() -> reloadFromDisk(scenario.id()))).group(MenuGroup.EDIT)
                 .remove("Delete…", () -> { if (brokenSelected()) deleteFile(library.selected()); else if (!templateSelected()) onSelected(() -> deleteFile(entry)); }).hiddenWhen(this::templateSelected)
                 .install();
         JPanel side = new JPanel(new BorderLayout());
-        side.add(libraryActions.headerBar("Scenarios"), BorderLayout.NORTH);
+        create.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
+        create.addActionListener(event -> newScenario());
+        JPanel sideTop = new JPanel(new BorderLayout());
+        sideTop.setOpaque(false);
+        sideTop.add(new dev.nquangit.corestra.ui.component.TableHeaderBar("Scenarios", null, null, () -> library.list.isEnabled() ? libraryActions.menu() : new javax.swing.JPopupMenu()), BorderLayout.NORTH);
+        JPanel createRow = new JPanel(new BorderLayout());
+        createRow.setOpaque(false);
+        createRow.setBorder(BorderFactory.createEmptyBorder(2, 8, 4, 8));
+        createRow.add(create);
+        sideTop.add(createRow, BorderLayout.CENTER); // above the list, so it is there however far the list is scrolled
+        side.add(sideTop, BorderLayout.NORTH);
+        if (api != null) library.rememberFolds(api.persistence().preferences().getString(FOLDED_PREF), value -> api.persistence().preferences().setString(FOLDED_PREF, value));
         JScrollPane files = new JScrollPane(library.list);
         files.setBorder(BorderFactory.createEmptyBorder());
         side.add(files, BorderLayout.CENTER);
@@ -634,7 +650,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
 
     /** Texts, plan and step matrix of the scenario as it is now. */
     private void refreshPlan() {
-        title.setText(scenario.name().isBlank() ? "New scenario" : scenario.name());
+        title.setText(scenario.name().isBlank() ? UNTITLED : scenario.name());
         about.setText(scenario.about().isBlank() ? " " : scenario.about().replaceAll("\\s+", " "));
         about.setToolTipText(Tooltips.text(scenario.about()));
         plan.rebuild(null);
@@ -981,6 +997,8 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         undo.setEnabled(!running && !bundled() && history().canUndo());
         redo.setEnabled(!running && !bundled() && history().canRedo());
         library.list.setEnabled(!running);
+        create.setEnabled(!running);
+        create.setToolTipText(running ? "A run is going on. Stop it or wait" : null);
         library.state(missingFunctions(), running ? scenario.id() : null);
         edit.setText(bundled() ? "Duplicate to edit" : "Edit");
         edit.setEnabled(!running);
@@ -1298,10 +1316,14 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
 
     private void newScenario() {
-        Scenario fresh = Scenario.create(UUID.randomUUID().toString(), "New scenario");
+        Scenario fresh = Scenario.create(UUID.randomUUID().toString(), UNTITLED);
         flushThen(() -> {
-            open(null, fresh);
-            autosave.restart();
+            // One that was begun and never touched is used again, so pressing twice leaves no empty files behind.
+            ScenarioFolder.Entry untouched = entries.stream().filter(each -> !each.bundled() && each.scenario() != null
+                    && each.scenario().equals(Scenario.create(each.scenario().id(), UNTITLED))).findFirst().orElse(null);
+            library.begun();
+            open(untouched, untouched == null ? fresh : untouched.scenario());
+            if (untouched == null) autosave.restart();
             openEditor(null);
         });
     }
@@ -1701,15 +1723,16 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                     if (running) { library.show(entries, entry); return; } // the open one stays while it runs
                     ScenarioFolder.Entry chosen = entries.stream().filter(candidate -> candidate.scenario() != null
                             && Objects.equals(candidate.scenario().id(), preferId)).findFirst()
-                            .orElseGet(() -> entries.stream().filter(candidate -> candidate.scenario() != null).min(java.util.Comparator.comparing(ScenarioFolder.Entry::bundled)).orElse(null)); // their own before a template
+                            .orElseGet(() -> entries.stream().filter(candidate -> candidate.scenario() != null).min(java.util.Comparator.comparing(ScenarioFolder.Entry::bundled)
+                                    .thenComparing(each -> each.scenario().run().isEmpty())).orElse(null)); // their own before a template
                     if (chosen != null) open(chosen, chosen.scenario());
-                    else open(null, Scenario.create(UUID.randomUUID().toString(), "New scenario"));
+                    else open(null, Scenario.create(UUID.randomUUID().toString(), UNTITLED));
                 });
             } catch (RuntimeException failure) {
                 SwingUtilities.invokeLater(() -> {
                     if (closed || generation != loadGeneration.get()) return;
                     ioError("Could not load the scenario folder", failure);
-                    open(null, Scenario.create(UUID.randomUUID().toString(), "New scenario"));
+                    open(null, Scenario.create(UUID.randomUUID().toString(), UNTITLED));
                 });
             }
         });

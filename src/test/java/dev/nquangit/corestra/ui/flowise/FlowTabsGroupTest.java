@@ -206,6 +206,61 @@ class FlowTabsGroupTest {
         });
     }
 
+    @Test void onlyTheOpenTabCanBeDeletedWithItsCross() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            for (String id : List.of("A", "B")) controller.addFlow(FlowisePerformanceTest.flow(id));
+            controller.setActiveFlow(flow("A"));
+            List<String> deleted = new java.util.ArrayList<>();
+            FlowTabsPanel.Host host = FlowisePerformanceTest.mock(FlowTabsPanel.Host.class, (proxy, method, args) -> switch (method.getName()) {
+                case "groups", "flowMenu", "groupMenu" -> List.of();
+                case "canEdit", "canSelect" -> true;
+                case "delete" -> { deleted.add(((FlowDefinition) args[0]).id()); yield null; }
+                default -> null;
+            });
+            var tabs = new FlowTabsPanel(controller, FlowisePerformanceTest.api(FlowisePerformanceTest.persistence()), host);
+            var crosses = java.util.stream.IntStream.of(0, 1).mapToObj(i ->
+                    (javax.swing.JButton) ((java.awt.Container) tabs.getTabComponentAt(i)).getComponent(1)).toList();
+            crosses.forEach(cross -> cross.setSize(20, 20));
+            assertTrue(crosses.get(0).contains(5, 5));
+            assertTrue(!crosses.get(1).contains(5, 5), "a click there opens the tab");
+            crosses.get(1).doClick();
+            assertEquals(List.of(), deleted);
+            controller.setActiveFlow(flow("B"));
+            assertTrue(!crosses.get(0).contains(5, 5) && crosses.get(1).contains(5, 5));
+            // The second click of the double click that opened the tab.
+            for (int id : new int[]{java.awt.event.MouseEvent.MOUSE_PRESSED, java.awt.event.MouseEvent.MOUSE_RELEASED}) {
+                crosses.get(1).dispatchEvent(new java.awt.event.MouseEvent(crosses.get(1), id, 0, java.awt.event.InputEvent.BUTTON1_DOWN_MASK,
+                        5, 5, 2, false, java.awt.event.MouseEvent.BUTTON1));
+            }
+            assertEquals(List.of(), deleted);
+            crosses.get(1).doClick();
+            assertEquals(List.of("B"), deleted);
+        });
+    }
+
+    @Test void theArrowKeysCrossAGroupLabelAndTheMenuFoldsGroups() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            for (String id : List.of("A", "B", "C")) controller.addFlow(FlowisePerformanceTest.flow(id));
+            controller.setActiveFlow(flow("A"));
+            ProjectSettingsRepository settings = new ProjectSettingsRepository(FlowisePerformanceTest.persistence());
+            settings.save(settings.load().withFlowGroups(List.of(new FlowGroup("g", "Login", 0, false, List.of("B", "C")))));
+            var tabs = tabs(); // A, [Login], B, C, +
+            tabs.getActionMap().get("navigateRight").actionPerformed(new java.awt.event.ActionEvent(tabs, 0, ""));
+            assertEquals("B", controller.activeFlow().id());
+            tabs.getActionMap().get("navigateLeft").actionPerformed(new java.awt.event.ActionEvent(tabs, 0, ""));
+            assertEquals("A", controller.activeFlow().id());
+
+            tabs.getActionMap().get("navigateLeft").actionPerformed(new java.awt.event.ActionEvent(tabs, 0, ""));
+            assertEquals("C", controller.activeFlow().id(), "round to the last flow, never onto +");
+            controller.setActiveFlow(flow("A"));
+
+            item(tabs.tabMenu("B"), "Collapse group").doClick();
+            assertEquals(3, tabs.getTabCount()); // A, [Login], +
+            item(tabs.tabMenu("A"), "Expand all groups").doClick();
+            assertEquals(5, tabs.getTabCount());
+        });
+    }
+
     @Test void aTabMenuOffersToTestTheFlowAsItIsNow() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             controller.addFlow(with(FlowisePerformanceTest.flow("A"), "A", true, List.of()));

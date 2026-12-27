@@ -567,8 +567,9 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   Several flows or steps go in one save (`addFlows`, `CaptureRequestIntoFlowAction.captureAll`), never one save per item.
 - `FlowTabsPanel` rebuilds only when `shown(layout)` changes and `StepListPanel` replaces only changed rows: anything new painted on a tab
   or a row must be added to `shown` / `rowChanged`. The list follows the running step until the user scrolls it away.
-  Tab and group menus are built when opened. Tab colour = a dot, group = a line along the
-  top (no fills). Tab menu "Copy as Mermaid diagram" = `FlowMermaid.of` (sequence diagram: enabled steps, names of values, never values).
+  Tab and group menus are built when opened. Tabs are cards on a tray (`ui.component.RecordStrip`, shared with `RecordTabs`; the open card has the
+  orange line on top), tab colour = a dot, group = a line along the bottom; the × (delete, asks) shows and works only on the open tab.
+  Group labels are disabled tabs, so the arrow keys cross them. Tab menu "Copy as Mermaid diagram" = `FlowMermaid.of` (sequence diagram: enabled steps, names of values, never values).
 - Value lanes (Flowise step list only: Manual requests read `{{var}}` in their text, which the graph does not see; `ui.flowise`): `ValueGraph.of(flow)` (pure, effective inject
   rules with their transform arguments, target rules, variables of If/Then conditions; the engine's own rule: last enabled
   earlier extractor wins, then default variables; Origin STEP | DEFAULT | OUTSIDE | NOWHERE) → `ValueLinks` (selected step only; steps without a
@@ -784,7 +785,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   visible text; help for a whole table goes on its header (`getTableHeader().setToolTipText`), not the table or a list.
 - Flowise step rule tables are one-column lists of `RuleRowRenderer.Row`: one line = check box (toggles via `copyAs`) ·
   `RuleRowText.line` sentence · pill (last-run value / `no match` / `missing x`, `RuleSummaryPanel.showRunHints`, Flowise
-  only). Inject over Extract below 620 px. Flow settings rules follow under "⚙ From flow settings" (italic, `flow` pill,
+  only). Inject over Extract below 620 px. Flow settings rules follow under "⚙ From flow settings" (foldable: `SharedRows`, so rows after the step's own may be hidden; italic, `flow` pill,
   struck through + `overridden`). Every field is in a multi-line tooltip (`ui.component.MultiLineToolTip`); no detail strip.
 - Flowise rule editing is an inline page, not a dialog: `RuleSummaryPanel.useInlineEditor()` swaps the Rules tab to
   `ui.flowise.RuleEditorPage` (← Rules · Extract/Inject rule, Enabled switch, Save) around `RuleEditorDialog.build*Form(..., page=true)`

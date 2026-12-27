@@ -50,6 +50,81 @@ class ScenarioLibraryTest {
         assertEquals(before, height(library, entry));
     }
 
+    private static ScenarioFolder.Entry entry(String id, String group) {
+        return new ScenarioFolder.Entry(Path.of(group, id + ".yaml"), group, Scenario.create(id, id), "", 0);
+    }
+
+    private static List<String> rows(ScenarioLibrary library) {
+        return java.util.stream.IntStream.range(0, library.list.getModel().getSize()).mapToObj(i -> library.list.getCellRenderer()
+                .getListCellRendererComponent(library.list, library.list.getModel().getElementAt(i), i, false, false).getAccessibleContext().getAccessibleName()).toList();
+    }
+
+    private static void press(ScenarioLibrary library, String key) {
+        library.list.getActionMap().get(library.list.getInputMap().get(javax.swing.KeyStroke.getKeyStroke(key))).actionPerformed(null);
+    }
+
+    @Test
+    void aGroupFoldsByKeyAndByMouseWithoutOpeningAnything() {
+        List<String> opened = new java.util.ArrayList<>(), saved = new java.util.ArrayList<>();
+        ScenarioLibrary library = new ScenarioLibrary(entry -> opened.add(entry.scenario().id()));
+        library.rememberFolds("group:Orders", saved::add);
+        ScenarioFolder.Entry a = entry("a", ""), b = entry("b", ""), o = entry("o", "Orders");
+        library.show(List.of(a, b, o), a);
+        assertEquals(List.of("My scenarios, 2 scenarios, open", "a", "b", "Orders, 1 scenario, folded"), rows(library), "folded as it was left");
+
+        press(library, "LEFT"); // from the scenario to its heading
+        assertTrue(library.headingSelected());
+        press(library, "LEFT");
+        assertEquals(List.of("My scenarios, 2 scenarios, folded", "Orders, 1 scenario, folded"), rows(library));
+        library.show(List.of(a, b, o), a); // an autosave
+        assertEquals(2, rows(library).size(), "stays folded although the open scenario is inside");
+        assertNull(library.selected());
+        press(library, "SPACE");
+        assertEquals("group:Orders", saved.getLast());
+
+        library.list.setSize(library.list.getPreferredSize());
+        library.list.doLayout();
+        java.awt.Rectangle orders = library.list.getCellBounds(3, 3);
+        library.list.dispatchEvent(new java.awt.event.MouseEvent(library.list, java.awt.event.MouseEvent.MOUSE_PRESSED, 0, java.awt.event.InputEvent.BUTTON1_DOWN_MASK,
+                orders.x + 20, orders.y + 5, 1, false, java.awt.event.MouseEvent.BUTTON1));
+        assertEquals("o", rows(library).getLast());
+        // The rest of a clumsy click: a drag onto a scenario, the release and the click.
+        java.awt.Rectangle b0 = library.list.getCellBounds(2, 2);
+        for (int id : new int[]{java.awt.event.MouseEvent.MOUSE_DRAGGED, java.awt.event.MouseEvent.MOUSE_RELEASED, java.awt.event.MouseEvent.MOUSE_CLICKED}) {
+            library.list.dispatchEvent(new java.awt.event.MouseEvent(library.list, id, 0, java.awt.event.InputEvent.BUTTON1_DOWN_MASK,
+                    b0.x + 20, b0.y + 5, 2, false, java.awt.event.MouseEvent.BUTTON1));
+        }
+        assertEquals(a, library.selected(), "the open scenario stays selected");
+        assertEquals(List.of(), opened, "folding opens no scenario");
+
+        library.foldAll(true);
+        library.outcome("o", new ScenarioLibrary.Outcome("1 broken", UiPalette.Tone.BAD));
+        assertEquals("Orders, 1 scenario, folded, 1 with a broken rule", rows(library).getLast(), "a fold does not hide a finding");
+        library.show(List.of(a, b, o), o); // opened from elsewhere
+        assertEquals(o, library.selected());
+        assertEquals("o, 1 broken", rows(library).getLast());
+    }
+
+    @Test
+    void aNewScenarioShowsAlthoughItsGroupIsFolded() {
+        ScenarioLibrary library = new ScenarioLibrary(entry -> { });
+        library.rememberFolds("group:", value -> { });
+        ScenarioFolder.Entry a = entry("a", ""), fresh = entry("fresh", "");
+        library.show(List.of(a), a);
+        library.begun();
+        library.show(List.of(a), null); // open, no file yet
+        assertEquals(1, rows(library).size());
+        library.show(List.of(a, fresh), fresh); // the autosave
+        assertEquals(fresh, library.selected());
+    }
+
+    @Test
+    void aScenarioJustBegunIsFirstInItsGroup() {
+        ScenarioFolder.Entry done = new ScenarioFolder.Entry(Path.of("a.yaml"), "", Scenario.create("a", "A").withRun(List.of(Scenario.Block.repeat("2", List.of()))), "", 0);
+        ScenarioFolder.Entry begun = new ScenarioFolder.Entry(Path.of("z.yaml"), "", Scenario.create("z", "Z"), "", 0);
+        assertEquals(List.of(begun, done), java.util.stream.Stream.of(done, begun).sorted(ScenarioFolder.ORDER).toList());
+    }
+
     private static int height(ScenarioLibrary library, ScenarioFolder.Entry entry) {
         return library.list.getCellRenderer().getListCellRendererComponent(library.list, entry, 0, false, false).getPreferredSize().height;
     }

@@ -87,7 +87,7 @@ enum ScenarioKind {
             case VALUES -> { for (int y : new int[]{7, 12, 17}) line(g, 5, y, 19, y); dot(g, 15, 7); dot(g, 8, 12); dot(g, 13, 17); }
             case REPEAT -> { g.drawArc(6, 6, 12, 12, 40, 290); line(g, 16.6, 4.6, 16.9, 8.4, 13.2, 8.2); }
             case CALLS -> { line(g, 5, 7, 7, 7); line(g, 10, 7, 19, 7); line(g, 5, 12, 7, 12); line(g, 10, 12, 19, 12); line(g, 5, 17, 7, 17); line(g, 10, 17, 19, 17); }
-            case EMPTY -> { line(g, 12, 7, 12, 17); line(g, 7, 12, 17, 12); }
+            case EMPTY -> { dot(g, 6, 12); dot(g, 12, 12); dot(g, 18, 12); } // not a plus: this is a file, not the button that makes one
             case BROKEN -> { line(g, 12, 6, 12, 13); dot(g, 12, 17); }
         }
     }

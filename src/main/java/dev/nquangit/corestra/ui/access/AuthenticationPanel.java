@@ -77,6 +77,7 @@ public final class AuthenticationPanel extends JPanel {
     public void usePreferences(java.util.function.Function<String, String> reader,
                                java.util.function.BiConsumer<String, String> writer) {
         profilesPanel.usePreferences(reader, writer);
+        providersPanel.usePreferences(reader, writer);
     }
 
     /** Enables "Use for live traffic…" on Auth Profiles (menu and drawer): {@code action} gets an anchor and the id. */

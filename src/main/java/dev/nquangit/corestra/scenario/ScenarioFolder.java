@@ -43,6 +43,7 @@ public final class ScenarioFolder {
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     /** Bundled templates first, then by group and name; files that cannot be read come last in their group. */
     public static final Comparator<Entry> ORDER = Comparator.comparing(Entry::bundled).reversed().thenComparing(Entry::group, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(entry -> entry.scenario() == null || !entry.scenario().run().isEmpty()) // one just begun comes first in its group
             .thenComparing(entry -> entry.scenario() == null ? "~" + entry.path() : entry.scenario().name(), String.CASE_INSENSITIVE_ORDER);
     private final Path root;
     private final Map<Path, Cached> cache = new HashMap<>();

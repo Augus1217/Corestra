@@ -81,12 +81,16 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
                 super.setFixedCellHeight(-1); // group headings and actor rows intentionally have different heights
             }
 
-            // Headings are not selectable; a press on one folds or unfolds its group.
+            // A press on one folds or unfolds its group.
+            private boolean onHeading;
+
             @Override protected void processMouseEvent(MouseEvent event) {
+                if (event.getID() == MouseEvent.MOUSE_PRESSED) onHeading = false;
                 int index = locationToIndex(event.getPoint());
                 Rectangle cell = index < 0 ? null : getCellBounds(index, index);
                 if (cell != null && cell.contains(event.getPoint()) && listModel.get(index) instanceof ProfileRows.Header header) {
                     if (event.getID() == MouseEvent.MOUSE_PRESSED && javax.swing.SwingUtilities.isLeftMouseButton(event)) {
+                        onHeading = true;
                         toggleGroup(header.key());
                     }
                     return;
@@ -95,6 +99,7 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
             }
 
             @Override protected void processMouseMotionEvent(MouseEvent event) {
+                if (onHeading && event.getID() == MouseEvent.MOUSE_DRAGGED) return; // it selects no row on the way
                 int index = locationToIndex(event.getPoint());
                 Rectangle cell = index < 0 ? null : getCellBounds(index, index);
                 boolean heading = cell != null && cell.contains(event.getPoint())
@@ -110,6 +115,12 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
         list.setSelectionModel(new ProfileRows.SelectionModel(listModel));
         list.setCellRenderer(new ProfileRowRenderer());
         list.setToolTipText("");
+        for (boolean fold : new boolean[]{true, false}) { // Enter and Space: installActions
+            list.getInputMap(WHEN_FOCUSED).put(javax.swing.KeyStroke.getKeyStroke(fold ? "LEFT" : "RIGHT"), "corestra.fold" + fold);
+            list.getActionMap().put("corestra.fold" + fold, new javax.swing.AbstractAction() {
+                @Override public void actionPerformed(java.awt.event.ActionEvent event) { foldByKey(fold); }
+            });
+        }
         RowActions actions = installActions(list);
         tabActions = TabActions.of(actions.headerBar("Auth Profiles"));
         tabActions.add(layoutButton, 0);
@@ -137,7 +148,8 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
     private RowActions installActions(JList<Object> target) {
         RowActions actions = RowActions.on(target)
                 .add("Add profile", whenEditable(() -> openEditor(null)))
-                .edit(whenEditable(() -> selectedProfile().ifPresent(this::openEditor)))
+                .edit(() -> { if (!toggleHeading()) whenEditable(() -> selectedProfile().ifPresent(this::openEditor)).run(); })
+                .hiddenWhen(() -> selectedProfile().isEmpty())
                 .item("Duplicate", whenEditable(() -> duplicate(false)))
                 .item("Duplicate as blank template", whenEditable(() -> duplicate(true)))
                 .item("Open session profile", () -> selectedProfile().ifPresent(profile -> sessionOpener.accept(profile.id())))
@@ -172,6 +184,12 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
                     return ActorAvatar.switchHit(toggle, fh, point);
                 },
                 this::refresh);
+        if (!cardList) {
+            javax.swing.Action toggle = target.getActionMap().get("corestra.toggleEnabled"); // Space
+            target.getActionMap().put("corestra.toggleEnabled", new javax.swing.AbstractAction() {
+                @Override public void actionPerformed(java.awt.event.ActionEvent event) { if (!toggleHeading()) toggle.actionPerformed(event); }
+            });
+        }
         target.setEnabled(editingEnabled);
         return actions;
     }
@@ -206,6 +224,29 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
     /** Opens the Session profile linked to an Auth Profile id; enables "Open session profile". */
     void setSessionOpener(java.util.function.Consumer<String> opener) {
         sessionOpener = opener;
+    }
+
+    /** The profile that was selected when its group was folded (or filtered out); selected again once it shows. */
+    private String foldedAway = "";
+
+    private String groupKey(AuthProfile profile) {
+        String provider = profile.providerId();
+        return controller.archived(profile) ? ProfileRows.ARCHIVED_KEY
+                : AuthProfile.MANUAL_PROVIDER_ID.equals(provider) ? ProfileRows.MANUAL_KEY
+                : controller.authProviders().stream().anyMatch(p -> p.id().equals(provider)) ? provider : ProfileRows.UNKNOWN_KEY;
+    }
+
+    /** Row layout: ← folds the selected profile's group, whose heading is then selected; → opens a group from its heading. */
+    private void foldByKey(boolean fold) {
+        if (fold) selectedProfile().map(this::groupKey).ifPresent(this::toggleGroup);
+        else toggleHeading();
+    }
+
+    /** Opens the folded group whose heading is selected; false when none is. */
+    private boolean toggleHeading() {
+        if (cardLayout || !(list.getSelectedValue() instanceof ProfileRows.Header header)) return false;
+        toggleGroup(header.key());
+        return true;
     }
 
     private void saveCollapsed() {
@@ -617,7 +658,8 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
     }
 
     private void refresh() {
-        String selected = selectedProfile().map(AuthProfile::id).orElse("");
+        String selected = selectedProfile().map(AuthProfile::id).orElse(foldedAway);
+        String heading = list.getSelectedValue() instanceof ProfileRows.Header header ? header.key() : null;
         List<AuthProfile> profiles = controller.authProfiles();
         shownProfiles = profiles;
         assignAvatarColours(profiles);
@@ -644,8 +686,19 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
         // Cards only when there is a profile to show: the row view carries the empty-state hint.
         layoutButton.setText(cardLayout ? "☰" : "▦");
         layoutButton.setToolTipText(cardLayout ? "Show as rows" : "Show as cards");
-        views.show(viewHost, !needle.isEmpty() && matching.isEmpty() ? "filteredOut" : cardLayout && rows.stream().anyMatch(AuthProfile.class::isInstance) ? "cards" : "rows");
+        views.show(viewHost, !needle.isEmpty() && matching.isEmpty() ? "filteredOut" : cardLayout && !rows.isEmpty() ? "cards" : "rows");
         if (!selected.isEmpty()) select(selected);
+        foldedAway = selectedProfile().isPresent() ? "" : selected;
+        if (cardLayout || foldedAway.isEmpty() && heading == null || selectedProfile().isPresent()) return;
+        // No profile to select: the heading of its folded group stands in, or the first profile of a group just opened.
+        String key = heading != null ? heading : controller.authProfile(foldedAway).map(this::groupKey).orElse("");
+        for (int index = 0; index < listModel.size(); index++) {
+            if (listModel.get(index) instanceof ProfileRows.Header header && header.key().equals(key)) {
+                list.setSelectedIndex(header.collapsed() ? index : index + 1);
+                list.ensureIndexIsVisible(index);
+                return;
+            }
+        }
     }
 
     private static boolean matches(AuthProfile profile, List<dev.nquangit.corestra.auth.AuthProvider> providers, String needle) {
@@ -658,11 +711,8 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
     void show(String id) {
         filterField.setText("");
         controller.authProfile(id).ifPresent(profile -> {
-            String provider = profile.providerId();
-            String key = AuthProfile.MANUAL_PROVIDER_ID.equals(provider) ? ProfileRows.MANUAL_KEY
-                    : controller.authProviders().stream().anyMatch(p -> p.id().equals(provider)) ? provider
-                    : ProfileRows.UNKNOWN_KEY;
-            if (controller.archived(profile) ? collapsed.add(ProfileRows.ARCHIVED_KEY) : collapsed.remove(key)) {
+            String key = groupKey(profile);
+            if (controller.archived(profile) ? collapsed.add(key) : collapsed.remove(key)) {
                 saveCollapsed();
                 refresh();
             }

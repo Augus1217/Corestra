@@ -129,7 +129,10 @@ class ConditionActionPanelInlineEditorTest {
             panel.toggleRule();
             assertTrue(controller.activeFlow().rules().excludedSteps("shared-401").isEmpty());
             panel.selectRow(1);
-            panel.toggleRule(); // the header does nothing
+            panel.toggleRule(); // the heading folds its rules
+            panel.selectRow(1);
+            panel.toggleRule();
+            panel.selectRow(2); // the shared rule is listed again
             assertEquals(List.of(RETRY), rules());
         });
     }

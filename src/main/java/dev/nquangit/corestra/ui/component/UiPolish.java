@@ -65,8 +65,10 @@ public final class UiPolish {
                 if (header.getDefaultRenderer() instanceof JLabel label) label.setHorizontalAlignment(SwingConstants.LEADING);
             }
         } else if (component instanceof JTabbedPane tabs) {
-            tabs.putClientProperty("JTabbedPane.tabHeight", TAB_HEIGHT);
-            tabs.putClientProperty("JTabbedPane.showTabSeparators", Boolean.TRUE);
+            if (tabs.getClientProperty(RecordStrip.STYLED) == null) {
+                tabs.putClientProperty("JTabbedPane.tabHeight", TAB_HEIGHT);
+                tabs.putClientProperty("JTabbedPane.showTabSeparators", Boolean.TRUE);
+            }
             if (tabs.getTabCount() > 4) {
                 tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
             }
