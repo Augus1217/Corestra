@@ -198,12 +198,6 @@ public final class CookieJar {
         return cookies.stream().filter(cookie -> cookie.goesTo(to, cookie.path)).map(Cookie::name).collect(Collectors.toSet());
     }
 
-    /** Names of the cookies these response header lines set. */
-    public static Set<String> namesSet(List<String> responseHeaders) {
-        return responseHeaders.stream().filter(line -> line.regionMatches(true, 0, "Set-Cookie:", 0, 11))
-                .map(line -> line.substring(11).split("[=;]", 2)[0].strip()).collect(Collectors.toSet());
-    }
-
     /** Cookies of a request's {@code Cookie} header lines. */
     public static Map<String, String> pairs(List<String> headers) {
         Map<String, String> pairs = new LinkedHashMap<>();

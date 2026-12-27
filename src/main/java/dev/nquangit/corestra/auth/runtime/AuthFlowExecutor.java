@@ -106,11 +106,10 @@ public final class AuthFlowExecutor implements AuthFlowRunner {
             AuthFlowRunResult run = toRunResult(result, variables);
             LinkedHashMap<String, String> outputs = new LinkedHashMap<>(run.extractedVariables());
             outputs.put(CookieJar.KEY, cookies.jar().hasCookies(clock.millis()) ? cookies.jar().text() : "");
-            // Any page sets some cookie, so a jar alone does not show that the login worked.
-            int landed = cookies.followedStatus();
-            int status = landed == 401 || landed == 403 ? landed : run.finalStatusCode();
-            boolean refused = run.success() && status >= 400 && provider.successRules().stream().noneMatch(rule -> rule.enabled());
-            return AuthFlowRunResult.executed(run.success() && !refused, refused ? "The last step ended in status " + status : run.reason(),
+            // The provider's own success rules decide alone, and a keep-alive counts only when one of its rules says so.
+            String refusal = !run.success() || purpose == AuthFlowPurpose.KEEP_ALIVE
+                    || provider.successRules().stream().anyMatch(rule -> rule.enabled()) ? null : cookies.refusal();
+            return AuthFlowRunResult.executed(run.success() && refusal == null, refusal == null ? run.reason() : refusal,
                     run.finalStatusCode(), outputs, run.finalResponseRaw(), run.warnings());
         } catch (RuntimeException exception) {
             return AuthFlowRunResult.executed(

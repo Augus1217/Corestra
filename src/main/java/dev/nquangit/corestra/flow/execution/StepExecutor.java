@@ -176,13 +176,13 @@ public class StepExecutor {
                         + "; request was not sent");
             }
         }
+        if (cookies != null) template = cookies.prepare(step, template);
         MutableHttpRequest mutableRequest;
         if (exact) {
             mutableRequest = parseRaw(context.metadata().getOrDefault(REQUEST_OVERRIDE, ""), template.authority());
             if (mutableRequest == null) return injectionFailure(step, startedAt, "the edited request has no request line");
         } else {
-            String requestLine = template.method() + " " + (cookies == null ? template.pathAndQuery() : cookies.target(step, template))
-                    + " " + template.httpVersion();
+            String requestLine = template.method() + " " + template.pathAndQuery() + " " + template.httpVersion();
             mutableRequest = new MutableHttpRequest(requestLine, template.headerLines(), template.wireBody(), template.authority());
         }
 
@@ -209,7 +209,7 @@ public class StepExecutor {
         }
         String renderedRequestLine = mutationResult.requestLine();
         List<String> renderedHeaders = cookies == null ? mutationResult.headers()
-                : cookies.apply(template, renderedRequestLine, mutationResult.headers());
+                : cookies.apply(step, template, renderedRequestLine, mutationResult.headers());
         String renderedBody = mutationResult.body();
 
         // Build rendered request text for recording
@@ -260,7 +260,10 @@ public class StepExecutor {
             statusCode = response.statusCode();
             if (statusCode <= 0) throw new HttpTransportException(ExecutionFailureType.NO_RESPONSE, "No valid HTTP response status received", null);
             OrganizerLog.sent(context, montoyaRequest, response);
-            if (cookies != null) cookies.received(step, montoyaRequest, response, request -> httpClient.send(request, mode, sendContext));
+            if (cookies != null) {
+                String followed = cookies.received(step, montoyaRequest, response, sni, variables, request -> httpClient.send(request, mode, sendContext));
+                if (followed != null) target = target == null ? followed : target + " · " + followed;
+            }
         } catch (Exception e) {
             long completedAt = System.currentTimeMillis();
             boolean interrupted = Thread.currentThread().isInterrupted() || HttpTransportException.wasInterrupted(e);
