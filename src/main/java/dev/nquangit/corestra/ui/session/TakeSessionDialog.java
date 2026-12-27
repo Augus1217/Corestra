@@ -133,7 +133,7 @@ public final class TakeSessionDialog {
         if (!FormDialogs.showForm(anchor, form(preview.take(), profile.name(), source, preview.use()), title, "session.take")) return;
         background(anchor, () -> { // a login, live extract or an edit may have changed the state or the rules meanwhile
             Preview now = read.call();
-            return now.still(preview) ? sessions.takeSession(profile.id(), preview.take().taken(), source) : now;
+            return now.still(preview) ? sessions.takeSession(profile.id(), now.take().taken(), source) : now;
         }, result -> {
             if (result instanceof Preview now) {
                 Toast.warn(anchor, "Nothing was stored yet: the session or its rules changed while the window was open. Check the values again.");
@@ -142,8 +142,8 @@ public final class TakeSessionDialog {
             }
             AuthProfile saved = (AuthProfile) result;
             changed.run();
-            Toast.success(anchor, "Session of " + saved.name() + " taken (" + String.join(", ",
-                    preview.take().values().stream().map(SessionTake.Value::name).toList()) + ")");
+            List<String> names = preview.take().values().stream().map(SessionTake.Value::name).toList();
+            Toast.success(anchor, "Session of " + saved.name() + " taken (" + (names.size() > 6 ? names.size() + " values" : String.join(", ", names)) + ")");
         });
     }
 
@@ -180,7 +180,8 @@ public final class TakeSessionDialog {
                         : Tooltips.text(String.valueOf(getValueAt(row, column)));
             }
         };
-        int[] widths = {130, 230, 190, 210};
+        int[] widths = take.values().stream().allMatch(value -> value.name().startsWith("auth.")) ? new int[]{130, 230, 190, 210}
+                : new int[]{290, 180, 140, 150}; // a cookie is named with its host
         for (int i = 0; i < widths.length; i++) table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
         JScrollPane scroll = new JScrollPane(table);
         int rows = Math.max(2, Math.min(8, model.getRowCount()));

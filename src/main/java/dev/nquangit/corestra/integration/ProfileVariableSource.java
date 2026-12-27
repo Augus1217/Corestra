@@ -2,6 +2,7 @@ package dev.nquangit.corestra.integration;
 
 import dev.nquangit.corestra.access.data.DataProfile;
 import dev.nquangit.corestra.auth.AuthProfile;
+import dev.nquangit.corestra.auth.AuthState;
 import dev.nquangit.corestra.http.transform.ProfileValues;
 import dev.nquangit.corestra.session.SessionProfile;
 
@@ -46,7 +47,7 @@ public final class ProfileVariableSource {
     /** An Auth Profile's {@code auth.*} and {@code credentials.*} values. */
     public static Map<String, String> values(AuthProfile profile) {
         Map<String, String> values = new LinkedHashMap<>();
-        add(values, "auth.", profile.state().variables());
+        add(values, "auth.", AuthState.withoutCookieJar(profile.state().variables()));
         add(values, "auth.header.", profile.state().headers());
         add(values, "auth.cookie.", profile.state().cookies());
         add(values, "credentials.", profile.credentials());

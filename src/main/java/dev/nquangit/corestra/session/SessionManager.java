@@ -1335,7 +1335,11 @@ public final class SessionManager {
         if (actor == null) return Optional.empty();
         AuthState state = actor.state();
         List<StateEntry> entries = new ArrayList<>();
-        state.variables().forEach((k, v) -> entries.add(new StateEntry(StateEntry.Bucket.VARIABLE, k, v)));
+        boolean jar = showsCookies(profile);
+        state.variables().forEach((k, v) -> {
+            if (!jar || !k.equals(CookieJar.KEY)) entries.add(new StateEntry(StateEntry.Bucket.VARIABLE, k, v));
+        });
+        if (jar) entries.addAll(StateEntry.cookies(state.variables().get(CookieJar.KEY)));
         state.headers().forEach((k, v) -> entries.add(new StateEntry(StateEntry.Bucket.HEADER, k, v)));
         state.cookies().forEach((k, v) -> entries.add(new StateEntry(StateEntry.Bucket.COOKIE, k, v)));
         return Optional.of(new StateSnapshot(entries, state.expiresAtEpochMillis(), state.lastUpdatedAtEpochMillis()));
@@ -1362,8 +1366,13 @@ public final class SessionManager {
             }
             boolean linked = profile.usesLinkedAuthProfile();
             Map<StateEntry.Bucket, LinkedHashMap<String, String>> buckets = new EnumMap<>(StateEntry.Bucket.class);
+            List<StateEntry> cookies = new ArrayList<>();
+            boolean jar = showsCookies(profile);
             for (StateEntry entry : entries) {
                 String problem = entry.key().isBlank() ? "A key is blank."
+                        : linked && entry.bucket() == StateEntry.Bucket.JAR_COOKIE ? cookieProblem(cookies, entry)
+                        : jar && entry.bucket() == StateEntry.Bucket.VARIABLE && entry.key().equals(CookieJar.KEY)
+                        ? "'" + CookieJar.KEY + "' holds the cookies of the session: add each one with the type cookie."
                         : linked == (entry.bucket() == StateEntry.Bucket.VALUE)
                         ? "'" + entry.key() + "' is a " + entry.bucket() + ", which this profile cannot store."
                         : buckets.computeIfAbsent(entry.bucket(), b -> new LinkedHashMap<>())
@@ -1372,6 +1381,14 @@ public final class SessionManager {
                 if (problem != null) {
                     return SessionAuthenticationResult.failed(id, problem, Optional.of(profile), List.of());
                 }
+            }
+            if (!cookies.isEmpty()) {
+                String text = CookieJar.parse(String.join("\n", cookies.stream().map(StateEntry::line).toList())).text();
+                if (text.lines().count() != cookies.size()) {
+                    return SessionAuthenticationResult.failed(id, "These are more cookies than one session keeps: delete some first.",
+                            Optional.of(profile), List.of());
+                }
+                buckets.computeIfAbsent(StateEntry.Bucket.VARIABLE, b -> new LinkedHashMap<>()).put(CookieJar.KEY, text);
             }
             long now = clock.millis();
             long expiry = Math.max(0L, expiresAt);
@@ -1410,7 +1427,8 @@ public final class SessionManager {
             if (health.reset(id)) notifyHealth(id);
             notifyProfileChanged(new SessionProfileChangeEvent(id, SessionProfileChangeType.STATE_UPDATED));
             CorestraLog.info(CorestraLog.Area.SESSION, profile.name(), "State of '" + profile.name() + "' edited by user",
-                    CorestraLog.details("Keys", entries.stream().map(e -> e.bucket() + " " + e.key()).toList(),
+                    CorestraLog.details("Keys", entries.stream().map(e -> e.bucket() + " " + e.key()
+                                    + (e.bucket() == StateEntry.Bucket.JAR_COOKIE ? " (" + e.place() + ")" : "")).toList(),
                             "Expires", stored == 0L ? "never" : java.time.Instant.ofEpochMilli(stored).toString()));
             return SessionAuthenticationResult.succeeded(saved.get(), "State saved.", List.of());
         } finally {
@@ -1441,7 +1459,11 @@ public final class SessionManager {
                 if (health.reset(linked.id())) notifyHealth(linked.id());
                 notifyProfileChanged(new SessionProfileChangeEvent(linked.id(), SessionProfileChangeType.STATE_UPDATED));
             }
-            List<String> keys = new ArrayList<>(taken.variables().keySet().stream().map(key -> "auth." + key).toList());
+            List<String> keys = new ArrayList<>(AuthState.withoutCookieJar(taken.variables()).keySet().stream().map(key -> "auth." + key).toList());
+            if (AuthState.withoutCookieJar(taken.variables()) != taken.variables()) {
+                StateEntry.cookies(taken.variables().get(CookieJar.KEY)).stream().filter(cookie -> !cookie.deleted())
+                        .forEach(cookie -> keys.add("cookie " + cookie.key() + " (" + cookie.place() + ")"));
+            }
             taken.headers().keySet().forEach(key -> keys.add("header " + key));
             taken.cookies().keySet().forEach(key -> keys.add("cookie " + key));
             long expiry = saved.state().expiresAtEpochMillis();
@@ -1461,6 +1483,21 @@ public final class SessionManager {
             if (health.reset(linked.id())) notifyHealth(linked.id());
             notifyProfileChanged(new SessionProfileChangeEvent(linked.id(), SessionProfileChangeType.STATE_UPDATED));
         });
+    }
+
+    /** Whether the user's {@link CookieJar} is their session: shown and edited as one cookie a row. */
+    public boolean showsCookies(SessionProfile profile) {
+        return accessRepository != null && profile.usesLinkedAuthProfile() && !profile.linkedAuthProfileId().isBlank()
+                && accessRepository.authProfile(profile.linkedAuthProfileId())
+                .flatMap(actor -> accessRepository.authProvider(actor.providerId())).filter(AuthProvider::keepsCookies).isPresent();
+    }
+
+    /** Why {@code cookie} cannot join {@code cookies}; null = it was added. */
+    private static String cookieProblem(List<StateEntry> cookies, StateEntry cookie) {
+        String problem = cookies.stream().anyMatch(cookie::sameCookie)
+                ? "Two cookies are named '" + cookie.key() + "' for " + cookie.place() + "." : cookie.cookieProblem();
+        if (problem == null) cookies.add(cookie);
+        return problem;
     }
 
     private static Map<String, String> bucket(Map<StateEntry.Bucket, LinkedHashMap<String, String>> buckets,
@@ -2258,7 +2295,7 @@ public final class SessionManager {
             new AuthProviderFlowAnalyzer().analyze(provider, flowsSupplier.get()).outputKeys()
                     .forEach(key -> addTemplate(templates, "auth", key));
         }
-        authProfile.state().variables().keySet().forEach(key -> addTemplate(templates, "auth", key));
+        AuthState.withoutCookieJar(authProfile.state().variables()).keySet().forEach(key -> addTemplate(templates, "auth", key));
         authProfile.state().headers().keySet().forEach(key -> addTemplate(templates, "auth", "header." + key));
         authProfile.state().cookies().keySet().forEach(key -> addTemplate(templates, "auth", "cookie." + key));
         return List.copyOf(templates.keySet());
@@ -2280,6 +2317,7 @@ public final class SessionManager {
         LinkedHashMap<String, String> values = new LinkedHashMap<>();
         if (profile.usesLinkedAuthProfile() && accessRepository != null) {
             values.putAll(displayStateValues(profile));
+            if (showsCookies(profile)) values.remove("auth." + CookieJar.KEY);
             accessRepository.authProfile(profile.linkedAuthProfileId()).ifPresent(actor ->
                     actor.credentials().forEach((key, value) -> values.put("credentials." + key, value)));
         } else {

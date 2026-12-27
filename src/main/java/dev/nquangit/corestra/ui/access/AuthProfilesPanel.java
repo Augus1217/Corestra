@@ -6,7 +6,9 @@ import dev.nquangit.corestra.auth.AuthState;
 import dev.nquangit.corestra.auth.TotpReuse;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.session.SessionAction;
+import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.session.SessionAuthenticationResult;
+import dev.nquangit.corestra.session.StateEntry;
 import dev.nquangit.corestra.ui.component.BulkDelete;
 import dev.nquangit.corestra.ui.component.ActorAvatar;
 import dev.nquangit.corestra.ui.component.ChooserPopup;
@@ -740,6 +742,8 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
         private final KeyValueTablePanel cookies;
         private final JComboBox<String> totpReuse = new JComboBox<>(new String[]{
                 "Project default", "Wait for a fresh code", "Allow reuse"});
+        /** Every cookie of the session as one text: carried through as it is, no value to edit here. */
+        private final String cookieJar;
         private long expiresAtEpochMillis;
         private final long lastUpdatedAtEpochMillis;
         private final List<Drawer.Section> sections;
@@ -761,7 +765,9 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
             java.util.Map<Boolean, java.util.Map<String, String>> split = splitTotp(initial.credentials());
             credentials = new KeyValueTablePanel(split.get(false), "credentials.");
             totpCredentials = new TotpCredentialsPanel(split.get(true));
-            variables = new KeyValueTablePanel(initial.variables(), "auth.");
+            java.util.Map<String, String> named = AuthState.withoutCookieJar(initial.variables());
+            cookieJar = named == initial.variables() ? null : initial.variables().get(CookieJar.KEY);
+            variables = new KeyValueTablePanel(named, "auth.");
             headers = new KeyValueTablePanel(initial.headers(), "auth.header.");
             cookies = new KeyValueTablePanel(initial.cookies(), "auth.cookie.");
             expiresAtEpochMillis = initial.expiresAtEpochMillis();
@@ -777,14 +783,18 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
             JComponent variablesPage = RecordDrawer.page(new WrappedText("Cached or extracted auth state such as accessToken,"
                     + " refreshToken, csrfToken or sessionId. The next login overwrites edited values."), variables);
             JComponent headersPage = RecordDrawer.page(new WrappedText("Auth state headers ({{auth.header.<name>}})."), headers);
-            JComponent cookiesPage = RecordDrawer.page(new WrappedText("Auth state cookies ({{auth.cookie.<name>}})."), cookies);
+            List<StateEntry> jar = StateEntry.cookies(cookieJar).stream().filter(cookie -> !cookie.deleted()).toList();
+            JComponent cookiesPage = RecordDrawer.page(new WrappedText((jar.isEmpty() ? "" : "The session holds "
+                    + jar.stream().limit(12).map(cookie -> cookie.key() + " (" + cookie.place() + ")").collect(java.util.stream.Collectors.joining(", "))
+                    + (jar.size() > 12 ? " and " + (jar.size() - 12) + " more" : "") + ". See and change them in Session Handler > State.\n\n")
+                    + "Auth state cookies ({{auth.cookie.<name>}})."), cookies);
             sections = List.of(
                     new Drawer.Section("General", null, general),
                     new Drawer.Section("Credentials", () -> count(credentials.values().size()), credentialsPage),
                     new Drawer.Section("TOTP", () -> count(totpCredentials.values().size()), totpPage),
                     new Drawer.Section("Auth variables", () -> count(variables.values().size()), variablesPage),
                     new Drawer.Section("Headers", () -> count(headers.values().size()), headersPage),
-                    new Drawer.Section("Cookies", () -> count(cookies.values().size()), cookiesPage));
+                    new Drawer.Section("Cookies", () -> count(jar.size() + cookies.values().size()), cookiesPage));
             sections.forEach(section -> pages.add((JComponent) section.component()));
         }
 
@@ -819,12 +829,19 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
                     selectedProviderId(),
                     enabled.isSelected(),
                     mergeCredentials(credentials.values(), totpCredentials.values()),
-                    variables.values(),
+                    withJar(variables.values()),
                     headers.values(),
                     cookies.values(),
                     expiresAtEpochMillis,
                     lastUpdatedAtEpochMillis,
                     selectedTotpReuse());
+        }
+
+        private java.util.Map<String, String> withJar(java.util.Map<String, String> values) {
+            if (cookieJar == null) return values;
+            java.util.LinkedHashMap<String, String> all = new java.util.LinkedHashMap<>(values);
+            all.putIfAbsent(CookieJar.KEY, cookieJar);
+            return all;
         }
 
         /** {@link #toModel()}, or null while the form is invalid. */

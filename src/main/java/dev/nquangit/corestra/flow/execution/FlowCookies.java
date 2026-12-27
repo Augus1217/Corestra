@@ -58,7 +58,8 @@ public final class FlowCookies {
         this.clock = Objects.requireNonNull(clock);
     }
 
-    private static List<String> capturedHeaders(String base64) {
+    /** Header lines of a step's captured answer. */
+    public static List<String> capturedHeaders(String base64) {
         try {
             return new String(Base64.getDecoder().decode(Objects.requireNonNullElse(base64, "").strip()), StandardCharsets.ISO_8859_1)
                     .lines().takeWhile(line -> !line.isBlank()).toList();

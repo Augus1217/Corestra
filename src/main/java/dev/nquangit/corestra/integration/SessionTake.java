@@ -7,7 +7,10 @@ import dev.nquangit.corestra.auth.AuthProfile;
 import dev.nquangit.corestra.auth.AuthProvider;
 import dev.nquangit.corestra.auth.AuthState;
 import dev.nquangit.corestra.auth.runtime.AuthManager;
+import dev.nquangit.corestra.http.cookie.CookieJar;
+import dev.nquangit.corestra.http.inject.IdentityScrubber;
 import dev.nquangit.corestra.http.transform.JwtExpiry;
+import dev.nquangit.corestra.session.StateEntry;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -35,12 +38,13 @@ import java.util.Set;
  */
 public record SessionTake(List<Value> values, AuthState taken, List<String> problems, List<String> warnings,
                           List<String> notes, long expiresAt, String expiry) {
+    private static final IdentityScrubber IDENTITY = new IdentityScrubber();
     private static final String IN_STATE = "in Session Handler > State";
 
     /**
      * One value of the session.
      *
-     * @param name    "auth.token"
+     * @param name    "auth.token", or "cookie sid (app.test)" when all cookies are taken
      * @param current what the profile holds now, "" when nothing
      * @param from    the field it was read from
      */
@@ -61,8 +65,13 @@ public record SessionTake(List<Value> values, AuthState taken, List<String> prob
         List<String> problems = new ArrayList<>(), warnings = new ArrayList<>(), notes = new ArrayList<>();
         Map<String, String> unread = new LinkedHashMap<>(); // needed value -> why its rule cannot give it
         List<String> later = new ArrayList<>(); // fields this request lacks and Live extract brings
+        String jar = null; // the cookie jar with this request's cookies, when a rule asks for all of them
         for (AuthInjectionRule rule : provider == null ? List.<AuthInjectionRule>of() : provider.injectionRules()) {
             if (!rule.enabled()) continue;
+            if (rule.location() == AuthInjectionLocation.COOKIE_JAR) {
+                if (jar == null) jar = allCookies(rule, old, pathAndQuery, headers, values, problems, warnings, notes, now);
+                continue;
+            }
             RequestSessionCapture.Field field = RequestSessionCapture.field(rule, pathAndQuery, headers);
             String label = "Rule '" + rule.name() + "' (" + (rule.location() == AuthInjectionLocation.AWS_SIGV4
                     ? "AWS SigV4" : field.place()) + ")";
@@ -131,7 +140,7 @@ public record SessionTake(List<Value> values, AuthState taken, List<String> prob
                     + " Add one there, such as cookie sid = {{auth.sid}}.");
         }
 
-        AuthState taken = state(values.values(), old);
+        AuthState taken = state(values.values(), old, jar);
         AuthState next = auth.afterTaking(old, taken, provider);
         List<String> kept = named(next).keySet().stream().filter(key -> !values.containsKey(key) && !unread.containsKey(key)).toList();
         if (!kept.isEmpty()) {
@@ -144,15 +153,63 @@ public record SessionTake(List<Value> values, AuthState taken, List<String> prob
             notes.add("Auth Provider '" + provider.name() + "' can log in or refresh by itself: that replaces this session, and may"
                     + " end the one in the browser.");
         }
-        if (!values.isEmpty() && values.values().stream().allMatch(value -> value.value().equals(value.current()))) {
-            warnings.add("These values are stored already. If the target refuses them, pick a request sent after the new login:"
+        List<Value> session = session(values.values());
+        if (!values.isEmpty() && session.stream().allMatch(value -> value.value().equals(value.current()))) {
+            warnings.add((session.size() == values.size() ? "These values are" : String.join(", ", session.stream().map(Value::name).toList())
+                    + (session.size() == 1 ? " is" : " are")) + " stored already. If the target refuses them, pick a request sent after the new login:"
                     + " the Session Handler may have put the stored session into this one.");
         }
         expired(values.values(), now, warnings);
         all.stream().filter(other -> !other.id().equals(profile.id()) && !other.anonymous())
-                .forEach(other -> compare(values.values(), other, warnings));
+                .forEach(other -> compare(session, other, warnings));
         return new SessionTake(List.copyOf(values.values()), taken, List.copyOf(problems), List.copyOf(warnings),
                 List.copyOf(notes), next.expiresAtEpochMillis(), expiry(next.expiresAtEpochMillis(), provider));
+    }
+
+    /** Reads every cookie of the request for the "All cookies" rule; returns the user's jar with them, "" when it cannot. */
+    private static String allCookies(AuthInjectionRule rule, AuthState old, String pathAndQuery, List<String> headers, Map<String, Value> values,
+                                     List<String> problems, List<String> warnings, List<String> notes, long now) {
+        Map<String, String> cookies = CookieJar.pairs(headers);
+        String host = RequestSessionCapture.header(headers, "Host");
+        if (cookies.isEmpty() || host == null || host.isBlank()) {
+            problems.add("The request has no " + (cookies.isEmpty() ? "cookies" : "Host header") + " (rule '" + rule.name()
+                    + "'). Pick a request the logged-in browser sent to the application.");
+            return "";
+        }
+        CookieJar held = CookieJar.parse(old.variables().get(CookieJar.KEY)), jar = held.taken(host, headers);
+        // what this same request would have carried as the user until now
+        Map<String, String> current = CookieJar.pairs(held.apply(host, pathAndQuery, List.of(), name -> false, Set.of(), now).headers());
+        String site = "";
+        for (StateEntry cookie : StateEntry.cookies(CookieJar.EMPTY.taken(host, headers).text())) {
+            site = cookie.host();
+            put(values, Map.of(name(cookie), current.getOrDefault(cookie.key(), "")), problems, name(cookie), cookie.value(), "cookie " + cookie.key());
+            List<String> all = RequestSessionCapture.values(AuthInjectionLocation.COOKIE, "", headers, cookie.key());
+            if (all.size() > 1) {
+                warnings.add("The request has " + all.size() + " cookies named " + cookie.key() + ": '" + String.join("', '", all)
+                        + "'. The first is taken, the one a browser holds for the longest path.");
+            }
+        }
+        List<StateEntry> next = StateEntry.cookies(jar.text());
+        List<String> dropped = StateEntry.cookies(held.text()).stream().filter(cookie -> !cookie.deleted() && !cookies.containsKey(cookie.key())
+                && next.stream().noneMatch(cookie::sameCookie)).map(SessionTake::name).toList();
+        if (!dropped.isEmpty()) {
+            notes.add("The request does not carry " + String.join(", ", dropped) + ": dropped with the old session of " + site + ".");
+        }
+        notes.add("A request does not show the path, domain or end of a cookie: these are sent to every path of " + site + " and to no other host.");
+        return jar.text();
+    }
+
+    /** "cookie sid (app.test /admin)": a cookie of the jar where values are named. */
+    private static String name(StateEntry cookie) {
+        return "cookie " + cookie.key() + " (" + cookie.place() + ")";
+    }
+
+    /** The values that tell users apart: a language or tracking cookie does not, once another cookie is named like a session. */
+    private static List<Value> session(Collection<Value> values) {
+        java.util.function.Predicate<Value> named = value -> IDENTITY.isIdentityCookie(value.from().substring("cookie ".length()));
+        List<Value> cookies = values.stream().filter(value -> !value.name().startsWith("auth.")).toList();
+        return cookies.stream().noneMatch(named) ? List.copyOf(values)
+                : values.stream().filter(value -> value.name().startsWith("auth.") || named.test(value)).toList();
     }
 
     /** Whether a keep-alive or validate flow looks at the stored session before any login replaces it. */
@@ -260,19 +317,25 @@ public record SessionTake(List<Value> values, AuthState taken, List<String> prob
         return key.substring("auth.".length());
     }
 
-    /** Every stored value under the name templates use ({@code auth.token}, {@code auth.header.X}, {@code auth.cookie.sid}). */
+    /** Every stored value under the name templates use ({@code auth.token}, {@code auth.header.X}, {@code auth.cookie.sid}); a cookie jar's by cookie. */
     private static Map<String, String> named(AuthState state) {
-        Map<String, String> all = new LinkedHashMap<>();
-        state.variables().forEach((key, value) -> all.put("auth." + key, value));
+        Map<String, String> all = new LinkedHashMap<>(), variables = AuthState.withoutCookieJar(state.variables());
+        variables.forEach((key, value) -> all.put("auth." + key, value));
+        if (variables != state.variables()) {
+            StateEntry.cookies(state.variables().get(CookieJar.KEY)).stream().filter(cookie -> !cookie.deleted())
+                    .forEach(cookie -> all.put(name(cookie), cookie.value()));
+        }
         state.headers().forEach((key, value) -> all.put("auth.header." + key, value));
         state.cookies().forEach((key, value) -> all.put("auth.cookie." + key, value));
         return all;
     }
 
     /** The values where the profile holds them; a header or cookie it does not store itself becomes a variable. */
-    private static AuthState state(Collection<Value> values, AuthState old) {
+    private static AuthState state(Collection<Value> values, AuthState old, String jar) {
         Map<String, String> variables = new LinkedHashMap<>(), headers = new LinkedHashMap<>(), cookies = new LinkedHashMap<>();
+        if (jar != null) variables.put(CookieJar.KEY, jar);
         for (Value value : values) {
+            if (!value.name().startsWith("auth.")) continue; // in the jar
             String key = variable(value.name());
             if (key.startsWith("header.") && old.headers().containsKey(key.substring(7))) headers.put(key.substring(7), value.value());
             else if (key.startsWith("cookie.") && old.cookies().containsKey(key.substring(7))) cookies.put(key.substring(7), value.value());

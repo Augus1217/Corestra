@@ -172,7 +172,8 @@ public final class ProviderCardRenderer extends JComponent implements ListCellRe
             g.setColor(withAlpha(kindColor, UiTheme.isDark() ? 64 : 30));
             g.fillRoundRect(innerX, top, iconSize, iconSize, fh / 2, fh / 2);
             paintKind(g, kind, kindColor, innerX, top, iconSize);
-            hints.add(innerX, top, iconSize, iconSize, kindHint(kind));
+            hints.add(innerX, top, iconSize, iconSize, kind == Kind.COOKIE && provider.keepsCookies()
+                    ? "Sends all cookies of the session — read from its injection rules" : kindHint(kind));
 
             Rectangle toggle = toggleBounds(getWidth(), getHeight(), fh);
             if (!provider.archived()) ActorAvatar.paintSwitch(g, provider.enabled(), isEnabled(), toggle);

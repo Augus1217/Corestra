@@ -6,6 +6,7 @@ import dev.nquangit.corestra.ui.component.EnumLabels;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.ConditionalCells;
 import dev.nquangit.corestra.ui.component.AwsSigV4Form;
+import dev.nquangit.corestra.integration.SessionTake;
 import dev.nquangit.corestra.ui.component.EmptyHint;
 
 import dev.nquangit.corestra.util.UniqueLabels;
@@ -853,6 +854,16 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
 
     private JPanel buildStateTab() {
         stateTable.setFillsViewportHeight(true);
+        stateTable.getColumnModel().getColumn(1).setCellRenderer(new javax.swing.table.DefaultTableCellRenderer() {
+            @Override public Component getTableCellRendererComponent(JTable table, Object value, boolean selected, boolean focused, int row, int column) {
+                Component cell = super.getTableCellRendererComponent(table, value, selected, focused, row, column);
+                if (!selected) {
+                    int at = table.convertRowIndexToModel(row);
+                    cell.setForeground(isJarCookie(at) && stateEntry(at).deleted() ? UiPalette.muted() : table.getForeground());
+                }
+                return cell;
+            }
+        });
         JButton clearButton = StyledButton.danger("Clear state");
         clearButton.addActionListener(event -> clearSelectedState());
         undoButton.setToolTipText("Undo the last state edit");
@@ -861,7 +872,9 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
         RowActions actions = RowActions.on(stateTable)
                 .add("Add value…", this::addStateEntry)
                 .edit("Edit…", this::editStateEntry)
-                .copy("Copy placeholder", row -> stateEntry(row).placeholder())
+                .copy("Copy placeholder", row -> isJarCookie(row) ? stateEntry(row).key() + "=" + stateEntry(row).value() : stateEntry(row).placeholder())
+                .shownAs(() -> stateTable.getSelectedRow() >= 0 && isJarCookie(stateTable.convertRowIndexToModel(stateTable.getSelectedRow()))
+                        ? "Copy name=value" : "Copy placeholder")
                 .copyValue("Copy value", row -> stateEntry(row).value())
                 .add("Set expiry…", () -> expirySeconds.requestFocusInWindow()).group(dev.nquangit.corestra.ui.component.MenuGroup.EDIT)
                 .add("Undo last edit", this::undoStateEdit).group(dev.nquangit.corestra.ui.component.MenuGroup.EDIT)
@@ -950,11 +963,28 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
         return stateSnapshot.entries().get(modelRow);
     }
 
+    private boolean isJarCookie(int modelRow) {
+        return modelRow < stateSnapshot.entries().size() && stateEntry(modelRow).bucket() == StateEntry.Bucket.JAR_COOKIE;
+    }
+
+    private boolean hasJarCookies() {
+        return stateSnapshot.entries().stream().anyMatch(entry -> entry.bucket() == StateEntry.Bucket.JAR_COOKIE);
+    }
+
+    /** "session", "until 2026-12-27 15:00" or "ended …". */
+    private static String cookieEnd(StateEntry cookie) {
+        return cookie.endsAt() == 0L ? "session"
+                : (cookie.endsAt() > System.currentTimeMillis() ? "until " : "ended ") + SessionTake.time(cookie.endsAt());
+    }
+
     private void addStateEntry() {
         SessionProfile profile = profileList.getSelectedValue();
         if (profile == null) return;
-        StateEntry.Bucket bucket = profile.usesLinkedAuthProfile() ? StateEntry.Bucket.VARIABLE : StateEntry.Bucket.VALUE;
-        showStateEntryDrawer(profile, new StateEntry(bucket, "", ""), "Add value", added -> {
+        // a new cookie starts at the host of the others: "every host" is a choice, not a default
+        StateEntry blank = sessionManager.showsCookies(profile) ? new StateEntry(StateEntry.Bucket.JAR_COOKIE, "", "").cookie("", "",
+                stateSnapshot.entries().stream().map(StateEntry::host).filter(host -> !host.isEmpty()).findFirst().orElse(""), "/", 0L)
+                : new StateEntry(profile.usesLinkedAuthProfile() ? StateEntry.Bucket.VARIABLE : StateEntry.Bucket.VALUE, "", "");
+        showStateEntryDrawer(profile, blank, "Add value", added -> {
             List<StateEntry> entries = new ArrayList<>(stateSnapshot.entries());
             entries.add(added);
             saveState(profile, entries, stateSnapshot.expiresAt());
@@ -995,19 +1025,42 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
     /** One drawer for adding or editing a stored value; Save applies it, closing discards it. */
     private void showStateEntryDrawer(SessionProfile profile, StateEntry current, String title, Consumer<StateEntry> save) {
         JComboBox<StateEntry.Bucket> bucket = new JComboBox<>(new StateEntry.Bucket[]{
-                StateEntry.Bucket.VARIABLE, StateEntry.Bucket.HEADER, StateEntry.Bucket.COOKIE});
+                StateEntry.Bucket.VARIABLE, StateEntry.Bucket.HEADER, sessionManager.showsCookies(profile)
+                        && current.bucket() != StateEntry.Bucket.COOKIE ? StateEntry.Bucket.JAR_COOKIE : StateEntry.Bucket.COOKIE});
         bucket.setSelectedItem(current.bucket());
         JTextField key = new JTextField(current.key(), 28);
         javax.swing.JTextArea value = new javax.swing.JTextArea(current.value(), 8, 48);
         value.setLineWrap(true);
-        JComponent fields = profile.usesLinkedAuthProfile() ? form("Type", bucket, "Key", key) : form("Key", key);
+        JTextField host = new JTextField(current.host(), 28), path = new JTextField(current.path(), 28);
+        JComponent fields = profile.usesLinkedAuthProfile() ? form("Type", bucket, "Key", key, "Host", host, "Path", path) : form("Key", key);
+        WrappedText about = new WrappedText("Host: app.test, .app.test with its subdomains, or empty for every host."
+                + (current.key().isEmpty() ? "" : current.deleted() ? " The server deleted this cookie; Save sends it again."
+                : current.endsAt() == 0L ? " It lasts as long as the session." : current.endsAt() > System.currentTimeMillis()
+                ? " It is sent until " + SessionTake.time(current.endsAt()) + "." : " It ended " + SessionTake.time(current.endsAt()) + "; Save sends it again."));
+        about.setForeground(UiPalette.muted());
+        Runnable showCookieFields = () -> {
+            boolean cookie = bucket.getSelectedItem() == StateEntry.Bucket.JAR_COOKIE;
+            for (Component part : fields.getComponents()) {
+                if (part == host.getParent() || part == path.getParent()
+                        || part instanceof JLabel label && (label.getLabelFor() == host || label.getLabelFor() == path)) part.setVisible(cookie);
+            }
+            about.setVisible(cookie);
+        };
+        showCookieFields.run();
+        bucket.addActionListener(event -> showCookieFields.run());
         JPanel body = new JPanel(new BorderLayout(0, 6));
         body.setBorder(BorderFactory.createEmptyBorder(8, 12, 10, 12));
-        body.add(fields, BorderLayout.NORTH);
+        JPanel top = new JPanel(new BorderLayout(0, 4));
+        top.add(fields, BorderLayout.NORTH);
+        top.add(about, BorderLayout.SOUTH);
+        body.add(top, BorderLayout.NORTH);
         JPanel valuePanel = new JPanel(new BorderLayout(0, 4));
         valuePanel.add(new JLabel("Value"), BorderLayout.NORTH);
         valuePanel.add(new JScrollPane(value), BorderLayout.CENTER);
         body.add(valuePanel, BorderLayout.CENTER);
+        InlineMessage refused = new InlineMessage(UiPalette.Tone.BAD, "", null, null);
+        refused.setVisible(false);
+        body.add(refused, BorderLayout.SOUTH);
         JButton saveButton = StyledButton.primary("Save");
         Drawer.Handle[] handle = new Drawer.Handle[1];
         saveButton.addActionListener(event -> {
@@ -1015,7 +1068,10 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
                     ? (StateEntry.Bucket) bucket.getSelectedItem() : StateEntry.Bucket.VALUE;
             StateEntry entry;
             try {
-                entry = new StateEntry(chosen, key.getText().strip(), value.getText());
+                entry = chosen == StateEntry.Bucket.JAR_COOKIE
+                        ? (current.bucket() == chosen ? current : new StateEntry(chosen, "", ""))
+                        .cookie(key.getText(), value.getText(), host.getText(), path.getText(), System.currentTimeMillis())
+                        : new StateEntry(chosen, key.getText().strip(), value.getText());
             } catch (IllegalArgumentException invalid) {
                 Toast.error(saveButton, invalid.getMessage());
                 return;
@@ -1025,12 +1081,22 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
                 Toast.warn(saveButton, "Select \"" + profile.name() + "\" in the list first, then Save");
                 return;
             }
+            if (chosen == StateEntry.Bucket.JAR_COOKIE) {
+                String problem = entry.key().isEmpty() ? "A cookie needs a name."
+                        : stateSnapshot.entries().stream().anyMatch(other -> !other.equals(current) && other.sameCookie(entry))
+                        ? "There is a cookie '" + entry.key() + "' for " + entry.place() + " already: edit that one." : entry.cookieProblem();
+                refused.setMessage(problem == null ? "" : "Not saved: " + problem);
+                refused.setVisible(problem != null);
+                body.revalidate();
+                if (problem != null) return;
+            }
             save.accept(entry);
             if (handle[0] != null) handle[0].dispose();
         });
         handle[0] = Drawer.open(stateTable, new Drawer.Spec(title + (current.key().isEmpty() ? "" : " · " + current.key()) + " · " + profile.name())
                 .body(body).footerButtons(saveButton).footerText("Nothing changes until Save")
                 .draft("session.state.value", () -> !key.getText().equals(current.key()) || !value.getText().equals(current.value())
+                        || !host.getText().equals(current.host()) || !path.getText().equals(current.path())
                         || bucket.getSelectedItem() != current.bucket() && profile.usesLinkedAuthProfile(), "Discard this value? It was not saved.")
                 .width(0.45, 420, 760));
     }
@@ -2079,13 +2145,20 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
 
     private void fillState(SessionProfile profile) {
         stateModel.setRowCount(0);
+        boolean cookiesBefore = hasJarCookies();
         stateSnapshot = sessionManager.stateSnapshot(profile.id()).orElse(new StateSnapshot(List.of(), 0L, 0L));
         String updated = formatStateUpdatedAt(stateSnapshot.updatedAt());
         for (StateEntry entry : stateSnapshot.entries()) {
+            if (entry.bucket() == StateEntry.Bucket.JAR_COOKIE) {
+                stateModel.addRow(new Object[]{entry.key(), entry.deleted() ? "deleted by the server" : entry.value(), updated,
+                        entry.bucket().label() + " · " + entry.place() + (entry.deleted() ? "" : " · " + cookieEnd(entry))});
+                continue;
+            }
             String key = entry.bucket() == StateEntry.Bucket.VALUE ? entry.key()
                     : entry.placeholder().substring(2, entry.placeholder().length() - 2);
             stateModel.addRow(new Object[]{key, entry.value(), updated, entry.bucket().label()});
         }
+        if (hasJarCookies() != cookiesBefore) stateTable.getColumnModel().getColumn(3).setPreferredWidth(cookiesBefore ? 75 : 330);
         long expiresAt = stateSnapshot.expiresAt();
         stateInfo.setText(stateSnapshot.updatedAt() <= 0L && stateSnapshot.entries().isEmpty() ? " "
                 : expiresAt == 0L ? "No expiry known"
