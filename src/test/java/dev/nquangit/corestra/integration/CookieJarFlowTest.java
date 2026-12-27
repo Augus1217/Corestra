@@ -571,4 +571,42 @@ class CookieJarFlowTest {
         catch (IOException impossible) { throw new IllegalStateException(impossible); }
         return bytes.toString(StandardCharsets.ISO_8859_1);
     }
+
+    // ── round 3 probes ──────────────────────────────────────────────────────
+
+    /** A wrong password; {@code between} runs after it, then a public page. */
+    private AuthFlowRunResult wrongPassword(FlowStep... between) {
+        server = request -> switch (request.method() + request.path()) {
+            case "GET/login" -> ok(" <input type=password>", "sid=anon1; Path=/");
+            case "POST/login" -> found("/login?error=1", "sid=anon2; Path=/");
+            case "GET/login?error=1" -> ok("Wrong password <input type=password>");
+            case "POST/collect" -> status(204);
+            default -> ok("Welcome to the shop");
+        };
+        List<FlowStep> steps = new ArrayList<>(List.of(step("form", "GET", "https://app.test/login", ""), password("https://app.test/login")));
+        steps.addAll(List.of(between));
+        steps.add(step("home", "GET", "https://app.test/home", ""));
+        return run(steps.toArray(FlowStep[]::new));
+    }
+
+    @Test void control() { assertFalse(wrongPassword().success()); }
+
+    @Test void aBeaconAfterAWrongPasswordIsNoSecondFactor() {
+        AuthFlowRunResult result = wrongPassword(step("beacon", "POST", "https://stats.test/collect", ""));
+        assertFalse(result.success(), "a wrong password counts as a login; warnings: " + warnings());
+    }
+
+    @Test void theChildFlowsRedirectReplacesTheParentsOldAnswer() {
+        stored.add(flow("child", FlowRuleSet.empty(), step("confirm", "POST", "https://app.test/portal/confirm", "")));
+        server = request -> switch (request.path()) {
+            case "/login" -> found("/portal?ts=1", "pre=1; Path=/");
+            case "/portal/confirm" -> found("/portal?ts=2");
+            case "/portal?ts=2" -> ok("welcome", "sid=REAL; Path=/");
+            default -> ok("half logged in");
+        };
+        AuthFlowRunResult result = run(password("https://app.test/login"), step("otp", "POST", "https://app.test/portal/otp", "")
+                        .withConditionActionRules(List.of(on("200", StepActionType.TRIGGER_FLOW, Map.of("flowId", "child")))),
+                step("portal", "GET", "https://app.test/portal?ts=0", ""));
+        assertTrue(result.extractedVariables().get(CookieJar.KEY).contains("sid=REAL"), requests.stream().map(HttpRequest::path).toList() + " " + result.success());
+    }
 }

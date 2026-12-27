@@ -240,4 +240,9 @@ public final class AccessTargetRequestPreparer {
     private static boolean isManual(AuthProfile authProfile) {
         return authProfile.manualAuth(); // manual and Anonymous profiles never log in
     }
+
+    /** The text of {@code actor}'s cookie jar as it is now, or as {@code actor} has it after another login. */
+    String cookies(AuthProfile actor) {
+        return csrf.cookies(actor.id(), actor.state().lastUpdatedAtEpochMillis(), actor.state().variables().get(dev.nquangit.corestra.http.cookie.CookieJar.KEY));
+    }
 }

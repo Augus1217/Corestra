@@ -1959,6 +1959,12 @@ public final class SessionManager {
                     "Session '" + profile.name() + "': " + lost + " (HTTP " + statusCode
                             + (takeAgain.isEmpty() ? "); retry policy is NO_RETRY" : "). " + takeAgain));
         }
+        String again = profile.id() + " " + rule;
+        if (redirected && clock.millis() - redirectLogins.getOrDefault(again, Long.MIN_VALUE / 2) < PAGE_OF_THE_APP_MILLIS) {
+            String message = "Session '" + profile.name() + "': no other login, the target redirects to " + rule + " right after one too";
+            log(CorestraLog.Level.WARN, source, message + ". If that page is part of the app, the session is fine; if not, the login does not help", details);
+            return new LiveAuthRecovery(LiveAuthRecovery.Outcome.POLICY_NO_RETRY, false, message);
+        }
         boolean resend = live.policy().allowsResend(request.method());
         String notResent = "not resent: " + request.method() + " is not in the resend methods of " + live.owner();
 
@@ -1995,6 +2001,7 @@ public final class SessionManager {
                                 + " failed: " + failure);
             }
             log(CorestraLog.Level.INFO, source, "Re-login succeeded", details);
+            if (redirected && !resend) redirectLogins.put(again, clock.millis()); // a resent request shows itself whether the login helped
             if (health.reloginSucceeded(profile.id(), clock.millis())) {
                 String problem = SessionHealth.MAX_RELOGINS_PER_WINDOW + " re-logins within a minute: " + (redirected
                         ? "the target may redirect to " + rule + " although the user is logged in"
@@ -2054,6 +2061,10 @@ public final class SessionManager {
         return !jar.names().isEmpty() && jar.names(host).isEmpty();
     }
 
+    /** When a redirect to a page last caused a login, per profile and page. */
+    private final ConcurrentHashMap<String, Long> redirectLogins = new ConcurrentHashMap<>();
+    private static final long PAGE_OF_THE_APP_MILLIS = 60_000L;
+
     /** The login page the target sent this session's request to; empty unless its provider keeps cookies. */
     private Optional<String> loginRedirect(SessionProfile profile, AuthProvider provider, LiveAuthRecovery.Request request, int status,
                                            Supplier<String> raw) {
@@ -2078,8 +2089,15 @@ public final class SessionManager {
         String named = sent.hasHeader("Host") ? sent.headerValue("Host") : sent.httpService().host();
         String host = authManager.cookieHost(profile.linkedAuthProfileId(), named, sent.httpService().host());
         AuthManager.Received received = authManager.receivedCookies(profile.linkedAuthProfileId(), login, sent.method(), host, sent.path(), answer.statusCode(), headers,
-                () -> "HTTP/1.1 " + answer.statusCode() + "\r\n" + String.join("\r\n", headers) + "\r\n\r\n" + answer.bodyToString());
-        if (!received.changed()) return "";
+                () -> "HTTP/1.1 " + answer.statusCode() + "\r\n" + String.join("\r\n", headers) + "\r\n\r\n" + answer.bodyToString(),
+                late -> cookiesChanged(profile, late));
+        cookiesChanged(profile, received);
+        return received.note();
+    }
+
+    private void cookiesChanged(SessionProfile profile, AuthManager.Received received) {
+        if (!received.changed()) return;
+        String profileId = profile.id();
         ReentrantLock lock = lockFor(profileId);
         if (lock.tryLock()) { // a login holds it while it runs, and brings the marker up to date itself
             try {
@@ -2089,7 +2107,6 @@ public final class SessionManager {
             }
         }
         notifyProfileChanged(new SessionProfileChangeEvent(profileId, SessionProfileChangeType.STATE_UPDATED));
-        return received.note();
     }
 
     /**
@@ -2729,7 +2746,8 @@ public final class SessionManager {
             id -> profileById(resolve(id)).filter(SessionProfile::usesLinkedAuthProfile).flatMap(this::linkedProvider).filter(AuthProvider::enabled)
                     .map(AuthProvider::csrf).orElseGet(dev.nquangit.corestra.http.csrf.CsrfFields::disabled),
             this::authenticationGeneration, this::linkedLogin, id -> profileById(id).map(SessionProfile::name).orElse("Session Handler"),
-            this::csrfActor, this::sessionReplaced, this::authManager, this::cookiesSent);
+            this::csrfActor, this::sessionReplaced, this::authManager, this::cookiesSent,
+            (actor, received) -> linkedProfileOf(actor).ifPresent(profile -> cookiesChanged(profile, received)));
 
     private AuthManager authManager() {
         return authManager;
@@ -2749,7 +2767,8 @@ public final class SessionManager {
         String[] line = request.requestLine().split(" ", 3);
         String host = request.headers().stream().filter(header -> header.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
                 .map(header -> header.substring(5).strip()).orElse(Objects.requireNonNullElse(request.defaultAuthority(), ""));
-        return CookieJar.pairs(CookieJar.parse(actor.state().variables().get(CookieJar.KEY)).apply(host, line.length > 1 ? line[1] : "/",
+        CookieJar cookies = CookieJar.parse(actor.state().variables().get(CookieJar.KEY));
+        return CookieJar.pairs(cookies.apply(cookies.host(host, request.defaultAuthority()), line.length > 1 ? line[1] : "/",
                 List.of(), name -> false, java.util.Set.of(), clock.millis()).headers());
     }
 

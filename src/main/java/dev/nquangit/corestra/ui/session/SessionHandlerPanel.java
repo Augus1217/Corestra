@@ -525,7 +525,9 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
         statePill.setToolTipText("State of the selected profile's session; results of actions appear as toasts");
         stateRefresh.setRepeats(false);
         addHierarchyListener(event -> {
-            if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0) refreshSelectedState();
+            if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) == 0) return;
+            stateOutdated = true;
+            refreshSelectedState();
         });
         statePill.addHierarchyListener(event -> {
             if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) == 0) return;
@@ -1114,8 +1116,8 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
         }
     }
 
-    /** The last saved edit, for Undo. */
-    private record StateEdit(String profileId, List<StateChange> changes, long expiryWas, long expiryNow) { }
+    /** The last saved edit, for Undo; {@code session} = the stored session it was made in ({@link dev.nquangit.corestra.session.SessionCsrf#epoch}). */
+    private record StateEdit(String profileId, List<StateChange> changes, long expiryWas, long expiryNow, long session) { }
 
     private void undoStateEdit() {
         SessionProfile profile = profileList.getSelectedValue();
@@ -1137,13 +1139,19 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
         new SwingWorker<SessionAuthenticationResult, Void>() {
             private final List<StateChange> made = new ArrayList<>();
             private final List<String> newer = new ArrayList<>();
-            private boolean replacedNewer;
+            private String overwrote = "";
             private long expiryWas;
             private long expiry;
+            private long session;
 
             /** Null = nothing left to undo. */
             @Override
             protected SessionAuthenticationResult doInBackground() {
+                session = sessionManager.csrf().epoch(profile.id());
+                if (undone != null && undone.session() != session) {
+                    newer.add("the session");
+                    return null;
+                }
                 StateSnapshot stored = sessionManager.stateSnapshot(profile.id()).orElse(new StateSnapshot(List.of(), 0L, 0L));
                 List<StateEntry> entries = new ArrayList<>(stored.entries());
                 for (StateChange change : changes) {
@@ -1154,7 +1162,7 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
                     }
                     int at = StateChange.indexOf(entries, change.was());
                     made.add(new StateChange(at < 0 ? null : entries.get(at), change.now()));
-                    replacedNewer |= !current && change.was() != null && change.now() != null;
+                    if (!current && change.was() != null) overwrote = change.now() == null ? "deleted" : "replaced";
                     if (at < 0 && change.now() != null) entries.add(change.now());
                     else if (at >= 0 && change.now() != null) entries.set(at, change.now());
                     else if (at >= 0) entries.remove(at);
@@ -1175,11 +1183,11 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
                         setStatus("Nothing undone: " + changed + " changed after the edit.");
                     } else if (result.succeeded()) {
                         long saved = result.profile().map(p -> p.state().expiresAtEpochMillis()).orElse(expiry);
-                        lastEdit = undone != null ? null : new StateEdit(profile.id(), made, expiryWas, saved);
+                        lastEdit = undone != null ? null : new StateEdit(profile.id(), made, expiryWas, saved, session);
                         setStatus(undone != null ? "Edit undone" + (newer.isEmpty() ? "." : ", except " + changed + ": changed after the edit.")
                                 : (saved == expiry ? "State saved." : "State saved. Expiry of the new values: "
                                 + (saved == 0L ? "not known." : dev.nquangit.corestra.integration.SessionTake.time(saved) + "."))
-                                + (replacedNewer ? " It replaced a value that changed meanwhile." : "")
+                                + (overwrote.isEmpty() ? "" : " It " + overwrote + " a value that changed meanwhile.")
                                 + sessionManager.endedJwtNote(profile).map(note -> " Note: " + note + ".").orElse("")
                                 + " Undo reverts it.");
                     } else {
@@ -2107,8 +2115,8 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
         quietly(() -> {
             nameField.setEnabled(!profile.isGeneral());
             formFields.forEach(field -> field.load(profile));
+            loadedProfileId = profile.id(); // first: an event from now on is about the state read next
             fillState(profile);
-            loadedProfileId = profile.id();
             updateFormControls();
             statusText = " ";
         });

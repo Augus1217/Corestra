@@ -25,8 +25,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -207,7 +210,7 @@ public final class AuthManager {
         return epoch == null ? 0 : epoch.get();
     }
 
-    /** How often a login, refresh or taken session replaced this actor's session; unlike the epoch it advances after the new state is stored. */
+    /** How often a login, refresh or taken session replaced this actor's session, or it was cleared; unlike the epoch it advances after the new state is stored. */
     public long storedSessions(String profileId) {
         var stored = storedSessions.get(profileId);
         return stored == null ? 0 : stored.get();
@@ -265,9 +268,10 @@ public final class AuthManager {
      * @param host host the request named, or was sent to ({@link #cookieHost})
      * @param target path and query it asked for
      * @param rawResponse status line and headers at least, the body for failure rules that read it
+     * @param later gets what the answer did when it had to wait for a login or keep-alive; the result is then {@link Received#NOTHING}
      */
-    public Received receivedCookies(String authProfileId, long login, String method, String host, String target, int status,
-                                    List<String> responseHeaders, java.util.function.Supplier<String> rawResponse) {
+    public Received receivedCookies(String authProfileId, long login, String method, String host, String target, int status, List<String> responseHeaders,
+                                    java.util.function.Supplier<String> rawResponse, java.util.function.Consumer<Received> later) {
         if (login < 0L || !CookieJar.sets(responseHeaders)) return Received.NOTHING;
         AuthProfile actor = accessRepository.authProfile(authProfileId).orElse(null);
         AuthProvider provider = keepingCookies(actor).orElse(null);
@@ -284,46 +288,70 @@ public final class AuthManager {
         String raw = Objects.requireNonNullElse(rawResponse.get(), "");
         boolean over = failures.isAuthFailure(provider, status, raw) || loginRedirect(actor, provider, host, target, status, raw).isPresent();
         ReentrantLock lock = locksByProfileId.computeIfAbsent(actor.id(), ignored -> new ReentrantLock());
+        // whoever has the lock first makes all changes that wait, in the order the answers came: an older cookie never replaces a newer one
+        String trace = LogTrace.current();
+        CompletableFuture<Received> done = new CompletableFuture<>();
+        Queue<Runnable> waiting = answers.computeIfAbsent(actor.id(), ignored -> new ConcurrentLinkedQueue<>());
+        waiting.add(() -> {
+            try (LogTrace.Scope scope = LogTrace.open(trace)) { done.complete(changeCookies(actor, provider, login, method, host, target, responseHeaders, over)); }
+            catch (RuntimeException failed) { done.completeExceptionally(failed); }
+        });
         if (!lockedAtOnce(lock)) { // Burp's response thread never waits for a login or keep-alive; of a login that succeeds the change is dropped
-            String trace = LogTrace.current();
             Thread.ofVirtual().name("corestra-cookies").start(() -> {
                 lock.lock();
-                try (LogTrace.Scope scope = LogTrace.open(trace)) { changeCookies(actor, provider, login, method, host, target, responseHeaders, over); }
+                runAll(waiting, lock);
+                try (LogTrace.Scope scope = LogTrace.open(trace)) { later.accept(done.join()); }
+                catch (RuntimeException failed) {
+                    CorestraLog.error(CorestraLog.Area.AUTH, actor.name(), "The cookies of an answer were not kept: " + method + " " + target, CorestraLog.describe(failed));
+                }
             });
             return Received.NOTHING;
         }
-        return changeCookies(actor, provider, login, method, host, target, responseHeaders, over);
+        runAll(waiting, lock);
+        return done.join();
     }
 
-    /** With the actor lock held, which it gives back. */
+    /** Cookies of answers that wait for the actor lock, oldest first, per actor. */
+    private final ConcurrentHashMap<String, Queue<Runnable>> answers = new ConcurrentHashMap<>();
+
+    private static void runAll(Queue<Runnable> waiting, ReentrantLock held) {
+        try {
+            for (Runnable next = waiting.poll(); next != null; next = waiting.poll()) next.run();
+        } finally {
+            held.unlock();
+        }
+    }
+
+    /** Same, for a caller that shows nothing of it. */
+    public Received receivedCookies(String authProfileId, long login, String method, String host, String target, int status,
+                                    List<String> responseHeaders, java.util.function.Supplier<String> rawResponse) {
+        return receivedCookies(authProfileId, login, method, host, target, status, responseHeaders, rawResponse, received -> { });
+    }
+
+    /** With the actor lock held. */
     private Received changeCookies(AuthProfile actor, AuthProvider provider, long login, String method, String host, String target,
                                    List<String> responseHeaders, boolean over) {
-        ReentrantLock lock = locksByProfileId.get(actor.id());
         boolean[] changed = {false}, session = {false}, ended = {false};
-        try {
-            cookieUpdates.merge(actor.id(), 1L, Long::sum); // before and after: whoever read the old cookies has an older count, whenever they compare
-            updateState(actor.id(), old -> {
-                String text = old.variables().getOrDefault(CookieJar.KEY, "");
-                if (text.isBlank() || storedSessions(actor.id()) != login) return old;
-                long now = clock.millis();
-                CookieJar before = CookieJar.parse(text), after = before.received(host, target, responseHeaders, now);
-                if (after.equals(before)) return old;
-                if (over) { // a refused request gets a stranger's cookies: only that it ended this session counts
-                    if (!after.lostSession(before, now) || old.expiresAtEpochMillis() <= now) return old;
-                    changed[0] = true;
-                    return new AuthState(old.variables(), old.headers(), old.cookies(), now, now);
-                }
+        cookieUpdates.merge(actor.id(), 1L, Long::sum); // before and after: whoever read the old cookies has an older count, whenever they compare
+        updateState(actor.id(), old -> {
+            String text = old.variables().getOrDefault(CookieJar.KEY, "");
+            if (text.isBlank() || storedSessions(actor.id()) != login) return old;
+            long now = clock.millis();
+            CookieJar before = CookieJar.parse(text), after = before.received(host, target, responseHeaders, now);
+            if (after.equals(before)) return old;
+            if (over) { // a refused request gets a stranger's cookies: only that it ended this session counts
+                if (!after.lostSession(before, now) || old.expiresAtEpochMillis() <= now) return old;
                 changed[0] = true;
-                session[0] = !after.sameSession(before);
-                ended[0] = after.lostSession(before, now);
-                LinkedHashMap<String, String> variables = new LinkedHashMap<>(old.variables());
-                variables.put(CookieJar.KEY, after.text());
-                return new AuthState(variables, old.headers(), old.cookies(), cookieExpiry(provider, old.expiresAtEpochMillis(), before, after, now), now);
-            });
-            cookieUpdates.merge(actor.id(), 1L, Long::sum);
-        } finally {
-            lock.unlock();
-        }
+                return new AuthState(old.variables(), old.headers(), old.cookies(), now, now);
+            }
+            changed[0] = true;
+            session[0] = !after.sameSession(before);
+            ended[0] = after.lostSession(before, now);
+            LinkedHashMap<String, String> variables = new LinkedHashMap<>(old.variables());
+            variables.put(CookieJar.KEY, after.text());
+            return new AuthState(variables, old.headers(), old.cookies(), cookieExpiry(provider, old.expiresAtEpochMillis(), before, after, now), now);
+        });
+        cookieUpdates.merge(actor.id(), 1L, Long::sum);
         if (!session[0]) return changed[0] ? new Received(true, "") : Received.NOTHING;
         boolean read = List.of("GET", "HEAD", "OPTIONS").contains(method.toUpperCase(java.util.Locale.ROOT));
         String by = " by the answer to " + method + " " + target.split("[?#]", 2)[0];
@@ -678,6 +706,8 @@ public final class AuthManager {
             AuthProfile updated = new AuthProfile(profile.id(), profile.name(), profile.role(), profile.providerId(),
                     profile.credentials(), next, profile.enabled(), profile.totpReuse(), profile.archived());
             accessRepository.saveAuthProfile(updated);
+            if (next.variables().isEmpty() && next.headers().isEmpty() && next.cookies().isEmpty()) // cleared: what belonged to that session is over
+                storedSessions.computeIfAbsent(id, ignored -> new AtomicLong()).incrementAndGet();
             return Optional.of(updated);
         } finally {
             lock.unlock();

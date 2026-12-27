@@ -194,12 +194,12 @@ final class TargetSender {
     }
 
     /** Whether cookies are all that identifies the actor, and {@code request} carries none of them. */
-    private static boolean sentWithoutSession(AuthProfile actor, AuthProvider provider, StoredRequestTemplate request) {
+    private boolean sentWithoutSession(AuthProfile actor, AuthProvider provider, StoredRequestTemplate request) {
         if (!provider.keepsCookies() || !actor.state().headers().isEmpty() || !actor.state().cookies().isEmpty()
                 || provider.injectionRules().stream().anyMatch(rule -> rule.enabled() && rule.location() != dev.nquangit.corestra.auth.AuthInjectionLocation.COOKIE_JAR)) return false;
-        var jar = dev.nquangit.corestra.http.cookie.CookieJar.parse(actor.state().variables().get(dev.nquangit.corestra.http.cookie.CookieJar.KEY));
-        return java.util.Collections.disjoint(dev.nquangit.corestra.http.cookie.CookieJar.pairs(request.headerLines()).keySet(), jar.names(request.host()).isEmpty()
-                ? jar.names() : jar.names(request.host()));
+        var jar = dev.nquangit.corestra.http.cookie.CookieJar.parse(preparer.cookies(actor)); // as it is now: an earlier step may have renamed the session's cookie
+        String named = request.headerLines().stream().filter(line -> line.regionMatches(true, 0, "Host:", 0, 5)).findFirst().map(line -> line.substring(5).strip()).orElse(request.host());
+        return java.util.Collections.disjoint(dev.nquangit.corestra.http.cookie.CookieJar.pairs(request.headerLines()).keySet(), jar.sessionNames(jar.host(named, request.host())));
     }
 
     static String rawResponse(HttpResponse response) {

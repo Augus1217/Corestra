@@ -72,6 +72,8 @@ public final class FlowCookies {
     // shortcut: known names, for a step captured without the redirect that led to it; add the app's own when one is missing
     private static final Pattern ONE_TIME = Pattern.compile("(?i)code|state|nonce|ticket|relaystate|saml\\w*|sig|signature|ts|timestamp|hash|login_hint"
             + "|execution|tab_id|client-request-id|[\\w.-]*(token|session|csrf|xsrf|challenge|verifier)[\\w.-]*");
+    /** A second factor, or what a single sign-on hands over, as a field of a form or JSON body. */
+    private static final Pattern CODE_FIELD = Pattern.compile("(?i)(?<![\\w.-])(?:[\\w.-]*(?:code|otp|pin|mfa|2fa)|saml\\w*|assertion|ticket|(?:id|access|auth|login|sso)[_-]?token)\"?\\s*[=:]");
     private static final Pattern ERROR = Pattern.compile("(?i)\\b(error|invalid|incorrect|wrong|failed|failure|denied)\\b(?!\"\\s*:\\s*(null|false|\"\"|0|\\[]))");
     private static final IdentityScrubber IDENTITY = new IdentityScrubber();
     private static final CookieInjector COOKIES = new CookieInjector();
@@ -132,6 +134,11 @@ public final class FlowCookies {
         } catch (IllegalArgumentException notStoredAsBase64) { return false; }
     }
 
+    /** Whether the body of a request has a field for a second factor or a value that works once. */
+    public static boolean sendsCode(StoredRequestTemplate request) {
+        return CODE_FIELD.matcher(request.body()).find();
+    }
+
     private record Server(boolean secure, String host, int port) {
         private String authority() { return port == (secure ? 443 : 80) ? host : host + ":" + port; }
 
@@ -173,7 +180,7 @@ public final class FlowCookies {
     private String credentialStep, judged;
     private CookieJar beforeCredentials;
     private Page credentialPage;
-    /** A later step sent something and got no error: the page after the credentials asked for the next factor. */
+    /** A later step sent the next factor, or got another session for what it sent: the page after the credentials asked for it. */
     private boolean wentOn;
 
     /** @param sendsCredentials whether a step of a flow sends the user's credentials */
@@ -322,15 +329,18 @@ public final class FlowCookies {
      */
     String received(FlowStep step, HttpRequest request, HttpResponse response, String sni, Map<String, String> variables,
                     Function<HttpRequest, HttpResponse> send) {
-        if (sendsCredentials.test(frames.getFirst().flow, step)) {
+        CookieJar before = jar;
+        boolean credentials = sendsCredentials.test(frames.getFirst().flow, step);
+        if (credentials) {
             credentialStep = step.name();
             judged = step.id();
             if (beforeCredentials == null) beforeCredentials = jar;
             wentOn = false;
-        } else if (credentialStep != null && !request.method().equalsIgnoreCase("GET") && response.statusCode() < 400) {
-            wentOn = true;
         }
         String followed = followAll(step, request, response, sni, variables, send);
+        if (!credentials && credentialPage != null && !request.method().equalsIgnoreCase("GET") && response.statusCode() < 400
+                && here(request).server().host().equals(credentialPage.address().server().host())
+                && (sendsCode(step.requestTemplate()) || !jar.sameSession(before))) wentOn = true;
         if (step.id().equals(judged)) credentialPage = lastPage;
         Page end = lastPage;
         frames.forEach(frame -> frame.answered.replaceAll((id, answer) -> answer.end() != null ? answer
@@ -363,7 +373,7 @@ public final class FlowCookies {
             Later later = laterStep(step, to, repeats ? request.method() : "GET", variables);
             if (later != null) later.frame().redirectedTo.put(later.step().id(), to.target());
             if (later != null && later.now()) {
-                frames.getFirst().answered.remove(later.step().id()); // an older redirect got it: this one is new
+                later.frame().answered.remove(later.step().id()); // an older redirect got it: this one is new
                 leave(step, later.step(), to);
                 return done;
             }

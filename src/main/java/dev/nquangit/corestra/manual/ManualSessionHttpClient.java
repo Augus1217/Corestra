@@ -218,7 +218,7 @@ public final class ManualSessionHttpClient implements HttpClient {
     /** The session's own CSRF tokens go in before its rules, as in live traffic. */
     private HttpRequest csrf(String profileId, HttpRequest request, List<dev.nquangit.corestra.flow.rule.InjectRule> rules, ExecutionContext context) {
         var before = new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " " + request.httpVersion(),
-                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString());
+                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString(), csrfHost(request));
         boolean sending = !context.metadata().containsKey(dev.nquangit.corestra.flow.execution.StepExecutor.RENDER_ONLY_STEP);
         var applied = manager.csrf().apply(profileId, csrfHost(request), before, rules, false, sending);
         if (sending) run(context).csrf = dev.nquangit.corestra.session.SessionCsrf.shown(applied);
@@ -255,6 +255,7 @@ public final class ManualSessionHttpClient implements HttpClient {
             SessionInjectionPlan plan = manager.prepareScopedSession(id, traffic);
             var sent = HttpRequestMutationAdapter.message(request);
             var again = injections.apply(plan.rules(), Map.of(), sent);
+            if (run.tokens != null) again = run.tokens.paired(again);
             return again.requestLine().equals(sent.requestLine()) && again.headers().equals(sent.headers())
                     && again.body().equals(sent.body()) ? plan : null;
         } catch (RuntimeException noSession) { return null; }

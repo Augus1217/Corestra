@@ -218,9 +218,29 @@ public final class CookieJar {
         return cookies.stream().filter(cookie -> cookie.goesTo(to, cookie.path)).map(Cookie::name).collect(Collectors.toSet());
     }
 
-    /** Whose cookies a request carries: those of the host it is {@code connected} to, also when a test {@code named} another one in its Host header; of that one while the first has none (an IP address). */
+    /**
+     * Whose cookies a request carries: those of the host it is {@code connected} to, also when a test {@code named} another one in its
+     * Host header; of that one when the first misses its session (an IP address, the server behind the app's name).
+     */
     public String host(String named, String connected) {
-        return connected == null || connected.isBlank() || names(connected).isEmpty() ? named : connected;
+        if (connected == null || connected.isBlank()) return named;
+        List<Cookie> here = session(connected, 0L), there = session(named, 0L);
+        return here.isEmpty() && there.isEmpty() ? names(connected).isEmpty() ? named : connected
+                : there.size() > here.size() && there.containsAll(here) ? named : connected;
+    }
+
+    /** The session cookies that belong to {@code host}, on any path. */
+    private List<Cookie> session(String host, long now) {
+        String to = bare(Objects.requireNonNullElse(host, ""));
+        return sessionCookies(now).filter(cookie -> cookie.goesTo(to, cookie.path)).toList();
+    }
+
+    /** Names of the cookies that say who the user is on {@code host}, deleted ones too; on any host when none belongs to it. */
+    public Set<String> sessionNames(String host) {
+        String to = bare(host);
+        CookieJar own = new CookieJar(cookies.stream().filter(cookie -> cookie.goesTo(to, cookie.path)).toList());
+        Set<String> names = own.sessionNames(Long.MIN_VALUE); // every end is later
+        return names.isEmpty() ? sessionNames(Long.MIN_VALUE) : names;
     }
 
     /** Names of the cookies that say who the user is. */

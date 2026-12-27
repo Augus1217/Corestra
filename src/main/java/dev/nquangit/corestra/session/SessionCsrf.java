@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
@@ -40,15 +41,18 @@ public final class SessionCsrf implements ActorCsrf {
     private final BiPredicate<String, Long> replaced;
     private final Supplier<AuthManager> auths;
     private final BiFunction<String, MutableHttpRequest, Map<String, String>> jar;
+    private final BiConsumer<String, AuthManager.Received> changed;
     private final InjectionService injections = new InjectionService();
     private final Map<String, Held> held = new ConcurrentHashMap<>();
 
     /** {@code fields}, {@code generation}, {@code epoch} and {@code names} answer per Session profile id, {@code actors} and
      * {@code replaced} (whether another session replaced the state updated then) per Auth Profile id. {@code auths} (may give null) keeps
-     * the cookies of answers, {@code jar} = those a Session profile's cookie jar sends with a request, empty without one. */
+     * the cookies of answers, {@code jar} = those a Session profile's cookie jar sends with a request, empty without one;
+     * {@code changed} hears what an answer did to the cookies of an Auth Profile. */
     SessionCsrf(Function<String, CsrfFields> fields, ToLongFunction<String> generation, ToLongFunction<String> epoch, Function<String, String> names,
                 Function<String, Actor> actors, BiPredicate<String, Long> replaced, Supplier<AuthManager> auths,
-                BiFunction<String, MutableHttpRequest, Map<String, String>> jar) {
+                BiFunction<String, MutableHttpRequest, Map<String, String>> jar, BiConsumer<String, AuthManager.Received> changed) {
+        this.changed = changed;
         this.auths = auths;
         this.jar = jar;
         this.replaced = replaced;
@@ -77,19 +81,22 @@ public final class SessionCsrf implements ActorCsrf {
         CsrfFields config = fields.apply(profileId);
         List<String> headers = request.headers().stream()
                 .filter(line -> !line.regionMatches(true, 0, KEEP_HEADER + ":", 0, KEEP_HEADER.length() + 1)).toList();
-        if (headers.size() < request.headers().size()) return new CsrfTokens.Applied(
-                new MutableHttpRequest(request.requestLine(), headers, request.body(), request.defaultAuthority()), List.of(),
-                config.enabled() ? List.of("fields sent as written (" + KEEP_HEADER + ")") : List.of(), List.of(), List.of(), Map.of());
+        BiPredicate<InjectRule.Target, String> ruled = (target, name) -> rules.stream().anyMatch(rule -> rule.writeStrategy() == InjectRule.WriteStrategy.OVERWRITE
+                && (rule.target() == target && name.equalsIgnoreCase(rule.targetSelector())
+                || target == InjectRule.Target.REQUEST_COOKIE && rule.target() == InjectRule.Target.REQUEST_HEADER
+                && "cookie".equalsIgnoreCase(rule.targetSelector())));
+        if (headers.size() < request.headers().size()) {
+            Map<String, String> written = CsrfTokens.cookies(headers); // the token of a double submit is in a cookie too, which the jar would replace
+            written.keySet().retainAll(jar.apply(profileId, request).keySet());
+            written.keySet().removeIf(name -> !CsrfFields.pairedCookie(name) || ruled.test(InjectRule.Target.REQUEST_COOKIE, name));
+            return new CsrfTokens.Applied(new MutableHttpRequest(request.requestLine(), headers, request.body(), request.defaultAuthority()), List.of(),
+                    config.enabled() ? List.of("fields sent as written (" + KEEP_HEADER + ")") : List.of(), List.of(), List.of(), written);
+        }
         if (!config.enabled()) return new CsrfTokens.Applied(request, List.of(), List.of(), List.of(), List.of(), Map.of());
         CsrfTokens tokens = held(profileId, generation.applyAsLong(profileId)).tokens();
         Map<String, String> kept = jar.apply(profileId, request);
         tokens.cookies(config, host, target(request), kept);
-        CsrfTokens.Applied applied = tokens.apply(config, host, request,
-                (target, name) -> rules.stream().anyMatch(rule -> rule.writeStrategy() == InjectRule.WriteStrategy.OVERWRITE
-                        && (rule.target() == target && name.equalsIgnoreCase(rule.targetSelector())
-                        || target == InjectRule.Target.REQUEST_COOKIE && rule.target() == InjectRule.Target.REQUEST_HEADER
-                        && "cookie".equalsIgnoreCase(rule.targetSelector()))),
-                kept, browser, sending);
+        CsrfTokens.Applied applied = tokens.apply(config, host, request, ruled, kept, browser, sending);
         if (!sending) return applied;
         String line = request.requestLine();
         if (!applied.replaced().isEmpty()) CorestraLog.info(CorestraLog.Area.SESSION, names.apply(profileId),
@@ -180,14 +187,15 @@ public final class SessionCsrf implements ActorCsrf {
         long login = generation.applyAsLong(actor.profileId());
         Held held = held(actor.profileId(), login);
         CsrfTokens tokens = held.tokens();
-        tokens.cookies(actor.fields(), host, target(request), jar.apply(actor.profileId(), request));
+        Map<String, String> kept = jar.apply(actor.profileId(), request);
+        tokens.cookies(actor.fields(), host, target(request), kept);
         MutableHttpRequest fitted = request;
         List<String> replaced = List.of(), notes = List.of(), doubts = List.of();
         Map<String, String> oldCookies = CsrfTokens.cookies(captured.headers()), cookies = CsrfTokens.cookies(request.headers());
         if (!old.isEmpty()) {
             CsrfTokens.Applied applied = tokens.apply(new CsrfFields(true, old.stream().map(CsrfTokens.Field::name).toList()), host, request,
                     (where, selector) -> where == InjectRule.Target.REQUEST_COOKIE ? cookies.containsKey(selector)
-                            && !cookies.get(selector).equals(oldCookies.get(selector)) : old.stream().noneMatch(field -> field.where() == where
+                            && !cookies.get(selector).equals(oldCookies.get(selector)) && !cookies.get(selector).equals(kept.get(selector)) : old.stream().noneMatch(field -> field.where() == where
                             && field.selector().equals(selector)), false, false);
             fitted = applied.request();
             replaced = applied.replaced();
@@ -227,8 +235,13 @@ public final class SessionCsrf implements ActorCsrf {
     public String received(Fit fit, int status, List<String> headers, String body) {
         AuthManager auth = auths.get();
         String[] line = fit.request().requestLine().split(" ", 3);
-        String note = auth == null || fit.login() < 0 ? "" : auth.receivedCookies(fit.actor(), fit.login(), line[0],
-                auth.cookieHost(fit.actor(), hostNamed(fit), fit.host()), target(fit.request()), status, headers, () -> raw(status, headers, body)).note();
+        String note = "";
+        if (auth != null && fit.login() >= 0) {
+            AuthManager.Received received = auth.receivedCookies(fit.actor(), fit.login(), line[0], auth.cookieHost(fit.actor(), hostNamed(fit), fit.host()),
+                    target(fit.request()), status, headers, () -> raw(status, headers, body), late -> changed.accept(fit.actor(), late));
+            changed.accept(fit.actor(), received);
+            note = received.note();
+        }
         if (fit.session().isEmpty()) return note;
         if (!fit.replaced().isEmpty()) CorestraLog.info(CorestraLog.Area.SESSION, names.apply(fit.session()),
                 "CSRF token replaced: " + String.join(", ", fit.replaced()),

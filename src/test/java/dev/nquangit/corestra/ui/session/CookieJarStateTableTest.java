@@ -305,4 +305,111 @@ class CookieJarStateTableTest {
     private static void edt(Runnable work) throws Exception {
         SwingUtilities.invokeAndWait(work);
     }
+
+    /** What an Access, Shadow or Watch answer does: it goes to the user's tokens and cookies without the Session Handler. */
+    private void accessAnswer(String value) {
+        var request = new dev.nquangit.corestra.http.inject.InjectionService.MutableHttpRequest("GET / HTTP/1.1", List.of("Host: app.test"), "");
+        var fit = manager.csrf().fit("bob", access.authProfile("bob").orElseThrow().state().lastUpdatedAtEpochMillis(), "app.test", request, request);
+        manager.csrf().received(fit, 200, List.of("Set-Cookie: sid=" + value + "; Path=/"), "");
+        assertTrue(cookies().contains("sid=" + value), cookies());
+    }
+
+    @Test
+    void anAccessAnswerReachesTheOpenStateTab() throws Exception {
+        accessAnswer("two");
+        until(() -> "two".equals(shown("sid")));
+    }
+
+    @Test
+    void anAccessAnswerIsThereWhenTheTabIsShownAgain() throws Exception {
+        edt(host::removeNotify);
+        accessAnswer("two");
+        edt(host::addNotify);
+        until(() -> "two".equals(shown("sid")));
+    }
+
+    @Test
+    void undoAfterClearBringsNothingBackSilently() throws Exception {
+        long hour = now.get() + 3_600_000;
+        edt(() -> expiry(hour));
+        until(() -> panel.statusText().startsWith("State saved"));
+        select("sid");
+        edt(() -> call("deleteStateEntries"));
+        until(() -> panel.statusText().startsWith("State saved") && !cookies().contains("sid"));
+        manager.run(bob, dev.nquangit.corestra.session.SessionAction.CLEAR);
+        edt(() -> call("undoStateEdit"));
+        until(() -> !panel.statusText().startsWith("Saving"));
+        var state = access.authProfile("bob").orElseThrow().state();
+        assertEquals("", cookies(), panel.statusText() + " | expires " + state.expiresAtEpochMillis() + " | would be sent: " + state.variables());
+    }
+
+    @Test
+    void deletingACookieThatChangedMeanwhileIsSaid() throws Exception {
+        edt(host::removeNotify);
+        answer("sid", "two");
+        select0("sid");
+        edt(() -> call("deleteStateEntries"));
+        until(() -> panel.statusText().startsWith("State saved"));
+        assertTrue(panel.statusText().contains("changed meanwhile"), panel.statusText() + " | " + cookies());
+    }
+
+    private void select0(String key) throws Exception {
+        edt(() -> {
+            for (int row = 0; row < table.getRowCount(); row++) if (key.equals(table.getValueAt(row, 0))) table.setRowSelectionInterval(row, row);
+        });
+    }
+
+    @Test
+    void undoOfADeleteAfterAnotherLoginBringsNoOldCookieBack() throws Exception {
+        select("lang");
+        edt(() -> call("deleteStateEntries"));
+        until(() -> panel.statusText().startsWith("State saved"));
+        manager.takeSession("bob", new AuthState(Map.of(CookieJar.KEY, "sid=NEWLOGIN; Domain=app.test; HostOnly; Path=/"), Map.of(), Map.of(), 0L, now.get()), "test");
+        edt(() -> call("undoStateEdit"));
+        until(() -> !panel.statusText().startsWith("Saving"));
+        assertEquals("sid=NEWLOGIN", cookies(), panel.statusText());
+    }
+
+    @Test
+    void aProviderWithoutTheJarEditsUndoesAndRefreshes() throws Exception {
+        AuthProvider jar = access.authProvider("p").orElseThrow();
+        access.saveAuthProvider(new AuthProvider("p", "App", "", true, "login", "", "", List.of(new AuthInjectionRule("h", "H", true,
+                AuthInjectionLocation.HEADER, "Authorization", "Bearer {{auth.token}}", AuthInjectionMode.OVERRIDE)), List.of(), List.of(),
+                jar.fallbackPolicy(), jar.targetRetryPolicy(), 3_600L, AuthKeepAliveConfig.disabled()));
+        manager.takeSession("bob", new AuthState(Map.of("token", "t1", "other", "o1"), Map.of("X-A", "1"), Map.of(), now.get() + 900_000, now.get()), "test");
+        until(() -> "t1".equals(shown("auth.token")));
+        long expiry = access.authProfile("bob").orElseThrow().state().expiresAtEpochMillis();
+        AuthState before = access.authProfile("bob").orElseThrow().state();
+        select0("auth.token");
+        edt(() -> call("editStateEntry"));
+        fill("t1", "t2");
+        save();
+        until(() -> panel.statusText().startsWith("State saved"));
+        assertEquals("t2", access.authProfile("bob").orElseThrow().state().variables().get("token"));
+        edt(() -> call("undoStateEdit"));
+        until(() -> panel.statusText().equals("Edit undone."));
+        AuthState after = access.authProfile("bob").orElseThrow().state();
+        assertEquals(before.variables(), after.variables());
+        assertEquals(before.headers(), after.headers());
+        assertEquals(expiry, after.expiresAtEpochMillis());
+    }
+
+    @Test
+    void severalRowsDeletedAndUndone() throws Exception {
+        edt(() -> table.selectAll());
+        edt(() -> call("deleteStateEntries"));
+        until(() -> panel.statusText().startsWith("State saved"));
+        assertEquals("", cookies());
+        edt(() -> call("undoStateEdit"));
+        until(() -> panel.statusText().equals("Edit undone."));
+        assertEquals("sid=one lang=vi", cookies());
+    }
+
+    @Test
+    void anotherProfileKeepsNoStaleRows() throws Exception {
+        edt(() -> panel.selectProfile(dev.nquangit.corestra.session.SessionProfile.GENERAL_ID));
+        answer("sid", "two");
+        edt(() -> panel.selectProfile(bob));
+        edt(() -> assertEquals("two", shown("sid")));
+    }
 }
