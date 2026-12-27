@@ -82,6 +82,15 @@ class CookieJarNamesTest {
         org.junit.jupiter.api.Assertions.assertTrue(micros < 1_000, micros + " us per request");
     }
 
+    @Test
+    void aRuleThatNamesOneCookieWinsOverTheJarWhateverTheirOrder() {
+        AuthInjectionRule own = new AuthInjectionRule("own", "sid", true, AuthInjectionLocation.COOKIE, "sid", "own", AuthInjectionMode.OVERRIDE);
+        AuthProvider mixed = new AuthProvider("mixed", "Mixed", "", true, "login", "", "", List.of(own, provider.injectionRules().getFirst()),
+                List.of(), List.of(), AuthFallbackPolicy.LOGIN_ONLY, AuthRetryPolicy.LOGIN_AND_RETRY_ONCE, 3_600L, AuthKeepAliveConfig.disabled());
+        assertEquals(List.of("Cookie: sid=own"), new InjectionService().apply(new AuthInjectionRuleRenderer().render(access.authProfile("bob").orElseThrow(), mixed),
+                Map.of(), new MutableHttpRequest("GET /me HTTP/1.1", List.of("Host: app.test"), "")).headers().stream().filter(line -> line.startsWith("Cookie")).toList());
+    }
+
     private void user(String id, String providerId, String jar) {
         access.saveAuthProfile(new AuthProfile(id, id, "USER", providerId, Map.of(),
                 new AuthState(Map.of(CookieJar.KEY, jar), Map.of(), Map.of(), 0L, 1L), true));

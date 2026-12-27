@@ -129,7 +129,7 @@ public final class ActorSockets implements AutoCloseable {
 
         @Override
         public void answered(byte[] response) {
-            preparer.received(upgrade, response);
+            if (upgrade.login() >= 0) preparer.received(upgrade, response); // only for the actor's cookies: CSRF tokens come from HTTP answers
         }
 
         @Override

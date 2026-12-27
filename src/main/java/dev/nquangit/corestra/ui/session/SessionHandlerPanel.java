@@ -129,7 +129,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -153,6 +152,8 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
     private static final int INJECTION_TOOLS_COLUMN = 6;
     private static final int INJECTION_VALUE_COLUMN = 3;
     private static final int EXTRACTION_TOOLS_COLUMN = 8;
+    /** Hidden column of the State table: tells its rows apart, so that a refresh keeps the selection. */
+    private static final int STATE_ID = 4;
     private static final DateTimeFormatter STATE_UPDATED_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z");
 
@@ -204,12 +205,11 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
     private ProjectSettingsRepository settingsRepository;
     private final DefaultTableModel injectionModel = injectionTableModel();
     private final DefaultTableModel extractionModel = extractionTableModel();
-    private final DefaultTableModel stateModel = nonEditableModel("Key", "Value", "Updated", "Type");
+    private final DefaultTableModel stateModel = nonEditableModel("Key", "Value", "Updated", "Type", "Id");
     private final JLabel stateInfo = new JLabel(" ");
     private final WrappedText stateSharedNote = new WrappedText("");
     private StateSnapshot stateSnapshot = new StateSnapshot(List.of(), 0L, 0L);
-    private StateSnapshot undoSnapshot;
-    private String undoProfileId = "";
+    private StateEdit lastEdit;
     private final JTable criteriaTable = EnumLabels.install(new JTable(criteriaModel));
     private final UndoSlot scopeUndo = new UndoSlot();
     private final UndoSlot injectionUndo = new UndoSlot();
@@ -235,6 +235,10 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
     private final Map<String, String> running = new HashMap<>();
     /** While shown: minutes left and retry countdowns pass, and a user or provider may be switched off elsewhere. */
     private final javax.swing.Timer pillClock = new javax.swing.Timer(5_000, event -> refreshPills());
+    /** At most four state refreshes a second under traffic, none while hidden. */
+    private final javax.swing.Timer stateRefresh = new javax.swing.Timer(250, event -> refreshSelectedState());
+    /** The shown profile's stored state changed since the last refresh. */
+    private volatile boolean stateOutdated;
     private final JPanel injectionCards = new JPanel(new CardLayout());
     private final JPanel extractionCards = new JPanel(new CardLayout());
     private final List<WrappedText> linkedRuleNotes = new ArrayList<>();
@@ -244,7 +248,6 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
     private final JButton runAuthButton = StyledButton.neutral("Run Auth Now");
     private final JButton actionsButton = StyledButton.neutral("▾");
     private final Consumer<SessionProfileChangeEvent> profileChangeListener = this::handleProfileChange;
-    private final AtomicBoolean stateRefreshQueued = new AtomicBoolean();
     private boolean refreshing;
     private final WrappedText archivedNote = new WrappedText("");
     private final WrappedText orderHint = new WrappedText("");
@@ -266,7 +269,7 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
     /** The same with the profile's name, read when the extension unloads (not on the EDT). */
     private volatile String unsavedNote = "";
     private ToIntBiFunction<String, String[]> ask = this::askUser;
-    private String loadedProfileId = "";
+    private volatile String loadedProfileId = "";
     private final FormField nameForm = new FormField("Name", SessionProfile::name, nameField::getText,
             profile -> nameField.setText(profile.name()));
     private final FormField linkForm = new FormField("Auth source",
@@ -313,7 +316,6 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
             startupForm);
     /** Hidden while linked (the provider's rules and policy apply): they never block a save, and a save drops them. */
     private final List<FormField> standaloneOnly = List.of(liveForm, failureRulesForm, injectionForm, extractionForm);
-    private volatile String queuedStateRefreshProfileId = "";
 
     /**
      * Creates a Session Handler panel.
@@ -521,6 +523,10 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
         actionsButton.addActionListener(event -> showActionMenu(actionsButton, 0, actionsButton.getHeight()));
         actionsButton.setToolTipText("Login, refresh, validate, keep-alive or expire this session on demand.");
         statePill.setToolTipText("State of the selected profile's session; results of actions appear as toasts");
+        stateRefresh.setRepeats(false);
+        addHierarchyListener(event -> {
+            if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0) refreshSelectedState();
+        });
         statePill.addHierarchyListener(event -> {
             if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) == 0) return;
             if (statePill.isShowing()) { refreshPills(); pillClock.start(); } else pillClock.stop();
@@ -854,16 +860,17 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
 
     private JPanel buildStateTab() {
         stateTable.setFillsViewportHeight(true);
-        stateTable.getColumnModel().getColumn(1).setCellRenderer(new javax.swing.table.DefaultTableCellRenderer() {
-            @Override public Component getTableCellRendererComponent(JTable table, Object value, boolean selected, boolean focused, int row, int column) {
-                Component cell = super.getTableCellRendererComponent(table, value, selected, focused, row, column);
-                if (!selected) {
-                    int at = table.convertRowIndexToModel(row);
-                    cell.setForeground(isJarCookie(at) && stateEntry(at).deleted() ? UiPalette.muted() : table.getForeground());
-                }
-                return cell;
+        stateTable.getColumnModel().removeColumn(stateTable.getColumnModel().getColumn(STATE_ID));
+        javax.swing.table.DefaultTableCellRenderer cutText = AccessTables.cutText(false);
+        javax.swing.table.TableCellRenderer cells = (table, value, selected, focused, row, column) -> {
+            Component cell = cutText.getTableCellRendererComponent(table, value, selected, focused, row, column);
+            if (!selected) {
+                int at = table.convertRowIndexToModel(row);
+                cell.setForeground(table.convertColumnIndexToModel(column) == 1 && isJarCookie(at) && stateEntry(at).deleted() ? UiPalette.muted() : table.getForeground());
             }
-        });
+            return cell;
+        };
+        for (int column = 0; column < STATE_ID; column++) stateTable.getColumnModel().getColumn(column).setCellRenderer(cells);
         JButton clearButton = StyledButton.danger("Clear state");
         clearButton.addActionListener(event -> clearSelectedState());
         undoButton.setToolTipText("Undo the last state edit");
@@ -985,9 +992,7 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
                 stateSnapshot.entries().stream().map(StateEntry::host).filter(host -> !host.isEmpty()).findFirst().orElse(""), "/", 0L)
                 : new StateEntry(profile.usesLinkedAuthProfile() ? StateEntry.Bucket.VARIABLE : StateEntry.Bucket.VALUE, "", "");
         showStateEntryDrawer(profile, blank, "Add value", added -> {
-            List<StateEntry> entries = new ArrayList<>(stateSnapshot.entries());
-            entries.add(added);
-            saveState(profile, entries, stateSnapshot.expiresAt());
+            saveState(profile, List.of(new StateChange(null, added)), null, null);
         });
     }
 
@@ -997,29 +1002,15 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
         if (profile == null || row < 0) return;
         int index = stateTable.convertRowIndexToModel(row);
         StateEntry current = stateEntry(index);
-        showStateEntryDrawer(profile, current, "Edit value", edited -> {
-            List<StateEntry> entries = new ArrayList<>(stateSnapshot.entries());
-            int at = entries.indexOf(current); // the table may have refreshed while the drawer was open
-            if (at < 0) {
-                Toast.warn(stateTable, "The value changed meanwhile; added as a new value");
-                entries.add(edited);
-            } else {
-                entries.set(at, edited);
-            }
-            saveState(profile, entries, stateSnapshot.expiresAt());
-        });
+        showStateEntryDrawer(profile, current, "Edit value",
+                edited -> saveState(profile, List.of(new StateChange(current, edited)), null, null));
     }
 
     private void deleteStateEntries() {
         SessionProfile profile = profileList.getSelectedValue();
         if (profile == null || stateTable.getSelectedRowCount() == 0) return;
-        java.util.Set<Integer> removed = new java.util.HashSet<>();
-        for (int row : stateTable.getSelectedRows()) removed.add(stateTable.convertRowIndexToModel(row));
-        List<StateEntry> entries = new ArrayList<>();
-        for (int i = 0; i < stateSnapshot.entries().size(); i++) {
-            if (!removed.contains(i)) entries.add(stateSnapshot.entries().get(i));
-        }
-        saveState(profile, entries, stateSnapshot.expiresAt());
+        saveState(profile, java.util.Arrays.stream(stateTable.getSelectedRows())
+                .mapToObj(row -> new StateChange(stateEntry(stateTable.convertRowIndexToModel(row)), null)).toList(), null, null);
     }
 
     /** One drawer for adding or editing a stored value; Save applies it, closing discards it. */
@@ -1083,7 +1074,7 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
             }
             if (chosen == StateEntry.Bucket.JAR_COOKIE) {
                 String problem = entry.key().isEmpty() ? "A cookie needs a name."
-                        : stateSnapshot.entries().stream().anyMatch(other -> !other.equals(current) && other.sameCookie(entry))
+                        : stateSnapshot.entries().stream().anyMatch(other -> !other.sameCookie(current) && other.sameCookie(entry))
                         ? "There is a cookie '" + entry.key() + "' for " + entry.place() + " already: edit that one." : entry.cookieProblem();
                 refused.setMessage(problem == null ? "" : "Not saved: " + problem);
                 refused.setVisible(problem != null);
@@ -1105,39 +1096,90 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
     private void setStateExpiry(long expiresAt) {
         SessionProfile profile = profileList.getSelectedValue();
         if (profile == null) return;
-        saveState(profile, stateSnapshot.entries(), expiresAt);
+        saveState(profile, List.of(), expiresAt, null);
     }
+
+    /** One value of a state edit; {@code was} null = added, {@code now} null = deleted. */
+    private record StateChange(StateEntry was, StateEntry now) {
+        /** Whether {@code entries} still hold {@code was}, so that this change replaces nothing newer. */
+        boolean replacesNothingNewer(List<StateEntry> entries) {
+            int at = indexOf(entries, was), target = indexOf(entries, now);
+            return (target < 0 || target == at) && (was == null
+                    || at >= 0 && entries.get(at).value().equals(was.value()) && entries.get(at).deleted() == was.deleted());
+        }
+
+        static int indexOf(List<StateEntry> entries, StateEntry wanted) {
+            for (int i = 0; wanted != null && i < entries.size(); i++) if (entries.get(i).sameCookie(wanted)) return i;
+            return -1;
+        }
+    }
+
+    /** The last saved edit, for Undo. */
+    private record StateEdit(String profileId, List<StateChange> changes, long expiryWas, long expiryNow) { }
 
     private void undoStateEdit() {
         SessionProfile profile = profileList.getSelectedValue();
-        if (profile == null || undoSnapshot == null || !profile.id().equals(undoProfileId)) {
+        if (profile == null || lastEdit == null || !profile.id().equals(lastEdit.profileId())) {
             Toast.show(stateTable, "Nothing to undo");
             return;
         }
-        StateSnapshot previous = undoSnapshot;
-        saveState(profile, previous.entries(), previous.expiresAt());
+        saveState(profile, lastEdit.changes().stream().map(change -> new StateChange(change.now(), change.was())).toList(), null, lastEdit);
     }
 
-    private void saveState(SessionProfile profile, List<StateEntry> entries, long expiresAt) {
-        StateSnapshot before = stateSnapshot;
-        boolean undoing = undoSnapshot != null && entries.equals(undoSnapshot.entries()) && expiresAt == undoSnapshot.expiresAt();
+    /**
+     * Makes {@code changes} on top of the state stored now: traffic may have changed other values since the table was read.
+     *
+     * @param expiresAt new expiry, null = leave it
+     * @param undone the edit these changes take back, null for an edit; what changed since that edit stays
+     */
+    private void saveState(SessionProfile profile, List<StateChange> changes, Long expiresAt, StateEdit undone) {
         setStatus("Saving state...");
         new SwingWorker<SessionAuthenticationResult, Void>() {
+            private final List<StateChange> made = new ArrayList<>();
+            private final List<String> newer = new ArrayList<>();
+            private boolean replacedNewer;
+            private long expiryWas;
+            private long expiry;
+
+            /** Null = nothing left to undo. */
             @Override
             protected SessionAuthenticationResult doInBackground() {
-                return sessionManager.replaceState(profile.id(), entries, expiresAt, before.updatedAt());
+                StateSnapshot stored = sessionManager.stateSnapshot(profile.id()).orElse(new StateSnapshot(List.of(), 0L, 0L));
+                List<StateEntry> entries = new ArrayList<>(stored.entries());
+                for (StateChange change : changes) {
+                    boolean current = change.replacesNothingNewer(entries);
+                    if (undone != null && !current) {
+                        newer.add(change.was() == null ? change.now().key() : change.was().key());
+                        continue;
+                    }
+                    int at = StateChange.indexOf(entries, change.was());
+                    made.add(new StateChange(at < 0 ? null : entries.get(at), change.now()));
+                    replacedNewer |= !current && change.was() != null && change.now() != null;
+                    if (at < 0 && change.now() != null) entries.add(change.now());
+                    else if (at >= 0 && change.now() != null) entries.set(at, change.now());
+                    else if (at >= 0) entries.remove(at);
+                }
+                expiryWas = stored.expiresAt();
+                expiry = expiresAt != null ? expiresAt : undone != null && expiryWas == undone.expiryNow() ? undone.expiryWas() : expiryWas;
+                if (undone != null && made.isEmpty() && (!newer.isEmpty() || expiry == expiryWas)) return null;
+                return sessionManager.replaceState(profile.id(), entries, expiry, stored.updatedAt());
             }
 
             @Override
             protected void done() {
                 try {
                     SessionAuthenticationResult result = get();
-                    if (result.succeeded()) {
-                        undoSnapshot = undoing ? null : before;
-                        undoProfileId = profile.id();
-                        long expiry = result.profile().map(saved -> saved.state().expiresAtEpochMillis()).orElse(expiresAt);
-                        setStatus(undoing ? "Edit undone." : (expiry == expiresAt ? "State saved." : "State saved. Expiry of the new values: "
-                                + (expiry == 0L ? "not known." : dev.nquangit.corestra.integration.SessionTake.time(expiry) + "."))
+                    String changed = newer.isEmpty() ? "the expiry" : String.join(", ", newer);
+                    if (result == null) {
+                        lastEdit = null;
+                        setStatus("Nothing undone: " + changed + " changed after the edit.");
+                    } else if (result.succeeded()) {
+                        long saved = result.profile().map(p -> p.state().expiresAtEpochMillis()).orElse(expiry);
+                        lastEdit = undone != null ? null : new StateEdit(profile.id(), made, expiryWas, saved);
+                        setStatus(undone != null ? "Edit undone" + (newer.isEmpty() ? "." : ", except " + changed + ": changed after the edit.")
+                                : (saved == expiry ? "State saved." : "State saved. Expiry of the new values: "
+                                + (saved == 0L ? "not known." : dev.nquangit.corestra.integration.SessionTake.time(saved) + "."))
+                                + (replacedNewer ? " It replaced a value that changed meanwhile." : "")
                                 + sessionManager.endedJwtNote(profile).map(note -> " Note: " + note + ".").orElse("")
                                 + " Undo reverts it.");
                     } else {
@@ -1767,50 +1809,18 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
     }
 
     private void scheduleSelectedStateRefresh(String profileId) {
-        queuedStateRefreshProfileId = profileId == null ? "" : profileId;
-        if (stateRefreshQueued.compareAndSet(false, true)) {
-            SwingUtilities.invokeLater(this::drainQueuedStateRefresh);
-        }
+        if (profileId == null || !profileId.equals(loadedProfileId)) return;
+        stateOutdated = true;
+        if (isShowing()) stateRefresh.start(); // never restart(): steady traffic would starve it
     }
 
-    private void drainQueuedStateRefresh() {
-        String profileId = queuedStateRefreshProfileId;
-        queuedStateRefreshProfileId = "";
-        try {
-            refreshSelectedState(profileId);
-        } finally {
-            stateRefreshQueued.set(false);
-            if (!queuedStateRefreshProfileId.isBlank()) {
-                scheduleSelectedStateRefresh(queuedStateRefreshProfileId);
-            }
-        }
-    }
-
-    private void refreshSelectedState(String profileId) {
-        if (refreshing || profileId == null || profileId.isBlank() || !profileId.equals(loadedProfileId)) {
-            return;
-        }
-        SessionProfile latest = sessionManager.profiles().stream()
-                .filter(profile -> profile.id().equals(profileId))
-                .findFirst()
-                .orElse(null);
-        if (latest == null) {
-            return;
-        }
-        refreshing = true;
-        try {
-            for (int i = 0; i < profileListModel.size(); i++) {
-                if (profileListModel.get(i).id().equals(latest.id())) {
-                    profileListModel.set(i, latest);
-                    profileList.setSelectedIndex(i);
-                    break;
-                }
-            }
-            fillState(latest);
-            setStatus("State updated");
-        } finally {
-            refreshing = false;
-        }
+    private void refreshSelectedState() {
+        if (refreshing || !stateOutdated || !isShowing()) return;
+        stateOutdated = false;
+        SessionProfile latest = storedProfile(loadedProfileId);
+        if (latest == null) return;
+        updateProfileListElement(latest);
+        fillState(latest);
     }
 
     /** Reads the list again and shows {@code selectedId}, unless the open profile has unsaved edits: then it stays. */
@@ -1961,13 +1971,13 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
     }
 
     /**
-     * Reports the outcome of a user action. Routine notes ("Saved", "State updated", progress) stay silent; warnings,
+     * Reports the outcome of a user action. Routine notes ("Saved", progress) stay silent; warnings,
      * errors and action results appear as a toast, so long sentences are never cut off in a status line.
      */
     private void setStatus(String message) {
         statusText = message == null || message.isBlank() ? " " : message;
         String text = statusText;
-        if (text.isBlank() || text.equals("Saved") || text.equals("State updated") || text.endsWith("...")) return;
+        if (text.isBlank() || text.equals("Saved") || text.endsWith("...")) return;
         String lower = text.toLowerCase(java.util.Locale.ROOT);
         if (lower.startsWith("not saved") || lower.contains("failed") || lower.startsWith("cannot")
                 || lower.startsWith("state not saved")) {
@@ -2144,21 +2154,24 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
     }
 
     private void fillState(SessionProfile profile) {
-        stateModel.setRowCount(0);
-        boolean cookiesBefore = hasJarCookies();
+        boolean cookiesBefore = hasJarCookies(), other = !profile.id().equals(loadedProfileId);
+        if (other) stateModel.setRowCount(0); // a selection is of one profile's values
         stateSnapshot = sessionManager.stateSnapshot(profile.id()).orElse(new StateSnapshot(List.of(), 0L, 0L));
         String updated = formatStateUpdatedAt(stateSnapshot.updatedAt());
+        List<Object[]> rows = new ArrayList<>();
         for (StateEntry entry : stateSnapshot.entries()) {
-            if (entry.bucket() == StateEntry.Bucket.JAR_COOKIE) {
-                stateModel.addRow(new Object[]{entry.key(), entry.deleted() ? "deleted by the server" : entry.value(), updated,
-                        entry.bucket().label() + " · " + entry.place() + (entry.deleted() ? "" : " · " + cookieEnd(entry))});
-                continue;
-            }
-            String key = entry.bucket() == StateEntry.Bucket.VALUE ? entry.key()
-                    : entry.placeholder().substring(2, entry.placeholder().length() - 2);
-            stateModel.addRow(new Object[]{key, entry.value(), updated, entry.bucket().label()});
+            boolean cookie = entry.bucket() == StateEntry.Bucket.JAR_COOKIE;
+            rows.add(new Object[]{
+                    cookie || entry.bucket() == StateEntry.Bucket.VALUE ? entry.key()
+                            : entry.placeholder().substring(2, entry.placeholder().length() - 2),
+                    entry.deleted() ? "deleted by the server" : entry.value(), updated,
+                    entry.bucket().label() + (cookie ? " · " + entry.place() + (entry.deleted() ? "" : " · " + cookieEnd(entry)) : ""),
+                    entry.bucket() + "\n" + entry.key() + (cookie ? "\n" + entry.place() : "")});
         }
-        if (hasJarCookies() != cookiesBefore) stateTable.getColumnModel().getColumn(3).setPreferredWidth(cookiesBefore ? 75 : 330);
+        AccessTables.sync(stateModel, STATE_ID, rows);
+        stateModel.setRowCount(rows.size()); // lines of a jar that are no cookie may share an id
+        if (hasJarCookies() && (other || !cookiesBefore)) AccessTables.fit(stateTable, 0, 2, 3);
+        else if (cookiesBefore && !hasJarCookies()) AccessTables.widths(stateTable, 75, 75, 75, 75);
         long expiresAt = stateSnapshot.expiresAt();
         stateInfo.setText(stateSnapshot.updatedAt() <= 0L && stateSnapshot.entries().isEmpty() ? " "
                 : expiresAt == 0L ? "No expiry known"
@@ -2166,9 +2179,10 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
                 : "Expires " + formatStateUpdatedAt(expiresAt));
         stateSharedNote.setText(profile.usesLinkedAuthProfile()
                 ? "This is the linked Auth Profile's state: edits also apply to its Access Testing runs. The next login,"
-                + " refresh or live extract overwrites edited values."
+                + (sessionManager.showsCookies(profile) ? " refresh or live extract, or an answer that sets the cookie, overwrites edited values."
+                : " refresh or live extract overwrites edited values.")
                 : "The next login or extraction overwrites edited values.");
-        undoButton.setEnabled(undoSnapshot != null && profile.id().equals(undoProfileId));
+        undoButton.setEnabled(lastEdit != null && profile.id().equals(lastEdit.profileId()));
         updateStatePill();
     }
 
