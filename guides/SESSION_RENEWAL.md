@@ -145,7 +145,7 @@ Request capture từ Alice mang CSRF token của Alice. Gửi bằng Bob thì se
 - Post-check bị từ chối theo cách này cũng là REVIEW, trừ khi có assertion khớp nội dung response (`BODY_CONTAINS`, JSON…).
 - Trang chỉ lặp lại token đã capture thì không được tính là token của actor.
 - Manual profile không có Auth Provider nên không có **Token fields**: chỉ nhận ra các tên field phổ biến.
-- User đăng nhập lại trong lúc một Flow Target đang chạy: row là **REVIEW**, chạy lại là được.
+- User đăng nhập lại trong lúc row đang chạy mà request đích bị từ chối: row là **REVIEW**, chạy lại là được.
 - Để kết luận mà không cần token: thêm Deny Indicator khớp nội dung từ chối quyền của app, hoặc header `X-Corestra-Csrf: keep` vào
   template nếu bạn cố ý gửi đúng token đó.
 - Đường dẫn này đã nhận token đó một lần (2xx/3xx), nay lại từ chối: **REVIEW**, vì token có thể chỉ dùng một lần. Mở lại trang có token rồi chạy lại;

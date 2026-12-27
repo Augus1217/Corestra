@@ -221,7 +221,8 @@ public final class ManualSessionHttpClient implements HttpClient {
         if (plan == null || response == null || !manager.csrf().enabled(plan.profileId())) return;
         List<String> headers = response.headers().stream().map(h -> h.name() + ": " + h.value()).toList();
         manager.csrf().learn(plan.profileId(), plan.authenticationGeneration(), epoch, csrfHost(request), request.path(),
-                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), headers,
+                new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " HTTP/1.1",
+                        request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString()), headers,
                 dev.nquangit.corestra.http.csrf.CsrfTokens.readsBody(headers)
                         ? dev.nquangit.corestra.integration.HttpMessageSnapshots.response(response, List.of()).body() : "");
     }

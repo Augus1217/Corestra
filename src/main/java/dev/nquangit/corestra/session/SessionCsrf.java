@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.ToLongFunction;
 import java.util.stream.Collectors;
@@ -33,12 +34,15 @@ public final class SessionCsrf implements ActorCsrf {
     private final ToLongFunction<String> generation, epoch;
     private final Function<String, Actor> actors;
     private final Function<String, String> names;
+    private final BiPredicate<String, Long> replaced;
     private final InjectionService injections = new InjectionService();
     private final Map<String, Held> held = new ConcurrentHashMap<>();
 
-    /** {@code fields}, {@code generation}, {@code epoch} and {@code names} answer per Session profile id, {@code actors} per Auth Profile id. */
+    /** {@code fields}, {@code generation}, {@code epoch} and {@code names} answer per Session profile id, {@code actors} and
+     * {@code replaced} (whether another session replaced the state updated then) per Auth Profile id. */
     SessionCsrf(Function<String, CsrfFields> fields, ToLongFunction<String> generation, ToLongFunction<String> epoch, Function<String, String> names,
-                Function<String, Actor> actors) {
+                Function<String, Actor> actors, BiPredicate<String, Long> replaced) {
+        this.replaced = replaced;
         this.epoch = epoch;
         this.actors = actors;
         this.fields = fields;
@@ -101,26 +105,31 @@ public final class SessionCsrf implements ActorCsrf {
     }
 
     /**
-     * Remembers the tokens of a response to a request ({@code sent} = its header lines) of login {@code login}, made while {@code actorLogin}
+     * Remembers the tokens of a response to the request {@code sent} of login {@code login}, made while {@code actorLogin}
      * was the {@link #epoch}; one of an older login is ignored.
      */
-    public void learn(String profileId, long login, long actorLogin, String host, String target, List<String> sent, List<String> headers, String body) {
+    public void learn(String profileId, long login, long actorLogin, String host, String target, MutableHttpRequest sent, List<String> headers, String body) {
         CsrfFields config = fields.apply(profileId);
         if (!config.enabled() || generation.applyAsLong(profileId) != login) return;
         Held held = held(profileId, login);
         if (held.generation() != login || held.epoch() != actorLogin) return;
-        learn(profileId, held.tokens(), config, host, target, sent, Set.of(), headers, body);
+        learn(profileId, held.tokens(), config, host, target, sent, Set.of(), CsrfTokens.carried(config.names(), sent), headers, body);
     }
 
-    private void learn(String profileId, CsrfTokens tokens, CsrfFields config, String host, String target, List<String> sent, Set<String> foreign,
-                       List<String> headers, String body) {
-        Set<String> found = tokens.learn(config, host, target, sent, foreign, headers, body);
+    private void learn(String profileId, CsrfTokens tokens, CsrfFields config, String host, String target, MutableHttpRequest sent,
+                       Set<String> foreign, Set<String> carried, List<String> headers, String body) {
+        Set<String> found = tokens.learn(config, host, target, sent.headers(), foreign, carried, headers, body);
         if (!found.isEmpty()) CorestraLog.debug(CorestraLog.Area.SESSION, names.apply(profileId), "CSRF token received: "
                 + String.join(", ", found), () -> CorestraLog.details("Page", target, "Host", host));
     }
 
     @Override
-    public Fit fit(String actorId, String host, MutableHttpRequest captured, MutableHttpRequest request) {
+    public Fit fit(String actorId, long stateUpdatedAt, String host, MutableHttpRequest captured, MutableHttpRequest request) {
+        Fit fit = fit(actorId, host, captured, request);
+        return !fit.session().isEmpty() && replaced.test(actorId, stateUpdatedAt) ? fit.outdated() : fit;
+    }
+
+    private Fit fit(String actorId, String host, MutableHttpRequest captured, MutableHttpRequest request) {
         List<String> headers = request.headers().stream()
                 .filter(line -> !line.regionMatches(true, 0, KEEP_HEADER + ":", 0, KEEP_HEADER.length() + 1)).toList();
         if (headers.size() < request.headers().size()) return Fit.of(new MutableHttpRequest(request.requestLine(), headers, request.body()));
@@ -183,7 +192,7 @@ public final class SessionCsrf implements ActorCsrf {
         Held held = held(fit.session(), generation.applyAsLong(fit.session()));
         if (held.generation() != fit.generation() || held.epoch() != fit.epoch()) return;
         held.tokens().sent(fit.fields().names(), fit.request(), status);
-        learn(fit.session(), held.tokens(), fit.fields(), fit.host(), line.length > 1 ? line[1] : "/", fit.request().headers(), fit.foreign(), headers, body);
+        learn(fit.session(), held.tokens(), fit.fields(), fit.host(), line.length > 1 ? line[1] : "/", fit.request(), fit.foreign(), Set.of(), headers, body);
     }
 
     /** Whether the profile's Auth Provider replaces CSRF tokens. */

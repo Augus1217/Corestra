@@ -38,6 +38,7 @@ public final class AuthManager {
     private final ConcurrentHashMap<String, ReentrantLock> locksByProfileId = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AtomicLong> authenticationEpochs = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AtomicLong> storedSessions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> storedSessionTimes = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, KeepAliveBackoff> keepAliveBackoffs = new ConcurrentHashMap<>();
     private final AuthKeepAliveEvaluator keepAliveEvaluator;
     /** Last login/refresh attempt per actor (the epoch advance), for "why did authentication change". */
@@ -214,11 +215,19 @@ public final class AuthManager {
     private void stored(AuthState before, AuthProfile after) {
         accessRepository.saveAuthProfile(after);
         AuthState now = after.state();
-        if (!before.variables().equals(now.variables()) || !before.headers().equals(now.headers()) || !before.cookies().equals(now.cookies())) sessionStored(after.id());
+        if (!before.variables().equals(now.variables()) || !before.headers().equals(now.headers()) || !before.cookies().equals(now.cookies())) sessionStored(after);
     }
 
-    private void sessionStored(String profileId) {
-        storedSessions.computeIfAbsent(profileId, ignored -> new AtomicLong()).incrementAndGet();
+    private void sessionStored(AuthProfile now) {
+        storedSessions.computeIfAbsent(now.id(), ignored -> new AtomicLong()).incrementAndGet();
+        storedSessionTimes.put(now.id(), now.state().lastUpdatedAtEpochMillis());
+    }
+
+    /** Whether another session has replaced the state updated at {@code usedStateUpdatedAt}, which a longer run still sends. */
+    public boolean sessionReplaced(String profileId, long usedStateUpdatedAt) {
+        Long latest = storedSessionTimes.get(profileId);
+        return latest != null && usedStateUpdatedAt < latest // an older state stored since, by an import or Clear, is the session in use
+                && accessRepository.authProfile(profileId).filter(now -> now.state().lastUpdatedAtEpochMillis() != usedStateUpdatedAt).isPresent();
     }
 
     /** Why this actor's {@link #authenticationEpoch epoch} last advanced (which login/refresh, from which trace). */
@@ -594,7 +603,7 @@ public final class AuthManager {
                     "session taken from " + source, LogTrace.current(), clock.millis()));
             keepAliveBackoffs.remove(id);
             Optional<AuthProfile> after = updateState(id, old -> afterTaking(old, taken, provider));
-            sessionStored(id);
+            after.ifPresent(this::sessionStored);
             return after;
         } finally {
             lock.unlock();
@@ -928,7 +937,7 @@ public final class AuthManager {
         if (refresh.success()) {
             AuthProfile updated = updateAuthState(profile, provider, refresh.runResult());
             accessRepository.saveAuthProfile(updated);
-            sessionStored(profile.id());
+            sessionStored(updated);
             return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.REFRESHED,
                     refresh.reason(), updated, refresh.warnings());
         }
@@ -946,7 +955,7 @@ public final class AuthManager {
         if (refresh.success()) {
             AuthProfile updated = updateAuthState(profile, provider, refresh.runResult());
             accessRepository.saveAuthProfile(updated);
-            sessionStored(profile.id());
+            sessionStored(updated);
             return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.REFRESHED,
                     refresh.reason(), updated, refresh.warnings());
         }
@@ -964,7 +973,7 @@ public final class AuthManager {
         if (login.success()) {
             AuthProfile updated = updateAuthState(withoutLiveValues(profile, provider), provider, login.runResult());
             accessRepository.saveAuthProfile(updated);
-            sessionStored(profile.id());
+            sessionStored(updated);
             return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.LOGGED_IN,
                     login.reason(), updated, combined(priorMessages, login.warnings()));
         }

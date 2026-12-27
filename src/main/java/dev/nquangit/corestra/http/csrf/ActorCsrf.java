@@ -12,15 +12,16 @@ import java.util.Set;
 public interface ActorCsrf {
     /** Knows no tokens and judges nothing. */
     ActorCsrf NONE = new ActorCsrf() {
-        @Override public Fit fit(String actorId, String host, MutableHttpRequest captured, MutableHttpRequest request) { return Fit.of(request); }
+        @Override public Fit fit(String actorId, long stateUpdatedAt, String host, MutableHttpRequest captured, MutableHttpRequest request) { return Fit.of(request); }
         @Override public void received(Fit fit, int status, List<String> headers, String body) { }
     };
 
     /**
      * {@code request}, ready but for signing, with the actor's own newest token in every CSRF field that still has the value it has in
      * {@code captured} (the request as stored); a value a placeholder or a rule wrote stays. Uses up no token.
+     * {@code stateUpdatedAt} = of the actor's state that {@code request} was written with: the run may have started before its last login.
      */
-    Fit fit(String actorId, String host, MutableHttpRequest captured, MutableHttpRequest request);
+    Fit fit(String actorId, long stateUpdatedAt, String host, MutableHttpRequest captured, MutableHttpRequest request);
 
     /** The answer to a request made by {@link #fit}: its tokens count as sent, those in the answer are remembered for the same login. */
     void received(Fit fit, int status, List<String> headers, String body);
@@ -43,7 +44,7 @@ public interface ActorCsrf {
 
         /** This request, sent with a session that another login has replaced since. */
         public Fit outdated() {
-            return new Fit(request, replaced, "this user was logged in again while the flow ran, and its tokens are of the new login; run it again", "", "", null,
+            return new Fit(request, replaced, "this user was logged in again while this ran, and its tokens are of the new login; run it again", "", "", null,
                     Set.of(), 0, 0, host);
         }
 

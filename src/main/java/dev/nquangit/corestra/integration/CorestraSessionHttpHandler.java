@@ -757,7 +757,8 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                            java.util.function.Supplier<HttpMessageSnapshot> response) {
         if (!sessionManager.csrf().enabled(profileId)) return;
         List<String> headers = received.headers().stream().map(header -> header.name() + ": " + header.value()).toList();
-        sessionManager.csrf().learn(profileId, generation, epoch, csrfHost(context), requestPath(sent), headerLines(sent), headers,
+        sessionManager.csrf().learn(profileId, generation, epoch, csrfHost(context), requestPath(sent),
+                new MutableHttpRequest(sent.method() + " " + requestPath(sent) + " " + requestVersion(sent), headerLines(sent), sent.bodyToString()), headers,
                 CsrfTokens.readsBody(headers) ? response.get().body() : ""); // a download is not turned into text
     }
 

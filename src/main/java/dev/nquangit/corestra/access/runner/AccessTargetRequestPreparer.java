@@ -163,7 +163,7 @@ public final class AccessTargetRequestPreparer {
         }
         AuthState authState = authProfile.state();
         request = manualAuthApplier.apply(request, authState, store, renderMode);
-        ActorCsrf.Fit fit = csrf.fit(authProfile.id(), CsrfTokens.host(request.host(), request.port()),
+        ActorCsrf.Fit fit = csrf.fit(authProfile.id(), authState.lastUpdatedAtEpochMillis(), CsrfTokens.host(request.host(), request.port()),
                 message(dev.nquangit.corestra.auth.runtime.AuthInjectionRuleRenderer.identityScrubber(authProfile, authProvider).scrub(captured)), // what a rule writes is not captured
                 message(request));
         request = fitted(request, fit.request());

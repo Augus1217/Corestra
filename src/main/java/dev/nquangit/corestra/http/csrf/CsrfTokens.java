@@ -61,14 +61,14 @@ public final class CsrfTokens {
     private record Issued(Key first, String page, Set<String> names, boolean shared, boolean sent, Set<String> taken, boolean ok,
                           boolean again) { }
 
-    /** {@code foreign} = values never kept: another session's, which the page only repeats. */
-    private record Page(String host, String target, Set<String> foreign, Map<String, String> cookies, Map<String, String> values, Set<String> found,
-                        Set<String> read) { }
+    /** {@code foreign} = values never kept: another session's, which the page only repeats; {@code carried} = of the request, perhaps so. */
+    private record Page(String host, String target, Set<String> foreign, Set<String> carried, Map<String, String> cookies, Map<String, String> values,
+                        Set<String> found) { }
 
     /** One request being prepared. {@code browser} = the browser wrote it, so a token this session received is right. */
     private record Send(String host, String path, String method, boolean browser, Map<String, String> cookies,
                         BiPredicate<InjectRule.Target, String> ruled, List<InjectRule> rules, Set<String> used, List<String> replaced,
-                        List<String> kept, List<String> missing, List<String> doubts, Set<String> unknown) { }
+                        List<String> kept, List<String> missing, List<String> doubts) { }
 
     /** The request to send, what was replaced, left although it was sent before, and not possible (for people; all empty =
      * no CSRF field in it). {@code doubts} = why the server may refuse a token that was put in. */
@@ -85,8 +85,6 @@ public final class CsrfTokens {
     private final Set<String> reusable = new LinkedHashSet<>();
     /** Newest value per host + field name. */
     private final Map<String, String> latest = new HashMap<>();
-    /** Values sent in a field without being this session's as far as is known, with the path they were sent to, until its answer shows them. */
-    private final LinkedHashMap<String, String> unknown = new LinkedHashMap<>();
     /** Received values that so far were only in answers to a request that carried them: perhaps another user's, which the page repeats. */
     private final Set<String> echoed = new HashSet<>();
     /** Host + path of the last page that could not be read, and why. */
@@ -112,25 +110,22 @@ public final class CsrfTokens {
      * {@code sent} = header lines of the request that got it.
      */
     public Set<String> learn(CsrfFields fields, String host, String target, List<String> sent, List<String> headers, String body) {
-        return learn(fields, host, target, sent, Set.of(), headers, body);
+        return learn(fields, host, target, sent, Set.of(), Set.of(), headers, body);
     }
 
-    /** {@code foreign} = tokens of another user the request carried: a page that shows one again has not given it to this session. */
-    public synchronized Set<String> learn(CsrfFields fields, String host, String target, List<String> sent, Set<String> foreign, List<String> headers,
-                                          String body) {
-        Page page = read(fields, host, target, sent, foreign, headers, body);
-        unknown.keySet().removeAll(page.read());
-        return page.found();
-    }
-
-    private Page read(CsrfFields fields, String host, String target, List<String> sent, Set<String> foreign, List<String> headers, String body) {
+    /**
+     * {@code foreign} = tokens of another user the request carried: a page that shows one again has not given it to this session.
+     * {@code carried} = the {@link #carried} tokens of a request whose sender is not known to have written this session's own.
+     */
+    public synchronized Set<String> learn(CsrfFields fields, String host, String target, List<String> sent, Set<String> foreign, Set<String> carried,
+                                          List<String> headers, String body) {
         Set<String> wanted = fields.names().stream().flatMap(name -> CsrfFields.sources(name).stream()).collect(Collectors.toSet());
         Map<String, String> cookies = cookies(sent);
         headers.stream().filter(line -> line.regionMatches(true, 0, "Set-Cookie:", 0, 11))
                 .forEach(line -> cookie(cookies, line.substring(11).split(";", 2)[0]));
         cookies.entrySet().removeIf(cookie -> !CsrfFields.pairedCookie(cookie.getKey()) || !usable(cookie.getValue()));
         if (cookies.size() > 20) cookies.clear(); // no app has that many
-        Page page = new Page(key(host), target == null || target.isEmpty() ? "/" : target, foreign, cookies, new HashMap<>(), new LinkedHashSet<>(), new HashSet<>());
+        Page page = new Page(key(host), target == null || target.isEmpty() ? "/" : target, foreign, carried, cookies, new HashMap<>(), new LinkedHashSet<>());
         String type = "", encoding = "";
         for (String line : headers) {
             int colon = line.indexOf(':');
@@ -148,16 +143,16 @@ public final class CsrfTokens {
             String pair = headers.get(line).substring(headers.get(line).indexOf(':') + 1).split(";", 2)[0];
             put(page, new Key(page.host(), key(cookie), "", "", true), cookie, percentDecoded(pair.substring(pair.indexOf('=') + 1).strip()));
         });
-        if (body == null || body.isEmpty() || !readsBody(headers)) return page;
+        if (body == null || body.isEmpty() || !readsBody(headers)) return page.found();
         boolean json = type.contains("json");
         body = ContentDecoding.text(body, encoding);
         if (body.length() > (json ? MAX_JSON : MAX_HTML)) {
             unread = page.host() + path(target) + " was too large to read";
-            return page;
+            return page.found();
         }
         if (PACKED.matcher(encoding).find() && !TEXT.matcher(body).find()) {
             unread = page.host() + path(target) + " was " + encoding + "-compressed and could not be read";
-            return page;
+            return page.found();
         }
         if (json) {
             try { json(JSON.readTree(JSON_PREFIX.matcher(body).replaceFirst("")), wanted, page); }
@@ -165,7 +160,7 @@ public final class CsrfTokens {
         } else {
             html(body, wanted, page);
         }
-        return page;
+        return page.found();
     }
 
     /** Compressions {@link ContentDecoding} cannot undo; Burp usually has, then the body is plain text. */
@@ -325,8 +320,7 @@ public final class CsrfTokens {
                 : new Issued(known.first(), known.page(), Stream.concat(known.names().stream(), Stream.of(field)).limit(20).collect(Collectors.toSet()),
                         known.shared() || !known.first().equals(key), known.sent(), known.taken(), known.ok(),
                         known.again() || known.sent() && known.names().contains(field)));
-        page.read().add(value);
-        if (!path(page.target()).equals(unknown.get(value))) echoed.remove(value);
+        if (!page.carried().contains(value)) echoed.remove(value);
         else if (known == null) echoed.add(value);
         if (issued.size() > MAX_ISSUED) echoed.remove(issued.pollFirstEntry().getKey());
         page.found().add(name);
@@ -368,7 +362,7 @@ public final class CsrfTokens {
         Fields read = Fields.of(request);
         String body = read.body(), multipart = body;
         Send send = new Send(key(host), percentDecoded(read.target().split("#", 2)[0]), key(read.method()), browser, cookies(request.headers()), ruled,
-                new ArrayList<>(), new LinkedHashSet<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new HashSet<>());
+                new ArrayList<>(), new LinkedHashSet<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         for (String name : fields.names()) {
             for (Place place : read.places(name)) {
                 if (place.where() != null) use(send, name, place.values(), place.where(), place.selector());
@@ -381,11 +375,7 @@ public final class CsrfTokens {
                 }
             }
         }
-        if (sending) {
-            send.used().forEach(value -> sent(value, null, false));
-            send.unknown().forEach(value -> unknown.put(value, path(send.path())));
-            while (unknown.size() > MAX_TOKENS) unknown.pollFirstEntry();
-        }
+        if (sending) send.used().forEach(value -> sent(value, null, false));
         List<String> replaced = distinct(send.replaced()), kept = distinct(send.kept());
         if (send.rules().isEmpty() && multipart.equals(body)) return new Applied(request, replaced, kept, distinct(send.missing()), distinct(send.doubts()));
         RequestMutationResult result = injections.apply(send.rules(), Map.of(),
@@ -495,6 +485,12 @@ public final class CsrfTokens {
         return known != null && known.again() && known.taken().contains(path(path));
     }
 
+    /** Every token {@code request} carries, in its fields and CSRF cookies. */
+    public static Set<String> carried(List<String> names, MutableHttpRequest request) {
+        return Stream.concat(fields(names, request).stream().map(Field::value), cookies(request.headers()).entrySet().stream()
+                .filter(cookie -> CsrfFields.pairedCookie(cookie.getKey())).map(cookie -> percentDecoded(cookie.getValue()))).collect(Collectors.toSet());
+    }
+
     /** Tokens of the {@code captured} request that {@code request} still carries, in its fields and CSRF cookies, and this session never received. */
     public synchronized Set<String> foreign(List<String> names, MutableHttpRequest captured, MutableHttpRequest request) {
         Map<String, String> old = cookies(captured.headers());
@@ -561,7 +557,6 @@ public final class CsrfTokens {
             return null;
         }
         Issued known = issued.get(current);
-        if (known == null || echoed.contains(current)) send.unknown().add(current);
         // A token this session received and has not sent yet belongs to the page it came with: a newer page must not replace it.
         if (known != null && (send.browser() || !known.sent())) {
             send.used().add(current);

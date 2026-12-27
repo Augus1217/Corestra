@@ -553,8 +553,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   captured value (`CsrfTokens.captured`), nothing marked as sent; `received(fit, status, …)` after the answer marks, logs and learns (never a
   captured token the request still had, `Fit.foreign`), unless the login changed (generation + `AuthManager.storedSessions`: advances after a new state is
   stored, for keep-alive and validate only when values changed, so a failed login keeps the tokens and an Access login drops them for live traffic too; read `csrf().epoch` right after the session is prepared;
-  a flow target whose login changes midway = `Fit.outdated`: REVIEW, learns nothing). `Fit.stale` = still the
-  captured token and never received by this actor (a value only seen in the answer to a live request that carried it = `echoed`, not received), a guess from another form, its cookie missing, or already
+  a request written with a state that another login replaced since, `AuthManager.sessionReplaced`, = `Fit.outdated`: REVIEW, learns nothing). `Fit.stale` = still the
+  captured token and never received by this actor (a value only seen in answers to live requests that carried it, `CsrfTokens.carried`, = `echoed`, not received), a guess from another form, its cookie missing, or already
   taken once (2xx/3xx) in a checked field by this path and never shown again (`usedUp`; else a rerun reads OK and Retest "Fixed") → `access.evaluate.CsrfRefusal`: DENY→OK and ALLOW→SUSPICIOUS become REVIEW (not 401/404/5xx, not
   when a deny indicator other than status/absence matches; also with the switch off); `Fit.doubt` = warning (sent once already; old header on a read). Post-checks and 0-success limited races too.
   A CSRF field named `token` is kept by `IdentityScrubber.keeping`. Shadow `Result.csrf/unproven` → note / "CSRF?".

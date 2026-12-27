@@ -74,7 +74,7 @@ public final class ShadowPreparer implements ShadowEngine.Preparer {
         RequestMutationResult result = injections.apply(rules.stream().filter(rule -> !signs(rule)).toList(), Map.of(), captured);
         List<String> problems = new ArrayList<>(result.problems());
         RequestMutationResult bare = injections.apply(rules.subList(0, 1), Map.of(), captured); // stripped: what a rule writes is not captured
-        ActorCsrf.Fit fit = csrf.fit(actorId, CsrfTokens.host(original.host(), original.port()),
+        ActorCsrf.Fit fit = csrf.fit(actorId, profile.state().lastUpdatedAtEpochMillis(), CsrfTokens.host(original.host(), original.port()),
                 new InjectionService.MutableHttpRequest(bare.requestLine(), bare.headers(), bare.body(), original.authority()),
                 new InjectionService.MutableHttpRequest(result.requestLine(), result.headers(), result.body(), original.authority()));
         List<InjectRule> signing = rules.stream().filter(ShadowPreparer::signs).toList(); // after the last change

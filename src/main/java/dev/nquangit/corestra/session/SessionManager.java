@@ -2607,12 +2607,16 @@ public final class SessionManager {
             id -> profileById(resolve(id)).filter(SessionProfile::usesLinkedAuthProfile).flatMap(this::linkedProvider).filter(AuthProvider::enabled)
                     .map(AuthProvider::csrf).orElseGet(dev.nquangit.corestra.http.csrf.CsrfFields::disabled),
             this::authenticationGeneration, this::linkedLogin, id -> profileById(id).map(SessionProfile::name).orElse("Session Handler"),
-            this::csrfActor);
+            this::csrfActor, this::sessionReplaced);
 
     /** Session stored in the Auth Profile behind {@code profileId}; it also changes when Access Testing or Shadow logs that user in. */
     private long linkedLogin(String profileId) {
         String actor = profileById(profileId).map(SessionProfile::linkedAuthProfileId).orElse("");
         return actor.isEmpty() || authManager == null ? 0L : authManager.storedSessions(actor);
+    }
+
+    private boolean sessionReplaced(String authProfileId, long updatedAt) {
+        return authManager != null && authManager.sessionReplaced(authProfileId, updatedAt);
     }
 
     private SessionCsrf.Actor csrfActor(String authProfileId) {

@@ -650,8 +650,8 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
                     Section.of("Token fields", "One list for the whole app.", csrfNames),
                     buttonRow(common),
                     new WrappedText("Corestra never requests a page by itself: first open the page, or run the step that brings the token, with the "
-                            + "same user's session. Without a known token the field goes out as written, and the Log (live traffic, Manual Testing), the row "
-                            + "or replay says so when it is refused. Any other value "
+                            + "same user's session. Without a known token the field goes out as written, and the Log (live traffic, Manual Testing) says so; a row "
+                            + "or a replay says so when it is refused. Any other value "
                             + "in these fields is replaced, Intruder and Scanner payloads included. To send your own (a wrong or another "
                             + "user's token), add the request header " + dev.nquangit.corestra.session.SessionCsrf.KEEP_HEADER + ": keep; an "
                             + "empty value always stays. Works in live traffic, Manual Testing, Access Testing and Shadow replay (in the last two "

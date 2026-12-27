@@ -108,12 +108,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @ResourceLock("MontoyaObjectFactory")
 class CsrfAccessTest {
     private static final String FORM = "Content-Type: application/x-www-form-urlencoded";
+    /** Every login is later than the one before. */
+    private static final Clock LATER = new Clock() {
+        private final java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000);
+        @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+        @Override public Instant instant() { return Instant.ofEpochMilli(now.incrementAndGet()); }
+    };
     private static final Clock CLOCK = Clock.fixed(Instant.ofEpochMilli(1_000), ZoneOffset.UTC);
     private final List<HttpRequest> sent = Collections.synchronizedList(new ArrayList<>());
     private final InMemoryAccessRepository access = new InMemoryAccessRepository();
     private final SessionProfileRepository profiles = new SessionProfileRepository();
     private final CorestraLog log = new CorestraLog();
     private final List<FlowDefinition> teardowns = new ArrayList<>();
+    private static final InjectionService.MutableHttpRequest PLAIN = new InjectionService.MutableHttpRequest("GET /form HTTP/1.1", List.of(), "");
     private volatile String newSid;
     private volatile Function<HttpRequest, HttpResponse> server = request -> status(403, "");
     private MontoyaObjectFactory previous;
@@ -137,7 +145,7 @@ class CsrfAccessTest {
         ExtractionService extraction = new ExtractionService();
         InjectionService injection = new InjectionService();
         auth = new AuthManager(access, (flowId, actor, provider, env, purpose, mode) -> AuthFlowRunResult.executed(
-                true, "ok", 200, Map.of("sid", newSid == null ? actor.id() : newSid), "HTTP/1.1 200 OK\r\n\r\n", List.of()), new AuthRuleEvaluator(), CLOCK);
+                true, "ok", 200, Map.of("sid", newSid == null ? actor.id() : newSid), "HTTP/1.1 200 OK\r\n\r\n", List.of()), new AuthRuleEvaluator(), LATER);
         manager = new SessionManager(profiles, List::of, new FlowEngine(extraction, injection, request -> {
             throw new AssertionError("no standalone login");
         }), extraction, CLOCK, access, auth, new AuthInjectionRuleRenderer());
@@ -303,10 +311,31 @@ class CsrfAccessTest {
         var row = runner.run(row("bob", AccessTargetType.FLOW_TARGET, "ft", ExpectedResult.DENY, TeardownConfig.none()), access.snapshot(),
                 Map.of(), Map.of(), Map.of(), RenderMode.STRICT).result();
         assertEquals(Verdict.REVIEW, row.verdict());
-        assertTrue(row.reason().contains("this user was logged in again while the flow ran"), row.reason());
+        assertTrue(row.reason().contains("this user was logged in again while this ran"), row.reason());
 
         assertEquals(Verdict.REVIEW, run("bob", ExpectedResult.DENY, form("_token=alices")).verdict());
         assertEquals("_token=alices", sent.getLast().bodyToString(), "the page of the old session taught nothing");
+    }
+
+    @Test
+    void aPostCheckOfARowThatALoginOvertookTeachesNothing() {
+        access.saveTemplate(new AccessRequestTemplate("page", "Page", request("GET", "/form", ""), Set.of(), OperationMetadata.unknown(), "", "", "", true));
+        template(form("_token=alices"));
+        auth.ensureAuth("bob", "", Map.of(), RenderMode.STRICT);
+        server = request -> {
+            if (request.path().equals("/form")) return page("of-" + request.headerValue("Cookie"));
+            if (newSid == null) { newSid = "second"; login("bob"); }
+            return status(403, "");
+        };
+        AccessTestCase plain = row("bob", AccessTargetType.REQUEST_TEMPLATE, "t", ExpectedResult.DENY, TeardownConfig.none());
+        var check = new PostCheckRequest("p", "Page", true, "page", "", PostCheckAuthBinding.TARGET_ACTOR, "", "", List.of());
+        runner.run(new AccessTestCase(plain.id(), plain.name(), plain.targetType(), plain.templateId(), "", "", "", plain.setup(), plain.target(),
+                plain.expected(), "", List.of(), List.of(check), TeardownConfig.none(), true, RunStatus.PENDING, 0L), access.snapshot(), Map.of(), Map.of(), Map.of(),
+                RenderMode.STRICT);
+        assertTrue(sent.getLast().headerValue("Cookie").contains("sid=bob"), "the check still runs in the row's session");
+
+        assertEquals(Verdict.REVIEW, run("bob", ExpectedResult.DENY, form("_token=alices")).verdict());
+        assertEquals("_token=alices", sent.getLast().bodyToString());
     }
 
     @Test
@@ -325,10 +354,15 @@ class CsrfAccessTest {
     @Test
     void aCapturedTokenThatRepeaterSentAndThePageRepeatedIsNotTheActors() {
         var asBob = new InjectionService.MutableHttpRequest("POST /pay HTTP/1.1", List.of(FORM), "_token=alices");
-        manager.csrf().apply("bob", "api.test", asBob, List.of(), false, true);
-        manager.csrf().learn("bob", 0, manager.csrf().epoch("bob"), "api.test", "/pay", List.of(), List.of("Content-Type: text/html"),
-                "<form><input name=_token value=alices></form>");
-        assertEquals(Verdict.REVIEW, run("bob", ExpectedResult.DENY, form("_token=alices")).verdict());
+        for (int twice = 0; twice < 2; twice++) {
+            manager.csrf().learn("bob", 0, manager.csrf().epoch("bob"), "api.test", "/pay", asBob, List.of("Content-Type: text/html"),
+                    "<form><input name=_token value=alices></form>");
+        }
+        manager.csrf().learn("bob", 0, manager.csrf().epoch("bob"), "api.test", "/pay", new InjectionService.MutableHttpRequest("GET /pay HTTP/1.1",
+                List.of("Cookie: csrftoken=alices-cookie"), ""), List.of("Set-Cookie: csrftoken=alices-cookie"), "");
+        for (String token : List.of("alices", "alices-cookie")) {
+            assertEquals(Verdict.REVIEW, run("bob", ExpectedResult.DENY, form("_token=" + token)).verdict(), token);
+        }
 
         knows("bob", "alices"); // now a page showed it by itself
         assertEquals(Verdict.OK, run("bob", ExpectedResult.DENY, form("_token=alices")).verdict());
@@ -553,7 +587,7 @@ class CsrfAccessTest {
         provider(true, cookieRule());
         long before = manager.csrf().epoch("bob");
         login("bob");
-        manager.csrf().learn("bob", 0, before, "api.test", "/form", List.of(), List.of("Content-Type: text/html"), "<input name=_token value=late>");
+        manager.csrf().learn("bob", 0, before, "api.test", "/form", PLAIN, List.of("Content-Type: text/html"), "<input name=_token value=late>");
         run("bob", ExpectedResult.DENY, form("_token=alices"));
         assertEquals("_token=alices", sent.getLast().bodyToString());
     }
@@ -656,7 +690,7 @@ class CsrfAccessTest {
     }
 
     private void learn(String user, List<String> headers, String body) {
-        manager.csrf().learn(user, 0, manager.csrf().epoch(user), "api.test", "/form", List.of(), headers, body);
+        manager.csrf().learn(user, 0, manager.csrf().epoch(user), "api.test", "/form", PLAIN, headers, body);
     }
 
     private AccessTestResult run(String actor, ExpectedResult expected, StoredRequestTemplate request) {
