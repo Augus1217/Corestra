@@ -20,7 +20,7 @@ Nhấn **Save** (hoặc Ctrl+S). Khi còn thay đổi chưa lưu, view hiện **
 
 1. Đăng nhập actor nếu state thiếu hoặc hết hạn (giống Access Testing, `AuthManager.ensureAuth`). Đăng nhập lỗi → ô của actor là `!` kèm lý do.
 2. Xoá identity đã bắt được: các tên header/cookie/query mà provider sẽ set, các tên trong state của actor và các tên phổ biến (`Authorization`, `X-Api-Key`, cookie session…). Xoá luôn `X-Corestra-User` và `X-PwnFox-Color`.
-3. Áp auth của actor: rule của provider, header/cookie thủ công, AWS SigV4 ký sau cùng. Anonymous chỉ xoá. Nếu body đổi (vd. xoá `access_token` trong form), `Content-Length` được tính lại.
+3. Áp auth của actor: rule của provider, header/cookie thủ công, AWS SigV4 ký sau cùng. Anonymous chỉ xoá. Provider dùng rule **All cookies**: gỡ thêm mọi cookie mà user của provider đó nhận khi login, dù tên gì, và cookie mới trong response được lưu cho actor. Nếu body đổi (vd. xoá `access_token` trong form), `Content-Length` được tính lại.
 4. Gửi thẳng qua Burp (không qua Proxy Pipeline), đánh dấu là traffic của Corestra: Session Handler, Auto Trigger, Watch và chính Shadow không xử lý lại; Logger hiện là traffic Extensions.
 
 Token CSRF: khi bật **Keep CSRF tokens fresh** trong Auth Provider, field CSRF còn giữ giá trị của user gốc được thay bằng token mà

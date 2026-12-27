@@ -533,6 +533,19 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   `AuthInjectionRuleRenderer.renderSigV4Config`; Session Handler → `REQUEST_AWS_SIGV4` rule, Access runs →
   `AuthProviderRequestApplier.sign` after actor auth) and `AuthProvider.liveExtractRules` (tab "Live extract"; run in
   `SessionManager.applyExtractionRules` for linked profiles, listed by `liveExtractionRules(profileId, tool)`; not in Access runs).
+- **Cookie jar** ("All cookies", `AuthInjectionLocation.COOKIE_JAR`, `AuthProvider.keepsCookies()`; without an enabled rule nothing below runs):
+  `http.cookie.CookieJar` (immutable; host/domain/path/expiry like a browser, deleted cookies kept as such) stored as text in the Auth State
+  variable `auth.cookieJar` (`CookieJar.KEY`; hidden from variable lists), edited per cookie in State (`StateEntry.Bucket.JAR_COOKIE`). Sent by one
+  generated rule `InjectRule.Target.REQUEST_COOKIE_JAR` (value = jar, selector = provider id), rendered before the other rules so a rule for
+  one cookie wins; Access: `AuthProviderRequestApplier`. Host header first, else the connected host (`MutableHttpRequest.defaultAuthority`: every
+  request built for a session must carry it, `HttpRequestMutationAdapter.message`). No cookie for the host = `RequestMutationResult.NO_COOKIE`
+  problem (sent without a session; WARN once per host, step row via `TransportOptions.note`), and no login for it (`SessionManager.neverHadCookies`).
+  Auth flows: `flow.execution.FlowCookies` (`during`, thread-bound; login starts empty, refresh/validate/keep-alive with the held jar): follows redirects
+  to hosts the flow names, leaves one to the later step that asks for it, `refusal()` = no success rule and the page after the credentials or the
+  last page refuses. Learning: every sender calls `SessionManager.receivedCookies` / `AuthManager.receivedCookies` with the login read before
+  sending (`epoch` / `cookieLogin`); a new sender must too. `TargetAuthFailureDetector.loginRedirect` = a redirect to the login flow's credential page.
+  Names: `auth.runtime.SessionCookieNames` (installed into `IdentityScrubber` by bootstrap) = cookies the users of ONE provider hold or its captured
+  login sets; stripped for its other users and its Anonymous only (`IdentityScrubber.knowingUsersOf`), never for another provider's users.
 - CSRF tokens by live extract: `AuthProvider.csrf` = `http.csrf.CsrfFields` (switch + field names, absent = off with `COMMON`; `ALSO` = alias
   names a token is published under, `COOKIE` = its double-submit cookie; keep it in every provider/form-model copy, `withCsrf`), drawer
   Live traffic > CSRF tokens. `http.csrf.CsrfTokens` (sends nothing): `learn` (HTML input/meta, JSON, headers, Set-Cookie), `apply` (query, form,

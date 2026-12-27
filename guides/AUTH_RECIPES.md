@@ -91,6 +91,36 @@ request đó rồi gửi vào Flowise trong một lần, hoặc nháy chuột ph
 
 ## 4. Hai cookie hoặc nhiều cookie
 
+### Cách nhanh: rule "All cookies"
+
+Dùng khi login đặt nhiều cookie, tên cookie khó đoán, cookie đổi sau mỗi response (rolling), hoặc login đi qua nhiều redirect (SSO).
+Trong drawer Auth Provider, mục **Injection rules**, bấm **+ All cookies**. Không cần extractor nào cho cookie.
+
+Corestra khi đó làm như một browser riêng cho từng user:
+
+- Mỗi lần login bắt đầu với hũ cookie trống, giữ mọi `Set-Cookie`, và tự đi theo redirect tới các host mà flow có nhắc đến.
+  Redirect dẫn tới một step sau của flow thì để step đó gửi, với địa chỉ mới (`code`, `state` mới).
+- Mỗi request chỉ nhận cookie đúng host và path của nó. Cookie cùng tên có sẵn trong request bị thay; cookie session của người khác bị gỡ;
+  cookie Corestra chưa từng thấy (ngôn ngữ, giao diện, chống bot) giữ nguyên.
+- Cookie server đổi ở response bất kỳ (Repeater, Proxy, Flowise, Manual, Access Testing, Shadow replay, Watch, WebSocket) được lưu ngay cho request sau.
+- Trang redirect về đúng trang login của flow được hiểu là mất session, không cần viết failure rule.
+
+Nên thêm một **success rule** cho provider. Không có rule thì Corestra tự xét trang trả lời sau bước gửi mật khẩu và trang cuối cùng:
+status từ 400, còn ô nhập mật khẩu, hoặc redirect không dứt là login hỏng. Sai mật khẩu mà app trả 200 kèm JSON lỗi thì không nhận ra được;
+Log có cảnh báo `Corestra cannot tell whether it worked`.
+
+Xem và sửa từng cookie ở **Session Handler > State** (tên, giá trị, host, path, hạn). Rule `COOKIE` cho một tên cụ thể vẫn thắng rule này.
+
+Giới hạn:
+
+- App dùng TOTP hay "thiết bị tin cậy": hũ trống mỗi lần login nên OTP được hỏi lại.
+- Cookie do JavaScript của trang tạo ra không được lưu, vì Corestra không chạy trang.
+- Không xét `SameSite` và `Secure`; tên miền chung như `co.uk` không được chặn riêng.
+- Cookie mà tên không giống session và chưa user nào của provider này nhận khi login (ví dụ `tenant`, `uid`) vẫn đi theo request đã bắt.
+- Request tới host mà login không đặt cookie nào thì đi không có session. Log có WARN, ở Flowise và Manual Testing dòng của step cũng báo.
+
+### Chỉ vài cookie, tên biết trước
+
 Tạo một rule cho từng cookie:
 
 ```text
@@ -189,7 +219,7 @@ Tạo manual profile `Anonymous`, không nhập headers/cookies/variables. Dùng
 
 ## 12. Các trường hợp hiện chưa hỗ trợ trong Auth Provider injection
 
-Provider injection hiện thực thi `HEADER`, `COOKIE`, `QUERY`. Các location `BODY_JSON`, `BODY_FORM`, `PATH` trong dữ liệu cũ sẽ sinh warning và không sửa request.
+Provider injection hiện thực thi `HEADER`, `COOKIE`, `QUERY` và **All cookies** (mục 4). Các location `BODY_JSON`, `BODY_FORM`, `PATH` trong dữ liệu cũ sẽ sinh warning và không sửa request.
 
 Khi auth material bắt buộc nằm ở body hoặc path:
 
@@ -205,6 +235,8 @@ Auth success/failure rule thực thi `STATUS_CODE`, `HEADER_EXISTS`, `BODY_CONTA
 | Login chạy trước mọi target | Login có extract expiry chưa; Auth State TTL có đang bằng `0` không. |
 | Alice dùng token của Bob | Matrix row chọn đúng profile chưa; credentials có tách profile không; template có token hardcoded không. |
 | Cookie không xuất hiện | Target của COOKIE phải là tên cookie; biến `auth.*` có tồn tại sau login không. |
+| `No cookie of 'X' belongs to …` | Rule All cookies: login không đặt cookie cho host hoặc path đó. Mở **Session Handler > State** xem cookie thuộc host nào; app nằm trên host khác thì thêm vào login flow bước mở host đó. |
+| `The page after the credentials … still asks for a password` | Sai mật khẩu, hoặc trang sau login vốn có ô mật khẩu: thêm success rule. |
 | Bearer thành `Bearer Bearer ...` | Token extract đã chứa prefix; bỏ prefix ở template hoặc dùng `stripPrefix:Bearer `. |
 | Refresh thành công nhưng target vẫn 401 | Kiểm tra refresh flow có extract token mới và provider injection dùng đúng tên biến không. |
 | 403 gây login lại | Bỏ failure rule 403 nếu 403 là authorization denial hợp lệ. |
