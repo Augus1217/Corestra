@@ -774,8 +774,10 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   `JOptionPane.show*` directly: long text (URLs, step names) wraps/scrolls and inputs have a bounded width, so buttons stay
   on screen. Menu items built from names are clipped with `ChooserPopup.clip` (full text in the tooltip).
 - Burp's `applyThemeToComponent` (now and on every theme change) replaces JList/JComboBox renderers, makes both
-  unfocusable (JTabbedPane, JButton, JToggleButton, JCheckBox and JRadioButton too: given back only to `RecordStrip` strips and `SegmentedControl`), resets JTextArea fonts and JTable row heights. `ThemeCoordinator.keepCorestraUi` (run by `applyTheme`, also
+  unfocusable (JTabbedPane, JButton, JToggleButton, JCheckBox and JRadioButton too: given back to every button outside Burp's own editors, of the tab strips only to `RecordStrip`), resets JTextArea fonts and JTable row heights. `ThemeCoordinator.keepCorestraUi` (run by `applyTheme`, also
   for components added later) undoes those changes when Burp's code made them over a Corestra value; nothing extra to do.
+  Buttons get `setRequestFocusEnabled(false)` (a click leaves the caret in the field) except segments; Tab leaves a table unless a cell is edited; a button repeated on every row
+  is `setFocusable(false)` and the list has a key for it (step list: arrows, Home, End, Space). Check with `docs/mockups/ui-contract/focus.sh <classes>` (local).
 - Painted cards/rows (Authentication lists) have no whole-cell tooltip: the paint code names hot spots via
   `ui.component.PaintedHints` (`add`, `clipped`; `at` re-runs the paint on a scratch image so spots match the screen;
   lists call `PaintedHints.inList`). Hints only where something is not written out (pill detail, chip meaning, clipped

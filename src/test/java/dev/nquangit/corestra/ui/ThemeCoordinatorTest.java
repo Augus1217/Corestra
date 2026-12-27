@@ -14,6 +14,7 @@ import javax.swing.ListCellRenderer;
 import javax.swing.UIDefaults;
 import javax.swing.UIManager;
 import java.awt.Font;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -113,6 +114,56 @@ class ThemeCoordinatorTest {
         assertEquals(28, table.getRowHeight());
         assertSame(mono, log.getFont());
         assertEquals(Font.DIALOG, defaultArea.getFont().getFamily());
+    }
+
+    @Test
+    void tabReachesButtonsAndSwitchesButAClickLeavesTheFocusWhereTheUserTypes() {
+        JPanel root = new JPanel();
+        List<javax.swing.AbstractButton> own = List.of(new javax.swing.JButton("Run"), new javax.swing.JToggleButton("GET"), new javax.swing.JCheckBox("Keep"),
+                new javax.swing.JRadioButton("One"), new dev.nquangit.corestra.ui.component.SwitchBox("Enabled"));
+        own.forEach(root::add);
+        javax.swing.JButton close = new javax.swing.JButton("x");
+        close.setFocusable(false);
+        root.add(close);
+        FakeBurpTheme.Part editor = new FakeBurpTheme.Part();
+        javax.swing.JButton burps = new javax.swing.JButton("Burp's own");
+        editor.add(burps);
+        root.add(editor);
+        ThemeCoordinator.keepCorestraUi(root);
+
+        FakeBurpTheme.apply(root);
+        FakeBurpTheme.apply(root); // every change of theme
+
+        for (var button : own) {
+            assertTrue(button.isFocusable(), button.getText());
+            assertFalse(button.isRequestFocusEnabled(), button.getText() + " must not take the caret on a click");
+        }
+        assertFalse(close.isFocusable(), "unfocusable by Corestra's choice stays so");
+        assertFalse(burps.isFocusable(), "Burp's own editor buttons stay as Burp wants them");
+        assertTrue(burps.isRequestFocusEnabled());
+    }
+
+    @Test
+    void tabLeavesATableUnlessACellIsBeingEdited() {
+        int[] left = new int[2];
+        JTable table = new JTable(2, 2) {
+            @Override public void transferFocus() { left[0]++; }
+            @Override public void transferFocusBackward() { left[1]++; }
+        };
+        ThemeCoordinator.keepCorestraUi(table);
+        table.changeSelection(0, 0, false, false);
+        press(table, "TAB");
+        press(table, "shift TAB");
+        assertEquals(List.of(1, 1, 0), List.of(left[0], left[1], table.getSelectedColumn()));
+
+        table.editCellAt(0, 0);
+        press(table, "TAB");
+        assertEquals(List.of(1, 1), List.of(left[0], table.getSelectedColumn()), "editing: on to the next cell");
+    }
+
+    private static void press(JTable table, String key) {
+        Object name = table.getInputMap(JTable.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(javax.swing.KeyStroke.getKeyStroke(key));
+        table.getActionMap().get(name).actionPerformed(new java.awt.event.ActionEvent(table, 0, String.valueOf(name)));
     }
 
     @Test

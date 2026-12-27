@@ -477,21 +477,9 @@ public final class StepListPanel extends JPanel {
                 || !Objects.equals(FlowStepEffective.of(shown, before).targetRule(), FlowStepEffective.of(now, after).targetRule()));
     }
 
-    /** Swaps the row at {@code i}; the control with the keyboard focus (enable switch, breakpoint) keeps it. */
     private void replaceRow(int i, JPanel row) {
-        Component focused = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-        Class<?> control = focused instanceof javax.swing.AbstractButton
-                && SwingUtilities.isDescendingFrom(focused, listContainer.getComponent(i)) ? focused.getClass() : null;
         listContainer.remove(i);
         listContainer.add(row, i);
-        if (control != null) focusControl(row, control);
-    }
-
-    private static void focusControl(java.awt.Container root, Class<?> control) {
-        for (Component child : root.getComponents()) {
-            if (control.isInstance(child)) child.requestFocusInWindow();
-            else if (child instanceof java.awt.Container nested) focusControl(nested, control);
-        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -977,7 +965,7 @@ public final class StepListPanel extends JPanel {
         JCheckBox enableBox = new dev.nquangit.corestra.ui.component.SwitchBox();
         enableBox.setSelected(step.enabled());
         enableBox.setOpaque(false);
-        enableBox.setFocusPainted(false);
+        enableBox.setFocusable(false); // the list is one Tab stop: Space toggles the selected step
         enableBox.setToolTipText(Tooltips.text(step.enabled() ? "Step enabled — click to disable" : "Step disabled — click to enable"));
         enableBox.setEnabled(!locked);
         enableBox.addActionListener(e -> {
@@ -1128,11 +1116,11 @@ public final class StepListPanel extends JPanel {
                 int size = 7, x = (getWidth() - size) / 2, y = (getHeight() - size) / 2;
                 g.setColor(active ? on : off);
                 if (active) g.fillOval(x, y, size, size); else g.drawOval(x, y, size, size);
-                if (isFocusOwner()) dev.nquangit.corestra.ui.component.FocusRing.paint(g, 0, 0, getWidth(), getHeight(), 4);
                 g.dispose();
             }
         };
         button.setName("stepBreakpointGutter");
+        button.setFocusable(false); // the list is one Tab stop: F9 does it
         button.putClientProperty("breakpointActive", active);
         button.setToolTipText("Pause before this request");
         button.getAccessibleContext().setAccessibleName("Pause before this request");
@@ -1571,6 +1559,14 @@ public final class StepListPanel extends JPanel {
                         instanceof javax.swing.text.JTextComponent);
             }
         });
+        listKey("UP", () -> step(-1));
+        listKey("DOWN", () -> step(1));
+        listKey("HOME", () -> step(Integer.MIN_VALUE));
+        listKey("END", () -> step(Integer.MAX_VALUE));
+        listKey("SPACE", () -> {
+            FlowStep step = controller.selectedStep();
+            if (step != null && !locked) toggleStepEnabled(latest(step), !latest(step).enabled());
+        });
         for (String key : new String[]{"shift F10", "CONTEXT_MENU"})
             listContainer.getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(javax.swing.KeyStroke.getKeyStroke(key), "corestra.steps.menu");
         listContainer.getActionMap().put("corestra.steps.menu", new javax.swing.AbstractAction() {
@@ -1582,6 +1578,24 @@ public final class StepListPanel extends JPanel {
                 openMenu(flow.steps().get(index), new Point(row.x + 40, row.y + row.height));
             }
         });
+    }
+
+    private void listKey(String key, Runnable action) {
+        listContainer.getInputMap(WHEN_FOCUSED).put(javax.swing.KeyStroke.getKeyStroke(key), "corestra.steps." + key);
+        listContainer.getActionMap().put("corestra.steps." + key, new javax.swing.AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent event) { action.run(); }
+        });
+    }
+
+    /** Selects the next shown step in the direction of {@code by}; the smallest and largest int = first and last. */
+    private void step(int by) {
+        FlowDefinition flow = controller.activeFlow();
+        if (flow == null) return;
+        List<Integer> shown = java.util.stream.IntStream.range(0, flow.steps().size()).filter(i -> listContainer.getComponent(i).isVisible()).boxed().toList();
+        if (shown.isEmpty()) return;
+        int at = selectedStepId == null ? -1 : shown.indexOf(indexOf(flow, selectedStepId));
+        int next = (int) Math.clamp((long) at + by, 0, shown.size() - 1);
+        if (next != at) goTo(shown.get(next));
     }
 
     private void bindKey(dev.nquangit.corestra.actions.HotkeyAction key, String name, Runnable action) {

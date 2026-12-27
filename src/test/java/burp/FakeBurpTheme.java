@@ -14,6 +14,10 @@ public final class FakeBurpTheme {
     public static final class Renderer extends DefaultListCellRenderer {
     }
 
+    /** A part of Burp's own, such as its message editor. */
+    public static final class Part extends javax.swing.JPanel {
+    }
+
     private FakeBurpTheme() {
     }
 
@@ -26,7 +30,7 @@ public final class FakeBurpTheme {
             combo.setRenderer(new Renderer());
         } else if (component instanceof javax.swing.JTabbedPane tabs) {
             tabs.setFocusable(false);
-        } else if (component instanceof javax.swing.JToggleButton || component instanceof javax.swing.JButton) {
+        } else if (component instanceof javax.swing.AbstractButton) {
             component.setFocusable(false);
         } else if (component instanceof JTable table) {
             table.setRowHeight(18);

@@ -213,6 +213,38 @@ class StepListTimelineTest {
         });
     }
 
+    @Test void theListIsOneTabStopWithArrowsAndSpace() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            StepListPanel list = new StepListPanel(controller);
+            assertTrue(all(list, javax.swing.AbstractButton.class).stream().filter(b -> b instanceof javax.swing.JCheckBox).noneMatch(java.awt.Component::isFocusable));
+            var steps = controller.activeFlow().steps();
+            press(list, "HOME");
+            assertEquals(steps.getFirst().id(), controller.selectedStep().id());
+            press(list, "UP");
+            assertEquals(steps.getFirst().id(), controller.selectedStep().id(), "stops at the top");
+            press(list, "DOWN");
+            assertEquals(steps.get(1).id(), controller.selectedStep().id());
+            press(list, "END");
+            assertEquals(steps.getLast().id(), controller.selectedStep().id());
+            boolean before = controller.selectedStep().enabled();
+            press(list, "SPACE");
+            assertEquals(!before, controller.activeFlow().steps().getLast().enabled());
+            press(list, "SPACE");
+            assertEquals(before, controller.activeFlow().steps().getLast().enabled());
+        });
+    }
+
+    private static void press(StepListPanel list, String key) {
+        for (var panel : all(list, javax.swing.JPanel.class)) {
+            var action = panel.getActionMap().get("corestra.steps." + key);
+            if (action != null && panel.getInputMap().get(javax.swing.KeyStroke.getKeyStroke(key)) != null) {
+                action.actionPerformed(null);
+                return;
+            }
+        }
+        throw new AssertionError(key + " is not bound");
+    }
+
     @Test void aRefusedSwitchGoesBackToTheStoredValue() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             StepListPanel list = new StepListPanel(controller);
