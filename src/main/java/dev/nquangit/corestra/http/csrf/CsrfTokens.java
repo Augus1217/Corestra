@@ -320,7 +320,7 @@ public final class CsrfTokens {
                 : new Issued(known.first(), known.page(), Stream.concat(known.names().stream(), Stream.of(field)).limit(20).collect(Collectors.toSet()),
                         known.shared() || !known.first().equals(key), known.sent(), known.taken(), known.ok(),
                         known.again() || known.sent() && known.names().contains(field)));
-        if (!page.carried().contains(value)) echoed.remove(value);
+        if (!page.carried().contains(value) && !(key.cookie() && page.carried().contains(COOKIE + value))) echoed.remove(value);
         else if (known == null) echoed.add(value);
         if (issued.size() > MAX_ISSUED) echoed.remove(issued.pollFirstEntry().getKey());
         page.found().add(name);
@@ -485,18 +485,21 @@ public final class CsrfTokens {
         return known != null && known.again() && known.taken().contains(path(path));
     }
 
-    /** Every token {@code request} carries, in its fields and CSRF cookies. */
+    private static final String COOKIE = "cookie "; // a page that shows the cookie's value gives it out as a token; only an answer that sets it again repeats it
+
+    /** Every token {@code request} carries: the values of its fields, and those of its CSRF cookies marked as such. */
     public static Set<String> carried(List<String> names, MutableHttpRequest request) {
         return Stream.concat(fields(names, request).stream().map(Field::value), cookies(request.headers()).entrySet().stream()
-                .filter(cookie -> CsrfFields.pairedCookie(cookie.getKey())).map(cookie -> percentDecoded(cookie.getValue()))).collect(Collectors.toSet());
+                .filter(cookie -> CsrfFields.pairedCookie(cookie.getKey())).map(cookie -> COOKIE + percentDecoded(cookie.getValue()))).collect(Collectors.toSet());
     }
 
-    /** Tokens of the {@code captured} request that {@code request} still carries, in its fields and CSRF cookies, and this session never received. */
+    /** Tokens of the {@code captured} request that {@code request} still carries, in its fields and CSRF cookies, and this session never received; also any it only has from echoes. */
     public synchronized Set<String> foreign(List<String> names, MutableHttpRequest captured, MutableHttpRequest request) {
         Map<String, String> old = cookies(captured.headers());
-        return Stream.concat(captured(names, captured, request).stream().map(Field::value), cookies(request.headers()).entrySet().stream()
+        return Stream.of(captured(names, captured, request).stream().map(Field::value),
+                fields(names, request).stream().map(Field::value).filter(echoed::contains), cookies(request.headers()).entrySet().stream()
                 .filter(cookie -> CsrfFields.pairedCookie(cookie.getKey()) && cookie.getValue().equals(old.get(cookie.getKey())))
-                .map(cookie -> percentDecoded(cookie.getValue())))
+                .map(cookie -> percentDecoded(cookie.getValue()))).flatMap(values -> values)
                 .filter(value -> !received(value)).collect(Collectors.toSet());
     }
 

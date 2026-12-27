@@ -369,6 +369,23 @@ class CsrfAccessTest {
     }
 
     @Test
+    void anEchoedTokenStaysOneWhenItReplacedAnotherCapturedToken() {
+        manager.csrf().learn("bob", 0, manager.csrf().epoch("bob"), "api.test", "/pay", new InjectionService.MutableHttpRequest("POST /pay HTTP/1.1",
+                List.of(FORM), "_token=alices1"), List.of("Content-Type: text/html"), "<input name=_token value=alices1>");
+        server = request -> response("HTTP/1.1 403 X\r\nContent-Type: text/html\r\n\r\n<input name=_token value=alices1>");
+        for (int run = 0; run < 3; run++) assertEquals(Verdict.REVIEW, run("bob", ExpectedResult.DENY, form("_token=alices2")).verdict(), "run " + run);
+    }
+
+    @Test
+    void aPageThatShowsTheTokenOfTheBrowsersCookieGivesItToTheActor() {
+        manager.csrf().learn("bob", 0, manager.csrf().epoch("bob"), "api.test", "/form", new InjectionService.MutableHttpRequest("GET /form HTTP/1.1",
+                List.of("Cookie: XSRF-TOKEN=bobx"), ""), List.of("Content-Type: text/html"), "<input name=_token value=bobx>");
+        AccessTestResult row = run("bob", ExpectedResult.DENY, request("POST", "/pay", "_token=alices", FORM, "Cookie: XSRF-TOKEN=alices"));
+        assertEquals(Verdict.OK, row.verdict(), row.reason());
+        assertEquals("_token=bobx", sent.getLast().bodyToString());
+    }
+
+    @Test
     void theActorsOwnTokenWrittenByARuleIsLearnedFromItsPage() {
         provider(true, cookieRule(), new AuthInjectionRule("h", "H", true, AuthInjectionLocation.HEADER, "X-CSRF-Token", "bobs", AuthInjectionMode.OVERRIDE));
         server = request -> page("bobs");
