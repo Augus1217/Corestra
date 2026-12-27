@@ -79,16 +79,17 @@ public final class SessionCsrf implements ActorCsrf {
                 .filter(line -> !line.regionMatches(true, 0, KEEP_HEADER + ":", 0, KEEP_HEADER.length() + 1)).toList();
         if (headers.size() < request.headers().size()) return new CsrfTokens.Applied(
                 new MutableHttpRequest(request.requestLine(), headers, request.body(), request.defaultAuthority()), List.of(),
-                config.enabled() ? List.of("fields sent as written (" + KEEP_HEADER + ")") : List.of(), List.of(), List.of());
-        if (!config.enabled()) return new CsrfTokens.Applied(request, List.of(), List.of(), List.of(), List.of());
+                config.enabled() ? List.of("fields sent as written (" + KEEP_HEADER + ")") : List.of(), List.of(), List.of(), Map.of());
+        if (!config.enabled()) return new CsrfTokens.Applied(request, List.of(), List.of(), List.of(), List.of(), Map.of());
         CsrfTokens tokens = held(profileId, generation.applyAsLong(profileId)).tokens();
-        tokens.cookies(config, host, target(request), jar.apply(profileId, request));
+        Map<String, String> kept = jar.apply(profileId, request);
+        tokens.cookies(config, host, target(request), kept);
         CsrfTokens.Applied applied = tokens.apply(config, host, request,
                 (target, name) -> rules.stream().anyMatch(rule -> rule.writeStrategy() == InjectRule.WriteStrategy.OVERWRITE
                         && (rule.target() == target && name.equalsIgnoreCase(rule.targetSelector())
                         || target == InjectRule.Target.REQUEST_COOKIE && rule.target() == InjectRule.Target.REQUEST_HEADER
                         && "cookie".equalsIgnoreCase(rule.targetSelector()))),
-                browser, sending);
+                kept, browser, sending);
         if (!sending) return applied;
         String line = request.requestLine();
         if (!applied.replaced().isEmpty()) CorestraLog.info(CorestraLog.Area.SESSION, names.apply(profileId),

@@ -13,7 +13,6 @@ import dev.nquangit.corestra.auth.AuthState;
 import dev.nquangit.corestra.auth.AuthStore;
 import dev.nquangit.corestra.variable.RenderMode;
 import dev.nquangit.corestra.flow.FlowDefinition;
-import dev.nquangit.corestra.flow.execution.FlowCookies;
 import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.http.transform.JwtExpiry;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
@@ -273,7 +272,7 @@ public final class AuthManager {
         AuthProfile actor = accessRepository.authProfile(authProfileId).orElse(null);
         AuthProvider provider = keepingCookies(actor).orElse(null);
         if (provider == null || storedSessions(actor.id()) != login) return Received.NOTHING;
-        if (loginFlows(provider).stream().anyMatch(flow -> TargetAuthFailureDetector.isLogin(flow, actor.credentials().keySet(), method, host, target))) {
+        if (login(provider, actor).filter(known -> known.logsIn(method, host, target)).isPresent()) {
             CookieJar held = CookieJar.parse(actor.state().variables().get(CookieJar.KEY));
             String path = target.split("[?#]", 2)[0];
             if (!held.received(host, target, responseHeaders, clock.millis()).sameSession(held) && loginsAnswered.add(actor.id() + " " + method + " " + host + path)) {
@@ -284,13 +283,23 @@ public final class AuthManager {
         }
         String raw = Objects.requireNonNullElse(rawResponse.get(), "");
         boolean over = failures.isAuthFailure(provider, status, raw) || loginRedirect(actor, provider, host, target, status, raw).isPresent();
-        boolean[] changed = {false}, session = {false}, ended = {false};
         ReentrantLock lock = locksByProfileId.computeIfAbsent(actor.id(), ignored -> new ReentrantLock());
-        if (!lockedForCookies(actor.id(), lock)) {
-            CorestraLog.debug(CorestraLog.Area.AUTH, actor.name(), "Cookies of an answer not kept: '" + actor.name() + "' is being logged in or checked",
-                    () -> CorestraLog.details("Request", method + " " + target, "Host", host));
+        if (!lockedAtOnce(lock)) { // Burp's response thread never waits for a login or keep-alive; of a login that succeeds the change is dropped
+            String trace = LogTrace.current();
+            Thread.ofVirtual().name("corestra-cookies").start(() -> {
+                lock.lock();
+                try (LogTrace.Scope scope = LogTrace.open(trace)) { changeCookies(actor, provider, login, method, host, target, responseHeaders, over); }
+            });
             return Received.NOTHING;
         }
+        return changeCookies(actor, provider, login, method, host, target, responseHeaders, over);
+    }
+
+    /** With the actor lock held, which it gives back. */
+    private Received changeCookies(AuthProfile actor, AuthProvider provider, long login, String method, String host, String target,
+                                   List<String> responseHeaders, boolean over) {
+        ReentrantLock lock = locksByProfileId.get(actor.id());
+        boolean[] changed = {false}, session = {false}, ended = {false};
         try {
             cookieUpdates.merge(actor.id(), 1L, Long::sum); // before and after: whoever read the old cookies has an older count, whenever they compare
             updateState(actor.id(), old -> {
@@ -323,15 +332,17 @@ public final class AuthManager {
             CorestraLog.info(CorestraLog.Area.AUTH, actor.name(), ended[0] ? "Session of '" + actor.name() + "' ended" + by
                     : "Session cookies of '" + actor.name() + "' changed" + (read ? "" : by), CorestraLog.details("Request", method + " " + target, "Host", host));
         }
+        // a read that switches the user is worth a word; an app that changes its cookie with every answer says it once per login
+        boolean known = read && Long.valueOf(login).equals(readsNoted.put(actor.id(), login));
         return new Received(true, ended[0] ? "this answer ended the user's session: the next requests need another login"
-                : read ? "" : "this answer changed the user's session cookies: the next requests go out with them");
+                : known ? "" : "this answer changed the user's session cookies: the next requests go out with them");
     }
 
     /**
      * What {@link #receivedCookies} did.
      *
      * @param changed whether the jar changed
-     * @param note for the user, when the request ended the session, or changed it and was no plain read; else blank
+     * @param note for the user, when the request ended the session or changed it (of plain reads only the first in a login); else blank
      */
     public record Received(boolean changed, String note) {
         static final Received NOTHING = new Received(false, "");
@@ -339,27 +350,20 @@ public final class AuthManager {
 
     /** Login addresses whose answer was said to change nothing, per actor. */
     private final java.util.Set<String> loginsAnswered = ConcurrentHashMap.newKeySet();
-    /** Actors whose session a login or refresh is replacing right now. */
-    private final java.util.Set<String> replacing = ConcurrentHashMap.newKeySet();
-    private static final long COOKIE_WAIT_NANOS = TimeUnit.SECONDS.toNanos(2);
+    /** The login in which a read changed an actor's session cookies, per actor. */
+    private final ConcurrentHashMap<String, Long> readsNoted = new ConcurrentHashMap<>();
 
-    /** Takes the actor lock for an answer's cookies. Burp's response thread never waits for a login, which replaces them anyway; for a keep-alive shortly. */
-    private boolean lockedForCookies(String id, ReentrantLock lock) {
-        try {
-            for (long started = System.nanoTime(); !lock.tryLock() && !lock.tryLock(20L, TimeUnit.MILLISECONDS); ) {
-                if (replacing.contains(id) || System.nanoTime() - started > COOKIE_WAIT_NANOS) return false;
-            }
-            return true;
-        } catch (InterruptedException stopped) {
+    private static boolean lockedAtOnce(ReentrantLock lock) {
+        try { return lock.tryLock() || lock.tryLock(20L, TimeUnit.MILLISECONDS); } // another answer needs it for a moment only
+        catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
             return false;
         }
     }
 
-    /** The host whose cookies an answer changes: {@code named} in the request, or the one it was {@code connected} to when only that one has cookies (a Host header changed for a test). */
+    /** The host whose cookies an answer changes ({@link CookieJar#host}). */
     public String cookieHost(String authProfileId, String named, String connected) {
-        CookieJar jar = CookieJar.parse(accessRepository.authProfile(authProfileId).map(actor -> actor.state().variables().get(CookieJar.KEY)).orElse(""));
-        return jar.names(named).isEmpty() && !jar.names(connected).isEmpty() ? connected : named;
+        return CookieJar.parse(accessRepository.authProfile(authProfileId).map(actor -> actor.state().variables().get(CookieJar.KEY)).orElse("")).host(named, connected);
     }
 
     /** A session whose cookies the server deleted has ended; one whose cookies it issued again lasts as long as they do. */
@@ -376,19 +380,31 @@ public final class AuthManager {
     /** The login page {@code provider}'s target sends {@code actor} to, which means the session is over; only for a provider that keeps cookies. */
     public Optional<String> loginRedirect(AuthProfile actor, AuthProvider provider, String host, String target, int status, String rawResponse) {
         return provider == null || status < 301 || status > 308 || status == 304 || !provider.enabled() || !provider.keepsCookies() || isManual(actor) ? Optional.empty()
-                : loginFlows(provider).stream()
-                        .flatMap(flow -> failures.loginRedirect(flow, actor.credentials().keySet(), host, target, status, rawResponse).stream()).findFirst();
+                : login(provider, actor).flatMap(known -> known.redirect(host, target, status, rawResponse));
     }
 
-    /** The login flow and the flows it triggers. */
-    private List<FlowDefinition> loginFlows(AuthProvider provider) {
-        LinkedHashMap<String, FlowDefinition> found = new LinkedHashMap<>();
-        java.util.ArrayDeque<String> open = new java.util.ArrayDeque<>(List.of(provider.loginFlowId()));
-        while (!open.isEmpty()) {
-            FlowDefinition flow = authFlowRunner.flow(open.poll()).orElse(null);
-            if (flow != null && found.putIfAbsent(flow.id(), flow) == null) open.addAll(FlowCookies.triggered(flow));
+    /** {@code flows} by id = what {@code addresses} was read from. */
+    private record KnownLogin(Map<String, FlowDefinition> flows, java.util.Set<String> credentials, LoginAddresses addresses) { }
+
+    private final ConcurrentHashMap<String, KnownLogin> knownLogins = new ConcurrentHashMap<>();
+
+    /** The addresses of the provider's login flow; read again when one of its flows changed. */
+    private Optional<LoginAddresses> login(AuthProvider provider, AuthProfile actor) {
+        FlowDefinition login = authFlowRunner.flow(provider.loginFlowId()).orElse(null);
+        if (login == null) return Optional.empty();
+        KnownLogin known = knownLogins.get(provider.id());
+        if (known == null || known.flows().get(login.id()) != login || !known.credentials().equals(actor.credentials().keySet())
+                || known.flows().entrySet().stream().anyMatch(flow -> authFlowRunner.flow(flow.getKey()).orElse(null) != flow.getValue())) {
+            Map<String, FlowDefinition> flows = new LinkedHashMap<>(Map.of(login.id(), login));
+            java.util.Set<String> credentials = java.util.Set.copyOf(actor.credentials().keySet());
+            known = new KnownLogin(flows, credentials, new LoginAddresses(login, id -> {
+                Optional<FlowDefinition> flow = authFlowRunner.flow(id);
+                flows.put(id, flow.orElse(null)); // a flow that is added later counts then
+                return flow;
+            }, (flow, step) -> TargetAuthFailureDetector.sendsCredentials(flow, step, credentials)));
+            knownLogins.put(provider.id(), known);
         }
-        return List.copyOf(found.values());
+        return Optional.of(known.addresses());
     }
 
     /** Same, for the stored actor and its provider. */
@@ -513,7 +529,7 @@ public final class AuthManager {
     private KeepAliveBackoff currentBackoff(AuthProfile profile, AuthProvider provider) {
         KeepAliveBackoff backoff = keepAliveBackoffs.get(profile.id());
         if (backoff != null && (!backoff.flowId().equals(provider.keepAlive().flowId())
-                || !backoff.state().equals(profile.state()))) {
+                || !sameSession(backoff, profile))) {
             keepAliveBackoffs.remove(profile.id(), backoff);
             return null;
         }
@@ -529,7 +545,7 @@ public final class AuthManager {
         int failures = previous == null ? 1 : Math.min(5, previous.failures() + 1);
         long delay = Math.min(300_000L, 30_000L << (failures - 1));
         KeepAliveBackoff next = new KeepAliveBackoff(provider.keepAlive().flowId(), profile.state(),
-                failures, clock.millis() + delay, authenticationFailed);
+                failures, clock.millis() + delay, authenticationFailed, storedSessions(profile.id()));
         keepAliveBackoffs.put(profile.id(), next);
         return next;
     }
@@ -547,7 +563,15 @@ public final class AuthManager {
     }
 
     private record KeepAliveBackoff(String flowId, AuthState state, int failures,
-                                    long nextAttemptAt, boolean authenticationFailed) { }
+                                    long nextAttemptAt, boolean authenticationFailed, long sessions) { }
+
+    /** Whether the failures of {@code backoff} are still about the stored session: cookies its answers changed start no new one. */
+    private boolean sameSession(KeepAliveBackoff backoff, AuthProfile profile) {
+        AuthState then = backoff.state(), now = profile.state();
+        return then.equals(now) || CookieJar.isJar(then.variables().get(CookieJar.KEY)) && CookieJar.isJar(now.variables().get(CookieJar.KEY))
+                && backoff.sessions() == storedSessions(profile.id()) && then.headers().equals(now.headers()) && then.cookies().equals(now.cookies())
+                && AuthState.withoutCookieJar(then.variables()).equals(AuthState.withoutCookieJar(now.variables()));
+    }
 
     /** Returns the current maintenance backoff deadline, or zero, without waiting for auth I/O. */
     public long maintenanceRetryAtEpochMillis(String authProfileId) {
@@ -557,7 +581,7 @@ public final class AuthManager {
         if (provider == null || !provider.keepAlive().enabled()) return 0L;
         KeepAliveBackoff backoff = keepAliveBackoffs.get(profile.id());
         return backoff == null || !backoff.flowId().equals(provider.keepAlive().flowId())
-                || !backoff.state().equals(profile.state()) ? 0L : backoff.nextAttemptAt();
+                || !sameSession(backoff, profile) ? 0L : backoff.nextAttemptAt();
     }
 
     /**
@@ -1167,6 +1191,12 @@ public final class AuthManager {
         if (login.success()) {
             AuthProfile updated = updateAuthState(withoutLiveValues(profile, provider), provider, login.runResult());
             accessRepository.saveAuthProfile(updated);
+            if (provider.keepsCookies()) {
+                java.util.Set<String> byHand = new java.util.TreeSet<>(updated.state().cookies().keySet());
+                byHand.retainAll(CookieJar.parse(updated.state().variables().get(CookieJar.KEY)).names());
+                if (!byHand.isEmpty()) CorestraLog.warn(CorestraLog.Area.AUTH, updated.name(), "The login brought a new " + String.join(", ", byHand)
+                        + " cookie, but the value stored by hand in the state of '" + updated.name() + "' is sent instead: delete it there to use the login's", "");
+            }
             sessionStored(updated);
             return AuthEnsureResult.success(profile.id(), AuthEnsureStatus.LOGGED_IN,
                     login.reason(), updated, combined(priorMessages, login.warnings()));
@@ -1189,8 +1219,6 @@ public final class AuthManager {
         }
         long started = System.nanoTime();
         AuthFlowRunResult runResult;
-        boolean replaces = purpose == AuthFlowPurpose.LOGIN || purpose == AuthFlowPurpose.REFRESH;
-        if (replaces) replacing.add(profile.id());
         try {
             runResult = authFlowRunner.runAuthFlow(flowId, profile, provider, env, purpose, renderMode);
         } catch (RuntimeException failure) {
@@ -1198,8 +1226,6 @@ public final class AuthManager {
                 logAttempt(CorestraLog.Level.ERROR, profile, provider, purpose, started, "failed", CorestraLog.describe(failure));
             }
             throw failure;
-        } finally {
-            if (replaces) replacing.remove(profile.id());
         }
         if (InteractionAbortedException.isAborted(runResult.reason())) {
             logAttempt(CorestraLog.Level.INFO, profile, provider, purpose, started, "was aborted", "");
@@ -1239,7 +1265,6 @@ public final class AuthManager {
         AuthState old = profile.state();
         LinkedHashMap<String, String> variables = new LinkedHashMap<>(old.variables());
         variables.keySet().removeAll(provider.liveExtractKeys());
-        if (!provider.keepsCookies()) variables.remove(CookieJar.KEY); // or the cookies of an old login come back with the "All cookies" rule
         return new AuthProfile(profile.id(), profile.name(), profile.role(), profile.providerId(), profile.credentials(),
                 new AuthState(variables, old.headers(), old.cookies(), old.expiresAtEpochMillis(), old.lastUpdatedAtEpochMillis()),
                 profile.enabled(), profile.totpReuse(), profile.archived());
@@ -1251,6 +1276,8 @@ public final class AuthManager {
             AuthFlowRunResult runResult) {
         AuthState oldState = profile.state();
         LinkedHashMap<String, String> variables = new LinkedHashMap<>(oldState.variables());
+        // or the cookies of an old session come back with the "All cookies" rule
+        if (!provider.keepsCookies() && CookieJar.isJar(variables.get(CookieJar.KEY))) variables.remove(CookieJar.KEY);
         Map<String, String> extracted = AuthState.normalizeVariables(runResult.extractedVariables());
         variables.putAll(extracted);
         boolean byHand = neverLogsIn(provider); // only a validation gets here: its TTL would end a session nothing renews

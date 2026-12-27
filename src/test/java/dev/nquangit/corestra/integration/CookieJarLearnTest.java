@@ -392,6 +392,174 @@ class CookieJarLearnTest {
         assertEquals("/login", auth.loginRedirect("bob", "app.test", "/orders", 302, "HTTP/1.1 302 Found\r\nLocation: /login\r\n\r\n").orElse(""));
     }
 
+    /** {@code request} is sent as Bob and answered with Alice's session: whether Bob's jar keeps his own. */
+    private boolean keepsBob(String request, String host) {
+        login();
+        String before = text();
+        String[] line = request.split(" ");
+        auth.receivedCookies("bob", auth.storedSessions("bob"), line[0], host, line[1], 302, List.of("Location: /home", "Set-Cookie: sid=ALICE; Path=/"), () -> redirect("/home"));
+        return before.equals(text());
+    }
+
+    private static FlowStep at(String id, String method, String host, String path, String body, String... headers) {
+        return step(id, new StoredRequestTemplate(method, "https", host, 443, path, List.of(headers), body));
+    }
+
+    private void loginFlow(FlowStep... steps) {
+        flows.clear();
+        flows.add(flow("login", steps));
+    }
+
+    private static FlowStep answered(FlowStep step, String raw) {
+        return step.withLastResponseRaw(Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.ISO_8859_1)));
+    }
+
+    private boolean toLogin(String host, String target, String location) {
+        return auth.loginRedirect("bob", host, target, 302, redirect(location)).isPresent();
+    }
+
+    @Test
+    void everyStepThatLogsSomebodyInIsALoginRequest() {
+        loginFlow(at("start", "GET", "app.test", "/sso", ""), at("post", "POST", "idp.test", "/auth", "password={{credentials.password}}"),
+                at("otp", "POST", "idp.test", "/otp", "code=1"), at("cb", "GET", "app.test", "/cb?code=old", ""),
+                answered(at("stats", "POST", "app.test", "/stats", ""), ok()), at("home", "GET", "app.test", "/home", ""));
+        assertTrue(keepsBob("GET /cb?code=ALICES HTTP/1.1", "app.test"));
+        assertTrue(keepsBob("POST /otp HTTP/1.1", "idp.test"));
+        assertTrue(keepsBob("GET /other?code=1&state=2 HTTP/1.1", "app.test"), "what a single sign-on hands back, wherever");
+        assertTrue(keepsBob("GET /cas?ticket=ST-1 HTTP/1.1", "app.test"));
+        assertFalse(keepsBob("GET /cb HTTP/1.1", "app.test"));
+        assertFalse(keepsBob("GET /home HTTP/1.1", "app.test"));
+        assertFalse(keepsBob("GET /orders?code=VN HTTP/1.1", "app.test"));
+        assertFalse(keepsBob("POST /stats HTTP/1.1", "app.test"), "its captured answer set no cookie");
+    }
+
+    @Test
+    void theLoginIsKnownOnEveryNameOfItsHost() {
+        loginFlow(at("post", "POST", "10.0.0.5", "/login", "password={{credentials.password}}", "Host: app.test"));
+        assertTrue(keepsBob("POST /login HTTP/1.1", "app.test") && keepsBob("POST /login HTTP/1.1", "10.0.0.5:8443"));
+        assertTrue(toLogin("app.test", "/me", "/login"));
+        assertFalse(toLogin("other.test", "/me", "/login"));
+
+        loginFlow(at("post", "POST", "app.test", "/login", "password={{credentials.password}}").withTargetRule(new dev.nquangit.corestra.flow.TargetRule(
+                "t", "staging", true, "app.test", "https://staging.test", false, dev.nquangit.corestra.flow.TargetRule.HostMode.FOLLOW_CONNECT, "", null, "")));
+        assertTrue(keepsBob("POST /login HTTP/1.1", "staging.test") && keepsBob("POST /login HTTP/1.1", "app.test"));
+        assertTrue(toLogin("staging.test", "/me", "/login"));
+    }
+
+    @Test
+    void thePagesOfTheAppAreNoLoginPages() {
+        FlowStep post = at("post", "POST", "app.test", "/session", "password={{credentials.password}}");
+        loginFlow(answered(at("account", "GET", "app.test", "/account", ""), redirect("/welcome")),
+                answered(at("shop", "GET", "app.test", "/shop", ""), ok() + "hello"),
+                answered(at("welcome", "GET", "app.test", "/welcome", ""), ok() + "<input type=password>"), post,
+                at("again", "GET", "app.test", "/account", ""));
+        assertFalse(toLogin("app.test", "/save", "/account"), "a healthy save goes there");
+        assertFalse(toLogin("app.test", "/save", "/shop"));
+        assertTrue(toLogin("app.test", "/save", "/welcome"), "it asks for the password");
+        assertTrue(toLogin("app.test", "/save", "/session"));
+
+        login();
+        logins.set(0);
+        for (int i = 0; i < 5; i++) receive(live("POST /save HTTP/1.1\r\nHost: app.test\r\nContent-Length: 0\r\n\r\n"), redirect("/account"));
+        assertEquals(0, logins.get());
+    }
+
+    @Test
+    void onePathForEveryPageIsToldApartByItsPageName() {
+        loginFlow(at("form", "GET", "app.test", "/index.php?route=account/login", ""),
+                at("post", "POST", "app.test", "/index.php?route=account/login&lang=en", "password={{credentials.password}}"));
+        assertTrue(toLogin("app.test", "/index.php?route=orders", "/index.php?route=account/login"));
+        assertTrue(toLogin("app.test", "/index.php?route=orders", "?route=account/login&back=1"));
+        assertFalse(toLogin("app.test", "/index.php?route=orders", "/index.php?route=account/home"));
+        assertFalse(toLogin("app.test", "/index.php?route=account/login", "/index.php?route=account/login"), "it asked for it");
+        assertTrue(keepsBob("POST /index.php?route=account/login HTTP/1.1", "app.test"));
+        assertFalse(keepsBob("POST /index.php?route=orders HTTP/1.1", "app.test"));
+    }
+
+    @Test
+    void aPlaceholderInTheLoginPathStandsForOnePart() {
+        loginFlow(at("post", "POST", "app.test", "/t/{{credentials.tenant}}/login", "password={{credentials.password}}"));
+        assertTrue(keepsBob("POST /t/acme/login HTTP/1.1", "app.test"));
+        assertTrue(toLogin("app.test", "/t/acme/me", "/t/acme/login"));
+        assertFalse(toLogin("app.test", "/t/acme/me", "/t/a/b/login"));
+    }
+
+    @Test
+    void aHostHeaderOfAnotherKnownHostNeitherSendsNorTeachesItsCookies() {
+        login();
+        auth.updateState("bob", old -> new AuthState(Map.of(CookieJar.KEY, "sid=app; Domain=app.test; HostOnly; Path=/\nidp=SECRET; Domain=idp.test; HostOnly; Path=/"),
+                Map.of(), Map.of(), old.expiresAtEpochMillis(), old.lastUpdatedAtEpochMillis()));
+        HttpRequest sentLive = handler.handleHttpRequestToBeSent(toBeSent(++lastId, ManualTestMessages.parse(ManualTestMessages.service("app.test", 443, true),
+                "GET /p HTTP/1.1\r\nHost: idp.test\r\nX-Corestra-User: Bob\r\n\r\n"))).request();
+        assertEquals("sid=app", sentLive.headerValue("Cookie"));
+        receive(sentLive, ok("sid=rolled; Path=/"));
+        assertEquals("sid=rolled", jar());
+        assertTrue(text().contains("idp=SECRET; "), text());
+
+        server = request -> ok();
+        access.saveTemplate(new AccessRequestTemplate("t", "T", new StoredRequestTemplate("GET", "https", "app.test", 443, "/p", List.of("Host: idp.test"), ""),
+                Set.of(), OperationMetadata.unknown(), "", "", "", true));
+        run(row("bob", AccessTargetType.REQUEST_TEMPLATE, "t", ExpectedResult.ALLOW, TeardownConfig.none()));
+        assertEquals("sid=rolled", sent.getLast());
+    }
+
+    @Test
+    void aDenyRowSentWithoutASessionNeedsReview() {
+        login();
+        server = request -> answer("403 Forbidden");
+        assertEquals(Verdict.OK, run("bob", ExpectedResult.DENY, "/p").verdict());
+        access.saveTemplate(new AccessRequestTemplate("t", "T", new StoredRequestTemplate("GET", "https", "api.other", 443, "/p", List.of("Host: api.other"), ""),
+                Set.of(), OperationMetadata.unknown(), "", "", "", true));
+        var row = run(row("bob", AccessTargetType.REQUEST_TEMPLATE, "t", ExpectedResult.DENY, TeardownConfig.none()));
+        assertEquals(Verdict.REVIEW, row.verdict());
+        assertTrue(row.reason().startsWith("Sent without a session: no stored cookie of Bob belongs to this host"), row.reason());
+    }
+
+    @Test
+    void theCsrfCookieGoesWithTheTokenOfItsPage() {
+        issued = purpose -> List.of("sid=1; Path=/");
+        access.saveAuthProvider(access.authProvider("provider").orElseThrow().withCsrf(new CsrfFields(true, CsrfFields.COMMON)));
+        receive(live("GET /p1 HTTP/1.1\r\nHost: app.test\r\n\r\n"), page("csrf_token=A; Path=/", "/one", "A"));
+        receive(live("GET /p2 HTTP/1.1\r\nHost: app.test\r\n\r\n"), page("csrf_token=B; Path=/", "/two", "B"));
+        HttpRequest one = live("POST /one HTTP/1.1\r\nHost: app.test\r\nCookie: csrf_token=old\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 14\r\n\r\ncsrf_token=old");
+        assertEquals("csrf_token=A", one.bodyToString());
+        assertTrue(one.headerValue("Cookie").contains("csrf_token=A") && one.headerValue("Cookie").contains("sid=1"), one.headerValue("Cookie"));
+        HttpRequest without = live("POST /one HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 14\r\n\r\ncsrf_token=old");
+        assertTrue(without.headerValue("Cookie").contains("csrf_token=A"), without.headerValue("Cookie"));
+    }
+
+    private static String page(String cookie, String action, String token) {
+        return "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: " + cookie + "\r\n\r\n<form action=\"" + action
+                + "\" method=post><input type=hidden name=csrf_token value=" + token + "></form>";
+    }
+
+    @Test
+    void onlyTheFirstReadThatChangesTheSessionIsNamedInTheRow() {
+        login();
+        server = request -> ok("sid=" + rolls.incrementAndGet() + "; Path=/");
+        String note = "this answer changed the user's session cookies: the next requests go out with them";
+        assertTrue(run("bob", ExpectedResult.ALLOW, "/switch").warnings().contains(note));
+        assertFalse(run("bob", ExpectedResult.ALLOW, "/a").warnings().contains(note));
+        login();
+        assertTrue(run("bob", ExpectedResult.ALLOW, "/switch").warnings().contains(note));
+    }
+
+    @Test
+    void someonesOwnVariableOfThatNameIsNoJar() {
+        Map<String, String> own = Map.of(CookieJar.KEY, "sid=abc; Path=/; HttpOnly");
+        assertEquals(own, AuthState.withoutCookieJar(own));
+        login();
+        assertEquals(Map.of(), AuthState.withoutCookieJar(access.authProfile("bob").orElseThrow().state().variables()));
+    }
+
+    @Test
+    void aCookieStoredByHandThatHidesTheLoginsIsSaid() {
+        access.saveAuthProfile(new AuthProfile("bob", "Bob", "USER", "provider", Map.of(), new AuthState(Map.of(), Map.of(), Map.of("sid", "old"), 0L, 0L), true));
+        login();
+        assertTrue(messages(CorestraLog.Level.WARN).stream().anyMatch(line -> line.startsWith("The login brought a new sid cookie, but the value stored by hand")),
+                messages(CorestraLog.Level.WARN).toString());
+    }
+
     @Test
     void anActionThatChangesTheSessionIsSaidInTheRowTheLogAndWhyThisSession() {
         SessionDecisions decisions = new SessionDecisions();
@@ -448,6 +616,53 @@ class CookieJarLearnTest {
             pool.shutdownNow();
         }
         assertEquals("sid=9", jar());
+    }
+
+    @Test
+    void aCookieThatRollsDuringAKeepAliveIsKeptWithoutHoldingBurp() throws Exception {
+        AuthProvider plain = access.authProvider("provider").orElseThrow();
+        access.saveAuthProvider(new AuthProvider(plain.id(), plain.name(), "", true, "login", "", "", plain.injectionRules(), List.of(), plain.failureRules(),
+                plain.fallbackPolicy(), plain.targetRetryPolicy(), 3_600L, new AuthKeepAliveConfig("login", List.of(), List.of())));
+        login();
+        SessionInjectionPlan plan = plan();
+        long epoch = manager.csrf().epoch(bob);
+        var running = new java.util.concurrent.CountDownLatch(1);
+        var go = new java.util.concurrent.CountDownLatch(1);
+        issued = purpose -> {
+            running.countDown();
+            try { go.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            return List.of("sid=0; Path=/");
+        };
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            var alive = pool.submit(() -> auth.run("bob", AuthFlowPurpose.KEEP_ALIVE));
+            running.await();
+            long started = System.nanoTime();
+            manager.receivedCookies(bob, plan.authenticationGeneration(), epoch, httpRequest("GET /p HTTP/1.1\r\nHost: app.test\r\n\r\n"), response(ok("sid=rolled; Path=/")));
+            assertTrue(System.nanoTime() - started < 1_000_000_000L);
+            go.countDown();
+            alive.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            go.countDown();
+            pool.shutdownNow();
+        }
+        for (long until = System.currentTimeMillis() + 5_000; !jar().equals("sid=rolled") && System.currentTimeMillis() < until; ) Thread.sleep(5);
+        assertEquals("sid=rolled", jar());
+    }
+
+    @Test
+    void aRolledCookieDoesNotEndTheBackoffOfAFailingKeepAlive() {
+        AuthProvider plain = access.authProvider("provider").orElseThrow();
+        access.saveAuthProvider(new AuthProvider(plain.id(), plain.name(), "", true, "login", "", "", plain.injectionRules(), List.of(), plain.failureRules(),
+                plain.fallbackPolicy(), plain.targetRetryPolicy(), 3_600L, new AuthKeepAliveConfig("login", List.of(new AuthSuccessRule("s", "500", true, AuthRuleType.STATUS_CODE, "500", "")), List.of())));
+        login();
+        auth.maintainAuth("bob", "", Map.of(), RenderMode.STRICT);
+        assertTrue(auth.maintenanceRetryAtEpochMillis("bob") > 0L);
+        receive(live("GET /p HTTP/1.1\r\nHost: app.test\r\n\r\n"), ok("sid=rolled; Path=/"));
+        assertEquals("sid=rolled", jar());
+        assertTrue(auth.maintenanceRetryAtEpochMillis("bob") > 0L);
+        login();
+        assertEquals(0L, auth.maintenanceRetryAtEpochMillis("bob"), "a new session starts anew");
     }
 
     @Test

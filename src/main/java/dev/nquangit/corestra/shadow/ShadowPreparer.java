@@ -105,6 +105,7 @@ public final class ShadowPreparer implements ShadowEngine.Preparer {
 
     @Override
     public String loginRedirect(ActorCsrf.Fit fit, byte[] response) {
+        if (fit.login() < 0) return "";
         return csrf.loginRedirect(fit, ShadowStore.status(response),
                 new String(response, StandardCharsets.ISO_8859_1).split("\r?\n\r?\n", 2)[0].lines().skip(1).toList());
     }

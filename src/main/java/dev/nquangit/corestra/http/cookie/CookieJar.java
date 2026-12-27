@@ -91,6 +91,11 @@ public final class CookieJar {
         return cookies.stream().map(Cookie::toString).collect(Collectors.joining("\n"));
     }
 
+    /** Whether {@code text} is one of {@link #text()}, and not somebody's own value. */
+    public static boolean isJar(String text) {
+        return text != null && !text.isBlank() && parse(text).text().equals(text);
+    }
+
     /** Whether any cookie could still be sent. */
     public boolean hasCookies(long now) {
         return cookies.stream().anyMatch(cookie -> cookie.live(now));
@@ -211,6 +216,16 @@ public final class CookieJar {
         if (host == null || host.isBlank() || host.contains("{{")) return names();
         String to = bare(host);
         return cookies.stream().filter(cookie -> cookie.goesTo(to, cookie.path)).map(Cookie::name).collect(Collectors.toSet());
+    }
+
+    /** Whose cookies a request carries: those of the host it is {@code connected} to, also when a test {@code named} another one in its Host header; of that one while the first has none (an IP address). */
+    public String host(String named, String connected) {
+        return connected == null || connected.isBlank() || names(connected).isEmpty() ? named : connected;
+    }
+
+    /** Names of the cookies that say who the user is. */
+    public Set<String> sessionNames(long now) {
+        return sessionCookies(now).map(Cookie::name).collect(Collectors.toSet());
     }
 
     /** Cookies of a request's {@code Cookie} header lines. */

@@ -432,6 +432,54 @@ class CookieJarFlowTest {
         assertTrue(log.snapshot().stream().noneMatch(entry -> entry.message().contains("retargeted")));
     }
 
+    @Test
+    void theAnswerOfALaterRedirectReplacesTheOneOfAnEarlierOne() {
+        server = request -> switch (request.path()) {
+            case "/login" -> found("/portal?ts=1", "pre=1; Path=/");
+            case "/portal/otp" -> found("/portal?ts=2");
+            case "/portal?ts=2" -> ok("welcome", "sid=REAL; Path=/");
+            default -> ok("half logged in");
+        };
+        AuthFlowRunResult result = run(password("https://app.test/login"), step("otp", "POST", "https://app.test/portal/otp", ""),
+                step("portal", "GET", "https://app.test/portal?ts=0", ""));
+        assertEquals("/portal?ts=2", requests.getLast().path());
+        assertTrue(result.extractedVariables().get(CookieJar.KEY).contains("sid=REAL"), result.extractedVariables().toString());
+    }
+
+    @Test
+    void aCodeAskedForInAPasswordFieldIsNoRefusalOnceItWasSent() {
+        FlowStep otp = step("otp", "POST", "https://app.test/otp", ""), home = step("home", "GET", "https://app.test/home", "");
+        server = request -> switch (request.method() + request.path()) {
+            case "POST/login" -> ok("Enter your code <input type=password name=otp>", "pre=1; Path=/");
+            case "POST/otp" -> found("/home", "sid=REAL; Path=/");
+            default -> ok("welcome bob");
+        };
+        assertTrue(run(password("https://app.test/login"), otp, home).success());
+        server = request -> ok("Wrong <input type=password name=otp>", "pre=1; Path=/");
+        assertFalse(run(password("https://app.test/login"), otp).success(), "the last page still asks");
+        assertFalse(run(password("https://app.test/login")).success());
+    }
+
+    @Test
+    void anotherPortOfTheSameHostGetsNoCredentials() {
+        server = request -> request.path().equals("/login") ? found("https://app.test:9443/x", "sid=1; Path=/") : ok("");
+        run(new FlowStep("login", "login", true, "", new StoredRequestTemplate("POST", "https", "app.test", 443, "/login",
+                List.of("Authorization: Basic x", "X-Api-Key: k"), "user=bob"), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW, ""));
+        assertFalse(requests.getLast().hasHeader("Authorization") || requests.getLast().hasHeader("X-Api-Key"));
+        assertEquals("sid=1", cookie(1), "cookies know no port");
+    }
+
+    @Test
+    void aJsonAnswerThatNamesAnErrorIsSaidAlsoWhenItSetsACookie() {
+        FlowStep login = password("https://app.test/api/login");
+        server = request -> "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: connect.sid=anon; Path=/\r\n\r\n{\"error\":null,\"failed\":false,\"ok\":true}";
+        run(login);
+        assertEquals(List.of(), warnings());
+        server = request -> "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: connect.sid=anon; Path=/\r\n\r\n{\"error\":\"wrong password\"}";
+        run(login);
+        assertEquals(List.of("The login of 'Login' was answered with JSON that names an error: Corestra cannot tell whether it worked. Add a success rule to the Auth Provider"), warnings());
+    }
+
     // ── fixtures ────────────────────────────────────────────────────────────
 
     private AuthFlowRunResult run(FlowStep... steps) { return run(AuthFlowPurpose.LOGIN, steps); }

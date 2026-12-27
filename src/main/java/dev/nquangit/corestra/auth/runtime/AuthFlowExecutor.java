@@ -112,8 +112,9 @@ public final class AuthFlowExecutor implements AuthFlowRunner {
             boolean judged = run.success() && purpose != AuthFlowPurpose.KEEP_ALIVE && provider.successRules().stream().noneMatch(rule -> rule.enabled());
             String refusal = !run.success() ? null : purpose != AuthFlowPurpose.LOGIN && cookies.jar().lostSession(held, clock.millis())
                     ? "The target deleted the session cookies: the session is over" : judged ? cookies.refusal() : null;
-            if (judged && refusal == null && purpose == AuthFlowPurpose.LOGIN && cookies.credentialsChangedNothing() && cookies.jar().hasCookies(clock.millis())) {
-                CorestraLog.warn(CorestraLog.Area.AUTH, provider.name(), "The login of '" + provider.name() + "' set no new cookie after the password:"
+            String doubt = judged && refusal == null && purpose == AuthFlowPurpose.LOGIN && cookies.jar().hasCookies(clock.millis()) ? cookies.doubt() : null;
+            if (doubt != null) {
+                CorestraLog.warn(CorestraLog.Area.AUTH, provider.name(), "The login of '" + provider.name() + "' " + doubt + ":"
                         + " Corestra cannot tell whether it worked. Add a success rule to the Auth Provider", CorestraLog.details("User", profile.name(), "Flow", flow.get().name()));
             }
             return AuthFlowRunResult.executed(run.success() && refusal == null, refusal == null ? run.reason() : refusal,

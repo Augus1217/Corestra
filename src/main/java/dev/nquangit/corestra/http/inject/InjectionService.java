@@ -156,12 +156,11 @@ public final class InjectionService {
                 Set<String> ofUsers = IdentityScrubber.sessionCookies(Objects.requireNonNullElse(rule.targetSelector(), ""), host, connected);
                 java.util.function.Predicate<String> stale = name -> SESSION_COOKIES.isIdentityCookie(name) || ofUsers.contains(name); // the captured user's session must not stay beside this one
                 CookieJar jar = CookieJar.parse(rule.staticValue());
-                CookieJar.Applied cookies = jar.apply(host, target, headers, stale, Set.of(), clock.millis());
-                if (cookies.written().isEmpty() && !connected.isBlank()) // a Host header changed for a test: the session is still the one of the host it goes to
-                    cookies = jar.apply(connected, target, headers, stale, Set.of(), clock.millis());
+                String of = jar.host(host, connected);
+                CookieJar.Applied cookies = jar.apply(of, target, headers, stale, Set.of(), clock.millis());
                 headers = new ArrayList<>(cookies.headers());
                 // no cookie for this host is worth knowing: the request goes out without a session
-                diagnostics.add("Rule '" + rule.name() + "': " + (cookies.written().isEmpty() ? RequestMutationResult.NO_COOKIE + host + " and this path"
+                diagnostics.add("Rule '" + rule.name() + "': " + (cookies.written().isEmpty() ? RequestMutationResult.NO_COOKIE + of + " and this path"
                         : "injected cookies " + String.join(", ", cookies.written()))
                         + (cookies.removed().isEmpty() ? "" : RequestMutationResult.TOOK_OUT + String.join(", ", cookies.removed())));
                 continue;

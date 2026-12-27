@@ -345,9 +345,9 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
             }
             RequestMutationResult mutated = rules.isEmpty()
                     ? RequestMutationResult.of(templated.requestLine(), templated.headers(), templated.body(), List.of())
-                    : choosingSession
+                    : csrf.paired(choosingSession
                     ? injectionService.applyRequired(rules, java.util.Map.of(), templated)
-                    : injectionService.apply(rules, java.util.Map.of(), templated);
+                    : injectionService.apply(rules, java.util.Map.of(), templated));
             warnProblems(mutated, plan.profileId(), requestToBeSent.messageId(), context.host());
             decision.rules = rules.stream().map(rule -> rule.name().isBlank() ? String.valueOf(rule.target()) : rule.name()).toList();
             decision.rules = Stream.concat(csrfNotes(csrf).stream(), decision.rules.stream()).toList();
@@ -820,6 +820,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                     : new MutableHttpRequest(initiating.method() + " " + requestPath(initiating) + " " + requestVersion(initiating),
                             headerLines(initiating), initiating.bodyToString(), csrfHost(context));
             RequestMutationResult resent = injectionService.apply(plan.rules(), java.util.Map.of(), mutable);
+            if (csrf != null) resent = csrf.paired(resent);
             warnProblems(resent, plan.profileId(), live.messageId(), context.host());
             HttpRequest retry = HttpRequestMutationAdapter.apply(initiating, resent);
             HttpResponse response = sender.send(retry);
@@ -891,7 +892,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 new MutableHttpRequest(captured.method() + " " + requestPath(captured) + " " + requestVersion(captured),
                         keep ? headerLines(request) : headerLines(captured), captured.bodyToString(), csrfHost(context)), plan.rules(), false, true);
         Templated rendered = renderTemplates(csrf.request(), plan.profileId(), context);
-        RequestMutationResult mutated = injectionService.apply(plan.rules(), java.util.Map.of(), rendered.request());
+        RequestMutationResult mutated = csrf.paired(injectionService.apply(plan.rules(), java.util.Map.of(), rendered.request()));
         HttpRequest sent = HttpRequestMutationAdapter.apply(captured, mutated);
         long login = sessionManager.csrf().epoch(plan.profileId());
         HttpResponse response = sender.send(sent);

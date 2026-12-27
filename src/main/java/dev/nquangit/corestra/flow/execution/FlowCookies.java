@@ -72,6 +72,7 @@ public final class FlowCookies {
     // shortcut: known names, for a step captured without the redirect that led to it; add the app's own when one is missing
     private static final Pattern ONE_TIME = Pattern.compile("(?i)code|state|nonce|ticket|relaystate|saml\\w*|sig|signature|ts|timestamp|hash|login_hint"
             + "|execution|tab_id|client-request-id|[\\w.-]*(token|session|csrf|xsrf|challenge|verifier)[\\w.-]*");
+    private static final Pattern ERROR = Pattern.compile("(?i)\\b(error|invalid|incorrect|wrong|failed|failure|denied)\\b(?!\"\\s*:\\s*(null|false|\"\"|0|\\[]))");
     private static final IdentityScrubber IDENTITY = new IdentityScrubber();
     private static final CookieInjector COOKIES = new CookieInjector();
 
@@ -103,7 +104,12 @@ public final class FlowCookies {
 
     /** Ids of the flows the enabled steps of {@code flow} may trigger. */
     public static List<String> triggered(FlowDefinition flow) {
-        return effective(flow).stream().flatMap(step -> step.conditionActionRules().stream()).filter(rule -> rule.enabled())
+        return effective(flow).stream().flatMap(step -> triggered(step).stream()).distinct().toList();
+    }
+
+    /** Ids of the flows {@code step} may trigger, with the rules it runs with. */
+    public static List<String> triggered(FlowStep step) {
+        return step.conditionActionRules().stream().filter(rule -> rule.enabled())
                 .flatMap(rule -> rule.actions().stream()).filter(action -> action.enabled() && action.type() == StepActionType.TRIGGER_FLOW)
                 .map(action -> action.parameters().getOrDefault("flowId", "").strip()).distinct().toList();
     }
@@ -114,6 +120,16 @@ public final class FlowCookies {
             return new String(Base64.getDecoder().decode(Objects.requireNonNullElse(base64, "").strip()), StandardCharsets.ISO_8859_1)
                     .lines().takeWhile(line -> !line.isBlank()).toList();
         } catch (IllegalArgumentException notStoredAsBase64) { return List.of(); }
+    }
+
+    /** Whether a step's captured answer is a page with a password field. */
+    public static boolean asksPassword(String base64) {
+        try {
+            String[] answer = new String(Base64.getDecoder().decode(Objects.requireNonNullElse(base64, "").strip()), StandardCharsets.ISO_8859_1).split("\r?\n\r?\n", 2);
+            String encoding = capturedHeaders(base64).stream().filter(line -> line.regionMatches(true, 0, "Content-Encoding:", 0, 17))
+                    .map(line -> line.substring(17).strip()).findFirst().orElse("");
+            return answer.length == 2 && PASSWORD_FIELD.matcher(ContentDecoding.text(answer[1], encoding)).find();
+        } catch (IllegalArgumentException notStoredAsBase64) { return false; }
     }
 
     private record Server(boolean secure, String host, int port) {
@@ -157,6 +173,8 @@ public final class FlowCookies {
     private String credentialStep, judged;
     private CookieJar beforeCredentials;
     private Page credentialPage;
+    /** A later step sent something and got no error: the page after the credentials asked for the next factor. */
+    private boolean wentOn;
 
     /** @param sendsCredentials whether a step of a flow sends the user's credentials */
     public FlowCookies(FlowDefinition flow, CookieJar start, Clock clock, BiPredicate<FlowDefinition, FlowStep> sendsCredentials) {
@@ -196,7 +214,7 @@ public final class FlowCookies {
      * it says so and a success rule settles it, while taking it for a session would go wrong unseen.
      */
     public String refusal() {
-        String reason = credentialPage == lastPage ? null : refusal(credentialPage, "The page after the credentials of step '" + credentialStep + "'");
+        String reason = credentialPage == lastPage || wentOn ? null : refusal(credentialPage, "The page after the credentials of step '" + credentialStep + "'");
         if (reason == null) reason = refusal(lastPage, "The last page");
         return reason == null ? null : reason + ". If that is normal here, add a success rule to the Auth Provider";
     }
@@ -212,9 +230,13 @@ public final class FlowCookies {
         return PASSWORD_FIELD.matcher(body).find() ? which + " still asks for a password: " + page.address() : null;
     }
 
-    /** Whether the user's credentials were sent and no cookie was set or changed from then on. */
-    public boolean credentialsChangedNothing() {
-        return beforeCredentials != null && jar.sameSession(beforeCredentials);
+    /** What makes a login without a success rule doubtful, or null: no new cookie since the user's credentials were sent, or a JSON answer that names an error. */
+    public String doubt() {
+        if (beforeCredentials == null) return null;
+        if (jar.sameSession(beforeCredentials)) return "set no new cookie after the password";
+        String type = credentialPage == null ? "" : header(credentialPage.response(), "Content-Type").toLowerCase(Locale.ROOT);
+        return type.contains("json") && ERROR.matcher(ContentDecoding.text(credentialPage.response().bodyToString(),
+                header(credentialPage.response(), "Content-Encoding"))).find() ? "was answered with JSON that names an error" : null;
     }
 
     /** {@code flow} starts, as the login flow or triggered by a step of the flow that runs now. */
@@ -233,6 +255,7 @@ public final class FlowCookies {
         frames.getFirst().redirectedTo.clear();
         frames.getFirst().answered.clear();
         beforeCredentials = null;
+        wentOn = false;
     }
 
     // shortcut: a redirect to the first step of a flow this step is about to trigger is followed, and that step then asks for its captured address; ask the engine when a login needs it
@@ -303,6 +326,9 @@ public final class FlowCookies {
             credentialStep = step.name();
             judged = step.id();
             if (beforeCredentials == null) beforeCredentials = jar;
+            wentOn = false;
+        } else if (credentialStep != null && !request.method().equalsIgnoreCase("GET") && response.statusCode() < 400) {
+            wentOn = true;
         }
         String followed = followAll(step, request, response, sni, variables, send);
         if (step.id().equals(judged)) credentialPage = lastPage;
@@ -337,6 +363,7 @@ public final class FlowCookies {
             Later later = laterStep(step, to, repeats ? request.method() : "GET", variables);
             if (later != null) later.frame().redirectedTo.put(later.step().id(), to.target());
             if (later != null && later.now()) {
+                frames.getFirst().answered.remove(later.step().id()); // an older redirect got it: this one is new
                 leave(step, later.step(), to);
                 return done;
             }
@@ -470,14 +497,14 @@ public final class FlowCookies {
     }
 
     private HttpRequest follow(HttpRequest from, Address here, boolean repeats, Route to, String target) {
-        Address there = address("http://" + to.host());
-        boolean sameHost = there != null && there.server().host().equals(here.server().host());
+        Address there = address((to.service().secure() ? "https://" : "http://") + to.host());
+        boolean sameHost = there != null && there.server().host().equals(here.server().host()), sameServer = sameHost && there.server().equals(here.server());
         Set<String> inJar = jar.names();
         List<String> headers = new ArrayList<>(List.of("Host: " + to.host()));
         for (String line : lines(from)) {
             String name = line.substring(0, line.indexOf(':')).toLowerCase(Locale.ROOT);
             if (name.equals("host") || name.equals("content-length")
-                    || !sameHost && (name.equals("cookie") || IDENTITY.isIdentityHeader(name) || CREDENTIAL_HEADER.matcher(name).find())
+                    || !sameHost && name.equals("cookie") || !sameServer && !name.equals("cookie") && (IDENTITY.isIdentityHeader(name) || CREDENTIAL_HEADER.matcher(name).find())
                     || !repeats && (name.startsWith("content-") || name.equals("origin") || name.equals("transfer-encoding"))) continue;
             // what a rule wrote or bot protection set goes on, the jar decides the cookies it knows
             if (name.equals("cookie")) headers.addAll(cookieLine(CookieJar.pairs(List.of(line)), (cookie, value) -> !inJar.contains(cookie)));

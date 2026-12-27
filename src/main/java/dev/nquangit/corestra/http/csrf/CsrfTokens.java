@@ -72,7 +72,15 @@ public final class CsrfTokens {
 
     /** The request to send, what was replaced, left although it was sent before, and not possible (for people; all empty =
      * no CSRF field in it). {@code doubts} = why the server may refuse a token that was put in. */
-    public record Applied(MutableHttpRequest request, List<String> replaced, List<String> kept, List<String> missing, List<String> doubts) { }
+    public record Applied(MutableHttpRequest request, List<String> replaced, List<String> kept, List<String> missing, List<String> doubts, Map<String, String> cookies) {
+        /** {@code sent} after the session's rules ran: a cookie jar puts its newest CSRF cookie in, which need not be the one of the token's page. */
+        public RequestMutationResult paired(RequestMutationResult sent) {
+            if (cookies.isEmpty()) return sent;
+            List<String> headers = sent.headers();
+            for (Map.Entry<String, String> cookie : cookies.entrySet()) headers = new dev.nquangit.corestra.http.inject.CookieInjector().inject(headers, cookie.getKey(), cookie.getValue(), InjectRule.WriteStrategy.OVERWRITE);
+            return RequestMutationResult.of(sent.requestLine(), headers, sent.body(), sent.diagnostics());
+        }
+    }
 
     private final InjectionService injections;
     private final ValueTransformService transforms = new ValueTransformService();
@@ -364,11 +372,19 @@ public final class CsrfTokens {
      * {@code browser} = the browser wrote it: a token this session received stays. {@code sending} false = only shown to
      * the user, so no token counts as used. {@code ruled} = whether an injection rule that runs next writes this place.
      */
+    public Applied apply(CsrfFields fields, String host, MutableHttpRequest request, BiPredicate<InjectRule.Target, String> ruled,
+                         boolean browser, boolean sending) {
+        return apply(fields, host, request, ruled, Map.of(), browser, sending);
+    }
+
+    /** {@code jar} = the cookies a cookie jar puts into the request next. */
     public synchronized Applied apply(CsrfFields fields, String host, MutableHttpRequest request, BiPredicate<InjectRule.Target, String> ruled,
-                                      boolean browser, boolean sending) {
+                                      Map<String, String> jar, boolean browser, boolean sending) {
         Fields read = Fields.of(request);
         String body = read.body(), multipart = body;
-        Send send = new Send(key(host), percentDecoded(read.target().split("#", 2)[0]), key(read.method()), browser, cookies(request.headers()), ruled,
+        Map<String, String> cookies = new LinkedHashMap<>(cookies(request.headers()));
+        cookies.putAll(jar);
+        Send send = new Send(key(host), percentDecoded(read.target().split("#", 2)[0]), key(read.method()), browser, cookies, ruled,
                 new ArrayList<>(), new LinkedHashSet<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         for (String name : fields.names()) {
             for (Place place : read.places(name)) {
@@ -382,14 +398,16 @@ public final class CsrfTokens {
                 }
             }
         }
+        Map<String, String> pairs = new LinkedHashMap<>(cookies);
+        pairs.entrySet().removeIf(cookie -> !jar.containsKey(cookie.getKey()) || cookie.getValue().equals(jar.get(cookie.getKey())));
         if (sending) send.used().forEach(value -> sent(value, null, false));
         List<String> replaced = distinct(send.replaced()), kept = distinct(send.kept());
-        if (send.rules().isEmpty() && multipart.equals(body)) return new Applied(request, replaced, kept, distinct(send.missing()), distinct(send.doubts()));
+        if (send.rules().isEmpty() && multipart.equals(body)) return new Applied(request, replaced, kept, distinct(send.missing()), distinct(send.doubts()), pairs);
         RequestMutationResult result = injections.apply(send.rules(), Map.of(),
                 new MutableHttpRequest(request.requestLine(), request.headers(), multipart, request.defaultAuthority()));
         send.missing().addAll(result.problems());
         return new Applied(new MutableHttpRequest(result.requestLine(), result.headers(), result.body(), request.defaultAuthority()), replaced, kept, distinct(send.missing()),
-                distinct(send.doubts()));
+                distinct(send.doubts()), pairs);
     }
 
     /** All values the request has for one field in one place; {@code where} null = multipart parts. */

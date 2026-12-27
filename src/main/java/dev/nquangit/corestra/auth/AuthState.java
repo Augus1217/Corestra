@@ -159,7 +159,7 @@ public final class AuthState {
 
     /** {@code variables} without the cookie jar: it is a list of cookies, no value a header or rule can hold. */
     public static Map<String, String> withoutCookieJar(Map<String, String> variables) {
-        if (!variables.getOrDefault(CookieJar.KEY, "").contains("; Path=")) return variables; // someone's own variable of that name
+        if (!CookieJar.isJar(variables.get(CookieJar.KEY))) return variables; // someone's own variable of that name
         LinkedHashMap<String, String> named = new LinkedHashMap<>(variables);
         named.remove(CookieJar.KEY);
         return named;

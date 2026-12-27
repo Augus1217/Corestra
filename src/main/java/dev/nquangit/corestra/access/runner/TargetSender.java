@@ -147,6 +147,7 @@ final class TargetSender {
             return java.util.Optional.empty();
         }
         int status = sent.response().statusCode();
+        boolean denies = expected == dev.nquangit.corestra.access.matrix.ExpectedResult.DENY || expected == dev.nquangit.corestra.access.matrix.ExpectedResult.READ_ONLY;
         if (provider != null && !isManual(actor)) {
             java.util.Optional<String> rule = targetAuthFailureDetector.matchedRule(provider, status, sent.rawResponse());
             // A retry policy with nothing to log in with: no fresh login has shown that this 403 is not the session's end.
@@ -165,7 +166,7 @@ final class TargetSender {
             java.util.Optional<String> page = loginRedirect(actor, provider, sent);
             if (page.isPresent()) {
                 String redirected = "answered with a redirect to the login page " + page.get() + " (HTTP " + status + ")";
-                if (expected != dev.nquangit.corestra.access.matrix.ExpectedResult.DENY && expected != dev.nquangit.corestra.access.matrix.ExpectedResult.READ_ONLY) {
+                if (!denies) {
                     return java.util.Optional.of("Actor session invalid: " + redirected);
                 }
                 if (provider.whoami() == null) {
@@ -181,11 +182,24 @@ final class TargetSender {
                 return java.util.Optional.of("Actor session invalid: " + redirected + ", and the Whoami check right after it failed: " + check.reason());
             }
         }
+        if (denies && provider != null && !isManual(actor) && sentWithoutSession(actor, provider, sent.request())) {
+            return java.util.Optional.of("Sent without a session: no stored cookie of " + actor.name() + " belongs to this host and path, so the answer is not about "
+                    + actor.name() + " (HTTP " + status + ")");
+        }
         if (isManual(actor) && expected == dev.nquangit.corestra.access.matrix.ExpectedResult.DENY && status == 401) {
             return java.util.Optional.of("Actor session may be invalid: HTTP 401 for manual actor " + actor.name()
                     + " on a DENY row; check its credentials before trusting the deny");
         }
         return java.util.Optional.empty();
+    }
+
+    /** Whether cookies are all that identifies the actor, and {@code request} carries none of them. */
+    private static boolean sentWithoutSession(AuthProfile actor, AuthProvider provider, StoredRequestTemplate request) {
+        if (!provider.keepsCookies() || !actor.state().headers().isEmpty() || !actor.state().cookies().isEmpty()
+                || provider.injectionRules().stream().anyMatch(rule -> rule.enabled() && rule.location() != dev.nquangit.corestra.auth.AuthInjectionLocation.COOKIE_JAR)) return false;
+        var jar = dev.nquangit.corestra.http.cookie.CookieJar.parse(actor.state().variables().get(dev.nquangit.corestra.http.cookie.CookieJar.KEY));
+        return java.util.Collections.disjoint(dev.nquangit.corestra.http.cookie.CookieJar.pairs(request.headerLines()).keySet(), jar.names(request.host()).isEmpty()
+                ? jar.names() : jar.names(request.host()));
     }
 
     static String rawResponse(HttpResponse response) {

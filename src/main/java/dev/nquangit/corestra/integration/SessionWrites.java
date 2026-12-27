@@ -52,7 +52,7 @@ record SessionWrites(String session, Set<String> fields, IdentityScrubber stripp
 
     private static java.util.stream.Stream<String> fields(InjectRule rule) {
         return rule.target() == InjectRule.Target.REQUEST_COOKIE_JAR
-                ? CookieJar.parse(rule.staticValue()).names().stream().map(name -> "cookie " + name) : java.util.stream.Stream.of(field(rule));
+                ? CookieJar.parse(rule.staticValue()).sessionNames(System.currentTimeMillis()).stream().map(name -> "cookie " + name) : java.util.stream.Stream.of(field(rule));
     }
 
     // shortcut: whole-message regex and raw body rules are not recognised, add them when someone signs in through one
