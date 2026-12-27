@@ -81,16 +81,31 @@ class ManualRunProgressTest {
     }
 
     @Test void anAnswerOfAnotherRunIsEarlierOnlyForAStepThisRunWasToSend() {
-        var progress = new ManualRunProgress(flow(), 0, 1, false, "run-2");
+        var progress = new ManualRunProgress(flow(), 0, 1, false, "run-2", null, null);
+        assertFalse(progress.earlier("one", "run-1"), "still running: nothing is known yet");
+        progress.finish(false);
         assertFalse(progress.earlier("one", "run-2"));
         assertTrue(progress.earlier("one", "run-1"));
         assertFalse(progress.earlier("three", "run-1"), "outside the range nothing newer was expected");
+
+        var next = new ManualRunProgress(flow(), 0, 0, true, "run-3", null, progress);
+        next.finish(false);
+        assertTrue(next.earlier("two", "run-1"), "a run of another step does not make the old answer newer");
+        assertFalse(next.earlier("two", "run-2"));
+        var again = new ManualRunProgress(flow(), 1, 1, true, "run-4", null, next);
+        assertFalse(again.earlier("two", "run-4"), "answered now, though the run goes on");
+        var render = new ManualRunProgress(flow(), 1, 1, true, "run-5", "two", new ManualRunProgress(flow(), 0, 2, false));
+        render.finish(false);
+        assertFalse(render.earlier("two", "run-1"), "a render sends nothing, so no answer is due");
     }
 
     @Test void aLaneThatAStopActionEndedSaysSo() {
         var progress = new ManualRunProgress(flow(), 0, 2, false);
-        progress.markEnded("ended at step 1 · one: Flow stopped by action 'Refused'");
+        progress.markEnded("ended at step 1 · one: Flow stopped by action 'Refused'", false);
         assertEquals("ended", progress.shortSummary());
         assertTrue(progress.summary().endsWith(" · ended at step 1 · one: Flow stopped by action 'Refused'"), progress.summary());
+        progress.markEnded("ended at step 1 · one: Retry current step limit reached (1)", true);
+        assertEquals("failed", progress.shortSummary());
+        assertEquals(FAILED, progress.overall());
     }
 }

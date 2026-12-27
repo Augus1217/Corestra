@@ -1238,11 +1238,38 @@ class ManualTestingPanelTest {
             var results = panel.laneResults(flow).get(laneId);
             assertFalse(results.get(first).earlier());
             assertTrue(results.get(second).earlier(), "the run stopped before this step");
+            String status = field("status", JTextField.class).getText();
+            assertTrue(status.contains("Stopped at breakpoint before") && status.contains("after 1 request"), status);
+            assertEquals(ManualRunProgress.State.STOPPED, rowState(1));
             manual.setSelectedStep(manual.activeFlow().steps().get(1));
             var info = field("renderedInfoRight", JLabel.class);
             assertTrue(info.isVisible() && info.getText().matches("\\d\\d:\\d\\d:\\d\\d"), info.getText());
             manual.setSelectedStep(manual.activeFlow().steps().get(0));
             assertFalse(info.isVisible());
+            breakpointButton(1).doClick(); invokeRun(0); // step 1 only: what is known about step 2 stays
+        });
+        waitIdle();
+        SwingUtilities.invokeAndWait(() -> {
+            assertTrue(panel.laneResults(flow).get(laneId).get(second).earlier());
+            manual.setSelectedStep(manual.activeFlow().steps().get(1)); invokeRun(0);
+        });
+        waitIdle();
+        SwingUtilities.invokeAndWait(() -> assertFalse(panel.laneResults(flow).get(laneId).get(second).earlier()));
+    }
+
+    @Test void anActionThatFailsAfterAGoodAnswerIsAFailureNotASuccess() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            copy(); var flow = manual.activeFlow(); var steps = new ArrayList<>(flow.steps());
+            var retry = new dev.nquangit.corestra.flow.control.StepConditionActionRule("r", "again", true, null, List.of(),
+                    List.of(new dev.nquangit.corestra.flow.control.StepAction("a", "Gone", true, dev.nquangit.corestra.flow.control.StepActionType.TRIGGER_FLOW, Map.of("flowId", "gone"))));
+            steps.set(steps.size() - 1, steps.getLast().withConditionActionRules(List.of(retry)));
+            manual.updateFlow(new FlowDefinition(flow.id(), flow.name(), flow.description(), true, steps, null, null, null));
+            invokeRun(2);
+        });
+        waitIdle();
+        SwingUtilities.invokeAndWait(() -> {
+            String status = field("status", JTextField.class).getText();
+            assertTrue(status.startsWith("FAILED at step " + manual.activeFlow().steps().size() + " · "), status);
         });
     }
 }

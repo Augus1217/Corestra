@@ -165,8 +165,8 @@ everything and registers tabs, context menus, the session-handling action and HT
   `ManualTestRunner.RequestOverride` → `StepExecutor.REQUEST_OVERRIDE_STEP` (skips template/inject except SigV4/session prepare;
   sent with `SEND_EXACT`, which `ManualSessionHttpClient` does not validate or live-extract).
   "Keep running" check boxes (2+ actors) → `Decision.stopped`: those lanes end at the pause (applied after swaps), later pauses only name them. `Pause.ended` (`Ended(laneId, how)`, text from `ManualLaneRunner.howEnded`: failed step, Stop flow action, thrown failure, unticked) =
-  lanes of the run no longer in it: warning on top of the dialog; `finishRun` and `ManualRunProgress.markEnded` (chip "ended") use the same text. `ManualRunProgress.earlier(stepId, answerRunId)` = the lane's last run was to
-  send that step but its newest answer is another run's → `Exchange/Cell.earlier` (Compare: gray "earlier run: …", never `allEqual`), right combo "Earlier run" + time. Body tab = same `Side`, CardLayout
+  lanes of the run no longer in it: warning on top of the dialog; `finishRun` and `ManualRunProgress.markEnded` (chip "ended"/"failed": an If/Then action that fails after a 200 makes `overall()` FAILED) use the same text. `ManualRunProgress.earlier(stepId, answerRunId)` = the last finished run that
+  was to send that step did not (carried to later runs by `due`; not for a render, nothing while a run is on) → `Exchange/Cell.earlier` (Compare: gray "earlier run: …", never `allEqual`), right combo "Earlier run" + time. Body tab = same `Side`, CardLayout
   request/body editor (`bodyOf`/`withBody` split at the first blank line; leaving Body writes back; `Side.raw()` is what is sent).
   Opening tab: `ManualSwapDialog.View`/`OpenTab`, prefs `corestra.manual.breakpoint.tab` / `.lastTab` (⚙ Options). Watch on manual sends:
   `manual.ManualWatchHook` late-bound via `ManualSessionHttpClient.setWatchHook` (lane key from `setLaneResolver`); no Manual Watch

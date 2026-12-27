@@ -66,7 +66,8 @@ public final class ManualLaneRunner {
     public static String howEnded(FlowDefinition flow, LaneOutcome outcome) {
         var result = outcome.outcome() == null ? null : outcome.outcome().result();
         if (outcome.failure() == null && result != null && result.success() && COMPLETED.equals(result.completionReason())) return null;
-        if (outcome.failure() != null) return "ended: " + reason(outcome.failure());
+        if (outcome.failure() != null) return (result == null || result.stepRecords().isEmpty() ? "ended before its first request: "
+                : "ended after " + numbered(flow, result.stepRecords().getLast().stepId()) + ": ") + reason(outcome.failure());
         String why = Objects.requireNonNullElse(result.success() ? result.completionReason() : result.failureMessage(), "no reason given");
         if (result.stepRecords().isEmpty()) return "ended: " + why;
         String stepId = result.stepRecords().getLast().stepId(), label = flow.stepLabel(stepId);
@@ -231,7 +232,7 @@ public final class ManualLaneRunner {
                 parts.get(outcome.laneId()).add(outcome);
                 if (outcome.outcome() != null) bindings.put(holder.get(outcome.laneId()), outcome.outcome().state().binding());
                 // A failed (FAIL_FLOW) or broken (BREAK_FLOW reason) segment ends the lane, as it would end a plain run.
-                String how = howEnded(flow, outcome);
+                String how = howEnded(flow, merge(parts.get(outcome.laneId())));
                 if (how != null) { active.remove(outcome.laneId()); ended.put(outcome.laneId(), how); }
                 else {
                     var state = outcome.outcome().state();

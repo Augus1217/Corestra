@@ -1108,8 +1108,9 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         }
         Map<String, ManualRunProgress> progress = new LinkedHashMap<>();
         for (var input : inputs) {
-            var p = new ManualRunProgress(flow, first, last, singleStep, input.runId());
-            progress.put(input.laneId(), p); progressByLane.put(new LaneKey(flow.id(), input.laneId()), p);
+            var key = new LaneKey(flow.id(), input.laneId());
+            var p = new ManualRunProgress(flow, first, last, singleStep, input.runId(), renderStep, progressByLane.get(key));
+            progress.put(input.laneId(), p); progressByLane.put(key, p);
         }
         // Forget runs the (bounded) Flow Log no longer holds; only one manual run is active at a time.
         var logged = log.snapshot().stream().map(FlowExecutionLog.Entry::runId).collect(java.util.stream.Collectors.toSet());
@@ -1161,20 +1162,24 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         var handler = pauseHandlers.apply(flow, events -> recordSwapEvents(flow.id(), events));
         return laneRunner.runWithBreakpoints(flow, first, last, singleStep, breakpoints, lanes, order, cancelled, progress, pause -> {
             var decision = handler.onPause(pause);
-            if (decision != null && decision.action() != ManualLaneRunner.Action.STOP && !cancelled.get()) markPaused(runProgress, pause.nextStep(), decision);
+            if (!cancelled.get()) markPaused(runProgress, pause, decision);
             return decision;
         });
     }
 
-    /** Shows what a breakpoint answer did to the paused step: stopped actors, and the step skipped for the others. */
-    private void markPaused(Map<String, ManualRunProgress> progress, FlowStep step, ManualLaneRunner.Decision decision) throws InterruptedException {
-        boolean skip = decision.action() == ManualLaneRunner.Action.SKIP_STEP;
-        if (!skip && decision.stopped().isEmpty()) return;
+    /** Shows what a breakpoint answer did to the paused step: stopped actors (all of them for Stop), and the step skipped for the others. */
+    private void markPaused(Map<String, ManualRunProgress> progress, ManualLaneRunner.Pause pause, ManualLaneRunner.Decision decision) throws InterruptedException {
+        var step = pause.nextStep();
+        boolean stop = decision == null || decision.action() == ManualLaneRunner.Action.STOP;
+        boolean skip = !stop && decision.action() == ManualLaneRunner.Action.SKIP_STEP;
+        if (!stop && !skip && decision.stopped().isEmpty()) return;
         Runnable update = () -> {
-            progress.forEach((lane, p) -> {
-                if (decision.stopped().contains(lane)) p.markStopped(step.id(), step.name());
-                else if (skip && p.stoppedBefore() == null) p.markSkipped(step.id());
-            });
+            for (var paused : pause.lanes()) { // an actor that ended before keeps what it has
+                String lane = paused.lane().laneId(); var p = progress.get(lane);
+                if (p == null) continue;
+                if (stop || decision.stopped().contains(lane)) p.markStopped(step.id(), step.name());
+                else if (skip) p.markSkipped(step.id());
+            }
             showProgress();
         };
         if (SwingUtilities.isEventDispatchThread()) { update.run(); return; }
@@ -1235,11 +1240,13 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
                 var records = o.outcome().result().stepRecords();
                 boolean failedSteps = records.stream().anyMatch(r -> !r.success());
                 boolean rendered = !records.isEmpty() && records.getLast().failureType() == ExecutionFailureType.RENDERED;
-                String stoppedBefore = progress.get(o.laneId()).stoppedBefore();
-                // A Stop flow action ends the run without an error, but not at the end of the range.
-                String ended = stoppedBefore == null && o.outcome().result().success() ? ManualLaneRunner.howEnded(flow, o) : null;
-                if (ended != null) progress.get(o.laneId()).markEnded(ended);
-                text = ended != null ? "E" + ended.substring(1) + ", after " + requests(records.size()) : stoppedBefore != null ? "Stopped at breakpoint before ‘" + stoppedBefore + "’ after " + requests(records.size())
+                var p = progress.get(o.laneId());
+                String stoppedBefore = p.stoppedBefore();
+                boolean bad = o.failure() != null || !o.outcome().result().success();
+                // A Stop flow action on the last request left nothing out.
+                String ended = stoppedBefore != null || rendered || cancelled.get() || !bad && !p.unreached() ? null : ManualLaneRunner.howEnded(flow, o);
+                if (ended != null) p.markEnded(ended, bad);
+                text = ended != null ? (bad ? "FAILED" : "Ended") + ended.substring("ended".length()) + (bad ? "" : ", after " + requests(records.size())) : stoppedBefore != null ? "Stopped at breakpoint before ‘" + stoppedBefore + "’ after " + requests(records.size())
                         : rendered ? "Rendered, not sent" + (records.size() > 1 ? " (after " + requests(records.size() - 1) + ")" : "") + "; see Rendered view"
                         : o.outcome().result().success() ? DONE + (failedSteps ? " with failed steps" : "") + ", " + requests(records.size())
                         : "FAILED: " + o.outcome().result().failureMessage();
@@ -1257,7 +1264,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         progress.values().forEach(p -> p.finish(cancelled.get()));
         showProgress(); showResponse(); refreshLanes();
         status(cancelled.get() && outcomes.stream().allMatch(o -> o.outcome() != null) ? "Stopped. Review the log; a request already sent cannot be recalled."
-                : String.join(" · ", parts), outcomes.stream().anyMatch(o -> o.outcome() == null || o.failure() != null || progress.get(o.laneId()) != null && progress.get(o.laneId()).overall() == ManualRunProgress.State.FAILED));
+                : String.join(" · ", parts), outcomes.stream().anyMatch(o -> o.outcome() == null || progress.get(o.laneId()) != null && progress.get(o.laneId()).overall() == ManualRunProgress.State.FAILED));
         resultFlow = flow.id();
     }
     private static final String DONE = "Completed";

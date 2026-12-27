@@ -361,4 +361,12 @@ class ManualBreakpointRunTest {
                 new AtomicBoolean(), new ArrayList<>(), lane("alice"), lane("bob"));
         assertEquals(List.of(new Ended("bob", "ended at the breakpoint before step 2 · two: you stopped it there")), pauses.getLast().ended());
     }
+
+    @Test void aLaneThatCannotGoOnIsNamedWithTheStepItGotTo() {
+        var outcome = new LaneOutcome("a", "r", new ManualTestRunner.Outcome(dev.nquangit.corestra.flow.execution.ExecutionResult.success("flow", "Flow", List.of(
+                new dev.nquangit.corestra.flow.execution.StepExecutionRecord("one", "", "", 200, true, "", 1, 2, Map.of()))), ManualTestRunner.State.empty()),
+                new dev.nquangit.corestra.session.SessionBindingException("no session"));
+        assertEquals("ended after step 1 · one: no session", ManualLaneRunner.howEnded(FLOW, outcome));
+        assertEquals("ended before its first request: no session", ManualLaneRunner.howEnded(FLOW, new LaneOutcome("a", "r", null, outcome.failure())));
+    }
 }

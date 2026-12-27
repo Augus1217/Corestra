@@ -93,7 +93,7 @@ public final class ManualTestRunner {
                     allowed.addAll(dev.nquangit.corestra.session.SessionExecutionBinding.read(old).origins());
                 } else allowed.add(ManualRequestCodec.origin(firstRequest.requestTemplate()));
                 for (var candidate : steps) if (candidate.enabled() && !allowed.contains(ManualRequestCodec.origin(candidate.requestTemplate())))
-                    throw new dev.nquangit.corestra.session.SessionBindingException("Manual range contains an origin outside the allowed session origins; no request was sent");
+                    throw new dev.nquangit.corestra.session.SessionBindingException("Manual range contains an origin outside the allowed session origins; nothing from here on was sent");
             }
         }
         var runnable = new FlowDefinition(flow.id(), flow.name(), flow.description(), true, steps, flow.rules(), AggregationPlan.disabled(), FlowTriggerConfig.none());

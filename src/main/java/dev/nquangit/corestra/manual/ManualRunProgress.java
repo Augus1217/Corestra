@@ -26,15 +26,22 @@ public final class ManualRunProgress {
     private String lastStarted;
     private String stoppedBefore;
     private String ended;
-    private final String runId;
+    private boolean endedBadly;
+    private final String runId, renderStep;
+    /** Step → the last finished run that was to send it. */
+    private final Map<String, String> due = new HashMap<>();
     private final Map<String, Integer> order = new HashMap<>();
 
     /** Resets colors for a new explicit selected-step/range/full-flow run. */
-    public ManualRunProgress(FlowDefinition flow, int first, int last, boolean singleStep) { this(flow, first, last, singleStep, ""); }
+    public ManualRunProgress(FlowDefinition flow, int first, int last, boolean singleStep) { this(flow, first, last, singleStep, "", null, null); }
 
-    /** Same, for the run {@code runId}: tells its answers from those of an earlier run ({@link #earlier}). */
-    public ManualRunProgress(FlowDefinition flow, int first, int last, boolean singleStep, String runId) {
-        flowId = flow.id(); this.runId = runId;
+    /**
+     * Same, for the run {@code runId} of an actor whose run before was {@code previous} (nullable): tells answers that are older than
+     * they should be ({@link #earlier}). {@code renderStep} (nullable) is prepared only, so no answer is due for it.
+     */
+    public ManualRunProgress(FlowDefinition flow, int first, int last, boolean singleStep, String runId, String renderStep, ManualRunProgress previous) {
+        flowId = flow.id(); this.runId = runId; this.renderStep = renderStep;
+        if (previous != null) due.putAll(previous.due);
         for (int i = 0; i < flow.steps().size(); i++) {
             var step = flow.steps().get(i); boolean enabled = i >= first && i <= last && (singleStep || step.enabled());
             states.put(step.id(), Status.initial(enabled)); order.put(step.id(), i); if (enabled) scheduled.add(step.id());
@@ -75,13 +82,25 @@ public final class ManualRunProgress {
     }
     /** Name of the step whose breakpoint ended this actor; null when it was not stopped at one. */
     public String stoppedBefore() { return stoppedBefore; }
-    /** True when this run was to send {@code stepId} but {@code answerRunId}, the run of its newest answer, is another one. */
-    public boolean earlier(String stepId, String answerRunId) { return !runId.isEmpty() && scheduled.contains(stepId) && !runId.equals(answerRunId); }
-    /** This actor ended before the end of its range without a failed request (a Stop flow action); {@code how} as {@link ManualLaneRunner.Ended#how}. */
-    public void markEnded(String how) { ended = how; }
+    /**
+     * True when the last finished run that was to send {@code stepId} did not: its newest answer is of {@code answerRunId}, a run before.
+     * Runs that leave the step out change nothing; a run in progress says nothing yet.
+     */
+    public boolean earlier(String stepId, String answerRunId) {
+        String last = due.get(stepId);
+        return last != null && !last.equals(answerRunId) && !runId.equals(answerRunId);
+    }
+    /**
+     * This actor ended before the end of its range, {@code how} as {@link ManualLaneRunner.Ended#how}: {@code badly} = with an error
+     * (also one of an If/Then action after a good answer), else by a Stop flow action.
+     */
+    public void markEnded(String how, boolean badly) { ended = how; endedBadly = badly; }
+    /** True while a request of the range was not reached. */
+    public boolean unreached() { return count(State.NOT_RUN) > 0; }
     /** Prevents stale events changing a completed run; unstarted steps remain gray. */
     public void finish(boolean cancelled) {
         if (finished) return; finished = true;
+        for (String id : scheduled) if (!runId.isEmpty() && !id.equals(renderStep)) due.put(id, runId);
         states.replaceAll((id, old) -> old.state() == State.RUNNING || (cancelled && id.equals(lastStarted) && old.state() == State.FAILED && old.statusCode() == 0)
                 ? new Status(cancelled ? State.STOPPED : State.FAILED, old.attempt(), old.statusCode(), cancelled ? "Execution stopped" : "Execution ended before this attempt completed") : old);
     }
@@ -89,19 +108,20 @@ public final class ManualRunProgress {
     public Map<String, Status> snapshot() { return Map.copyOf(states); }
     /** One state for the whole run (most severe first), used by the Flows list dot. */
     public State overall() {
+        if (endedBadly) return State.FAILED;
         var scheduledStates = scheduled.stream().map(id -> states.get(id).state()).toList();
         for (State severe : List.of(State.FAILED, State.RUNNING, State.STOPPED)) if (scheduledStates.contains(severe)) return severe;
         return !scheduledStates.isEmpty() && scheduledStates.stream().allMatch(s -> s == State.COMPLETED) ? State.COMPLETED : State.NOT_RUN;
     }
     /**
-     * Compact text for an actor chip: "done/total" while running, else "3✓ 1✗ 1■" (zero counts left out), "3✓ ended" when a
-     * Stop flow action ended it early, "—" when nothing ran.
+     * Compact text for an actor chip: "done/total" while running, else "3✓ 1✗ 1■" (zero counts left out), "3✓ ended" or
+     * "3✓ failed" when an If/Then action ended it, "—" when nothing ran.
      */
     public String shortSummary() {
         long done = count(State.COMPLETED), failed = count(State.FAILED), stopped = count(State.STOPPED);
         if (count(State.RUNNING) > 0) return done + "/" + scheduled.size();
         String text = ((done == 0 ? "" : done + "✓ ") + (failed == 0 ? "" : failed + "✗ ") + (stopped == 0 ? "" : stopped + "■ ")
-                + (ended == null ? "" : "ended")).strip();
+                + (ended == null || failed > 0 ? "" : endedBadly ? "failed" : "ended")).strip();
         return text.isEmpty() ? "—" : text;
     }
     /** " · step 3 of 12" for the step started last; empty before the first one and for a single step. */

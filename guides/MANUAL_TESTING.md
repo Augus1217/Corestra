@@ -303,7 +303,7 @@ Hai actor dùng chung một TOTP secret sẽ chờ mã mới của nhau (khoản
 6. **Keep running** (từ 2 actor): bỏ tick actor không cần chạy tiếp. Khi bấm **Continue** hoặc **Skip step**, actor đó dừng luôn trước request này: không gửi thêm gì trong lần chạy đó; các breakpoint sau chỉ còn ghi tên nó ở dòng cảnh báo. Biến và response đã có vẫn giữ; lần Run sau actor chạy lại bình thường. Vẫn chép được giá trị hoặc đổi session từ actor sắp dừng sang actor chạy tiếp.
 7. **Continue** gửi request kế tiếp, **Skip step** bỏ qua request đó cho mọi actor còn tick, **Stop** dừng tất cả, không gửi thêm.
 
-**Actor đã dừng trước đó**: nếu một actor hỏng ở bước trước (request lỗi, thiếu biến, chưa đăng nhập được), bị If/Then "Stop flow" dừng, hoặc bị bạn bỏ tick, dialog có dòng cảnh báo ghi tên actor, dừng ở request nào và vì sao. Sau khi chạy, dòng trạng thái và chip của actor cũng ghi như vậy; chip của actor bị "Stop flow" dừng có chữ `ended`.
+**Actor đã dừng trước đó**: nếu một actor hỏng ở bước trước (request lỗi, thiếu biến, chưa đăng nhập được), bị If/Then "Stop flow" dừng, hoặc bị bạn bỏ tick, dialog có dòng cảnh báo ghi tên actor, dừng ở request nào và vì sao. Sau khi chạy, dòng trạng thái và chip của actor cũng ghi như vậy; chip của actor bị If/Then dừng có chữ `ended` ("Stop flow") hoặc `failed` (action bị lỗi, dù request trước đó trả 200). Bấm **Stop** trong dialog cũng được ghi: `Stopped at breakpoint before …`.
 
 Ví dụ IDOR: Alice và Bob cùng tạo order tới bước 2; breakpoint ở request "GET /orders/{{orderId}}"; trong dialog bấm **⇄** ở hàng `orderId`, Continue; mỗi actor đọc order của người kia; bạn so sánh response.
 
