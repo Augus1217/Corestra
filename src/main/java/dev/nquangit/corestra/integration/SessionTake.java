@@ -194,6 +194,9 @@ public record SessionTake(List<Value> values, AuthState taken, List<String> prob
                 && next.stream().noneMatch(cookie::sameCookie)).map(SessionTake::name).toList();
         if (!dropped.isEmpty()) {
             notes.add("The request does not carry " + String.join(", ", dropped) + ": dropped with the old session of " + site + ".");
+            if (StateEntry.cookies(held.text()).stream().noneMatch(cookie -> !cookie.deleted() && cookies.containsKey(cookie.key()))) {
+                warnings.add("The request carries none of the user's present cookies: it may have been sent before the login.");
+            }
         }
         notes.add("A request does not show the path, domain or end of a cookie: these are sent to every path of " + site + " and to no other host.");
         return jar.text();

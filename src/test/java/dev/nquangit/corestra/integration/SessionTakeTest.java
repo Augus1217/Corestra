@@ -276,6 +276,9 @@ class SessionTakeTest {
         assertTrue(notes.contains("every path of shop.test"), notes);
         assertTrue(notes.contains("Kept from the stored session") && notes.contains("cookie sid (other.test)"), notes);
         assertTrue(notes.contains("dropped") && notes.contains("cookie adm (shop.test /admin)"), notes);
+        assertFalse(take.warnings().toString().contains("none of the user's present cookies"), take.warnings().toString());
+        String loggedOut = take(alice, provider(ALL), "Host: shop.test", "Cookie: lang=vi").warnings().toString();
+        assertTrue(loggedOut.contains("none of the user's present cookies"), loggedOut);
         assertFalse(notes.contains("cookieJar") || take.warnings().toString().contains("cookieJar"), "no text shows the jar's own name");
     }
 
