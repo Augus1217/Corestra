@@ -997,4 +997,79 @@ class ScenarioVerdictTest {
         assertEquals(7, json.readValue(json.writeValueAsString(ScenarioSetup.empty().withMaxDeciding(7).withLimits(9, 9).withBefore("x")), ScenarioSetup.class).maxDeciding());
         assertEquals(0, json.readValue("{\"me\":\"a\"}", ScenarioSetup.class).maxDeciding());
     }
+
+    // --- questions asked from a flow, without a rule
+
+    private void ask(FlowQuestion question, Server server) {
+        rows.clear(); sent.clear();
+        var draft = question.draft(flows.get("pay"), List.of(functions.get("pay")));
+        run(draft.scenario(), draft.setup().withPeople("alice", "bob"), server);
+    }
+
+    @Test void callsAtOnceAreOkOnlyWhenOneOfThemWorked() {
+        bank(); int[] submits = {0};
+        ask(FlowQuestion.AT_ONCE, (step, who, values) -> take(step, values));
+        is(CHECK, "Whole scenario", "10 of 10 calls of action were accepted, at most 1 may be");
+        assertEquals(12, sent.size(), sent.toString()); // one order, approved once, submitted 10 times
+        ask(FlowQuestion.AT_ONCE, (step, who, values) -> step.equals("Submit") && ++submits[0] > 1 ? 409 : take(step, values));
+        is(OK, "Whole scenario", "1 of 10 calls of action was accepted, at most 1 may be");
+        ask(FlowQuestion.AT_ONCE, (step, who, values) -> step.equals("Submit") ? 409 : take(step, values));
+        is(NO_ANSWER, "Whole scenario", "All 10 calls were refused");
+        ask(FlowQuestion.AT_ONCE, (step, who, values) -> step.equals("Submit") ? 302 : take(step, values));
+        assertEquals(NO_ANSWER, row("Whole scenario").verdict());
+        assertFalse(row("Whole scenario").reasons().toString().contains("were refused"), row("Whole scenario").toString());
+    }
+
+    @Test void aUsedValueThatWorksAgainIsForAPersonToJudge() {
+        bank(); Set<String> used = new HashSet<>(); int[] orders = {0};
+        Server careful = (step, who, values) -> {
+            if (step.equals("Order")) values.put("id", "" + ++orders[0]);
+            return step.equals("Submit") && !used.add(values.get("id")) ? 409 : 200;
+        };
+        ask(FlowQuestion.REUSE, careful);
+        is(OK, "Repeat 3 Submit", "The second Submit was refused with 409");
+        ask(FlowQuestion.REUSE, (step, who, values) -> take(step, values));
+        is(CHECK, "Repeat 3 Submit", "Submit was accepted twice");
+    }
+
+    /** The step that decides gave the borrowed value, so only what follows can show whether that value still works. */
+    @Test void aBorrowedValueIsJudgedByWhatFollowsWhenItReplacesTheStepThatDecides() {
+        flow("pay", gives(step("Order", "POST"), "id"), needs(step("Receipt", "GET"), "id"));
+        Scenario scenario = scenario(change(Scenario.Change.BORROW));
+        String label = "Skip 1 Order, borrow id";
+        run(scenario, setup(scenario), (step, who, values) -> take(step, values));
+        is(CHECK, label, "The flow went on (2 Receipt answered 200) with a value from an earlier run in place of Order");
+        rows.clear(); int[] receipts = {0};
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Receipt") && ++receipts[0] > 1 ? 403 : take(step, values));
+        is(OK, label, "The value from an earlier run was refused: 2 Receipt answered 403");
+        rows.clear(); receipts[0] = 0;
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Receipt") && ++receipts[0] > 1 ? 302 : take(step, values));
+        is(NO_ANSWER, label, "Nothing shows whether the value from an earlier run still works");
+    }
+
+    @Test void aLimitOnOneSingleCallJudgesNothingAndSoStillNeedsARule() {
+        Scenario.Block once = Scenario.Block.call("pay", null, Map.of()).withAllow("1");
+        assertFalse(ScenarioPlanner.judgedWithoutRule(scenario(List.of(once))));
+        assertTrue(ScenarioPlanner.judgedWithoutRule(scenario(List.of(Scenario.Block.repeat("3", List.of(once))))));
+        assertTrue(ScenarioPlanner.judgedWithoutRule(scenario(List.of(once.withAllow("0")))));
+        bank();
+        Scenario repeated = scenario(List.of(Scenario.Block.repeat("5", List.of(once))));
+        run(repeated, setup(repeated), (step, who, values) -> step.equals("Submit") ? 403 : take(step, values));
+        is(NO_ANSWER, "Whole scenario", "All 5 calls were refused");
+    }
+
+    @Test void preparingOnceIsCountedOnlyWhereItHappens() {
+        bank();
+        Scenario scenario = scenario(List.of(Scenario.Block.orders("1", List.of(Scenario.Block.call("approve", null, Map.of()), Scenario.Block.repeat("10", call("pay")).withTogether(true).withPrepareOnce(true)))), money(Scenario.Compare.AT_LEAST, "-1000"));
+        var summary = run(scenario, setup(scenario), (step, who, values) -> take(step, values));
+        long estimate = new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id))).estimate(scenario, setup(scenario)).requests();
+        assertTrue(estimate >= sent.size() && estimate <= sent.size() + 6, estimate + " for " + sent + " " + summary); // the rest reads the balance
+    }
+
+    @Test void anotherPersonIsAskedWithoutAnyRuleOfTheUsers() {
+        bank();
+        ask(FlowQuestion.OTHER_PERSON, (step, who, values) -> step.equals("Submit") && who.equals("bob") ? 403 : take(step, values));
+        is(OK, "3 Submit as other person", "other was refused with 403");
+        is(CHECK, "2 Approve as other person", "other got 200 on 2 Approve");
+    }
 }

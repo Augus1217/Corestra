@@ -37,6 +37,7 @@ public final class ScenarioFolder {
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .disable(YAMLGenerator.Feature.WRITE_DOC_START_MARKER)
             .enable(YAMLGenerator.Feature.MINIMIZE_QUOTES)
+            .disable(YAMLGenerator.Feature.SPLIT_LINES) // a text continued on the next line could look like an anchor there
             .build())
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -86,6 +87,7 @@ public final class ScenarioFolder {
     /** Saves a new scenario in {@code group} (blank = none), under a file name nothing else uses. */
     public Entry create(Scenario scenario, String group) throws IOException {
         Entry saved = save(null, scenario, false);
+        if (saved.scenario() == null) { delete(saved); throw new IOException("It could not be read back: " + saved.problem()); }
         return group.isBlank() ? saved : move(saved, group);
     }
 

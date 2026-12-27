@@ -1217,6 +1217,9 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     private final dev.nquangit.corestra.ui.retry.AnswerQuestion answerQuestion = new dev.nquangit.corestra.ui.retry.AnswerQuestion();
     private volatile dev.nquangit.corestra.http.answer.AnswerRules.Store answerRules;
 
+    /** Adds "Test this flow" to each flow tab's context menu. */
+    public void setTestMenu(java.util.function.Function<FlowDefinition, javax.swing.JMenu> menu) { flowTabs.setTestMenu(menu); }
+
     /** What the answers of a server mean, for the run status and the question about it. */
     public void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules) {
         answerRules = rules;

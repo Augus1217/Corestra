@@ -184,13 +184,21 @@ final class ScenarioForms {
             case CALL -> callFields(form, block, path);
             case REPEAT -> {
                 form.add("Times", commit(expression(block.repeat(), ScenarioScope.names(scenario.get(), path)),
-                        value -> replace(path, Scenario.Block.repeat(value, block(path).blocks()).withTogether(block(path).together()), "repeat", true)));
+                        value -> replace(path, Scenario.Block.repeat(value, block(path).blocks()).withTogether(block(path).together()).withPrepareOnce(block(path).prepareOnce()), "repeat", true)));
                 SegmentedControl<Boolean> together = new SegmentedControl<Boolean>()
                         .addSegment(false, "One after another", "The next round starts when the last one ended")
                         .addSegment(true, "At the same time", "All requests leave together as one batch (one packet over HTTP/2), to find limits that are checked too late. Needs exactly one function call inside.");
                 together.setSelected(block.together());
                 together.addChangeListener(value -> replace(path, block(path).withTogether(value), "together", false));
                 form.add("How", together);
+                if (block.together()) {
+                    SegmentedControl<Boolean> prepare = new SegmentedControl<Boolean>()
+                            .addSegment(false, "For each call", "Every call gets its own order or transfer first. Finds limits and balances that are checked too late.")
+                            .addSegment(true, "Once for all", "The steps before the last request that changes something run once; then every call sends that request with the same values. Finds one order or transfer that is carried out twice.");
+                    prepare.setSelected(block.prepareOnce());
+                    prepare.addChangeListener(value -> replace(path, block(path).withPrepareOnce(value), "prepare", false));
+                    form.add("Prepare", prepare);
+                }
             }
             case VARY -> {
                 form.add("Name", text(block.vary(), value -> replace(path, Scenario.Block.vary(value, block(path).values(),

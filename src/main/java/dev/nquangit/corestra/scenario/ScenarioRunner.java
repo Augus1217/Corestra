@@ -425,7 +425,7 @@ public final class ScenarioRunner {
                     catch (ArithmeticException | NumberFormatException bad) { state.problems.add("Repeat must be a whole number"); state.stop = state.cut = true; return; }
                     catch (IllegalArgumentException missing) { state.problems.add(missing.getMessage()); state.stop = state.cut = true; return; }
                     if (count < 1 || count > 200) { state.problems.add("Repeat must be between 1 and 200"); state.stop = state.cut = true; return; }
-                    if (block.together()) executeTogether(block.blocks().getFirst(), count, state);
+                    if (block.together()) executeTogether(block.blocks().getFirst(), count, block.prepareOnce(), state);
                     else for (int i = 0; i < count; i++) executeBlocks(block.blocks(), state);
                 }
                 case ORDERS -> { for (int index : state.order) executeBlocks(List.of(block.blocks().get(index)), state); }
@@ -539,9 +539,10 @@ public final class ScenarioRunner {
 
     /**
      * Calls one function {@code count} times so that its deciding request (the last one that changes something) leaves at the
-     * same moment in every round. The steps before it are done first and the ones after it later, round by round.
+     * same moment in every round. The steps before it are done first ({@code once}: for all rounds together) and the ones after
+     * it later, round by round.
      */
-    private void executeTogether(Scenario.Block block, int count, CaseState state) {
+    private void executeTogether(Scenario.Block block, int count, boolean once, CaseState state) {
         if (count > ScenarioPlanner.MAX_TOGETHER) { state.problems.add("At the same time allows at most 30 calls"); state.stop = state.cut = true; return; }
         Map<String, String> args = arguments(block, state);
         if (args == null) return;
@@ -551,12 +552,16 @@ public final class ScenarioRunner {
         Scenario.Who who = block.as() == null ? Scenario.Who.ME : block.as();
         List<FlowStep> steps = prepared.flow.steps();
         int target = decider(steps);
-        if (state.run.requests + (long) count * steps.size() > state.run.setup.maxRequests()) throw new RequestLimit(); // never half a burst
+        if (state.run.requests + (once ? 1L : count) * target + (long) count * (steps.size() - target) > state.run.setup.maxRequests()) throw new RequestLimit(); // never half a burst
         state.run.allowDeciding(prepared.flow, count);
 
         List<Integer> rounds = new ArrayList<>(); List<Map<String, String>> variables = new ArrayList<>(); String problem = "", unprepared = "";
         boolean first = state.focus < 0;
-        for (int i = 1; i <= count; i++) {
+        if (once && target > 0) {
+            var before = invoke(state, range(prepared.flow, 0, target - 1), who, prepared.variables, true, "");
+            if (!before.problem().isBlank()) unprepared = before.problem();
+            else for (int i = 1; i <= count; i++) { rounds.add(i); variables.add(before.variables()); }
+        } else for (int i = 1; i <= count; i++) {
             Map<String, String> own = prepared.variables;
             if (target > 0) {
                 var before = invoke(state, range(prepared.flow, 0, target - 1), who, own, true, " · " + i + "/" + count);

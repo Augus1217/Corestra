@@ -456,10 +456,17 @@ public final class FlowTabsPanel extends JTabbedPane {
         manualTestingAction = Objects.requireNonNull(action, "action");
     }
 
+    /** Adds the menu this makes ("Test this flow") to every tab menu. */
+    public void setTestMenu(java.util.function.Function<FlowDefinition, JMenu> menu) {
+        testMenu = Objects.requireNonNull(menu, "menu");
+    }
+    private java.util.function.Function<FlowDefinition, JMenu> testMenu;
+
     private JPopupMenu buildTabContextMenu(FlowDefinition flow, FlowGroup group) {
         List<MenuGroup.Entry> items = new java.util.ArrayList<>();
         items.add(menuEntry(MenuGroup.EDIT, "Rename…", () -> SwingUtilities.invokeLater(() -> renameFlow(flow))));
         items.add(menuEntry(MenuGroup.CREATE, "Duplicate", () -> duplicateFlow(flow)));
+        if (testMenu != null) items.add(new MenuGroup.Entry(MenuGroup.RUN, testMenu.apply(flow)));
         items.addAll(host.flowMenu(flow));
         items.add(new MenuGroup.Entry(MenuGroup.EDIT, addToGroupMenu(flow)));
         if (group != null) {

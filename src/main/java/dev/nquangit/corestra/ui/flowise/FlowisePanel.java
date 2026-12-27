@@ -88,6 +88,9 @@ public final class FlowisePanel extends JPanel {
         flowTabsPanel.setAnswerRules(rules);
     }
 
+    /** Adds "Test this flow" to each flow tab's context menu. */
+    public void setTestMenu(java.util.function.Function<dev.nquangit.corestra.flow.FlowDefinition, javax.swing.JMenu> menu) { flowTabsPanel.setTestMenu(menu); }
+
     /** Adds copy-to-manual to each flow tab's context menu. */
     public void setManualTestingAction(java.util.function.Consumer<dev.nquangit.corestra.flow.FlowDefinition> copy) {
         flowTabsPanel.setManualTestingAction(copy);

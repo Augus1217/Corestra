@@ -2,6 +2,7 @@ package dev.nquangit.corestra.ui.scenario;
 
 import dev.nquangit.corestra.scenario.BlockTree;
 import dev.nquangit.corestra.scenario.Scenario;
+import dev.nquangit.corestra.scenario.ScenarioPlanner;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.ThemeBorder;
 import dev.nquangit.corestra.ui.component.Tooltips;
@@ -159,8 +160,10 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
         }
         content.add(section("Steps", "Run from top to bottom, once per case"));
         addBlocks(scenario.get().run(), List.of(), content);
-        content.add(section("Must always hold", "Checked after every case; a case that breaks one is “Rule broken”"));
         List<Scenario.Rule> rules = scenario.get().rules();
+        content.add(section("Must always hold", rules.isEmpty() && ScenarioPlanner.judgedWithoutRule(scenario.get())
+                ? "No rule yet, so only the answers are judged. Add a rule on a balance or a state to see what really changed"
+                : "Checked after every case; a case that breaks one is “Rule broken”"));
         for (int i = 0; i < rules.size(); i++) {
             addGap(content, List.of(i), true);
             addCard(content, new Selection(true, List.of(i)));

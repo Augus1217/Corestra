@@ -268,6 +268,77 @@ class ScenariosPanelTest {
         ref.get().close();
     }
 
+    /** A question about a flow makes one scenario and one function, finds them again, and Undo leaves nothing behind. */
+    @Test
+    void aQuestionMakesOneScenarioOpensItAgainAndCanBeUndone() throws Exception {
+        var step = new dev.nquangit.corestra.flow.FlowStep("s1", "Submit", true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "example.test", 443, "/pay", List.of(), ""),
+                List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("f", "Pay", "", true, List.of(step), null, null, null);
+        ScenarioProject project = new dev.nquangit.corestra.scenario.StoredScenarioProject(dev.nquangit.corestra.ui.flowise.FlowisePerformanceTest.persistence());
+        ScenarioPlanner planner = new ScenarioPlanner(project::function, id -> Optional.of(flow));
+        java.util.concurrent.atomic.AtomicInteger shown = new java.util.concurrent.atomic.AtomicInteger();
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> ref.set(new ScenariosPanel(project, planner, new ScenarioRunner(planner, (sent, profile, variables) -> { throw new AssertionError("nothing may be sent"); }),
+                new ScenarioFlows(() -> List.of(flow), List::of, List::of), List::of, () -> folder, ignored -> { }, null)));
+        ScenariosPanel panel = ref.get();
+        until(() -> !panel.scenarioForTest().functions().isEmpty()); // the first template is open
+        String before = panel.scenarioForTest().id();
+        java.util.concurrent.Callable<List<javax.swing.JMenuItem>> items = () -> {
+            var menu = panel.testMenu(flow, shown::incrementAndGet); menu.setSelected(true);
+            return java.util.stream.IntStream.range(0, menu.getItemCount()).mapToObj(menu::getItem).toList();
+        };
+        for (int time = 1; time <= 2; time++) {
+            SwingUtilities.invokeAndWait(() -> {
+                try {
+                    assertEquals(List.of("Can another person use my requests? (no request holds an id or a value of an earlier step)", "Can it be done twice at the same time?",
+                            "Can a used value be used again? (no request that changes something sends an earlier value, except a session)"), items.call().stream().map(javax.swing.JMenuItem::getText).toList());
+                    assertEquals(List.of(false, true, false), items.call().stream().map(Component::isEnabled).toList());
+                    items.call().get(1).doClick();
+                } catch (Exception failed) { throw new AssertionError(failed); }
+            });
+            int asked = time;
+            until(() -> shown.get() == asked && panel.scenarioForTest().name().equals("Pay: at the same time"));
+            Thread.sleep(100);
+            assertEquals(1, project.functions().size());
+            assertEquals(1, new ScenarioFolder(folder).list().stream().filter(entry -> !entry.bundled()).count());
+        }
+        until(() -> find(panel, javax.swing.JLabel.class, label -> label.getText() != null && label.getText().startsWith("Ready · Submit is sent up to 10 times")) != null);
+
+        // its function was deleted while the scenario is open: asking again binds it and leaves the rest of the setup alone
+        String id = panel.scenarioForTest().id();
+        SwingUtilities.invokeAndWait(() -> { project.deleteFunction(project.functions().getFirst().id()); project.saveSetup(id, project.setup(id).withLimits(77, 5)); panel.reopenForTest(); });
+        SwingUtilities.invokeAndWait(() -> panel.ask(flow, dev.nquangit.corestra.scenario.FlowQuestion.AT_ONCE));
+        until(() -> project.functions().size() == 1);
+        java.util.concurrent.CountDownLatch flushed = new java.util.concurrent.CountDownLatch(1);
+        Thread.sleep(200);
+        SwingUtilities.invokeAndWait(() -> panel.flushThen(flushed::countDown));
+        assertTrue(flushed.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(project.functions().getFirst().id(), project.setup(id).functions().get("action").functionId());
+        assertEquals(77, project.setup(id).maxRequests());
+
+        SwingUtilities.invokeAndWait(() -> {
+            var entry = new ScenarioFolder(folder).list().stream().filter(each -> !each.bundled()).findFirst().orElseThrow();
+            panel.undoQuestionForTest(entry, project.functions().getFirst(), before);
+        });
+        until(() -> panel.scenarioForTest().id().equals(before));
+        assertEquals(List.of(), project.functions());
+        assertTrue(new ScenarioFolder(folder).list().stream().allMatch(ScenarioFolder.Entry::bundled));
+
+        // Undo while another scenario is open and has something typed in it
+        ScenarioFolder.Entry other = new ScenarioFolder(folder).save(null, calling("other", "Other"), false);
+        SwingUtilities.invokeAndWait(() -> panel.ask(flow, dev.nquangit.corestra.scenario.FlowQuestion.AT_ONCE));
+        until(() -> panel.scenarioForTest().id().equals(id));
+        SwingUtilities.invokeAndWait(() -> {
+            var entry = new ScenarioFolder(folder).list().stream().filter(each -> each.scenario().id().equals(id)).findFirst().orElseThrow();
+            panel.openEntryForTest(other);
+            find(panel, JTextField.class, field -> "500".equals(field.getText())).setText("9000");
+            panel.undoQuestionForTest(entry, project.functions().getFirst(), before);
+        });
+        until(() -> project.setup("other").maxRequests() == 9000);
+        assertEquals("other", panel.scenarioForTest().id());
+        panel.close();
+    }
+
     private static final class MemoryProject implements ScenarioProject {
         private ScenarioSetup setup = ScenarioSetup.empty();
         @Override public List<ProjectFunction> functions() { return List.of(); }

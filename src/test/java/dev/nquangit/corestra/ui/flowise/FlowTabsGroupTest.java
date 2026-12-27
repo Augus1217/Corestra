@@ -206,6 +206,16 @@ class FlowTabsGroupTest {
         });
     }
 
+    @Test void aTabMenuOffersToTestTheFlowAsItIsNow() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            controller.addFlow(with(FlowisePerformanceTest.flow("A"), "A", true, List.of()));
+            var tabs = tabs();
+            tabs.setTestMenu(flow -> new javax.swing.JMenu("Test " + flow.steps().size()));
+            controller.updateFlow(FlowisePerformanceTest.flow("A"));
+            item(tabs.tabMenu("A"), "Test 1");
+        });
+    }
+
     private FlowTabsPanel tabs() {
         return new FlowTabsPanel(controller, FlowisePerformanceTest.api(FlowisePerformanceTest.persistence()), null, new FlowExecutionLog());
     }

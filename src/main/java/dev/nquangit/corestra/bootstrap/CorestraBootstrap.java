@@ -535,6 +535,9 @@ public final class CorestraBootstrap {
                 new dev.nquangit.corestra.ui.retry.AnswerRulesPage(answerRules), true);
         registry.registerCloseable(scenariosPanel);
         rootPanel.installScenarios(scenariosPanel, api);
+        java.util.function.Function<FlowDefinition, javax.swing.JMenu> testMenu = flow -> scenariosPanel.testMenu(flow, () -> rootPanel.showTab("Scenarios"));
+        flowisePanel.setTestMenu(testMenu);
+        manualPanel.setTestMenu(testMenu);
 
         // Watch: before/after state probes around Repeater requests, configured in its own tab.
         WatchRepository watchRepository = new WatchRepository(api.persistence());

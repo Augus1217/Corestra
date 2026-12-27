@@ -268,7 +268,8 @@ final class CaseJudge {
                 continue;
             }
             String count = accepted.size() + " of " + calls.size() + (calls.size() == 1 ? " call of " : " calls of ") + each.block().call() + (accepted.size() == 1 ? " was" : " were") + " accepted, at most " + most + " may be";
-            if (accepted.size() <= most) held.add(count); else checks.add(count + ids(accepted));
+            if (accepted.isEmpty() && calls.size() > 1) { if (calls.stream().allMatch(call -> call.decision().is(REFUSED))) unknown.add("All " + calls.size() + " calls were refused, so nothing shows whether more than " + most + " could be. Check that the flow still works on its own, e.g. that nothing in it is used up"); }
+            else if (accepted.size() <= most) held.add(count); else checks.add(count + ids(accepted));
         }
         for (Scenario.Block block : ScenarioPlanner.flatten(state.planned()))
             if (block.allow() != null && !blocks.contains(block)) unknown.add(block.function() + " was not called, so nothing shows whether it would be accepted");
@@ -390,9 +391,19 @@ final class CaseJudge {
         }
         Mutation mutation = call.mutation();
         FlowStep step = call.steps().stream().filter(each -> each.id().equals(mutation.stepId())).findFirst().orElseThrow();
-        if (call.skipped()) { held.add("The step that decides was left out, so nothing went through"); return; }
-        if (!call.decision().is(ACCEPTED)) return;
-        String went = " went through (" + call.label() + " answered " + call.decision().shown() + ")";
+        String went;
+        if (call.skipped() && mutation.change() == Scenario.Change.BORROW) { // the borrowed value replaces the step that decides, so what comes after shows whether it works
+            StepSent last = call.sent().isEmpty() ? null : call.sent().getLast(); Answer answer = last == null ? Answer.NOT_SENT : effective(run, last);
+            String said = last == null ? "" : last.label() + " answered " + answer.shown();
+            if (answer.is(REFUSED)) held.add("The value from an earlier run was refused: " + said);
+            else if (!answer.is(ACCEPTED)) unknown.add("Nothing shows whether the value from an earlier run still works" + (said.isEmpty() ? ": no later step was sent" : ": " + said));
+            if (!answer.is(ACCEPTED)) return;
+            went = " went on (" + said + ")";
+        } else {
+            if (call.skipped()) { held.add("The step that decides was left out, so nothing went through"); return; }
+            if (!call.decision().is(ACCEPTED)) return;
+            went = " went through (" + call.label() + " answered " + call.decision().shown() + ")";
+        }
         String text = switch (mutation.change()) {
             case OTHER_PERSON -> { otherAccepted(call); yield null; }
             case SKIP -> "The flow" + went + " although " + step.name() + " was left out" + (mutation.lost().isEmpty() ? "" : " and " + String.join(", ", mutation.lost()) + (mutation.lost().size() == 1 ? " was" : " were") + (mutation.empty() ? " sent empty" : mutation.partly() ? " sent empty where it cannot be left out" : " not sent"));

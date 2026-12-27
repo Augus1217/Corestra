@@ -5,6 +5,7 @@ import burp.api.montoya.MontoyaApi;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.scenario.BlockTree;
+import dev.nquangit.corestra.scenario.FlowQuestion;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
@@ -41,6 +42,8 @@ import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
+import javax.swing.JMenu;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
@@ -1303,6 +1306,103 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         });
     }
 
+    /** "Test this flow": the questions this flow can be asked. Filled when it opens, because that reads every request of the flow. */
+    public JMenu testMenu(FlowDefinition flow, Runnable show) {
+        JMenu menu = new JMenu("Test this flow");
+        menu.addMenuListener(new javax.swing.event.MenuListener() {
+            @Override public void menuSelected(javax.swing.event.MenuEvent event) {
+                if (menu.getItemCount() > 0) return;
+                FlowDefinition sent = flows.resolve(flow.id()).orElse(flow);
+                for (FlowQuestion question : FlowQuestion.values()) {
+                    String why = question.whyNot(sent);
+                    if (why.isEmpty() && question == FlowQuestion.OTHER_PERSON && choices(people, "").size() < 2) why = "add a second user under Authentication first";
+                    JMenuItem item = new JMenuItem(question.text() + (why.isEmpty() ? "" : " (" + why + ")"));
+                    item.setEnabled(why.isEmpty());
+                    item.setToolTipText("Opens a scenario for this question. Nothing is sent until you press Test.");
+                    item.addActionListener(chosen -> { show.run(); ask(sent, question); });
+                    menu.add(item);
+                }
+            }
+            @Override public void menuDeselected(javax.swing.event.MenuEvent event) { }
+            @Override public void menuCanceled(javax.swing.event.MenuEvent event) { }
+        });
+        return menu;
+    }
+
+    /** Opens the scenario that puts {@code question} to {@code flow}, and makes it when there is none yet. Sends nothing. */
+    void ask(FlowDefinition flow, FlowQuestion question) {
+        if (running) { Toast.warn(this, "A run is going on, so nothing was opened. Stop it or wait, then ask again"); return; }
+        flushThen(() -> {
+            ScenarioFolder source = folder;
+            String back = scenario.id();
+            background.execute(() -> {
+                String id = question.scenarioId(flow);
+                ProjectFunction made = null;
+                try {
+                    ScenarioFolder.Entry found = source.list().stream().filter(each -> each.scenario() != null && each.problem().isBlank() && each.scenario().id().equals(id)).findFirst().orElse(null);
+                    ScenarioSetup before = found == null ? ScenarioSetup.empty() : project.setup(id);
+                    boolean unbound = found != null && found.scenario().function(FlowQuestion.ACTION) != null && !before.functions().containsKey(FlowQuestion.ACTION);
+                    if (found == null || unbound) { // the file may come from another project, or its function was deleted
+                        FlowQuestion.Draft draft = question.draft(flow, project.functions());
+                        if (project.function(draft.function().id()).isEmpty()) project.saveFunction(made = draft.function());
+                        Map<String, ScenarioSetup.Passed> functions = new LinkedHashMap<>(before.functions()); functions.putAll(draft.setup().functions());
+                        project.saveSetup(id, before.equals(ScenarioSetup.empty()) ? draft.setup() : before.withFunctions(functions));
+                        if (found == null) {
+                            project.saveRun(id, null); // of a scenario deleted earlier
+                            ScenarioFolder.Entry fresh = source.create(draft.scenario(), "");
+                            ProjectFunction function = made;
+                            SwingUtilities.invokeLater(() -> { forget(id); show(source, fresh, false, () -> Toast.show(this, UiPalette.Tone.OK, "Nothing was sent. Made the scenario “" + ChooserPopup.clip(fresh.scenario().name(), 40) + "”"
+                                    + (function == null ? "" : " and the function “" + ChooserPopup.clip(function.name(), 25) + "”"), "Undo", () -> takeBack(source, fresh, function, back))); });
+                            return;
+                        }
+                    }
+                    String also = made == null ? "" : ". Made the function “" + ChooserPopup.clip(made.name(), 25) + "” for it";
+                    SwingUtilities.invokeLater(() -> show(source, found, unbound, () -> Toast.info(this, "This was asked before, so its scenario was opened" + also)));
+                } catch (IOException | RuntimeException failure) {
+                    if (made != null) project.deleteFunction(made.id());
+                    SwingUtilities.invokeLater(() -> ioError("Could not make a scenario for “" + flow.name() + "”", failure));
+                }
+            });
+        });
+    }
+
+    /** @param bound its setup was changed in the project just now */
+    private void show(ScenarioFolder source, ScenarioFolder.Entry next, boolean bound, Runnable after) {
+        if (closed || source != folder) return;
+        boolean same = scenario.id().equals(next.scenario().id());
+        if (!same) replaceEntry(next); else if (bound) setup = project.setup(scenario.id()); // or the one on screen would be saved over it
+        flushThen(() -> { // something may have been typed meanwhile
+            if (same) open(entry, scenario); else open(next, next.scenario());
+            projectChanged();
+            updateActions();
+            after.run();
+        });
+    }
+
+    /** What was known of a deleted scenario; a new one for the same question has the same id. */
+    private void forget(String id) { kept.remove(id); histories.remove(id); library.forget(id); }
+
+    /** Undo of {@link #ask}: the scenario goes, and its function unless another scenario uses it by now. */
+    private void takeBack(ScenarioFolder source, ScenarioFolder.Entry made, ProjectFunction function, String back) {
+        if (running) { Toast.warn(this, "Not undone: a run is going on. Stop it or wait, then delete the scenario"); return; }
+        if (closed || source != folder) return;
+        String id = made.scenario().id();
+        boolean open = scenario.id().equals(id), used = function != null && usedBy(function.id()).stream().anyMatch(name -> !name.equals(open ? scenario.name() : made.scenario().name()));
+        ScenarioFolder.Entry target = open && entry != null ? entry : made;
+        if (open) { if (drawer != null) drawer.dispose(); autosave.stop(); setupSave.stop(); dirty = false; setupDirty = false; }
+        background.execute(() -> {
+            try {
+                source.delete(target);
+                project.saveRun(id, null);
+                project.saveSetup(id, ScenarioSetup.empty());
+                if (function != null && !used) project.deleteFunction(function.id());
+                SwingUtilities.invokeLater(() -> { forget(id);
+                    Runnable last = () -> { projectChanged(); reloadFromDisk(open ? back : scenario.id()); };
+                    if (open) last.run(); else flushThen(last); }); // what is typed is saved before the page is filled again
+            } catch (IOException | RuntimeException failure) { SwingUtilities.invokeLater(() -> ioError("Could not undo “" + made.scenario().name() + "”", failure)); }
+        });
+    }
+
     private void duplicate(boolean thenEdit) {
         Scenario copy = scenario.withIdentity(UUID.randomUUID().toString(), scenario.name() + " (copy)");
         flushThen(() -> {
@@ -1422,7 +1522,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             try {
                 folder.delete(target);
                 if (target.scenario() != null && target.problem().isBlank()) project.saveRun(target.scenario().id(), null); // a duplicate id is still used by the other file
-                SwingUtilities.invokeLater(() -> { if (target.scenario() != null && target.problem().isBlank()) kept.remove(target.scenario().id()); if (open) reloadFromDisk(null); else flushThen(() -> reloadFromDisk(scenario.id())); });
+                SwingUtilities.invokeLater(() -> { if (target.scenario() != null && target.problem().isBlank()) forget(target.scenario().id()); if (open) reloadFromDisk(null); else flushThen(() -> reloadFromDisk(scenario.id())); });
             } catch (IOException | RuntimeException failure) {
                 SwingUtilities.invokeLater(() -> ioError("Could not delete scenario", failure));
             }
@@ -1777,6 +1877,11 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
 
     /** Test seam: opens an in-memory editable scenario without touching disk. */
     void openForTest(Scenario value) { loadGeneration.incrementAndGet(); open(null, value); dirty = false; }
+    /** Test seam: opens a scenario of the folder, as a click in the list does once everything is saved. */
+    void openEntryForTest(ScenarioFolder.Entry chosen) { open(chosen, chosen.scenario()); }
+    void reopenForTest() { open(entry, scenario); }
+    /** Test seam: Undo of a question, which otherwise sits in a toast. */
+    void undoQuestionForTest(ScenarioFolder.Entry made, ProjectFunction function, String back) { takeBack(folder, made, function, back); }
     /** Test seam: the content of the editor drawer. */
     JPanel editorForTest() { return editor; }
     /** Test seam: current immutable snapshot. */

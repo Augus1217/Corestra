@@ -18,7 +18,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import static org.junit.jupiter.api.Assertions.*;
 
 @ResourceLock("MontoyaObjectFactory")
-class FlowisePerformanceTest {
+public class FlowisePerformanceTest {
   MontoyaObjectFactory previous;
   @BeforeEach void setUp() {
     previous = ObjectFactoryLocator.FACTORY;
@@ -53,7 +53,7 @@ class FlowisePerformanceTest {
       return f.call(p,m,a);
     });
   }
-  static Persistence persistence(){
+  public static Persistence persistence(){
     PersistedObject data=mock(PersistedObject.class,(p,m,a)->switch(m.getName()){
       case "getString"->{reads++;String s=store.get(a[0]);if(s!=null)readChars+=s.length();yield s;}
       case "setString"->{if(storeFull)throw new IllegalStateException("project file is full");writes++;writtenChars+=((String)a[1]).length();store.put((String)a[0],(String)a[1]);yield null;}

@@ -73,6 +73,7 @@ final class ScenarioLibrary {
         } finally { filling = false; }
     }
 
+    void forget(String scenarioId) { outcomes.remove(scenarioId); list.repaint(); }
     void outcome(String scenarioId, Outcome outcome) { outcomes.put(scenarioId, outcome); list.repaint(); }
 
     /** {@code missing}: scenario id → names of its functions no project function is chosen for; {@code running}: id, or null. */

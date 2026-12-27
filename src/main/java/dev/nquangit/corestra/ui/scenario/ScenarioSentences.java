@@ -15,7 +15,7 @@ final class ScenarioSentences {
     static Text block(Scenario.Block block) {
         return switch (block.kind()) {
             case CALL -> new Text(call(block.function(), block.with()), person(block.as()) + (block.allow() == null ? "" : block.allow().strip().equals("0") ? ", must be refused" : ", at most " + block.allow() + " accepted"));
-            case REPEAT -> new Text("Repeat " + block.repeat() + " times" + (block.together() ? " at the same time" : ""), childCount(block));
+            case REPEAT -> new Text("Repeat " + block.repeat() + " times" + (block.together() ? " at the same time" : ""), childCount(block) + (block.prepareOnce() ? ", prepared once for all" : ""));
             case ORDERS -> new Text("Try every order of these, up to " + block.orders() + " long", childCount(block));
             case VARY -> new Text("For each " + block.vary() + " of " + block.values(), childCount(block));
             case MUTATE -> new Text("Change the flow of " + call(block.function(), block.with()) + ": " + block.changes().stream()
