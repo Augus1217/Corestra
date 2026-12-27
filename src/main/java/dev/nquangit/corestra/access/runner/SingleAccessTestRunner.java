@@ -440,7 +440,7 @@ public final class SingleAccessTestRunner {
         try {
             SentTargetRequest sent = targetSender.send(prepared);
             if (targetSender.shouldRetryAuth(authProfile, authProvider, sent)) {
-                TargetSender.logAuthRetry(authProfile, authProvider, sent);
+                targetSender.logAuthRetry(authProfile, authProvider, sent);
                 AuthEnsureResult retryResult = authManager.retryAuth(
                         authProfile.id(),
                         testCase.target().environmentId(),
@@ -475,10 +475,13 @@ public final class SingleAccessTestRunner {
                             authProfile, dataProfile, env, targetScenario, legacy, mode, teardown);
                 }
                 sent = targetSender.send(retryPrepared);
-                return completed(testCase, workspace, startedAt, sent, retryPrepared.warnings(),
+                if (retryResult.status() == AuthEnsureStatus.LOGGED_IN || retryResult.status() == AuthEnsureStatus.REFRESHED) {
+                    targetSender.resent(authProfile, authProvider, sent);
+                }
+                return completed(testCase, workspace, startedAt, sent, targetSender.noted(retryPrepared.warnings(), authProfile, authProvider, sent),
                         authProfile, dataProfile, env, targetScenario, legacy, mode, teardown);
             }
-            return completed(testCase, workspace, startedAt, sent, prepared.warnings(),
+            return completed(testCase, workspace, startedAt, sent, targetSender.noted(prepared.warnings(), authProfile, authProvider, sent),
                     authProfile, dataProfile, env, targetScenario, legacy, mode, teardown);
         } catch (RuntimeException exception) {
             return requestFailed(testCase, workspace, startedAt, prepared.rawRequest(), prepared.warnings(), exception,

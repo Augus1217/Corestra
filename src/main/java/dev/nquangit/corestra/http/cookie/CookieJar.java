@@ -293,4 +293,19 @@ public final class CookieJar {
     @Override public String toString() {
         return "CookieJar" + cookies.stream().map(Cookie::name).toList();
     }
+
+    /** Whether both hold the same cookies, whenever they end: a server that only renews {@code Expires} has not started a session. */
+    public boolean sameCookies(CookieJar other) {
+        return endless().equals(other.endless());
+    }
+
+    private List<Cookie> endless() {
+        return cookies.stream().map(cookie -> cookie.expiresAt <= 0L ? cookie
+                : new Cookie(cookie.name, cookie.value, cookie.domain, cookie.hostOnly, cookie.path, 0L)).toList();
+    }
+
+    /** Values of the session cookies, one of which may be a JWT with an end of its own. */
+    public List<String> sessionValues(long now) {
+        return sessionCookies(now).map(Cookie::value).toList();
+    }
 }

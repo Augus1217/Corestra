@@ -116,11 +116,19 @@ public final class SessionFlowBindingService {
             var plan = validate(context, request);
             var mutable = new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " "
                     + request.httpVersion(), request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString());
-            HttpRequest prepared = HttpRequestMutationAdapter.apply(request, injections.applyRequired(plan.rules(), Map.of(), mutable));
+            var mutated = injections.applyRequired(plan.rules(), Map.of(), mutable);
+            warnProblems(mutated);
+            HttpRequest prepared = HttpRequestMutationAdapter.apply(request, mutated);
             validate(context, prepared);
             return prepared;
         } catch (SessionBindingException exception) { throw exception; }
         catch (RuntimeException exception) { throw new SessionBindingException("Bound session injection failed; request was not sent: " + exception.getMessage()); }
+    }
+
+    /** Required rules stop the request when they fail; a cookie jar without a cookie for this host only leaves the session out. */
+    public static void warnProblems(dev.nquangit.corestra.http.inject.RequestMutationResult mutated) {
+        if (!mutated.problems().isEmpty()) dev.nquangit.corestra.diagnostics.CorestraLog.warn(dev.nquangit.corestra.diagnostics.CorestraLog.Area.SESSION,
+                "Session Handler", "The session is not in this request: " + String.join("; ", mutated.problems()), "");
     }
 
     private String fingerprint(SessionInjectionPlan plan) { return SessionInjectionFingerprint.of(plan); }

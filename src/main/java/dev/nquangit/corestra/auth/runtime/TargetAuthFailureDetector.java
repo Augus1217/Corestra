@@ -3,6 +3,9 @@ package dev.nquangit.corestra.auth.runtime;
 
 import dev.nquangit.corestra.auth.AuthFailureRule;
 import dev.nquangit.corestra.auth.AuthProvider;
+import dev.nquangit.corestra.flow.FlowDefinition;
+import dev.nquangit.corestra.flow.FlowStep;
+import dev.nquangit.corestra.flow.FlowStepEffective;
 
 import java.util.Objects;
 
@@ -54,5 +57,56 @@ public final class TargetAuthFailureDetector {
                 dev.nquangit.corestra.auth.AuthRuleScope.TARGET,
                 new dev.nquangit.corestra.auth.runtime.AuthRuleMatcher.Subject(statusCode, rawResponse, java.util.Map.of()),
                 new java.util.ArrayList<>());
+    }
+
+    /**
+     * The page of {@code login} a target answer redirects to: how an app with a cookie session says that it is over. Its login
+     * pages are the steps up to the last one that sends a credential. Empty when the request itself asked for one of them.
+     *
+     * @param credentials names of the user's credentials, which a rule may read without {@code credentials.}
+     * @param host host the request named, with or without port
+     * @param target path and query it asked for
+     */
+    // shortcut: a page the login flow only passes on its way (/home before /login) counts too, exclude it when an app redirects there while logged in
+    public java.util.Optional<String> loginRedirect(FlowDefinition login, java.util.Set<String> credentials, String host, String target,
+                                                    int status, String rawResponse) {
+        if (status != 301 && status != 302 && status != 303 && status != 307) return java.util.Optional.empty();
+        String location = rawResponse.lines().takeWhile(line -> !line.isBlank()).filter(line -> line.regionMatches(true, 0, "Location:", 0, 9))
+                .findFirst().map(line -> line.substring(9).strip().split("[?#]", 2)[0]).orElse("");
+        if (location.isEmpty()) return java.util.Optional.empty();
+        java.net.URI from, to;
+        try {
+            from = java.net.URI.create("http://" + host + path(target).replaceAll("[^\\w/.~-]", "_"));
+            to = from.resolve(location);
+        } catch (IllegalArgumentException unreadable) { return java.util.Optional.empty(); }
+        java.util.Set<String> pages = loginPages(login, credentials);
+        return pages.contains(page(to.getAuthority(), to.getPath())) && !pages.contains(page(host, path(target)))
+                ? java.util.Optional.of(to.getPath()) : java.util.Optional.empty();
+    }
+
+    private static java.util.Set<String> loginPages(FlowDefinition login, java.util.Set<String> credentials) {
+        java.util.List<FlowStep> steps = login.steps().stream().filter(FlowStep::enabled).toList();
+        java.util.Set<String> pages = new java.util.HashSet<>(), upTo = new java.util.HashSet<>();
+        for (FlowStep step : steps) {
+            var request = step.requestTemplate();
+            String path = path(request.pathAndQuery());
+            if (!path.equals("/")) upTo.add(page(request.host(), path));
+            boolean sendsCredential = CREDENTIAL.matcher(request.pathAndQuery() + "\n" + request.headerLines() + "\n" + request.body()).find()
+                    || FlowStepEffective.of(login, step).injectRules().stream().anyMatch(rule -> rule.enabled()
+                    && (CREDENTIAL.matcher(rule.staticValue()).find() || rule.referencedVariableKeys().stream()
+                            .anyMatch(key -> key.startsWith("credentials.") || credentials.contains(key))));
+            if (sendsCredential) pages.addAll(upTo);
+        }
+        return pages;
+    }
+
+    private static final java.util.regex.Pattern CREDENTIAL = java.util.regex.Pattern.compile("\\{\\{\\s*(totp:\\s*)?credentials\\.");
+
+    private static String page(String authority, String path) {
+        return Objects.requireNonNullElse(authority, "").toLowerCase(java.util.Locale.ROOT).replaceFirst(":\\d+$", "") + " " + path;
+    }
+
+    private static String path(String target) {
+        return Objects.requireNonNullElse(target, "/").split("[?#]", 2)[0];
     }
 }

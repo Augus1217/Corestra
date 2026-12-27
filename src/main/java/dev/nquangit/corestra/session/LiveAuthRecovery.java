@@ -37,10 +37,16 @@ public record LiveAuthRecovery(Outcome outcome, boolean resend, String message) 
      * @param method HTTP method
      * @param path path with query
      * @param messageId Burp message id
+     * @param host host it asked, or empty: then a redirect to the login page is not recognised
      */
-    public record Request(String tool, String method, String path, int messageId) {
+    public record Request(String tool, String method, String path, int messageId, String host) {
+        public Request(String tool, String method, String path, int messageId) {
+            this(tool, method, path, messageId, "");
+        }
+
         /** Normalizes absent text. */
         public Request {
+            host = Objects.requireNonNullElse(host, "");
             tool = Objects.requireNonNullElse(tool, "");
             method = Objects.requireNonNullElse(method, "");
             path = path == null || path.isBlank() ? "/" : path;

@@ -129,7 +129,10 @@ public final class SessionAwareHttpClient implements HttpClient {
                 return delegate.send(request, sendModeOverride);
             }
             HttpRequest modified = applyRules(request, rules);
-            return delegate.send(modified, sendModeOverride);
+            long login = manager.csrf().epoch(plan.profileId());
+            HttpResponse response = delegate.send(modified, sendModeOverride);
+            manager.receivedCookies(plan.profileId(), plan.authenticationGeneration(), login, modified, response);
+            return response;
         } finally {
             SessionGuard.exit();
         }
@@ -146,9 +149,16 @@ public final class SessionAwareHttpClient implements HttpClient {
                                        ExecutionContext context) {
         if (!SessionExecutionBinding.isBound(context)) return send(request, mode);
         HttpRequest prepared = requireBindings().apply(context, request);
+        SessionManager manager = sessionManagerSupplier.get();
+        SessionExecutionBinding binding = SessionExecutionBinding.read(context);
+        long login = manager == null ? 0L : manager.csrf().epoch(binding.profileId());
         SessionGuard.enter();
-        try { return delegate.send(prepared, mode); }
-        finally { SessionGuard.exit(); }
+        try {
+            HttpResponse response = delegate.send(prepared, mode);
+            // the triggering request's own session (no Session profile) has no jar to keep them in
+            if (manager != null) manager.receivedCookies(binding.profileId(), binding.generation(), login, prepared, response);
+            return response;
+        } finally { SessionGuard.exit(); }
     }
 
     private SessionFlowBindingService requireBindings() {

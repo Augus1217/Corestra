@@ -99,6 +99,13 @@ public final class CsrfTokens {
         return port <= 0 || port == 80 || port == 443 ? name : name + ":" + port;
     }
 
+    /** Takes the double-submit tokens a session's cookie jar holds, as a login leaves them there: the field must repeat the cookie the jar sends. */
+    public synchronized void cookies(CsrfFields fields, String host, String target, Map<String, String> jar) {
+        List<String> fresh = fields.names().stream().map(CsrfFields::cookie).filter(name -> name != null && jar.containsKey(name)
+                && !received(percentDecoded(jar.get(name)))).distinct().map(name -> "Set-Cookie: " + name + "=" + jar.get(name)).toList();
+        if (!fresh.isEmpty()) learn(fields, host, target, List.of(), fresh, "");
+    }
+
     /** Whether the body of a response with these header lines is read at all. */
     public static boolean readsBody(List<String> headers) {
         String type = headers.stream().filter(line -> line.regionMatches(true, 0, "Content-Type:", 0, 13)).findFirst().orElse("").toLowerCase(Locale.ROOT);

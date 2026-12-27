@@ -42,9 +42,52 @@ final class TargetSender {
         return new SentTargetRequest(request, prepared.rawRequest(), response, rawResponse(response), prepared.csrf());
     }
 
-    static void logAuthRetry(AuthProfile actor, AuthProvider provider, SentTargetRequest sent) {
+    /** A redirect to the login page that came right after a login: what this app answers to a logged-in user it refuses. */
+    private record Settled(long login, long at) { }
+
+    private static final long SETTLED_MILLIS = 30_000L;
+    private final Map<String, Settled> settled = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private java.util.Optional<String> loginRedirect(AuthProfile actor, AuthProvider provider, SentTargetRequest sent) {
+        if (authManager == null || actor == null) return java.util.Optional.empty();
+        StoredRequestTemplate request = sent.request();
+        String host = request.headerLines().stream().filter(line -> line.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
+                .map(line -> line.substring(5).strip()).orElse(request.host());
+        return authManager.loginRedirect(actor, provider, host, request.pathAndQuery(), sent.response().statusCode(), sent.rawResponse());
+    }
+
+    private boolean settled(AuthProfile actor) {
+        Settled last = settled.get(actor.id());
+        return last != null && last.login() == authManager.storedSessions(actor.id()) && System.currentTimeMillis() - last.at() < SETTLED_MILLIS;
+    }
+
+    /** {@code sent} was resent after a new login: a redirect to the login page is then no reason for another one. */
+    void resent(AuthProfile actor, AuthProvider provider, SentTargetRequest sent) {
+        if (loginRedirect(actor, provider, sent).isPresent()) {
+            settled.put(actor.id(), new Settled(authManager.storedSessions(actor.id()), System.currentTimeMillis()));
+        }
+    }
+
+    /** {@code warnings}, and that a redirect to the login page was read as an answer to a logged-in user, when it was. */
+    java.util.List<String> noted(java.util.List<String> warnings, AuthProfile actor, AuthProvider provider, SentTargetRequest sent) {
+        java.util.Optional<String> page = loginRedirect(actor, provider, sent).filter(login -> settled(actor));
+        if (page.isEmpty()) return warnings;
+        java.util.List<String> all = new ArrayList<>(warnings);
+        all.add("Redirected to the login page " + page.get() + " although the user had just logged in: read as the app's answer to a logged-in user");
+        return all;
+    }
+
+    void logAuthRetry(AuthProfile actor, AuthProvider provider, SentTargetRequest sent) {
         if (!CorestraLog.isEnabled(CorestraLog.Level.INFO)) return;
         try {
+            java.util.Optional<String> page = targetAuthFailureDetector.isAuthFailure(provider, sent.response().statusCode(), sent.rawResponse())
+                    ? java.util.Optional.empty() : loginRedirect(actor, provider, sent);
+            if (page.isPresent()) {
+                CorestraLog.info(CorestraLog.Area.ACCESS, actor.name(), "Target answered with a redirect to the login page " + page.get()
+                                + " (HTTP " + sent.response().statusCode() + "); re-authenticating and resending once",
+                        CorestraLog.details("provider", provider.name(), "policy", provider.targetRetryPolicy()));
+                return;
+            }
             String rule = dev.nquangit.corestra.auth.runtime.AuthRuleMatcher.firstMatch(
                     dev.nquangit.corestra.auth.runtime.AuthRuleMatcher.Rule.of(provider.failureRules()),
                     dev.nquangit.corestra.auth.AuthRuleScope.TARGET,
@@ -69,10 +112,11 @@ final class TargetSender {
                 && !isManual(authProfile)
                 && authProvider.targetRetryPolicy() != AuthRetryPolicy.NO_RETRY
                 && AuthManager.canLogIn(authProvider) // nothing to retry with: the row keeps the target's answer
-                && targetAuthFailureDetector.isAuthFailure(
+                && (targetAuthFailureDetector.isAuthFailure(
                         authProvider,
                         sent.response().statusCode(),
-                        sent.rawResponse());
+                        sent.rawResponse())
+                || loginRedirect(authProfile, authProvider, sent).isPresent() && !settled(authProfile));
     }
 
     /**
@@ -100,6 +144,12 @@ final class TargetSender {
             if (rule.isPresent()) {
                 return java.util.Optional.of("Actor session invalid: the response matched failure rule \""
                         + rule.get() + "\" of " + provider.name() + " (HTTP " + status + ")");
+            }
+            java.util.Optional<String> page = loginRedirect(actor, provider, sent);
+            boolean refusal = page.isPresent() && settled(actor) && (expected == dev.nquangit.corestra.access.matrix.ExpectedResult.DENY
+                    || expected == dev.nquangit.corestra.access.matrix.ExpectedResult.READ_ONLY);
+            if (page.isPresent() && !refusal) {
+                return java.util.Optional.of("Actor session invalid: answered with a redirect to the login page " + page.get() + " (HTTP " + status + ")");
             }
         }
         if (isManual(actor) && expected == dev.nquangit.corestra.access.matrix.ExpectedResult.DENY && status == 401) {

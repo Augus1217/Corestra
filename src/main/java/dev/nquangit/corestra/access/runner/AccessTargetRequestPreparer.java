@@ -157,7 +157,8 @@ public final class AccessTargetRequestPreparer {
                     request,
                     authProvider,
                     store,
-                    renderMode);
+                    renderMode,
+                    held -> csrf.cookies(authProfile.id(), authProfile.state().lastUpdatedAtEpochMillis(), held));
             request = providerResult.request();
             warnings.addAll(providerResult.warnings());
         }
@@ -173,14 +174,14 @@ public final class AccessTargetRequestPreparer {
         return new Authorized(signed.request(), fit);
     }
 
-    /** Remembers the CSRF tokens in the answer to a request this class prepared. */
+    /** Remembers the CSRF tokens and cookies in the answer to a request this class prepared. */
     public void received(ActorCsrf.Fit fit, HttpResponse response) {
-        if (response == null || fit.session().isEmpty()) return;
+        if (response == null || fit.session().isEmpty() && fit.login() < 0) return;
         List<String> headers = response.headers().stream().map(header -> header.name() + ": " + header.value()).toList();
         try {
             csrf.received(fit, response.statusCode(), headers, fit.reads(headers) ? HttpMessageSnapshots.response(response, List.of()).body() : "");
         } catch (RuntimeException failure) { // the answer itself still counts
-            CorestraLog.warn(CorestraLog.Area.ACCESS, fit.host(), "CSRF tokens of the answer not read: " + failure, "");
+            CorestraLog.warn(CorestraLog.Area.ACCESS, fit.host(), "CSRF tokens and cookies of the answer not read: " + failure, "");
         }
     }
 

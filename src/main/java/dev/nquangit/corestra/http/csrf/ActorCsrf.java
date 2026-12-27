@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.http.csrf;
 
+import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.http.inject.InjectionService.MutableHttpRequest;
 
 import java.util.List;
@@ -23,8 +24,14 @@ public interface ActorCsrf {
      */
     Fit fit(String actorId, long stateUpdatedAt, String host, MutableHttpRequest captured, MutableHttpRequest request);
 
-    /** The answer to a request made by {@link #fit}: its tokens count as sent, those in the answer are remembered for the same login. */
+    /** The answer to a request made by {@link #fit}: its tokens count as sent, those in the answer are remembered for the same login, and so are its cookies. */
     void received(Fit fit, int status, List<String> headers, String body);
+
+    /** The actor's cookie jar as it is now, when {@code held} is what a longer run read when it started; {@code held} after another login. */
+    default String cookies(String actorId, long stateUpdatedAt, String held) { return held; }
+
+    /** The login page the answer redirects to, which says that the actor's session is over; blank = it does not. */
+    default String loginRedirect(Fit fit, int status, List<String> headers) { return ""; }
 
     /**
      * @param replaced   what was replaced, for people
@@ -35,22 +42,33 @@ public interface ActorCsrf {
      * @param fields     its CSRF fields, null without a session
      * @param foreign    captured tokens it still carries, which are not this session's even when the answer repeats them
      * @param generation login of that session ({@code epoch} = of its Auth Profile)
+     * @param actor      Auth Profile whose cookie jar the answer changes, for its login {@code login}; -1 = the answer changes none
      */
     record Fit(MutableHttpRequest request, List<String> replaced, String stale, String doubt, String session, CsrfFields fields, Set<String> foreign,
-               long generation, long epoch, String host) {
+               long generation, long epoch, String host, String actor, long login) {
         public static Fit of(MutableHttpRequest request) {
-            return new Fit(request, List.of(), "", "", "", null, Set.of(), 0, 0, "");
+            return new Fit(request, List.of(), "", "", "", null, Set.of(), 0, 0, "", "", -1);
+        }
+
+        /** This request, whose answer may change the cookies of {@code actor}'s login {@code login}. */
+        public Fit sentBy(String actor, long login, String host) {
+            return new Fit(request, replaced, stale, doubt, session, fields, foreign, generation, epoch, host, actor, login);
+        }
+
+        /** Whether anything in an answer with these header lines is kept. */
+        public boolean teaches(List<String> headers) {
+            return !session.isEmpty() || login >= 0 && CookieJar.sets(headers);
         }
 
         /** This request, sent with a session that another login has replaced since. */
         public Fit outdated() {
             return new Fit(request, replaced, "this user was logged in again while this ran, and its tokens are of the new login; run it again", "", "", null,
-                    Set.of(), 0, 0, host);
+                    Set.of(), 0, 0, host, actor, -1);
         }
 
         /** Whether an answer with these header lines has a body worth reading. */
         public boolean reads(List<String> headers) {
-            return !session.isEmpty() && CsrfTokens.readsBody(headers);
+            return teaches(headers) && CsrfTokens.readsBody(headers);
         }
     }
 
