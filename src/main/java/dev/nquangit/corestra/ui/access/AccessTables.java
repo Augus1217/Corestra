@@ -7,7 +7,9 @@ import dev.nquangit.corestra.ui.component.EnumLabels;
 import dev.nquangit.corestra.ui.component.FilterField;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.PathText;
+import dev.nquangit.corestra.ui.component.RowMore;
 import dev.nquangit.corestra.ui.component.StyledButton;
+import dev.nquangit.corestra.ui.component.SwitchBox;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UndoSlot;
 
@@ -228,8 +230,10 @@ public final class AccessTables {
             TableColumn column = table.getColumnModel().getColumn(view);
             column.setPreferredWidth(widths[view]);
             if ("Enabled".equals(column.getHeaderValue())) {
-                column.setMinWidth(widths[view]);
-                column.setMaxWidth(widths[view]);
+                int width = Math.max(widths[view], SwitchBox.width(table.getFont()) + 2 * RowMore.ROOM); // centred: free on both sides
+                column.setPreferredWidth(width);
+                column.setMaxWidth(width);
+                column.setMinWidth(width);
             }
         }
     }

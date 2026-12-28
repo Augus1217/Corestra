@@ -4,10 +4,10 @@ import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.ui.component.RowMore;
 import dev.nquangit.corestra.ui.component.StatusPill;
+import dev.nquangit.corestra.ui.component.SwitchBox;
 import dev.nquangit.corestra.ui.component.UiPalette;
 
 import javax.swing.BorderFactory;
-import javax.swing.Box;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -28,8 +28,12 @@ import java.util.Map;
  * they are struck through when skipped here or when a step rule replaces them ({@code overridden}).
  */
 final class RuleRowRenderer implements TableCellRenderer {
-    /** Clicks left of this x hit the check box. */
-    static final int CHECK_WIDTH = 36;
+    /** Clicks left of this x hit the switch; it grows with the table's font, so never a fixed number of pixels. */
+    static int checkWidth(JTable table) {
+        return LEFT + SwitchBox.width(table.getFont()) + GAP;
+    }
+
+    private static final int LEFT = 2, GAP = 4;
 
     /**
      * One table row: a rule of the step ({@code shared} false), a Flow settings rule, or the sub-header ({@code rule} null).
@@ -54,17 +58,18 @@ final class RuleRowRenderer implements TableCellRenderer {
         boolean header() { return rule == null; }
     }
 
-    private final JPanel row = new JPanel(new BorderLayout(4, 0));
-    private final JCheckBox box = new dev.nquangit.corestra.ui.component.SwitchBox();
-    private final Component boxSpace = Box.createRigidArea(new Dimension(CHECK_WIDTH - 4, 1));
-    private final JPanel boxColumn = new JPanel(new BorderLayout());
+    private final JPanel row = new JPanel(new BorderLayout(GAP, 0));
+    private final JCheckBox box = new SwitchBox();
+    /** As wide as the switch, also in front of the heading, so every text starts at one x. */
+    private final JPanel boxColumn = new JPanel(new BorderLayout()) {
+        @Override public Dimension getPreferredSize() { return new Dimension(box.getPreferredSize().width, 1); }
+    };
     private final JLabel text = new JLabel();
     private final StatusPill pill = new StatusPill("", UiPalette.Tone.MUTED);
 
     RuleRowRenderer() {
         boxColumn.setOpaque(false);
         box.setOpaque(false);
-        boxColumn.setPreferredSize(new Dimension(CHECK_WIDTH - 4, 1));
         text.setMinimumSize(new Dimension(0, 0));
         row.add(boxColumn, BorderLayout.WEST);
         row.add(text, BorderLayout.CENTER);
@@ -83,8 +88,9 @@ final class RuleRowRenderer implements TableCellRenderer {
         Row shown = value instanceof Row given ? given : Row.of(value, false, false, null, null);
         boolean enabled = shown.enabled();
         boxColumn.removeAll();
-        boxColumn.add(shown.header() ? boxSpace : box, BorderLayout.CENTER);
+        if (!shown.header()) boxColumn.add(box, BorderLayout.CENTER);
         box.setSelected(enabled);
+        box.setFont(table.getFont());
         text.setText(shown.text());
         Font font = table.getFont();
         if (shown.header()) {
@@ -101,7 +107,7 @@ final class RuleRowRenderer implements TableCellRenderer {
             pill.setText(shown.pill());
             pill.setTone(shown.tone() == null ? UiPalette.Tone.MUTED : shown.tone());
         }
-        row.setBorder(BorderFactory.createEmptyBorder(0, 2, 0, 6 + (RowMore.covers(table, r) ? RowMore.ROOM : 0))); // the pill stays readable beside "⋯"
+        row.setBorder(BorderFactory.createEmptyBorder(0, LEFT, 0, 6 + (RowMore.covers(table, r) ? RowMore.ROOM : 0))); // the pill stays readable beside "⋯"
         row.setBackground(selected && !shown.header() ? table.getSelectionBackground() : table.getBackground());
         return row;
     }

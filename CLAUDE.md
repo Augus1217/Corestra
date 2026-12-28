@@ -699,7 +699,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   role else name, glyphs for anonymous/General/standalone/empty slot). On/off controls (owner decision 2026-12-21, #334):
   a switch for every on/off state (Enabled of records/rows, feature switches) and every option that is a persistent setting,
   also in forms with a Save (`ui.component.SwitchBox` = a JCheckBox painted as the switch; painted rows use
-  `ActorAvatar.paintSwitch`; table columns named On/Enabled/Active/"Apply on live target" get `ui.component.SwitchCells`,
+  `ActorAvatar.paintSwitch`; table columns named On/Enabled/Active/"Apply on live target" get `ui.component.SwitchCells` (column never narrower than its switch),
   installed on every table by `ThemeCoordinator`); short fixed choice sets (methods, Burp tools) = `ChipField.toggle`;
   exclusive choices = `SegmentedControl`; check boxes stay only for picking items for an action ("Add"/"Use" columns,
   steps/actors for one run) and options of one-off action dialogs or view filters. Drawer titles take `Drawer.Spec.icon` (provider kind glyph
@@ -816,6 +816,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
 - Tooltips holding user/runtime data (values, bodies, URLs, names, errors) go through `ui.component.Tooltips.text` (≤400 chars,
   ≤12 lines of ≤120). Tooltips only where they add something: icon-only buttons, disabled reasons, hotkeys, clipped text, pills. Never echo
   visible text; help for a whole table goes on its header (`getTableHeader().setToolTipText`), not the table or a list.
+- Sizes around a kit part come from the part at the current font (`SwitchBox.width(font)`, `getPreferredSize()`, `max(26, line + 6)`), never a pixel constant, also for hit tests
+  (`RuleRowRenderer.checkWidth(table)`); rows that may not fit use `WrapLayout`. Check at several Burp font sizes: `docs/mockups/ui-contract/clips.sh <classes>` (local).
 - Flowise step rule tables are one-column lists of `RuleRowRenderer.Row`: one line = check box (toggles via `copyAs`) ·
   `RuleRowText.line` sentence · pill (last-run value / `no match` / `missing x`, `RuleSummaryPanel.showRunHints`, Flowise
   only). Inject over Extract below 620 px. Flow settings rules follow under "⚙ From flow settings" (italic, `flow` pill,

@@ -10,6 +10,7 @@ import burp.api.montoya.ui.editor.HttpResponseEditor;
 import dev.nquangit.corestra.flow.execution.FlowExecutionLog;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.http.extract.RegexSelection;
+import dev.nquangit.corestra.ui.component.EditorBar;
 import dev.nquangit.corestra.ui.flowise.highlight.HighlightPane;
 
 import javax.swing.BorderFactory;
@@ -76,13 +77,16 @@ public final class RequestResponsePanel extends JPanel {
         JPanel reqWrapper = new JPanel(new BorderLayout());
         reqWrapper.setPreferredSize(equalPref);
         reqWrapper.setMinimumSize(new Dimension(0, 0));
-        reqWrapper.add(titled("Request", requestView, null, null), BorderLayout.NORTH);
+        EditorBar requestBar = titled("Request", requestView, null, null);
+        reqWrapper.add(requestBar, BorderLayout.NORTH);
         reqWrapper.add(highlight.requestCard(requestEditor.uiComponent()), BorderLayout.CENTER);
 
         JPanel respWrapper = new JPanel(new BorderLayout());
         respWrapper.setPreferredSize(equalPref);
         respWrapper.setMinimumSize(new Dimension(0, 0));
-        respWrapper.add(titled("Response", responseView, lastRunLabel, highlight.toggle()), BorderLayout.NORTH);
+        EditorBar responseBar = titled("Response", responseView, lastRunLabel, highlight.toggle());
+        EditorBar.pair(requestBar, responseBar);
+        respWrapper.add(responseBar, BorderLayout.NORTH);
         respWrapper.add(highlight.responseCard(responseEditor.uiComponent()), BorderLayout.CENTER);
 
         // Keeps 50/50 (or the user's drag) across resizes, theme changes and the Highlight toggle.
@@ -94,21 +98,19 @@ public final class RequestResponsePanel extends JPanel {
     }
 
     /** The line over one editor: which message it shows, and what belongs to it. */
-    private static JPanel titled(String name, JComboBox<String> view, JLabel note, java.awt.Component end) {
+    private static EditorBar titled(String name, JComboBox<String> view, JLabel note, java.awt.Component end) {
         JLabel title = new JLabel(name);
         title.setLabelFor(view);
         JPanel west = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         west.add(title);
         west.add(view);
-        JPanel bar = new JPanel(new BorderLayout(4, 0));
-        bar.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 8));
+        EditorBar bar = new EditorBar(new BorderLayout(4, 0));
         bar.add(west, BorderLayout.WEST);
         if (note != null) {
             note.setMinimumSize(new Dimension(0, 0));
             bar.add(note, BorderLayout.CENTER);
         }
         if (end != null) bar.add(end, BorderLayout.EAST);
-        bar.setPreferredSize(new Dimension(100, 36)); // the same over both, so the editors start on one line
         return bar;
     }
 
