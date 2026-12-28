@@ -453,7 +453,7 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(TestList.find(panel.testsPage.rows(), "one"))));
         until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
         until(() -> !TestList.find(panel.testsPage.rows(), "one").detail().contains("changed since"));
-        project.put("one", project.setup("one").withMustRefuse(List.of("SKIP")));
+        project.put("one", project.setup("one").withBefore("fn"));
         SwingUtilities.invokeAndWait(panel::projectChanged);
         until(() -> TestList.find(panel.testsPage.rows(), "one").detail().endsWith("settings changed since"));
         SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(TestList.find(panel.testsPage.rows(), "one"))));

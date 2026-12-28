@@ -1092,13 +1092,18 @@ final class TestsPage extends JPanel {
         });
     }
 
+    /** A choice that is replaced goes also under the name its function had before a rename. */
+    private void dropOldNames(Map<String, ScenarioSetup.Passed> bindings, ScenarioSetup.Passed replaced) {
+        if (replaced != null) bindings.entrySet().removeIf(each -> replaced.equals(each.getValue()) && scenario.functions().stream().noneMatch(fn -> fn.name().equals(each.getKey())));
+    }
+
     private void choose(Scenario.Fn required, ProjectFunction function, ScenarioSetup.Passed passed) {
         commitSetupFields();
         String before = FlowFit.flowOf(scenario, setup, project.functions());
         Map<String, ScenarioSetup.Passed> bindings = new LinkedHashMap<>(setup.functions());
         ScenarioSetup.Passed replaced = bindings.get(required.name());
         if (replaced == null && required.optional()) bindings.keySet().removeAll(ScenarioPlanner.noLongerAsked(scenario, setup)); // this answers what became of them
-        if (replaced != null) bindings.entrySet().removeIf(each -> replaced.equals(each.getValue()) && scenario.functions().stream().noneMatch(fn -> fn.name().equals(each.getKey()))); // also under the name it had before a rename
+        dropOldNames(bindings, replaced);
         bindings.put(required.name(), passed);
         ScenarioSetup next = setup.withFunctions(bindings);
         if (required.name().equals(FlowFit.subject(scenario)) && !function.flowId().equals(before)) { // other steps: what was switched off means nothing there
@@ -1196,7 +1201,7 @@ final class TestsPage extends JPanel {
         commitSetupFields();
         Map<String, ScenarioSetup.Passed> bindings = new LinkedHashMap<>(setup.functions());
         bindings.keySet().removeAll(ScenarioPlanner.noLongerAsked(scenario, setup));
-        bindings.remove(name);
+        dropOldNames(bindings, bindings.remove(name));
         changeSetup(setup.withFunctions(bindings));
         rebuildSetup();
         refreshPlan();
@@ -1445,7 +1450,9 @@ final class TestsPage extends JPanel {
             if (summary.end() == ScenarioRunner.End.FAILED) doubts.add("Running “" + runningOnly + "” again did not finish: " + summary.note());
             doubts.addAll(summary.warnings());
             ScenarioRun others = kept.get(tested.id());
-            if (others != null && !others.used().isEmpty() && !others.used().equals(usedNow)) doubts.add("“" + runningOnly + "” was run again with other settings than the other cases");
+            String apart = "“" + runningOnly + "” was run again with other settings than the other cases";
+            doubts.remove(apart);
+            if (others != null && !others.used().isEmpty() && !others.used().equals(usedNow)) doubts.add(apart);
             summary = new ScenarioRunner.Summary(whole.end(), whole.cases(), whole.requests(), whole.note(), List.copyOf(doubts));
         }
         long now = System.currentTimeMillis();

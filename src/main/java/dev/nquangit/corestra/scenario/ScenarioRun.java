@@ -16,11 +16,10 @@ import java.util.Map;
 public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<ScenarioResult> rows, Map<String, ScenarioResult.Verdict> before, String used) {
     public ScenarioRun(long at, ScenarioRunner.Summary summary, List<ScenarioResult> rows, Map<String, ScenarioResult.Verdict> before) { this(at, summary, rows, before, ""); }
 
-    /** What a result is about: whose sessions, which values, and which places of which flows. Limits and switched off changes only decide how much was tried. */
+    /** What a result is about: whose sessions, which values, and which places of which flows. Limits and switched off changes only decide how much was tried; “must be refused” is about one case, and offers to run it again. */
     public static String settings(Scenario scenario, ScenarioSetup setup, java.util.function.Function<String, java.util.Optional<ProjectFunction>> functions) {
         List<String> parts = new ArrayList<>(List.of(setup.me(), ScenarioPlanner.usesOther(scenario) ? setup.other() : ""));
         for (Scenario.Input input : scenario.inputs()) parts.add(input.name() + "=" + setup.inputs().getOrDefault(input.name(), input.value()));
-        parts.add(String.valueOf(setup.mustRefuse()));
         for (Scenario.Fn fn : scenario.functions()) {
             ScenarioSetup.Passed passed = setup.functions().get(fn.name());
             ProjectFunction function = passed == null ? null : functions.apply(passed.functionId()).orElse(null);
