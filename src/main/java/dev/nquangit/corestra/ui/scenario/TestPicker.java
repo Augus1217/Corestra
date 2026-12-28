@@ -93,10 +93,10 @@ final class TestPicker extends JPanel {
 
     private PickList.Row<Choice> row(Choice choice) {
         FlowFit.Fit fit = choice.fit();
-        String already = choice.already() == 0 ? "" : choice.already() == 1 ? "Already a test of this flow; another one is added · " : "Already " + choice.already() + " tests of this flow; another one is added · ";
+        String already = choice.already() == 0 ? "" : choice.already() == 1 ? " · this flow has this test already" : " · this flow has " + choice.already() + " such tests already";
         boolean no = fit.kind() == FlowFit.Kind.NO, possible = fit.setup() != null;
         return new PickList.Row<>(choice, switch (fit.kind()) { case READY -> "Ready to test"; case NEEDS -> "Needs something from you"; case NO -> possible ? "Probably shows nothing here, but can be tried" : "Does not fit this flow"; },
-                fit.scenario().name(), possible ? already + fit.text() : fit.text(), possible,
+                fit.scenario().name(), possible ? fit.text() + already : fit.text(), possible,
                 !no && fit.scenario().id().equals(preferred), fit.kind() == FlowFit.Kind.NEEDS,
                 fit.scenario().about().isBlank() ? "" : fit.scenario().about() + "\n" + fit.text(), no);
     }

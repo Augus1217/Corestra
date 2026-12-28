@@ -578,7 +578,7 @@ final class TestsPage extends JPanel {
                     ScenarioRun result = kept.remove(id);
                     if (test != null && test.id().equals(id)) { if (next == null) openNone(); else open(next.id()); } // else another one was opened meanwhile
                     projectChanged();
-                    removed.offer(this, "Deleted the test “" + ChooserPopup.clip(row.name() + " on " + row.flow(), 60) + "”", () -> writeProject(() -> {
+                    removed.offer(this, "Deleted the test “" + ChooserPopup.clip(row.title(), 60) + "”", () -> writeProject(() -> {
                         try {
                             project.saveTest(last);
                             if (stored != null) project.saveRun(id, stored);
@@ -1032,7 +1032,7 @@ final class TestsPage extends JPanel {
 
     private void refreshTitle() {
         TestList.Row row = test == null ? null : TestList.find(rows, test.id());
-        title.setText(row == null ? scenario.name() : row.name() + " on " + row.flow());
+        title.setText(row == null ? scenario.name() : row.title());
         about.setText(scenario.about().isBlank() ? " " : scenario.about().replaceAll("\\s+", " "));
         about.setToolTipText(Tooltips.text(scenario.about()));
     }
@@ -1045,7 +1045,7 @@ final class TestsPage extends JPanel {
     private String nameOf(ScenarioTest each) {
         TestList.Row row = TestList.find(rows, each.id());
         Scenario its = scenarioOf(each);
-        return row != null ? row.name() + " on " + row.flow() : its == null ? NOTHING.name() : its.name();
+        return row != null ? row.title() : its == null ? NOTHING.name() : its.name();
     }
 
     private void chooseFunction(Component anchor, Scenario.Fn required, ProjectFunction current) {
@@ -1567,7 +1567,7 @@ final class TestsPage extends JPanel {
         Batch done = batch;
         batch = null;
         done.waiting.forEach(left -> done.skipped.add(left.name()));
-        List<String> lines = done.tested.stream().map(each -> each.name() + " on " + each.flow() + ": " + outcome(kept.get(each.test().id())).text()).toList();
+        List<String> lines = done.tested.stream().map(each -> each.title() + ": " + outcome(kept.get(each.test().id())).text()).toList();
         long found = done.tested.stream().filter(each -> found(each) > 0).count();
         long partly = done.tested.stream().filter(each -> kept.get(each.test().id()).summary().partly()).count();
         long unclear = done.tested.stream().filter(each -> { GroupedList.Outcome its = outcome(kept.get(each.test().id())); return found(each) == 0 && !kept.get(each.test().id()).summary().partly() && its.tone() != UiPalette.Tone.OK; }).count();

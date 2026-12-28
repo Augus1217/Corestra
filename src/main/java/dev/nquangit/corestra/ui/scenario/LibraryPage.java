@@ -251,7 +251,7 @@ final class LibraryPage extends JPanel {
         users.removeAll();
         List<TestList.Row> tests = shell.testsOf(scenario.id());
         for (TestList.Row test : tests.subList(0, Math.min(NAMED, tests.size()))) {
-            JButton open = StyledButton.neutral(ChooserPopup.clip(test.name() + " on " + test.flow(), 60));
+            JButton open = StyledButton.neutral(ChooserPopup.clip(test.title(), 60));
             open.setToolTipText(Tooltips.text("Open this test" + (test.pill() == null ? "" : ": " + test.pill().text())));
             open.addActionListener(event -> shell.openTest(test.test().id()));
             users.add(open);
@@ -711,7 +711,7 @@ final class LibraryPage extends JPanel {
         if (chosen.scenario() != null && shell.testing(chosen.scenario().id())) { Toast.warn(this, "A test of “" + name + "” is running. Stop it or wait, then delete the scenario"); return; }
         List<TestList.Row> tests = chosen.scenario() == null ? List.of() : shell.testsOf(chosen.scenario().id());
         String consequence = tests.isEmpty() ? "" : " " + (tests.size() == 1 ? "A test of this project uses it: " : tests.size() + " tests of this project use it: ")
-                + String.join(", ", tests.stream().limit(5).map(test -> test.name() + " on " + test.flow()).toList()) + (tests.size() > 5 ? "…" : "")
+                + String.join(", ", tests.stream().limit(5).map(test -> test.title()).toList()) + (tests.size() > 5 ? "…" : "")
                 + ". Tests keep a copy, so they still run.";
         if (!MessageDialogs.confirm(this, "Delete “" + name + "” from the scenario folder?" + consequence,
                 "Delete scenario", "Delete scenario", "Keep")) return;

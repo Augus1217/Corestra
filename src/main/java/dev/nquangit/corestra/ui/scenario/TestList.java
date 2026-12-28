@@ -16,7 +16,10 @@ final class TestList extends GroupedList<TestList.Row> {
      * @param detail   who it runs as and how it went, or what it still needs
      * @param pill     null = nothing to say yet
      */
-    record Row(ScenarioTest test, Scenario scenario, String flowId, String flow, String name, String detail, boolean needs, Outcome pill) { }
+    record Row(ScenarioTest test, Scenario scenario, String flowId, String flow, String name, String detail, boolean needs, Outcome pill) {
+        /** Names the test wherever its group is not shown. */
+        String title() { return flowId.isEmpty() ? name + " · no flow chosen" : name + " on " + flow; }
+    }
 
     TestList(Consumer<Row> open) { super("test", open); }
 
@@ -29,7 +32,7 @@ final class TestList extends GroupedList<TestList.Row> {
     @Override Outcome shown(Row row) { return row.pill(); }
     @Override boolean same(Row a, Row b) { return a != null && b != null && a.test().id().equals(b.test().id()); }
     @Override String hint(Row row) {
-        return String.join("\n", java.util.stream.Stream.of(row.name() + " on " + row.flow(), row.detail(), row.pill() == null ? "" : row.pill().text(),
+        return String.join("\n", java.util.stream.Stream.of(row.title(), row.detail(), row.pill() == null ? "" : row.pill().text(),
                 row.scenario() == null ? "" : row.scenario().about()).filter(line -> !line.isBlank()).toList());
     }
     /** The row of a test, or null. */
