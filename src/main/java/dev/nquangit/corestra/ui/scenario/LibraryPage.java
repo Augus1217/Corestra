@@ -712,7 +712,7 @@ final class LibraryPage extends JPanel {
         List<TestList.Row> tests = chosen.scenario() == null ? List.of() : shell.testsOf(chosen.scenario().id());
         String consequence = tests.isEmpty() ? "" : " " + (tests.size() == 1 ? "A test of this project uses it: " : tests.size() + " tests of this project use it: ")
                 + String.join(", ", tests.stream().limit(5).map(test -> test.title()).toList()) + (tests.size() > 5 ? "…" : "")
-                + ". Tests keep a copy, so they still run.";
+                + (stays(chosen, chosen.scenario()) ? ". Another file has the same id, so they use that one from now on." : ". Tests keep a copy, so they still run.");
         if (!MessageDialogs.confirm(this, "Delete “" + name + "” from the scenario folder?" + consequence,
                 "Delete scenario", "Delete scenario", "Keep")) return;
         ScenarioFolder.Entry target = open ? entry : chosen; // the open one may have been saved while the question was shown
@@ -732,10 +732,12 @@ final class LibraryPage extends JPanel {
                 SwingUtilities.invokeLater(() -> ioError("Could not delete scenario", failure));
             }
         });
-        boolean stays = now != null && entries.stream().anyMatch(each -> !library.same(each, chosen) && each.scenario() != null && each.scenario().id().equals(now.id()));
         if (now != null && shell.testing(now.id())) Toast.warn(this, "A test of “" + name + "” has started meanwhile, so it was not deleted"); // the next one of several
-        else if (now == null || stays) delete.run(); else shell.keepCopy(now, delete); // another file with this id goes on being the scenario of its tests
+        else if (now == null || stays(chosen, now)) delete.run(); else shell.keepCopy(now, delete); // another file with this id goes on being the scenario of its tests
     }
+
+    /** Whether another file has the id of this one. */
+    private boolean stays(ScenarioFolder.Entry gone, Scenario its) { return entries.stream().anyMatch(each -> !library.same(each, gone) && each.scenario() != null && each.scenario().id().equals(its.id())); }
 
     private void importFile() {
         JFileChooser chooser = new JFileChooser();

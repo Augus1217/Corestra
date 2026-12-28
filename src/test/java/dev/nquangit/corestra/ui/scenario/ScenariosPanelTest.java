@@ -453,7 +453,7 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(TestList.find(panel.testsPage.rows(), "one"))));
         until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
         until(() -> !TestList.find(panel.testsPage.rows(), "one").detail().contains("changed since"));
-        project.functions.put("fn", new ProjectFunction("fn", "Act", "f", Map.of("amount", ProjectFunction.Slot.variable("amount")), Map.of()));
+        project.put("one", project.setup("one").withMustRefuse(List.of("SKIP")));
         SwingUtilities.invokeAndWait(panel::projectChanged);
         until(() -> TestList.find(panel.testsPage.rows(), "one").detail().endsWith("settings changed since"));
         SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(TestList.find(panel.testsPage.rows(), "one"))));
@@ -466,7 +466,7 @@ class ScenariosPanelTest {
         MemoryProject project = new MemoryProject();
         ScenariosPanel panel = threeTests(project);
         SwingUtilities.invokeAndWait(() -> panel.testsPage.open("one"));
-        SwingUtilities.invokeAndWait(() -> { TestList.Row one = TestList.find(panel.testsPage.rows(), "one"); panel.testsPage.delete(one); panel.testsPage.startBatch(List.of(one)); });
+        SwingUtilities.invokeAndWait(() -> { TestList.Row one = TestList.find(panel.testsPage.rows(), "one"); panel.testsPage.delete(one); panel.testsPage.delete(one); panel.testsPage.startBatch(List.of(one)); });
         until(() -> panel.testsPage.rows().size() == 2);
         SwingUtilities.invokeAndWait(() -> { });
         assertFalse(panel.testsPage.running());

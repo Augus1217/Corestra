@@ -20,12 +20,14 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
     public static String settings(Scenario scenario, ScenarioSetup setup, java.util.function.Function<String, java.util.Optional<ProjectFunction>> functions) {
         List<String> parts = new ArrayList<>(List.of(setup.me(), ScenarioPlanner.usesOther(scenario) ? setup.other() : ""));
         for (Scenario.Input input : scenario.inputs()) parts.add(input.name() + "=" + setup.inputs().getOrDefault(input.name(), input.value()));
-        java.util.function.Function<String, String> places = id -> functions.apply(id).map(function -> function.flowId() + new java.util.TreeMap<>(function.params()) + new java.util.TreeMap<>(function.returns())).orElse("");
+        parts.add(String.valueOf(setup.mustRefuse()));
         for (Scenario.Fn fn : scenario.functions()) {
             ScenarioSetup.Passed passed = setup.functions().get(fn.name());
-            parts.add(fn.name() + "=" + (passed == null ? "" : places.apply(passed.functionId()) + new java.util.TreeMap<>(passed.names())));
+            ProjectFunction function = passed == null ? null : functions.apply(passed.functionId()).orElse(null);
+            parts.add(fn.name() + "=" + (function == null ? "" : function.flowId() // only its places: a shared function may have more, for other tests
+                    + fn.params().stream().map(param -> function.params().get(passed.name(param))).toList() + fn.returns().stream().map(result -> function.returns().get(passed.name(result))).toList()));
         }
-        parts.add(setup.before().isBlank() ? "" : places.apply(setup.before()));
+        parts.add(setup.before().isBlank() ? "" : functions.apply(setup.before()).map(ProjectFunction::flowId).orElse(""));
         return String.join("\n", parts);
     }
 
@@ -68,11 +70,11 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
         return new ScenarioRun(at, summary, all, before, used);
     }
 
-    /** The same run with one more reason to doubt it. */
+    /** The same run, judged by an older scenario: that is said by {@code why}, so its settings are not compared any more. */
     public ScenarioRun doubted(String why) {
         if (summary.warnings().contains(why)) return this;
         List<String> warnings = new ArrayList<>(summary.warnings()); warnings.add(why);
-        return new ScenarioRun(at, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), warnings), rows, before, used);
+        return new ScenarioRun(at, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), warnings), rows, before, "");
     }
 
     /** Whether the row comes from a run before the last one. */

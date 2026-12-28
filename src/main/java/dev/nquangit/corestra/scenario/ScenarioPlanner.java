@@ -127,9 +127,9 @@ public final class ScenarioPlanner {
         return names.isEmpty() || judgedWithoutRule(scenario) || scenario.rules().stream().anyMatch(rule -> names.stream().noneMatch(name -> reads(rule, name))) ? names : List.of();
     }
 
-    /** Names something was chosen for that the scenario does not use any more, because its function was renamed or removed. */
+    /** Names something was chosen for that the scenario does not use any more. One renamed in the Library keeps its choice under both names: that one is answered. */
     public static List<String> noLongerAsked(Scenario scenario, ScenarioSetup setup) {
-        return setup.functions().entrySet().stream().filter(each -> each.getValue().functionId() != null && !each.getValue().functionId().isBlank() && scenario.functions().stream().noneMatch(fn -> fn.name().equals(each.getKey())))
+        return setup.functions().entrySet().stream().filter(each -> each.getValue().functionId() != null && !each.getValue().functionId().isBlank() && scenario.functions().stream().noneMatch(fn -> fn.name().equals(each.getKey()) || each.getValue().equals(setup.functions().get(fn.name()))))
                 .map(Map.Entry::getKey).sorted().toList();
     }
 

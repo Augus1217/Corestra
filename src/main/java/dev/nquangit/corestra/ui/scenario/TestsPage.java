@@ -518,7 +518,7 @@ final class TestsPage extends JPanel {
     /** Undo of {@link #prepare}: the tests go, and the functions made for them. What was changed or run since stays. */
     private void takeBack(List<ScenarioTest> made, List<ProjectFunction> functions) {
         if (running) { Toast.warn(this, "Not undone: a test is running. Stop it or wait, then delete the tests"); return; }
-        flushThen(() -> { Set<String> judged = Set.copyOf(kept.keySet()); writeProject(() -> {
+        flushThen(() -> { made.forEach(each -> deleting.add(each.id())); Set<String> judged = Set.copyOf(kept.keySet()); writeProject(() -> {
             try {
                 long worked = 0;
                 for (ScenarioTest each : made) {
@@ -529,10 +529,11 @@ final class TestsPage extends JPanel {
                 for (ProjectFunction each : functions) if (project.function(each.id()).filter(each::equals).isPresent() && project.tests().stream().noneMatch(test -> uses(test, each.id()))) project.deleteFunction(each.id());
                 long stay = worked;
                 SwingUtilities.invokeLater(() -> {
+                    made.forEach(each -> deleting.remove(each.id()));
                     projectChanged();
                     if (stay > 0) Toast.info(this, (stay == 1 ? "1 test stays, because it was" : stay + " tests stay, because they were") + " changed or run since. Delete " + (stay == 1 ? "it" : "them") + " from the list if you want");
                 });
-            } catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { ioError("Could not undo", failure); projectChanged(); }); }
+            } catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { made.forEach(each -> deleting.remove(each.id())); ioError("Could not undo", failure); projectChanged(); }); }
         }); });
     }
 
@@ -559,9 +560,8 @@ final class TestsPage extends JPanel {
 
     /** The test and its results go; both can be taken back. */
     void delete(TestList.Row row) {
-        if (running) return;
         String id = row.test().id();
-        deleting.add(id);
+        if (running || !deleting.add(id)) return;
         boolean open = test != null && test.id().equals(id);
         if (open) { commitSetupFields(); setupSave.stop(); }
         ScenarioTest last = open ? asStored(test, setup) : row.test();
@@ -594,11 +594,13 @@ final class TestsPage extends JPanel {
     void keepCopy(Scenario now, Runnable after) {
         List<ScenarioTest> older = tests().stream().filter(each -> each.scenarioId().equals(now.id()) && !now.equals(each.scenario())).toList();
         if (older.isEmpty()) { after.run(); return; }
-        store(older.stream().map(each -> each.withScenario(now)).toList(), "Could not keep the scenario with its tests, so it was not deleted", () -> {
-            List<String> judged = older.stream().filter(each -> each.scenario() != null).map(ScenarioTest::id).toList(); // nothing else would say so once the file is gone
-            writeProject(() -> {
-                try { for (String id : judged) { ScenarioRun stored = project.lastRun(id).orElse(null); if (stored != null) project.saveRun(id, stored.doubted(OLDER)); } } // the stored one: it may hold more than the one in memory
-                catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { projectChanged(); ioError("The scenario was not deleted, because the results of its tests could not be marked as older", failure); }); return; }
+        List<String> judged = older.stream().filter(each -> each.scenario() != null).map(ScenarioTest::id).toList(); // nothing else would say so once the file is gone
+        writeProject(() -> {
+                try { // the results first: if the rest fails, they still say what judged them
+                    for (String id : judged) { ScenarioRun stored = project.lastRun(id).orElse(null); if (stored != null) project.saveRun(id, stored.doubted(OLDER)); } // the stored one: it may hold more than the one in memory
+                    project.save(List.of(), older.stream().map(each -> each.withScenario(now)).toList());
+                }
+                catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { projectChanged(); ioError("Could not keep the scenario with its tests, so it was not deleted", failure); }); return; }
                 SwingUtilities.invokeLater(() -> {
                     if (closed) return;
                     for (String id : judged) if (kept.containsKey(id)) {
@@ -608,7 +610,6 @@ final class TestsPage extends JPanel {
                     projectChanged();
                     after.run();
                 });
-            });
         });
     }
     private static final String OLDER = "The scenario was changed after this run. Test again to judge with it as it is now";
@@ -1095,7 +1096,9 @@ final class TestsPage extends JPanel {
         commitSetupFields();
         String before = FlowFit.flowOf(scenario, setup, project.functions());
         Map<String, ScenarioSetup.Passed> bindings = new LinkedHashMap<>(setup.functions());
-        bindings.keySet().removeAll(ScenarioPlanner.noLongerAsked(scenario, setup));
+        ScenarioSetup.Passed replaced = bindings.get(required.name());
+        if (replaced == null && required.optional()) bindings.keySet().removeAll(ScenarioPlanner.noLongerAsked(scenario, setup)); // this answers what became of them
+        if (replaced != null) bindings.entrySet().removeIf(each -> replaced.equals(each.getValue()) && scenario.functions().stream().noneMatch(fn -> fn.name().equals(each.getKey()))); // also under the name it had before a rename
         bindings.put(required.name(), passed);
         ScenarioSetup next = setup.withFunctions(bindings);
         if (required.name().equals(FlowFit.subject(scenario)) && !function.flowId().equals(before)) { // other steps: what was switched off means nothing there
@@ -1441,6 +1444,8 @@ final class TestsPage extends JPanel {
             Set<String> doubts = new java.util.LinkedHashSet<>(whole.warnings());
             if (summary.end() == ScenarioRunner.End.FAILED) doubts.add("Running “" + runningOnly + "” again did not finish: " + summary.note());
             doubts.addAll(summary.warnings());
+            ScenarioRun others = kept.get(tested.id());
+            if (others != null && !others.used().isEmpty() && !others.used().equals(usedNow)) doubts.add("“" + runningOnly + "” was run again with other settings than the other cases");
             summary = new ScenarioRunner.Summary(whole.end(), whole.cases(), whole.requests(), whole.note(), List.copyOf(doubts));
         }
         long now = System.currentTimeMillis();
@@ -1481,7 +1486,7 @@ final class TestsPage extends JPanel {
         ScenarioRun run = new ScenarioRun(now, summary, results.rows(), results.before(), partOf == null ? usedNow : partOf.used());
         if (runningOnly != null || summary.end() == ScenarioRunner.End.DONE || earlier == null) return run;
         ScenarioRun whole = run.over(earlier, java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(earlier.at()).atZone(java.time.ZoneId.systemDefault()))
-                + (earlier.used().equals(usedNow) ? "" : ", with other settings"));
+                + (earlier.used().isEmpty() || earlier.used().equals(usedNow) ? "" : ", with other settings"));
         int left = whole.rows().size() - run.rows().size();
         if (left == 0) return run;
         List<String> said = new ArrayList<>(summary.warnings());
@@ -1492,6 +1497,8 @@ final class TestsPage extends JPanel {
 
     private static long count(List<ScenarioResult> rows, ScenarioResult.Verdict verdict) { return rows.stream().filter(row -> row.verdict() == verdict).count(); }
 
+    private static final GroupedList.Outcome PARTLY = new GroupedList.Outcome("Partly checked", UiPalette.Tone.MUTED);
+
     /** What the list says about a run. */
     static GroupedList.Outcome outcome(ScenarioRun run) {
         List<ScenarioResult> judged = run.judged();
@@ -1501,7 +1508,7 @@ final class TestsPage extends JPanel {
                 : count(judged, ScenarioResult.Verdict.NO_ANSWER) > 0 ? new GroupedList.Outcome("No verdict", UiPalette.Tone.WARN)
                 : run.summary().doubtful() ? new GroupedList.Outcome("In doubt", UiPalette.Tone.WARN)
                 : run.summary().end() != ScenarioRunner.End.DONE ? new GroupedList.Outcome("Stopped", UiPalette.Tone.MUTED)
-                : run.summary().partly() ? new GroupedList.Outcome("Partly checked", UiPalette.Tone.MUTED) : new GroupedList.Outcome("OK", UiPalette.Tone.OK);
+                : run.summary().partly() ? PARTLY : new GroupedList.Outcome("OK", UiPalette.Tone.OK);
     }
 
     private void keep(String id, ScenarioRun run) { kept.put(id, run); trimKept(id); }
@@ -1569,8 +1576,8 @@ final class TestsPage extends JPanel {
         done.waiting.forEach(left -> done.skipped.add(left.name()));
         List<String> lines = done.tested.stream().map(each -> each.title() + ": " + outcome(kept.get(each.test().id())).text()).toList();
         long found = done.tested.stream().filter(each -> found(each) > 0).count();
-        long partly = done.tested.stream().filter(each -> kept.get(each.test().id()).summary().partly()).count();
-        long unclear = done.tested.stream().filter(each -> { GroupedList.Outcome its = outcome(kept.get(each.test().id())); return found(each) == 0 && !kept.get(each.test().id()).summary().partly() && its.tone() != UiPalette.Tone.OK; }).count();
+        List<GroupedList.Outcome> others = done.tested.stream().filter(each -> found(each) == 0).map(each -> outcome(kept.get(each.test().id()))).toList();
+        long partly = others.stream().filter(PARTLY::equals).count(), unclear = others.stream().filter(its -> its.tone() != UiPalette.Tone.OK).count() - partly;
         String text = (done.stopped ? "Stopped after " : "Ran ") + done.tested.size() + (done.tested.size() == 1 ? " test: " : " tests: ") + found + " with findings"
                 + (unclear == 0 ? "" : ", " + unclear + " without a clear answer") + (partly == 0 ? "" : ", " + partly + " only partly checked")
                 + (done.skipped.isEmpty() ? "" : ". Not run: " + String.join(", ", done.skipped));

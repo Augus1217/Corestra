@@ -271,6 +271,18 @@ class ScenarioCoreTest {
         ScenarioSetup renamed = ScenarioSetup.empty().withFunctions(Map.of("extra", new ScenarioSetup.Passed("fn", Map.of())));
         assertTrue(new ScenarioPlanner(id -> java.util.Optional.empty(), id -> java.util.Optional.empty()).estimate(scenario, renamed).problems().contains("Choose a flow for spare, or “Do not use”: the scenario does not ask for extra any more"), "a renamed one is not left out unasked");
 
+        String first = scenario.functions().getFirst().name();
+        ScenarioSetup.Passed pay = new ScenarioSetup.Passed("fn", Map.of());
+        assertEquals(List.of(), ScenarioPlanner.noLongerAsked(scenario, ScenarioSetup.empty().withFunctions(Map.of("before", pay, first, pay))), "renamed in the Library: its choice is there under the new name");
+
+        Scenario.Fn asks = new Scenario.Fn("asks", List.of("amount"), List.of(), "", false);
+        ScenarioSetup setup = ScenarioSetup.empty().withFunctions(Map.of("asks", pay));
+        java.util.function.BiFunction<ScenarioSetup, Map<String, ProjectFunction.Slot>, String> settings = (its, places) -> ScenarioRun.settings(scenario.withFunctions(List.of(asks)), its, id -> java.util.Optional.of(new ProjectFunction("fn", "Pay", "flow", places, Map.of())));
+        ProjectFunction.Slot a = ProjectFunction.Slot.variable("a"), b = ProjectFunction.Slot.variable("b");
+        assertEquals(settings.apply(setup, Map.of("amount", a)), settings.apply(setup.withLimits(7, 7), Map.of("amount", a, "note", b)), "limits, and places only other tests need");
+        assertNotEquals(settings.apply(setup, Map.of("amount", a)), settings.apply(setup, Map.of("amount", b)));
+        assertNotEquals(settings.apply(setup, Map.of("amount", a)), settings.apply(setup.withPeople("x", ""), Map.of("amount", a)));
+
         Scenario alone = scenario.withRules(List.of(scenario.rules().getLast()));
         assertEquals(alone, ScenarioPlanner.used(alone, ScenarioSetup.empty()), "without a rule nothing could be concluded, so it is needed after all");
         Scenario called = scenario.withRun(List.of(Scenario.Block.call("spare", Scenario.Who.ME, Map.of())));
