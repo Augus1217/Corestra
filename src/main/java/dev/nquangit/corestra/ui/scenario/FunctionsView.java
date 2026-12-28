@@ -157,7 +157,7 @@ final class FunctionsView extends JPanel {
         store(function, failure -> {
             if (failure != null) {
                 failed("Could not store the function “" + function.name() + "”", failure);
-                FunctionDialog.show(this, function, null, flows, "Not stored: " + failure.getMessage()).ifPresent(this::save);
+                FunctionDialog.show(this, function, null, flows, "Not stored: " + ScenariosPanel.message(failure)).ifPresent(this::save);
                 return;
             }
             refresh();
@@ -166,8 +166,9 @@ final class FunctionsView extends JPanel {
     }
 
     private void failed(String what, RuntimeException failure) {
-        Toast.error(this, what + ": " + failure.getMessage());
-        CorestraLog.report(CorestraLog.Area.SCENARIOS, "Functions", what + ": " + failure.getMessage());
+        String problem = what + ": " + ScenariosPanel.message(failure);
+        Toast.error(this, problem);
+        CorestraLog.report(CorestraLog.Area.SCENARIOS, "Functions", problem);
     }
 
     private void delete() {

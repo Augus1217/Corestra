@@ -187,6 +187,46 @@ class ScenariosPanelSavingTest {
     }
     private static void settleEvents() throws Exception { SwingUtilities.invokeAndWait(() -> { }); }
 
+    /** Files of the folder as listed, without the templates. On the EDT. */
+    private List<String> rows() {
+        return panel.entriesForTest().stream().filter(each -> !each.bundled())
+                .map(each -> folder.relativize(each.path()).toString().replace('\\', '/')).sorted().toList();
+    }
+
+    @Test
+    void aScenarioClickedWhileARenamedGroupIsReadAgainKeepsItsFile() throws Exception {
+        needsADisplay();
+        file(calling("a", "A"));
+        file(calling("b", "B"));
+        ScenarioFolder own = new ScenarioFolder(folder);
+        for (ScenarioFolder.Entry each : own.list()) if (!each.bundled()) own.move(each, "Old");
+        open("a");
+        ScenarioFolder.Entry b = edt(() -> panel.entriesForTest().stream().filter(each -> each.scenario() != null && each.scenario().id().equals("b")).findFirst().orElseThrow());
+        CountDownLatch goOn = edt(() -> { panel.renameGroupForTest("New"); return hold(); }); // held before the list is read again
+        until(() -> Files.exists(folder.resolve("New/b.yaml")));
+        settleEvents();
+        until(() -> find(panel, JLabel.class, each -> "Loading scenarios…".equals(each.getText())) != null);
+        SwingUtilities.invokeAndWait(() -> panel.switchTo(b));
+        goOn.countDown();
+        until(() -> rows().equals(List.of("New/a.yaml", "New/b.yaml")) && "B".equals(selected()));
+        add("2");
+        saved();
+        assertEquals(List.of("New/a.yaml=A/1", "New/b.yaml=B/2"), files().stream().sorted().toList());
+        assertEquals(List.of(), asked);
+        assertEquals(List.of("New/a.yaml", "New/b.yaml"), edt(this::rows));
+    }
+
+    @Test
+    void aFileRenamedOutsideAndThenMovedHasOneRow() throws Exception {
+        needsADisplay();
+        file(calling("mine", "Mine"));
+        open("mine");
+        Files.move(folder.resolve("mine.yaml"), folder.resolve("other.yaml"));
+        SwingUtilities.invokeAndWait(() -> panel.moveToGroup("Shop"));
+        until(() -> rows().equals(List.of("Shop/other.yaml")));
+        assertEquals(List.of("Shop/other.yaml=Mine/1"), files());
+    }
+
     @Test
     void aFileRenamedOutsideHasOneRowAfterTheNextEdit() throws Exception {
         file(calling("mine", "Mine"));

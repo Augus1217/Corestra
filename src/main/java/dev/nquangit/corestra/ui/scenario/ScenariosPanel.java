@@ -166,7 +166,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private ScenarioFolder listed;
     /** The open scenario as it is listed. */
     private ScenarioFolder.Entry entry;
-    private OpenFile file = new OpenFile(null);
+    private OpenFile file = new OpenFile(null, List.of());
     private Scenario scenario = Scenario.create(UUID.randomUUID().toString(), UNTITLED);
     private ScenarioSetup setup = ScenarioSetup.empty();
     private ScenarioCanvas.Selection selection;
@@ -1614,7 +1614,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                     inGroup.onDisk = source.afterRename(inGroup.onDisk, old, next); // edits made meanwhile are saved to the new place
                     SwingUtilities.invokeLater(() -> {
                         if (closed || source != folder) return;
-                        flushThen(() -> reloadFromDisk(scenario.id()));
+                        reloadFromDisk(scenario.id(), true);
                         Toast.success(this, "Group renamed to " + next);
                     });
                 } catch (IOException | RuntimeException failure) {
@@ -1629,16 +1629,16 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         flushThen(() -> {
             ScenarioFolder.Entry target = entry;
             OpenFile moving = file;
-            List<ScenarioFolder.Entry> listed = entries;
             ScenarioFolder source = folder;
             if (target == null || target.group().equals(group)) return;
             background.execute(() -> {
                 try {
-                    ScenarioFolder.Entry from = moving.now(source, listed), moved = source.move(from, group);
+                    ScenarioFolder.Entry from = moving.now(source), moved = source.move(from, group);
                     moving.onDisk = moved; // edits typed meanwhile stay and are saved to the new place
                     SwingUtilities.invokeLater(() -> {
                         if (closed || source != folder) return;
                         if (file == moving) entry = moved;
+                        if (!ScenarioLibrary.same(from, target)) replaceEntry(target, moved); // renamed outside since that row was shown
                         replaceEntry(from, moved);
                         Toast.success(this, "Moved to " + ScenarioLibrary.group(moved));
                     });
@@ -1828,7 +1828,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         if (!another && !ScenarioLibrary.same(left, nextEntry) && entries.stream().anyMatch(each -> ScenarioLibrary.same(each, left)))
             histories.remove(next.id()); // two files with one id: Undo must not bring the text of the other one
         entry = nextEntry;
-        file = new OpenFile(nextEntry);
+        file = new OpenFile(nextEntry, entries);
         scenario = next;
         setup = project.setup(next.id());
         setupDirty = false;
@@ -1865,13 +1865,15 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private static final class OpenFile {
         /** As last read or written here; null = no file yet. */
         volatile ScenarioFolder.Entry onDisk;
-        OpenFile(ScenarioFolder.Entry onDisk) { this.onDisk = onDisk; }
+        /** The files that were known when this one was last seen in its place. */
+        volatile List<ScenarioFolder.Entry> listed;
+        OpenFile(ScenarioFolder.Entry onDisk, List<ScenarioFolder.Entry> listed) { this.onDisk = onDisk; this.listed = listed; }
 
         /**
          * One that was moved outside is found again by its content, when only one new file can be it: an equal copy that was
          * already {@code listed} is another file and must not be written over. Background thread.
          */
-        ScenarioFolder.Entry now(ScenarioFolder source, List<ScenarioFolder.Entry> listed) {
+        ScenarioFolder.Entry now(ScenarioFolder source) {
             ScenarioFolder.Entry known = onDisk;
             if (known == null || known.bundled() || known.scenario() == null || Files.exists(known.path())) return known;
             List<ScenarioFolder.Entry> equal = source.list().stream().filter(each -> !each.bundled() && each.stamp() == known.stamp() && each.scenario() != null
@@ -1880,7 +1882,10 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         }
     }
 
-    void reloadFromDisk(String preferId) {
+    void reloadFromDisk(String preferId) { reloadFromDisk(preferId, false); }
+
+    /** @param keepOpen reads only the list again; the open scenario stays as it is on screen */
+    private void reloadFromDisk(String preferId, boolean keepOpen) {
         long generation = loadGeneration.incrementAndGet();
         status.setText("Loading scenarios…");
         ScenarioFolder source = folder;
@@ -1890,15 +1895,14 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             library.show(entries, entry);
         }
         OpenFile fileBefore = file;
-        List<ScenarioFolder.Entry> listedBefore = entries;
         Scenario before = scenario;
         ScenarioSetup setupBefore = setup;
         List<String> typedBefore = typedTexts();
         // Opened, begun, changed or typed while the folder was read: the user goes on with it.
-        java.util.function.BooleanSupplier movedOn = () -> scenario != before || setupDirty && setup != setupBefore || !typedTexts().isEmpty() && !typedTexts().equals(typedBefore);
+        java.util.function.BooleanSupplier movedOn = () -> keepOpen || scenario != before || setupDirty && setup != setupBefore || !typedTexts().isEmpty() && !typedTexts().equals(typedBefore);
         background.execute(() -> {
             try {
-                ScenarioFolder.Entry known = fileBefore.now(source, listedBefore);
+                ScenarioFolder.Entry known = fileBefore.now(source);
                 List<ScenarioFolder.Entry> loaded = source.list();
                 Map<String, ScenarioRun> stored = new LinkedHashMap<>();
                 for (ScenarioFolder.Entry each : loaded) if (each.scenario() != null && restored.add(each.scenario().id()))
@@ -1908,7 +1912,8 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                     stored.forEach((id, earlier) -> { if (!kept.containsKey(id)) { keep(id, earlier); library.outcome(id, outcome(earlier)); } });
                     if (source != folder || generation != loadGeneration.get()) return;
                     entries = List.copyOf(loaded);
-                    if (file == fileBefore) entry = known;
+                    if (file == fileBefore) { entry = known; file.listed = entries; }
+                    else if (entry != null && !entries.contains(newest(entry))) reloadFromDisk(scenario.id(), true); // opened from an old row meanwhile
                     if (running || movedOn.getAsBoolean()) { library.show(entries, entry); updateActions(); return; }
                     ScenarioFolder.Entry chosen = entries.stream().filter(candidate -> candidate.scenario() != null
                             && Objects.equals(candidate.scenario().id(), preferId)).min(java.util.Comparator.comparing(candidate -> !ScenarioLibrary.same(candidate, entry)))
@@ -1921,7 +1926,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                 SwingUtilities.invokeLater(() -> {
                     if (closed || generation != loadGeneration.get()) return;
                     ioError("Could not load the scenario folder", failure);
-                    if (running || movedOn.getAsBoolean()) return;
+                    if (running || movedOn.getAsBoolean()) { updateActions(); return; }
                     open(null, Scenario.create(UUID.randomUUID().toString(), UNTITLED));
                 });
             }
@@ -1944,10 +1949,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         Scenario snapshot = scenario;
         OpenFile target = file;
         ScenarioFolder.Entry row = entry;
-        List<ScenarioFolder.Entry> listed = entries;
         ScenarioFolder source = folder;
         background.execute(() -> {
-            ScenarioFolder.Entry base = target.now(source, listed);
+            ScenarioFolder.Entry base = target.now(source);
             try {
                 ScenarioFolder.Entry saved = write(source, target, base, snapshot, overwrite);
                 SwingUtilities.invokeLater(() -> {
@@ -2052,7 +2056,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                             && ScenarioLibrary.same(candidate, previous)).findFirst().orElse(null);
                     if (onDisk == null) { // nothing to load: do not lose the only version left
                         entry = null;
-                        file = new OpenFile(null);
+                        file = new OpenFile(null, entries);
                         dirty = true;
                         Toast.warn(this, "The file is gone or cannot be read, so your version is saved as a new file");
                         saveAsync(false, after);
@@ -2189,7 +2193,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         });
         Future<?> scenarioFlush = background.submit(() -> {
             if (!dirty || bundled()) return;
-            try { folder.save(file.now(folder, entries), scenario, false); }
+            try { folder.save(file.now(folder), scenario, false); }
             catch (IOException | RuntimeException failure) { CorestraLog.report(CorestraLog.Area.SCENARIOS, "Scenarios", "Could not save scenario: " + message(failure)); }
         });
         try {
