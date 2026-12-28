@@ -7,8 +7,11 @@ import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.http.answer.Answer;
+import dev.nquangit.corestra.http.csrf.ActorCsrf;
+import dev.nquangit.corestra.http.inject.RequestMutationResult;
 import dev.nquangit.corestra.http.json.JsonPathSelector;
 import dev.nquangit.corestra.http.transform.JsonCast;
+import dev.nquangit.corestra.session.SessionCsrf;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -805,6 +808,16 @@ public final class ScenarioRunner {
         return answer.mayBeLost() ? answer.resolved(!state.run.works(who)) : answer;
     }
 
+    /** Why a refusal may have nothing to do with the person's rights, or blank. Not asked of a step that went through for me as it is. */
+    private static String unproven(RunState run, Scenario.Who who, StepExecutionRecord record) {
+        NormalStep mine = run.normalSteps.get(CaseJudge.base(record.stepId()));
+        if (who == Scenario.Who.ME && mine != null && mine.meaning == Answer.Meaning.ACCEPTED) return "";
+        String session = record.skippedRules().stream().filter(note -> note.contains(RequestMutationResult.NO_COOKIE)).findFirst().orElse("");
+        if (!session.isEmpty()) return "it was sent without a session, " + session.substring(session.indexOf(RequestMutationResult.NO_COOKIE));
+        String token = ActorCsrf.mayRefuseToken(record.responseStatusCode()) ? SessionCsrf.notReplaced(record.receivedResponse()) : "";
+        return token.isEmpty() ? "" : "it may be the CSRF check, because the token was sent as captured: " + token;
+    }
+
     private static boolean cancelled(FlowCaller.Called called) {
         return Thread.currentThread().isInterrupted() || called.records().stream().anyMatch(r -> r.failureType() == dev.nquangit.corestra.flow.execution.ExecutionFailureType.CANCELLED);
     }
@@ -819,11 +832,13 @@ public final class ScenarioRunner {
             if (answer.is(Answer.Meaning.SESSION_LOST) && called.records().subList(i + 1, called.records().size()).stream().anyMatch(later -> read(state, who, later).is(Answer.Meaning.ACCEPTED)
                     && flow.steps().stream().anyMatch(step -> step.id().equals(later.stepId()) && ScenarioPlanner.changesState(step)))) answer = answer.resolved(false);
             state.lastAnswer = answer; state.lastStatus = record.responseStatusCode();
+            String doubt = blocks && answer.is(Answer.Meaning.REFUSED) ? unproven(state.run, who, record) : "";
             if (who == Scenario.Who.OTHER) { state.run.otherAsked = true; state.run.otherAccepted |= answer.is(Answer.Meaning.ACCEPTED); }
             FlowStep step = flow.steps().stream().filter(s -> s.id().equals(record.stepId())).findFirst().orElse(null);
             String label = step == null ? "request" : (flow.steps().indexOf(step) + 1) + " " + step.name() + suffix;
             state.sent.add(new ScenarioResult.Sent(label, who == Scenario.Who.OTHER ? "other" : "me", record.responseStatusCode(), cut(record.renderedRequest()), cut(record.receivedResponse()), record.errorMessage(), false, origin(record, step), record.responseStatusCode() > 0 ? answer.words() : "", record.startedAtEpochMillis(), Math.max(0, record.completedAtEpochMillis() - record.startedAtEpochMillis()), state.run.name(person(state, who))));
             StepSent known = new StepSent(record, who, label, answer);
+            if (!doubt.isEmpty()) state.problems.add(label + " was refused with " + answer.shown() + ", but that proves nothing: " + doubt);
             state.answered.add(known);
             if (blocks && (state.focus < 0 || !state.focusExact && state.mutation != null && record.stepId().equals(state.mutation.stepId))) {
                 state.focusExact = state.mutation != null && record.stepId().equals(state.mutation.stepId); state.focus = state.sent.size() - 1;

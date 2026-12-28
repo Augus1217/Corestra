@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.access.runner;
 
 import dev.nquangit.corestra.flow.StoredRequestTemplate;
+import dev.nquangit.corestra.http.csrf.ActorCsrf;
 
 import java.util.List;
 import java.util.Objects;
@@ -15,13 +16,16 @@ public final class PreparedAccessRequest {
     private final Optional<StoredRequestTemplate> request;
     private final String rawRequest;
     private final List<String> warnings;
+    private final ActorCsrf.Fit csrf;
 
     private PreparedAccessRequest(
             boolean success,
             String reason,
             Optional<StoredRequestTemplate> request,
             String rawRequest,
-            List<String> warnings) {
+            List<String> warnings,
+            ActorCsrf.Fit csrf) {
+        this.csrf = csrf;
         this.success = success;
         this.reason = Objects.requireNonNullElse(reason, "");
         this.request = Objects.requireNonNull(request, "request");
@@ -35,18 +39,21 @@ public final class PreparedAccessRequest {
      * @param request rendered request
      * @param rawRequest raw request evidence
      * @param warnings non-fatal warnings
+     * @param csrf what its CSRF fields hold
      * @return prepared request
      */
     public static PreparedAccessRequest success(
             StoredRequestTemplate request,
             String rawRequest,
-            List<String> warnings) {
+            List<String> warnings,
+            ActorCsrf.Fit csrf) {
         return new PreparedAccessRequest(
                 true,
                 "",
                 Optional.of(Objects.requireNonNull(request, "request")),
                 Objects.requireNonNull(rawRequest, "rawRequest"),
-                warnings);
+                warnings,
+                Objects.requireNonNull(csrf, "csrf"));
     }
 
     /**
@@ -57,7 +64,7 @@ public final class PreparedAccessRequest {
      * @return invalid prepared request
      */
     public static PreparedAccessRequest invalid(String reason, List<String> warnings) {
-        return new PreparedAccessRequest(false, reason, Optional.empty(), "", warnings);
+        return new PreparedAccessRequest(false, reason, Optional.empty(), "", warnings, null);
     }
 
     /** @return true when the request is ready to send */
@@ -78,6 +85,11 @@ public final class PreparedAccessRequest {
     /** @return raw request evidence */
     public String rawRequest() {
         return rawRequest;
+    }
+
+    /** @return what the CSRF fields of a ready request hold, or null */
+    public ActorCsrf.Fit csrf() {
+        return csrf;
     }
 
     /** @return non-fatal warnings */

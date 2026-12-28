@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.ui.flowise;
 
 import dev.nquangit.corestra.auth.AuthProfile;
+import dev.nquangit.corestra.auth.AuthState;
 import dev.nquangit.corestra.access.data.DataProfile;
 import dev.nquangit.corestra.access.security.RedactionService;
 import dev.nquangit.corestra.flow.FlowDefinition;
@@ -38,7 +39,7 @@ final class InjectionVariableCatalog {
                 }
                 profile.credentials().forEach((key, value) -> add(options,
                         new VariableOption("credentials." + key, "Credentials", profile.name(), value, true)));
-                profile.state().variables().forEach((key, value) -> add(options,
+                AuthState.withoutCookieJar(profile.state().variables()).forEach((key, value) -> add(options,
                         new VariableOption("auth." + key, "Auth state", profile.name(), value, true)));
                 profile.state().headers().forEach((key, value) -> add(options,
                         new VariableOption("auth.header." + key, "Auth headers", profile.name(), value, true)));

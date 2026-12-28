@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.integration;
 
 import dev.nquangit.corestra.flow.rule.InjectRule;
+import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.http.inject.IdentityScrubber;
 
 import java.util.List;
@@ -22,7 +23,7 @@ record SessionWrites(String session, Set<String> fields, IdentityScrubber stripp
             "(?i)csrf|xsrf|nonce|authenticity[_-]?token|request[_-]?verification");
 
     static SessionWrites of(String session, List<InjectRule> rules) {
-        return new SessionWrites(session, rules.stream().filter(InjectRule::enabled).map(SessionWrites::field)
+        return new SessionWrites(session, rules.stream().filter(InjectRule::enabled).flatMap(SessionWrites::fields)
                 .filter(field -> !field.isEmpty()).collect(Collectors.toUnmodifiableSet()),
                 rules.stream().filter(rule -> rule.enabled() && rule.target() == InjectRule.Target.REQUEST_STRIP_IDENTITY)
                         .findFirst().map(rule -> IdentityScrubber.fromConfig(rule.staticValue())).orElse(null));
@@ -47,6 +48,11 @@ record SessionWrites(String session, Set<String> fields, IdentityScrubber stripp
             case REQUEST_QUERY_PARAMETER -> stripped.isIdentityQueryParameter(rule.targetSelector());
             default -> false;
         };
+    }
+
+    private static java.util.stream.Stream<String> fields(InjectRule rule) {
+        return rule.target() == InjectRule.Target.REQUEST_COOKIE_JAR
+                ? CookieJar.parse(rule.staticValue()).sessionNames(System.currentTimeMillis()).stream().map(name -> "cookie " + name) : java.util.stream.Stream.of(field(rule));
     }
 
     // shortcut: whole-message regex and raw body rules are not recognised, add them when someone signs in through one

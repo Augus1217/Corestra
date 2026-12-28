@@ -73,6 +73,49 @@ class ShadowPanelTest {
     }
 
     @Test
+    void aLongReasonWrapsAboveBothMessagesAndMovesNoDivider() throws Exception {
+        ShadowPanel panel = panel();
+        row("one.test", ShadowStore.Marker.DIFFERENT);
+        long id = store.rows().getFirst().id();
+        ShadowStore.Result alice = store.rows().getFirst().results().get("a");
+        String reason = "HTTP 403 may be the CSRF check, not access control: " + "the request still has the captured _token; ".repeat(8);
+        int[] widths = new int[2];
+        for (int i = 0; i < 2; i++) {
+            int at = i;
+            if (at == 1) store.update(id, new ShadowStore.Result("a", "Alice", ShadowStore.Marker.DIFFERENT, alice.message(), null, reason, true, ""));
+            SwingUtilities.invokeAndWait(() -> {
+                panel.refresh();
+                javax.swing.JTable table = component(panel, javax.swing.JTable.class, any -> true);
+                table.clearSelection();
+                table.setRowSelectionInterval(0, 0);
+                panel.setSize(1000, 700);
+                for (int pass = 0; pass < 3; pass++) layout(panel);
+                widths[at] = component(panel, javax.swing.JSplitPane.class, split -> split.getOrientation() == javax.swing.JSplitPane.HORIZONTAL_SPLIT)
+                        .getLeftComponent().getWidth();
+            });
+        }
+        var text = component(panel, dev.nquangit.corestra.ui.component.WrappedText.class, shown -> shown.getText().endsWith(reason));
+        assertEquals(widths[0], widths[1]);
+        assertTrue(widths[0] > 200, "the original is on screen: " + widths[0]);
+        assertTrue(text.isVisible() && text.getWidth() <= 1000 && text.getHeight() >= text.getPreferredSize().height, text.getBounds().toString());
+        panel.close();
+    }
+
+    private static void layout(Container parent) {
+        parent.doLayout();
+        for (Component child : parent.getComponents()) if (child instanceof Container inside) layout(inside);
+    }
+
+    private static <T extends Component> T component(Container parent, Class<T> type, java.util.function.Predicate<T> wanted) {
+        for (Component child : parent.getComponents()) {
+            if (type.isInstance(child) && wanted.test(type.cast(child))) return type.cast(child);
+            T found = child instanceof Container inside ? component(inside, type, wanted) : null;
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    @Test
     void actorSwitchSavesImmediatelyWithoutMakingFormDirty() throws Exception {
         ShadowPanel panel = panel();
         assertFalse(panel.hasUnsavedChanges());

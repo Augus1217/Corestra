@@ -249,6 +249,9 @@ public final class CorestraBootstrap {
                 new AuthFlowExecutor(flowRepository, accessFlowEngine, authClock),
                 new AuthRuleEvaluator(),
                 authClock);
+        dev.nquangit.corestra.http.inject.IdentityScrubber.installSessionCookies(
+                new dev.nquangit.corestra.auth.runtime.SessionCookieNames(accessRepository, flowRepository::loadAll));
+        registry.registerCloseable(() -> dev.nquangit.corestra.http.inject.IdentityScrubber.installSessionCookies(null));
         SessionProfileRepository sessionProfileRepository = new SessionProfileRepository(api.persistence());
         SessionManager sessionManager = new SessionManager(
                 sessionProfileRepository,
@@ -314,6 +317,8 @@ public final class CorestraBootstrap {
                 authManager,
                 scenarioManager,
                 teardownFlowRunner);
+        accessRunner.useCsrf(sessionManager.csrf());
+        raceRequestPreparer.useCsrf(sessionManager.csrf());
         AccessPlanRunner accessPlanRunner = new AccessPlanRunner(accessRepository, accessRunner);
         RaceRunner raceRunner = new RaceRunner(
                 accessRepository,
@@ -805,7 +810,7 @@ public final class CorestraBootstrap {
         java.util.function.Supplier<dev.nquangit.corestra.shadow.ShadowConfig> shadowConfig = () -> settingsRepo.load().shadow();
         var actorPreparer = new dev.nquangit.corestra.shadow.ShadowPreparer(accessRepository, id -> authManager.ensureAuth(id, "",
                 java.util.Map.of(), dev.nquangit.corestra.variable.RenderMode.STRICT), injectionService,
-                new AuthInjectionRuleRenderer());
+                new AuthInjectionRuleRenderer(), sessionManager.csrf());
         // "Open this WebSocket as actors…": the upgrade request rendered per actor like a Shadow replay, sockets via Burp.
         var webSocketConnector = new dev.nquangit.corestra.websocket.MontoyaSocketConnector(api, trafficOrigin);
         // Sockets still open at unload (a drawer left open, a Connect in flight) are closed with the extension.

@@ -6,6 +6,8 @@ import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.http.answer.Answer;
+import dev.nquangit.corestra.http.csrf.CsrfTokens;
+import dev.nquangit.corestra.session.SessionCsrf;
 import org.junit.jupiter.api.Test;
 
 import java.util.*;
@@ -27,7 +29,8 @@ class ScenarioVerdictTest {
     private final List<ScenarioResult> rows = new ArrayList<>();
     private Function<String, String> renew = who -> "no login";
     private ScenarioRunner.Answers answers = (who, record) -> Answer.byStatus(record.responseStatusCode());
-    private String location = "";
+    private String location = "", csrf = "";
+    private List<String> notes = List.of();
     private long late;
 
     private void flow(String name, FlowStep... steps) {
@@ -56,7 +59,7 @@ class ScenarioVerdictTest {
                     int status = 200; Map<String, String> old = Map.copyOf(values);
                     if (step.name().equals("Balance")) { status = server.answer("Balance", who, values); if (status == 200) values.putIfAbsent("money", "" + money[0]); }
                     else { sent.add(step.name() + "/" + who); synchronized (sent) { status = server.answer(step.name(), who, values); } }
-                    records.add(new StepExecutionRecord(step.id(), "request", "HTTP/1.1 " + status + " X\r\nLocation: " + location + "\r\n\r\n", status, status > 0, "", 1, 1, status == 200 ? found(old, values) : Map.of(), status > 0 ? ExecutionFailureType.NONE : ExecutionFailureType.NO_RESPONSE));
+                    records.add(new StepExecutionRecord(step.id(), "request", "HTTP/1.1 " + status + " X\r\nLocation: " + location + csrf + "\r\n\r\n", status, status > 0, "", 1, 1, status == 200 ? found(old, values) : Map.of(), status > 0 ? ExecutionFailureType.NONE : ExecutionFailureType.NO_RESPONSE).withSkippedRules(notes));
                     if (status == 0) return new Called(records, values, "no answer");
                 }
                 return new Called(records, values, "");
@@ -215,6 +218,38 @@ class ScenarioVerdictTest {
             run(scenario, setup(scenario), (step, who, values) -> who.equals("bob") ? status : take(step, values));
             assertEquals(verdict, row("3 Submit as other person").verdict(), status + ": " + row("3 Submit as other person"));
         });
+    }
+
+    @Test void aRefusalForAnotherReasonThanThePersonIsNoOk() {
+        bank();
+        Scenario scenario = scenario(change(Scenario.Change.OTHER_PERSON), Scenario.Rule.refused(Scenario.Who.OTHER));
+        Server refusesBob = (step, who, values) -> who.equals("bob") ? 403 : take(step, values);
+        notes = List.of("Rule 'All cookies': no stored cookie belongs to bank.test and this path");
+        run(scenario, setup(scenario), refusesBob);
+        is(NO_ANSWER, "3 Submit as other person", "3 Submit was refused with 403, but that proves nothing: it was sent without a session, no stored cookie belongs to bank.test");
+
+        rows.clear(); notes = List.of("Rule 'x': missing variable y");
+        csrf = "\r\nX-Corestra-Csrf: " + SessionCsrf.shown(new CsrfTokens.Applied(null, List.of("a from /form"), List.of("b left"), List.of("_token: no token seen on bank.test"), List.of(), Map.of()));
+        run(scenario, setup(scenario), refusesBob);
+        is(NO_ANSWER, "3 Submit as other person", "it may be the CSRF check, because the token was sent as captured: _token: no token seen on bank.test");
+        rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> who.equals("bob") ? 404 : take(step, values));
+        is(OK, "3 Submit as other person", "404"); // no answer to a bad token
+
+        rows.clear(); csrf = "\r\nX-Corestra-Csrf: " + SessionCsrf.shown(new CsrfTokens.Applied(null, List.of("_token from /form"), List.of(), List.of(), List.of(), Map.of()));
+        run(scenario, setup(scenario), refusesBob);
+        is(OK, "3 Submit as other person", "403");
+    }
+
+    @Test void whatWentThroughForMeAsItIsMayBeRefusedAfterAChange() {
+        bank(); int[] submits = {0};
+        csrf = "\r\nX-Corestra-Csrf: sent as written: _token: no token seen on bank.test";
+        Scenario scenario = scenario(change(Scenario.Change.REPEAT), money(Scenario.Compare.AT_MOST, "normal"));
+        run(scenario, setup(scenario), (step, who, values) -> {
+            if (step.equals("Order")) submits[0] = 0;
+            return step.equals("Submit") && ++submits[0] > 1 ? 403 : take(step, values);
+        });
+        is(OK, "Repeat 3 Submit", "was refused with 403");
     }
 
     @Test void nobodyWasEverAcceptedAsTheOtherPersonIsSaid() {

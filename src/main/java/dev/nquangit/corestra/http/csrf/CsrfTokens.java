@@ -16,6 +16,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -53,19 +54,33 @@ public final class CsrfTokens {
 
     /**
      * A value this session received: where first, on which page, under which names; {@code shared} = it was in two places, so it is
-     * one token for the whole session; {@code again} = a page still showed it after it was sent, so it is no one-time token.
+     * one token for the whole session; {@code taken} = paths that checked it and did
+     * not refuse; {@code ok} = one of them with 2xx; {@code again} = a page still showed it after it was sent, or
+     * it got 2xx twice, so it is no one-time token; {@code cookies} = as of a {@link Token}, of the page that had it last.
      */
-    private record Issued(Key first, String page, Set<String> names, boolean shared, boolean sent, boolean again) { }
+    private record Issued(Key first, String page, Set<String> names, boolean shared, boolean sent, Set<String> taken, boolean ok,
+                          boolean again, Map<String, String> cookies) { }
 
-    private record Page(String host, String target, Map<String, String> cookies, Map<String, String> values, Set<String> found) { }
+    /** {@code foreign} = values never kept: another session's, which the page only repeats; {@code carried} = of the request, perhaps so. */
+    private record Page(String host, String target, Set<String> foreign, Set<String> carried, Map<String, String> cookies, Map<String, String> values,
+                        Set<String> found) { }
 
     /** One request being prepared. {@code browser} = the browser wrote it, so a token this session received is right. */
-    private record Send(String host, String path, String method, boolean browser, Map<String, String> cookies,
+    private record Send(String host, String path, String method, boolean browser, Map<String, String> cookies, Map<String, String> written, Map<String, String> jar,
                         BiPredicate<InjectRule.Target, String> ruled, List<InjectRule> rules, Set<String> used, List<String> replaced,
-                        List<String> kept, List<String> missing) { }
+                        List<String> kept, List<String> missing, List<String> doubts) { }
 
-    /** The request to send, what was replaced, left although it was sent before, and not possible (for people; all empty = no CSRF field in it). */
-    public record Applied(MutableHttpRequest request, List<String> replaced, List<String> kept, List<String> missing) { }
+    /** The request to send, what was replaced, left although it was sent before, and not possible (for people; all empty =
+     * no CSRF field in it). {@code doubts} = why the server may refuse a token that was put in. */
+    public record Applied(MutableHttpRequest request, List<String> replaced, List<String> kept, List<String> missing, List<String> doubts, Map<String, String> cookies) {
+        /** {@code sent} after the session's rules ran: a cookie jar puts its newest CSRF cookie in, which need not be the one of the token's page. */
+        public RequestMutationResult paired(RequestMutationResult sent) {
+            if (cookies.isEmpty()) return sent;
+            List<String> headers = sent.headers();
+            for (Map.Entry<String, String> cookie : cookies.entrySet()) headers = new dev.nquangit.corestra.http.inject.CookieInjector().inject(headers, cookie.getKey(), cookie.getValue(), InjectRule.WriteStrategy.OVERWRITE);
+            return RequestMutationResult.of(sent.requestLine(), headers, sent.body(), sent.diagnostics());
+        }
+    }
 
     private final InjectionService injections;
     private final ValueTransformService transforms = new ValueTransformService();
@@ -78,6 +93,8 @@ public final class CsrfTokens {
     private final Set<String> reusable = new LinkedHashSet<>();
     /** Newest value per host + field name. */
     private final Map<String, String> latest = new HashMap<>();
+    /** Received values that so far were only in answers to a request that carried them: perhaps another user's, which the page repeats. */
+    private final Set<String> echoed = new HashSet<>();
     /** Host + path of the last page that could not be read, and why. */
     private String unread = "";
 
@@ -90,6 +107,13 @@ public final class CsrfTokens {
         return port <= 0 || port == 80 || port == 443 ? name : name + ":" + port;
     }
 
+    /** Takes the double-submit tokens a session's cookie jar holds, as a login leaves them there: the field must repeat the cookie the jar sends. */
+    public synchronized void cookies(CsrfFields fields, String host, String target, Map<String, String> jar) {
+        List<String> fresh = fields.names().stream().map(CsrfFields::cookie).filter(name -> name != null && jar.containsKey(name)
+                && !received(percentDecoded(jar.get(name)))).distinct().map(name -> "Set-Cookie: " + name + "=" + jar.get(name)).toList();
+        if (!fresh.isEmpty()) learn(fields, host, target, List.of(), fresh, "");
+    }
+
     /** Whether the body of a response with these header lines is read at all. */
     public static boolean readsBody(List<String> headers) {
         String type = headers.stream().filter(line -> line.regionMatches(true, 0, "Content-Type:", 0, 13)).findFirst().orElse("").toLowerCase(Locale.ROOT);
@@ -100,14 +124,23 @@ public final class CsrfTokens {
      * Remembers the tokens in a response to {@code target} (path with query) on {@code host}; returns their names.
      * {@code sent} = header lines of the request that got it.
      */
-    public synchronized Set<String> learn(CsrfFields fields, String host, String target, List<String> sent, List<String> headers, String body) {
+    public Set<String> learn(CsrfFields fields, String host, String target, List<String> sent, List<String> headers, String body) {
+        return learn(fields, host, target, sent, Set.of(), Set.of(), headers, body);
+    }
+
+    /**
+     * {@code foreign} = tokens of another user the request carried: a page that shows one again has not given it to this session.
+     * {@code carried} = the {@link #carried} tokens of a request whose sender is not known to have written this session's own.
+     */
+    public synchronized Set<String> learn(CsrfFields fields, String host, String target, List<String> sent, Set<String> foreign, Set<String> carried,
+                                          List<String> headers, String body) {
         Set<String> wanted = fields.names().stream().flatMap(name -> CsrfFields.sources(name).stream()).collect(Collectors.toSet());
         Map<String, String> cookies = cookies(sent);
         headers.stream().filter(line -> line.regionMatches(true, 0, "Set-Cookie:", 0, 11))
                 .forEach(line -> cookie(cookies, line.substring(11).split(";", 2)[0]));
         cookies.entrySet().removeIf(cookie -> !CsrfFields.pairedCookie(cookie.getKey()) || !usable(cookie.getValue()));
         if (cookies.size() > 20) cookies.clear(); // no app has that many
-        Page page = new Page(key(host), target == null || target.isEmpty() ? "/" : target, cookies, new HashMap<>(), new LinkedHashSet<>());
+        Page page = new Page(key(host), target == null || target.isEmpty() ? "/" : target, foreign, carried, cookies, new HashMap<>(), new LinkedHashSet<>());
         String type = "", encoding = "";
         for (String line : headers) {
             int colon = line.indexOf(':');
@@ -125,8 +158,7 @@ public final class CsrfTokens {
             String pair = headers.get(line).substring(headers.get(line).indexOf(':') + 1).split(";", 2)[0];
             put(page, new Key(page.host(), key(cookie), "", "", true), cookie, percentDecoded(pair.substring(pair.indexOf('=') + 1).strip()));
         });
-        if (body == null || body.isEmpty()) return page.found();
-        if (!readsBody(headers)) return page.found();
+        if (body == null || body.isEmpty() || !readsBody(headers)) return page.found();
         boolean json = type.contains("json");
         body = ContentDecoding.text(body, encoding);
         if (body.length() > (json ? MAX_JSON : MAX_HTML)) {
@@ -285,7 +317,7 @@ public final class CsrfTokens {
     }
 
     private void put(Page page, Key key, String name, String value) {
-        if (!usable(value) || key.host().length() + key.form().length() + key.method().length() > MAX_VALUE) return;
+        if (!usable(value) || page.foreign().contains(value) || key.host().length() + key.form().length() + key.method().length() > MAX_VALUE) return;
         String field = field(key);
         Issued known = issued.get(value);
         if (key.host().equals(page.host())) {
@@ -299,11 +331,13 @@ public final class CsrfTokens {
         } else { // right when the browser sends it, but no page decides what another host is sent
             unread = key.host() + path(key.form()) + " has a form on " + page.host() + ", but a token is only taken from its own host";
         }
-        issued.put(value, known == null ? new Issued(key, page.target(), Set.of(field), false, false, false)
+        issued.put(value, known == null ? new Issued(key, page.target(), Set.of(field), false, false, Set.of(), false, false, page.cookies())
                 : new Issued(known.first(), known.page(), Stream.concat(known.names().stream(), Stream.of(field)).limit(20).collect(Collectors.toSet()),
-                        known.shared() || !known.first().equals(key), known.sent(),
-                        known.again() || known.sent() && known.names().contains(field)));
-        if (issued.size() > MAX_ISSUED) issued.remove(issued.firstEntry().getKey());
+                        known.shared() || !known.first().equals(key), known.sent(), known.taken(), known.ok(),
+                        known.again() || known.sent() && known.names().contains(field), page.cookies()));
+        if (!page.carried().contains(value) && !(key.cookie() && page.carried().contains(COOKIE + value))) echoed.remove(value);
+        else if (known == null) echoed.add(value);
+        if (issued.size() > MAX_ISSUED) echoed.remove(issued.pollFirstEntry().getKey());
         page.found().add(name);
     }
 
@@ -320,7 +354,7 @@ public final class CsrfTokens {
     }
 
     /** The cookies in {@code headers} of a request, by name. */
-    private static Map<String, String> cookies(List<String> headers) {
+    public static Map<String, String> cookies(List<String> headers) {
         Map<String, String> cookies = new LinkedHashMap<>();
         headers.stream().filter(line -> line.regionMatches(true, 0, "Cookie:", 0, 7))
                 .forEach(line -> { for (String pair : line.substring(7).split(";")) cookie(cookies, pair); });
@@ -338,57 +372,180 @@ public final class CsrfTokens {
      * {@code browser} = the browser wrote it: a token this session received stays. {@code sending} false = only shown to
      * the user, so no token counts as used. {@code ruled} = whether an injection rule that runs next writes this place.
      */
+    public Applied apply(CsrfFields fields, String host, MutableHttpRequest request, BiPredicate<InjectRule.Target, String> ruled,
+                         boolean browser, boolean sending) {
+        return apply(fields, host, request, ruled, Map.of(), browser, sending);
+    }
+
+    /** {@code jar} = the cookies a cookie jar puts into the request next. */
     public synchronized Applied apply(CsrfFields fields, String host, MutableHttpRequest request, BiPredicate<InjectRule.Target, String> ruled,
-                                      boolean browser, boolean sending) {
-        String[] start = request.requestLine().split(" ", 3);
-        String target = start.length > 1 ? start[1] : "/";
-        String body = request.body() == null ? "" : request.body();
-        String type = request.headers().stream().filter(line -> line.regionMatches(true, 0, "Content-Type:", 0, 13))
-                .map(line -> line.substring(13).strip()).findFirst().orElse("");
-        boolean form = type.toLowerCase(Locale.ROOT).startsWith("application/x-www-form-urlencoded");
-        JsonNode json = null;
-        if (type.toLowerCase(Locale.ROOT).contains("json") && body.length() <= MAX_JSON) {
-            try { json = JSON.readTree(body); } catch (JsonProcessingException | StackOverflowError notJson) { /* left alone */ }
-        }
-        String multipart = body;
-        Matcher boundary = Pattern.compile("(?i);\\s*boundary=\"?([^\";]+)").matcher(type);
-        String delimiter = !type.toLowerCase(Locale.ROOT).startsWith("multipart/form-data") ? null
-                : "\\r\\n--" + (boundary.find() ? Pattern.quote(boundary.group(1).strip()) : "");
-        int query = target.indexOf('?');
-        String method = Stream.of(form ? pairs(body, "_method") : List.<String>of(), query >= 0 ? pairs(target.substring(query + 1), "_method")
-                        : List.<String>of(), parts(body, "_method", delimiter).stream().map(MatchResult::group).toList())
-                .flatMap(List::stream).findFirst().orElse(start[0]);
-        Send send = new Send(key(host), percentDecoded(target.split("#", 2)[0]), key(method), browser, cookies(request.headers()), ruled,
-                new ArrayList<>(), new LinkedHashSet<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+                                      Map<String, String> jar, boolean browser, boolean sending) {
+        Fields read = Fields.of(request);
+        String body = read.body(), multipart = body;
+        Map<String, String> written = cookies(request.headers()), cookies = new LinkedHashMap<>(written);
+        cookies.putAll(jar);
+        Send send = new Send(key(host), percentDecoded(read.target().split("#", 2)[0]), key(read.method()), browser, cookies, written, jar, ruled,
+                new ArrayList<>(), new LinkedHashSet<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         for (String name : fields.names()) {
+            for (Place place : read.places(name)) {
+                if (place.where() != null) use(send, name, place.values(), place.where(), place.selector());
+                else if (!multipart.chars().allMatch(c -> c <= 0xFF)) { // no longer one char per byte: the file would change
+                    send.missing().add(name + ": not replaced, the multipart body was decoded as text and its file bytes would change");
+                } else {
+                    String value = use(send, name, place.values(), null, name);
+                    if (value != null) for (MatchResult part : parts(multipart, name, read.delimiter()).reversed())
+                        multipart = multipart.substring(0, part.start()) + value + multipart.substring(part.end());
+                }
+            }
+        }
+        Map<String, String> pairs = new LinkedHashMap<>(cookies);
+        pairs.entrySet().removeIf(cookie -> !jar.containsKey(cookie.getKey()) || cookie.getValue().equals(jar.get(cookie.getKey())));
+        if (sending) send.used().forEach(value -> sent(value, null, false));
+        List<String> replaced = distinct(send.replaced()), kept = distinct(send.kept());
+        if (send.rules().isEmpty() && multipart.equals(body)) return new Applied(request, replaced, kept, distinct(send.missing()), distinct(send.doubts()), pairs);
+        RequestMutationResult result = injections.apply(send.rules(), Map.of(),
+                new MutableHttpRequest(request.requestLine(), request.headers(), multipart, request.defaultAuthority()));
+        send.missing().addAll(result.problems());
+        return new Applied(new MutableHttpRequest(result.requestLine(), result.headers(), result.body(), request.defaultAuthority()), replaced, kept, distinct(send.missing()),
+                distinct(send.doubts()), pairs);
+    }
+
+    /** All values the request has for one field in one place; {@code where} null = multipart parts. */
+    private record Place(InjectRule.Target where, String selector, List<String> values) { }
+
+    /** A request as its CSRF fields are found; {@code json} null = no JSON body or, with {@code jsonType}, one that cannot be read. */
+    private record Fields(MutableHttpRequest request, String target, String body, boolean form, boolean jsonType, JsonNode json, String delimiter) {
+        static Fields of(MutableHttpRequest request) {
+            String[] start = request.requestLine().split(" ", 3);
+            String body = request.body() == null ? "" : request.body();
+            String type = request.headers().stream().filter(line -> line.regionMatches(true, 0, "Content-Type:", 0, 13))
+                    .map(line -> line.substring(13).strip()).findFirst().orElse("");
+            String lower = type.toLowerCase(Locale.ROOT);
+            JsonNode json = null;
+            if (lower.contains("json") && body.length() <= MAX_JSON) {
+                try { json = JSON.readTree(body); } catch (JsonProcessingException | StackOverflowError notJson) { /* left alone */ }
+            }
+            Matcher boundary = Pattern.compile("(?i);\\s*boundary=\"?([^\";]+)").matcher(type);
+            return new Fields(request, start.length > 1 ? start[1] : "/", body, lower.startsWith("application/x-www-form-urlencoded"),
+                    lower.contains("json"), json, !lower.startsWith("multipart/form-data") ? null
+                    : "\\r\\n--" + (boundary.find() ? Pattern.quote(boundary.group(1).strip()) : ""));
+        }
+
+        List<Place> places(String name) {
+            List<Place> places = new ArrayList<>();
             List<String> lines = request.headers().stream().filter(line -> line.regionMatches(true, 0, name + ":", 0, name.length() + 1)).toList();
             List<String> values = lines.stream().map(line -> line.substring(name.length() + 1).strip()).toList();
             if (values.stream().noneMatch("fetch"::equalsIgnoreCase)) // SAP: this request asks for a token
-                use(send, name, values, InjectRule.Target.REQUEST_HEADER, lines.isEmpty() ? name : lines.getFirst().substring(0, name.length()));
-            if (query >= 0) use(send, name, pairs(target.substring(query + 1), name), InjectRule.Target.REQUEST_QUERY_PARAMETER, name);
-            if (form) use(send, name, pairs(body, name), InjectRule.Target.REQUEST_FORM_FIELD, name);
+                places.add(new Place(InjectRule.Target.REQUEST_HEADER, lines.isEmpty() ? name : lines.getFirst().substring(0, name.length()), values));
+            int query = target.indexOf('?');
+            if (query >= 0) places.add(new Place(InjectRule.Target.REQUEST_QUERY_PARAMETER, name, pairs(target.substring(query + 1), name)));
+            if (form) places.add(new Place(InjectRule.Target.REQUEST_FORM_FIELD, name, pairs(body, name)));
             if (json != null) {
                 List<JsonNode> found = json.findValues(name);
-                if (found.stream().anyMatch(JsonNode::isTextual)) use(send, name, found.stream().map(node -> node.isTextual() ? node.textValue()
-                        : node.toString()).toList(), InjectRule.Target.REQUEST_JSON_PATH, "$..['" + name.replace("\\", "\\\\").replace("'", "\\'") + "']");
+                if (found.stream().anyMatch(JsonNode::isTextual)) places.add(new Place(InjectRule.Target.REQUEST_JSON_PATH,
+                        "$..['" + name.replace("\\", "\\\\").replace("'", "\\'") + "']",
+                        found.stream().map(node -> node.isTextual() ? node.textValue() : node.toString()).toList()));
             }
-            List<MatchResult> parts = parts(multipart, name, delimiter);
-            if (!parts.isEmpty() && !multipart.chars().allMatch(c -> c <= 0xFF)) { // no longer one char per byte: the file would change
-                send.missing().add(name + ": not replaced, the multipart body was decoded as text and its file bytes would change");
-            } else {
-                String value = use(send, name, parts.stream().map(MatchResult::group).toList(), null, name);
-                if (value != null) for (MatchResult part : parts.reversed())
-                    multipart = multipart.substring(0, part.start()) + value + multipart.substring(part.end());
+            places.add(new Place(null, name, parts(body, name, delimiter).stream().map(MatchResult::group).toList()));
+            return places.stream().filter(place -> !place.values().isEmpty()).toList();
+        }
+
+        /** The form's {@code _method}, else the request's own. */
+        String method() {
+            int query = target.indexOf('?');
+            return Stream.of(form ? pairs(body, "_method") : List.<String>of(), query >= 0 ? pairs(target.substring(query + 1), "_method")
+                            : List.<String>of(), parts(body, "_method", delimiter).stream().map(MatchResult::group).toList())
+                    .flatMap(List::stream).findFirst().orElse(request.requestLine().split(" ", 2)[0]);
+        }
+    }
+
+    /** One value of a CSRF field. */
+    public record Field(String name, InjectRule.Target where, String selector, String value) {
+        /** Few servers check the token of a request that only reads, unless it is in the link. */
+        public boolean checked(MutableHttpRequest request) {
+            return where == InjectRule.Target.REQUEST_QUERY_PARAMETER || !request.requestLine().matches("(?i)(?:GET|HEAD|OPTIONS) .*");
+        }
+    }
+
+    /** The fields called {@code names} of {@code request} that nothing has written since it was {@code captured}. */
+    public static List<Field> captured(List<String> names, MutableHttpRequest captured, MutableHttpRequest request) {
+        Fields before = Fields.of(captured), now = Fields.of(request);
+        List<Field> found = new ArrayList<>();
+        for (String name : names) {
+            Set<String> old = before.places(name).stream().flatMap(place -> place.values().stream()).collect(Collectors.toSet());
+            for (Place place : now.places(name)) for (String value : place.values()) {
+                // A stored JSON body with unquoted placeholders is no JSON yet.
+                boolean same = old.contains(value) || place.where() == InjectRule.Target.REQUEST_JSON_PATH && before.jsonType() && before.json() == null
+                        && before.body().contains(value);
+                if (same && !value.isBlank()) found.add(new Field(name, place.where(), place.selector(), value));
             }
         }
-        if (sending) send.used().forEach(value -> issued.computeIfPresent(value,
-                (same, known) -> new Issued(known.first(), known.page(), known.names(), known.shared(), true, known.again())));
-        List<String> replaced = distinct(send.replaced()), kept = distinct(send.kept());
-        if (send.rules().isEmpty() && multipart.equals(body)) return new Applied(request, replaced, kept, distinct(send.missing()));
-        RequestMutationResult result = injections.apply(send.rules(), Map.of(),
-                new MutableHttpRequest(request.requestLine(), request.headers(), multipart));
-        send.missing().addAll(result.problems());
-        return new Applied(new MutableHttpRequest(result.requestLine(), result.headers(), result.body()), replaced, kept, distinct(send.missing()));
+        return found;
+    }
+
+    /** Whether this session received {@code value}. */
+    public synchronized boolean received(String value) {
+        return issued.containsKey(value) && !echoed.contains(value);
+    }
+
+    /** Whether {@code value} is only known from answers that may have repeated it. */
+    public synchronized boolean echoed(String value) {
+        return echoed.contains(value);
+    }
+
+    /** Whether {@code value} was sent and no page showed it again: gone, if it is a one-time token. */
+    public synchronized boolean spent(String value) {
+        Issued known = issued.get(value);
+        return known != null && known.sent() && !known.again();
+    }
+
+    /** Whether the path of {@code request} took {@code value} once, which uses up a one-time token. */
+    public synchronized boolean usedUp(String value, MutableHttpRequest request) {
+        return spent(value) && issued.get(value).taken().contains(path(request.requestLine().split(" ", 3)[1]));
+    }
+
+    /** Whether {@code path} took {@code value} and it still works: no doubt is left about it. */
+    private boolean proven(String value, String path) {
+        Issued known = issued.get(value);
+        return known != null && known.again() && known.taken().contains(path(path));
+    }
+
+    private static final String COOKIE = "cookie "; // a page that shows the cookie's value gives it out as a token; only an answer that sets it again repeats it
+
+    /** Every token {@code request} carries: the values of its fields, and those of its CSRF cookies marked as such. */
+    public static Set<String> carried(List<String> names, MutableHttpRequest request) {
+        return Stream.concat(fields(names, request).stream().map(Field::value), cookies(request.headers()).entrySet().stream()
+                .filter(cookie -> CsrfFields.pairedCookie(cookie.getKey())).map(cookie -> COOKIE + percentDecoded(cookie.getValue()))).collect(Collectors.toSet());
+    }
+
+    /** Tokens of the {@code captured} request that {@code request} still carries, in its fields and CSRF cookies, and this session never received; also any it only has from echoes. */
+    public synchronized Set<String> foreign(List<String> names, MutableHttpRequest captured, MutableHttpRequest request) {
+        Map<String, String> old = cookies(captured.headers());
+        return Stream.of(captured(names, captured, request).stream().map(Field::value),
+                fields(names, request).stream().map(Field::value).filter(echoed::contains), cookies(request.headers()).entrySet().stream()
+                .filter(cookie -> CsrfFields.pairedCookie(cookie.getKey()) && cookie.getValue().equals(old.get(cookie.getKey())))
+                .map(cookie -> percentDecoded(cookie.getValue()))).flatMap(values -> values)
+                .filter(value -> !received(value)).collect(Collectors.toSet());
+    }
+
+    /** The fields called {@code names} of {@code request}. */
+    public static List<Field> fields(List<String> names, MutableHttpRequest request) {
+        return captured(names, request, request);
+    }
+
+    /** Counts the tokens in {@code request}, which was sent, as sent; {@code status} = its answer. */
+    public synchronized void sent(List<String> names, MutableHttpRequest request, int status) {
+        String path = path(request.requestLine().split(" ", 3)[1]);
+        Map<String, Boolean> values = new HashMap<>();
+        fields(names, request).forEach(field -> values.merge(field.value(), field.checked(request), Boolean::logicalOr));
+        // A form is often answered with a redirect; that says less than a 2xx.
+        values.forEach((value, checked) -> sent(value, checked && status >= 200 && status < 400 ? path : null, checked && status >= 200 && status < 300));
+    }
+
+    private void sent(String value, String path, boolean ok) {
+        issued.computeIfPresent(value, (same, known) -> new Issued(known.first(), known.page(), known.names(), known.shared(), true,
+                path == null ? known.taken() : Stream.concat(known.taken().stream(), Stream.of(path)).limit(200).collect(Collectors.toSet()),
+                known.ok() || ok, known.again() || known.ok() && ok, known.cookies()));
     }
 
     /** Values of the multipart fields called {@code name}; {@code delimiter} = the pattern before the next part, null = no multipart body. */
@@ -416,7 +573,7 @@ public final class CsrfTokens {
      * writes the value) and returns it, or null to leave the field.
      */
     private String use(Send send, String name, List<String> values, InjectRule.Target where, String selector) {
-        if (values.isEmpty() || where != null && send.ruled().test(where, selector)) return null;
+        if (values.isEmpty() || send.ruled().test(where, selector)) return null;
         if (values.stream().distinct().count() > 1) { // a rule writes all of them, and which one the server reads is what is being tested
             send.kept().add(name + " is there " + values.size() + " times with different values, left as written");
             return null;
@@ -431,6 +588,7 @@ public final class CsrfTokens {
         // A token this session received and has not sent yet belongs to the page it came with: a newer page must not replace it.
         if (known != null && (send.browser() || !known.sent())) {
             send.used().add(current);
+            keepPair(send, known.cookies());
             Token newer = known.first().host().equals(send.host()) ? tokens.get(known.first()) : null;
             if (!send.browser() && newer != null && !newer.value().equals(current))
                 send.kept().add(name + " kept: not sent yet, but " + path(newer.page()) + " brought a newer one; if this one is refused, send again");
@@ -457,8 +615,8 @@ public final class CsrfTokens {
             boolean others = tokens.keySet().stream().anyMatch(key -> !key.cookie() && key.host().equals(send.host())
                     && CsrfFields.sources(name).contains(key.name()));
             send.missing().add(name + (others ? ": the tokens seen on " + send.host() + " belong to other forms; open the page whose form posts to "
-                    + path(send.path()) + " with this session first" : ": no token seen yet on " + send.host()
-                    + "; open the page that has it with this session first")
+                    + path(send.path()) + " with this session first" : ": no token seen on " + send.host()
+                    + " since this user's last login; open the page that has it with this session first")
                     + (unread.startsWith(send.host() + "/") ? " (" + unread + ")" : ""));
             return null;
         }
@@ -466,6 +624,7 @@ public final class CsrfTokens {
         send.used().add(value);
         boolean sentBefore = issued.containsKey(value) && issued.get(value).sent();
         if (value.equals(current)) {
+            keepPair(send, token.cookies());
             if (sentBefore) send.kept().add(name + " kept: already sent once, and its page brought no newer one; reopen that page if it is one-time");
             return null;
         }
@@ -475,12 +634,23 @@ public final class CsrfTokens {
         return value;
     }
 
+    /** A token that stays keeps its cookies {@code of} its page, which the jar would replace with newer ones; the browser's own are right. */
+    private static void keepPair(Send send, Map<String, String> of) {
+        of.forEach((cookie, value) -> {
+            if (send.jar().containsKey(cookie) && !send.ruled().test(InjectRule.Target.REQUEST_COOKIE, cookie))
+                send.cookies().put(cookie, send.browser() ? send.written().getOrDefault(cookie, value) : value);
+        });
+    }
+
     /** The request's cookies that go with {@code token}: a token of one page with the cookie of another is refused. None is added. */
     private void pair(Send send, String name, Token token) {
         token.cookies().forEach((cookie, value) -> {
             if (send.ruled().test(InjectRule.Target.REQUEST_COOKIE, cookie)) return;
             String old = send.cookies().replace(cookie, value);
-            if (old == null) send.kept().add("no " + cookie + " cookie in the request; the server may check " + name + " against it");
+            if (old == null) {
+                send.kept().add("no " + cookie + " cookie in the request; the server may check " + name + " against it");
+                if (!proven(token.value(), send.path())) send.doubts().add("the request has no " + cookie + " cookie, and the server may check " + name + " against it");
+            }
             if (old == null || old.equals(value)) return;
             send.rules().add(rule(cookie, InjectRule.Target.REQUEST_COOKIE, cookie, value));
             send.replaced().add("cookie " + cookie + " from " + path(token.page()) + ", which goes with " + name);
@@ -510,7 +680,11 @@ public final class CsrfTokens {
         Issued known = best == null ? null : issued.get(best.value());
         // One token for the whole session: whatever came last replaced it, wherever it was.
         if (known != null && known.shared() && !perForm) return last;
-        return best == other && (perForm || send.browser()) ? null : best; // the token in the request is a better guess
+        if (best != other || best == null) return best;
+        if (perForm || send.browser()) return null; // the token in the request is a better guess
+        if (known != null && !proven(best.value(), send.path())) send.doubts().add(name + " is only a guess, from the form for " + path(known.first().form()) + "; open the page whose form posts to "
+                + path(send.path()) + " with this session first");
+        return best;
     }
 
     private static InjectRule rule(String name, InjectRule.Target where, String selector, String value) {

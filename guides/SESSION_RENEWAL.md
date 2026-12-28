@@ -66,7 +66,8 @@ khi chạy sẽ dừng trước khi gửi bước cần nó. Xem
 ## CSRF token tự cập nhật
 
 Corestra nhớ CSRF token mà session của từng user nhận được và điền vào request kế tiếp của session đó, không
-cần setup flow. Áp dụng cho traffic live qua Session Handler và Manual Testing. Mặc định tắt.
+cần setup flow. Áp dụng cho traffic live qua Session Handler, Manual Testing, Access Testing và
+Shadow replay. Mặc định tắt.
 
 **Cài đặt:**
 
@@ -106,7 +107,7 @@ traffic live, giá trị viết `{{auth.…}}` cũng được giữ (trong Proxy
 `.AspNetCore.Antiforgery.*`, `__RequestVerificationToken`…) cũng được đổi sang cookie của trang đã cấp token. Request không có
 cookie đó thì Corestra không thêm.
 
-**Chưa có token:** field được gửi như bạn viết. **Log** có WARN `CSRF field sent as written: …` kèm lý do; với traffic live,
+**Chưa có token:** field được gửi như bạn viết. Với traffic live và Manual Testing, **Log** có WARN `CSRF field sent as written: …` kèm lý do; với traffic live,
 **Why this session** ghi thêm `1 not applied` và lý do trong phần chi tiết. Khi thay được, Log có INFO
 `CSRF token replaced: …`. Request mang đúng token mới nhất nhưng token đó đã gửi một lần thì được giữ nguyên;
 **Why this session** ghi `CSRF … kept: already sent once`, nên nếu server từ chối thì mở lại trang.
@@ -126,11 +127,36 @@ response trả token mới. Trường hợp này dùng Auto Trigger: step GET tr
 ([Auto Trigger inputs](AUTO_TRIGGER_INPUTS.md)). Nếu response có trả token mới, đặt resource pool 1 request đồng thời: chạy
 song song thì nhiều request dùng chung một token.
 
+### Access Testing và Shadow replay
+
+Request capture từ Alice mang CSRF token của Alice. Gửi bằng Bob thì server có thể trả 403 vì token, không phải vì quyền.
+
+- Khi switch bật, các request của Access Testing (template, Flow Target, post-check, teardown, race, **Test this request as other
+  actors…**) và Shadow replay dùng token mà session của chính actor đã nhận. Chỉ field còn **đúng giá trị đã capture** bị thay; giá trị do
+  `{{placeholder}}` hoặc rule ghi thì giữ nguyên.
+- Token lấy từ mọi response của session đó: trang bạn mở, Repeater, Manual Testing, và cả response của các row/step trước (trừ Setup flow). Một Flow Target
+  có step GET trang rồi step POST là đủ. Corestra không tự mở trang.
+- Khi actor đăng nhập lại (kể cả do Access Testing), token của lần đăng nhập cũ bị bỏ.
+- Request vẫn còn token đã capture mà bị từ chối (4xx, trừ 401 và 404, hoặc redirect mà evaluation profile coi là từ chối) thì row là **REVIEW**, lý do `Refused, but not proven: …`. Điều này
+  áp dụng cả khi switch tắt, với Anonymous và Manual profile. Race với giới hạn số lần thành công cũng vậy khi không worker nào thành công.
+- Token chỉ là phỏng đoán (lấy từ form khác, app có thể cấp token theo từng form), hoặc request thiếu cookie CSRF đi cùng token, cũng cho
+  **REVIEW**. Với token phỏng đoán, lý do nói cần mở trang nào; với cookie thiếu, lý do nêu tên cookie (Corestra không tự thêm cookie).
+- GET/HEAD/OPTIONS: token trong query được xét như trên; header CSRF cũ chỉ thêm cảnh báo, vì ít app kiểm tra header khi đọc.
+- Post-check bị từ chối theo cách này cũng là REVIEW, trừ khi có assertion khớp nội dung response (`BODY_CONTAINS`, JSON…).
+- Trang chỉ lặp lại token đã capture thì không được tính là token của actor.
+- Manual profile không có Auth Provider nên không có **Token fields**: chỉ nhận ra các tên field phổ biến.
+- User đăng nhập lại trong lúc row đang chạy mà request đích bị từ chối: row là **REVIEW**, chạy lại là được.
+- Để kết luận mà không cần token: thêm Deny Indicator khớp nội dung từ chối quyền của app, hoặc header `X-Corestra-Csrf: keep` vào
+  template nếu bạn cố ý gửi đúng token đó.
+- Đường dẫn này đã nhận token đó một lần (2xx/3xx), nay lại từ chối: **REVIEW**, vì token có thể chỉ dùng một lần. Mở lại trang có token rồi chạy lại;
+  nhờ vậy Retest không báo "Fixed" nhầm. Endpoint dùng chung một đường dẫn (vd `/graphql`) có thể ra REVIEW như vậy cho tới khi token được nhận lần hai.
+- Token đã gửi một lần (và server chưa từng nhận nó hai lần) mà request bị từ chối: row giữ verdict, thêm cảnh báo (Shadow: ở dòng chi tiết) rằng app dùng token một lần thì cần mở lại trang.
+
 **Giới hạn:**
 
-- Chỉ dùng cho profile Linked có Auth Provider. Không áp dụng cho Flowise, các step do Auto Trigger chạy, Access Testing (kể
-  cả **Test this request as other actors…**), Shadow replay, WebSocket và profile Standalone. Ở đó request giữ token của user
-  đã capture, nên 403/419 có thể do CSRF chứ không phải do phân quyền.
+- Chỉ dùng cho profile Linked có Auth Provider. Không áp dụng cho Flowise, các step do Auto Trigger chạy, Setup flow của Access
+  Testing, message WebSocket
+  và profile Standalone. Ở đó request giữ token của user đã capture.
 - Không thấy token nằm trong `<script>`, link (`<a href>`) hoặc thuộc tính `data-*`, do JavaScript tạo ra, hoặc nằm trong path.
   Token trong query của request trình duyệt được giữ nguyên; ở Repeater, token lấy từ link hoặc do JavaScript tạo có thể bị
   thay bằng token cùng tên của trang: dùng `X-Corestra-Csrf: keep`.
@@ -149,6 +175,9 @@ Cấu hình Auth Provider dựa vào response nghiệp vụ, không chỉ `STATU
 Một số ứng dụng trả POST 200 cho cả trang captcha/login lẫn trang đã đăng nhập.
 Chọn success/failure rule dựa trên dấu hiệu ổn định của trang đã login, hoặc một
 validate flow phù hợp, để tránh đánh dấu phiên chưa đăng nhập là fresh.
+
+Provider dùng rule [All cookies](AUTH_RECIPES.md#cách-nhanh-rule-all-cookies) mà không có success rule thì Corestra xét trang sau bước gửi mật khẩu
+và trang cuối: lỗi từ 400, còn ô mật khẩu, hay redirect không dứt là login hỏng.
 
 Delay sau login hoặc chờ lock lâu hơn không tự làm hidden field cũ trở thành field
 hợp lệ của session mới. Cũng không tự retry action khi gặp 302: cần dựng lại context
@@ -174,6 +203,8 @@ thật với điều kiện **do bạn cấu hình**; không có điều kiện 
   (STATUS_CODE, HEADER_EXISTS, BODY_CONTAINS, BODY_NOT_CONTAINS) và **Target Retry Policy**.
   Các policy `*_AND_RETRY_ONCE` refresh/login rồi có thể gửi lại request lỗi **một lần** bằng
   session mới; Burp nhận response của lần gửi lại. `NO_RETRY` giữ nguyên response.
+- **Provider dùng rule All cookies:** thêm một dấu hiệu tự động: response redirect về trang login của flow (trang nhận mật khẩu, trang có tên kiểu `login`/`sso`, hoặc trang có ô mật khẩu). Response xoá hết cookie
+  session cũng kết thúc session đó. Khi All cookies là rule duy nhất, lỗi của host mà login không đặt cookie nào không gây login lại.
 - **Profile standalone:** tab General → **Live re-login on failure match:** và Failure Rules riêng.
 - **Live traffic** (drawer Auth Provider → mục **Re-login & resend**; phần re-login của profile
   standalone) do bạn quyết định:

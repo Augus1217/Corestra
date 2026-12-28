@@ -11,6 +11,7 @@ import dev.nquangit.corestra.flow.TriggerInputBindings;
 import dev.nquangit.corestra.flow.control.StepActionType;
 import dev.nquangit.corestra.flow.execution.FlowInputValidator;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
+import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.session.SessionBindingException;
 
 import java.time.Clock;
@@ -70,7 +71,8 @@ public final class TriggerInputService {
                 .filter(profile -> {
                     Map<String, String> known = knownValues(profile);
                     List<String> shared = captured.keySet().stream().filter(known::containsKey).toList();
-                    return !shared.isEmpty() && shared.stream().allMatch(key -> captured.get(key).equals(known.get(key)));
+                    return !shared.isEmpty() && shared.stream().allMatch(key -> captured.get(key).equals(known.get(key))
+                            || (key.equals(CookieJar.KEY) || key.equals("auth." + CookieJar.KEY)) && RequestSessionCapture.sameCookies(captured.get(key), known.get(key)));
                 }).map(AuthProfile::id).toList();
         return users.size() == 1 ? users.getFirst() : "";
     }

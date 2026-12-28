@@ -7,6 +7,7 @@ import dev.nquangit.corestra.auth.runtime.AuthEnsureResult;
 import dev.nquangit.corestra.auth.runtime.AuthManager;
 import dev.nquangit.corestra.access.data.DataProfile;
 import dev.nquangit.corestra.access.evaluate.BasicResultEvaluator;
+import dev.nquangit.corestra.access.evaluate.CsrfRefusal;
 import dev.nquangit.corestra.access.evaluate.EvaluationProfile;
 import dev.nquangit.corestra.access.evaluate.EvaluationResult;
 import dev.nquangit.corestra.access.flow.AccessFlowTarget;
@@ -71,30 +72,28 @@ final class FlowTargetRunner {
     private final HttpClient httpClient;
     private final BasicResultEvaluator evaluator;
     private final RedactionService redactionService;
-    private final ManualAuthApplier authApplier;
+    private final AccessTargetRequestPreparer preparer;
     private final StoredRequestHttpRequestAdapter requestAdapter;
     private final AccessIdGenerator idGenerator;
     private final AuthManager authManager;
-    private final AuthProviderRequestApplier providerAuthApplier;
     private final ScenarioManager scenarioManager;
     private final TargetSender targetSender;
     private final PostCheckRunner postCheckRunner;
     private final TeardownSteps teardownSteps;
 
     FlowTargetRunner(AccessScopedVariableStoreFactory storeFactory, HttpClient httpClient, BasicResultEvaluator evaluator,
-                     RedactionService redactionService, ManualAuthApplier authApplier,
+                     RedactionService redactionService, AccessTargetRequestPreparer preparer,
                      StoredRequestHttpRequestAdapter requestAdapter, AccessIdGenerator idGenerator, AuthManager authManager,
-                     AuthProviderRequestApplier providerAuthApplier, ScenarioManager scenarioManager,
+                     ScenarioManager scenarioManager,
                      TargetSender targetSender, PostCheckRunner postCheckRunner, TeardownSteps teardownSteps) {
         this.storeFactory = storeFactory;
         this.httpClient = httpClient;
         this.evaluator = evaluator;
         this.redactionService = redactionService;
-        this.authApplier = authApplier;
+        this.preparer = preparer;
         this.requestAdapter = requestAdapter;
         this.idGenerator = idGenerator;
         this.authManager = authManager;
-        this.providerAuthApplier = providerAuthApplier;
         this.scenarioManager = scenarioManager;
         this.targetSender = targetSender;
         this.postCheckRunner = postCheckRunner;
@@ -326,7 +325,7 @@ final class FlowTargetRunner {
             long capturedAt = System.currentTimeMillis();
             StepPreparation preparation;
             try {
-                preparation = prepareFlowStep(flowTarget.inlineTemplates() ? inlineStep(step, context, inlineOverrides) : step,
+                preparation = prepareFlowStep(flowTarget.inlineTemplates() ? inlineStep(step, context, inlineOverrides) : step, step.requestTemplate(),
                         context, authProfile, authProvider, store, mode, warnings);
             } catch (IllegalArgumentException exception) {
                 if (!flowTarget.inlineTemplates()) {
@@ -362,12 +361,16 @@ final class FlowTargetRunner {
             try {
                 HttpResponse response = httpClient.send(requestAdapter.toHttpRequest(preparation.request()), step.sendModeOverride());
                 requestSent = true;
+                String session = preparer.received(preparation.csrf(), response);
+                if (!session.isEmpty()) warnings.add("Step '" + step.name() + "': " + session);
                 String rawResponse = TargetSender.rawResponse(response);
                 SentTargetRequest sent = new SentTargetRequest(
                         preparation.request(),
                         preparation.rawRequest(),
                         response,
-                        rawResponse);
+                        rawResponse,
+                        preparation.csrf(),
+                        session);
                 extractFlowVariables(step, preparation.request(), response, rawResponse, context, scenarioVariables);
                 evidence.add(new FlowStepEvidence(
                         step.id(),
@@ -587,6 +590,7 @@ final class FlowTargetRunner {
 
     private StepPreparation prepareFlowStep(
             FlowStep step,
+            StoredRequestTemplate captured,
             Map<String, String> context,
             AuthProfile authProfile,
             AuthProvider authProvider,
@@ -607,17 +611,8 @@ final class FlowTargetRunner {
                 .map(message -> "Flow step '" + step.name() + "': " + message)
                 .toList());
         StoredRequestTemplate request = requestFromMutation(template, mutation);
-        if (authProvider != null && !isManual(authProfile)) {
-            AuthProviderApplicationResult providerResult = providerAuthApplier.apply(request, authProvider, store, mode);
-            request = providerResult.request();
-            warnings.addAll(providerResult.warnings());
-        }
-        request = authApplier.apply(request, authProfile.state(), store, mode);
-        AuthProviderApplicationResult signed = providerAuthApplier.sign(
-                request, isManual(authProfile) ? null : authProvider, authProfile);
-        request = signed.request();
-        warnings.addAll(signed.warnings());
-        return new StepPreparation(request, requestAdapter.rawRequest(request));
+        AccessTargetRequestPreparer.Authorized authorized = preparer.authorize(request, captured, authProfile, authProvider, store, mode, warnings);
+        return new StepPreparation(authorized.request(), requestAdapter.rawRequest(authorized.request()), authorized.csrf());
     }
 
     private StoredRequestTemplate requestFromMutation(StoredRequestTemplate original, RequestMutationResult mutation) {
@@ -720,14 +715,14 @@ final class FlowTargetRunner {
         SentTargetRequest sent = execution.targetSent().orElseThrow();
         long finishedAt = Math.max(System.currentTimeMillis(), startedAt);
         EvaluationProfile profile = evaluationProfile(testCase, workspace).orElse(null);
-        EvaluationResult evaluation = RunnerSupport.sessionChecked(PostCheckAssertions.rowChecked(evaluator.evaluate(
+        EvaluationResult evaluation = CsrfRefusal.checked(targetSender.sessionChecked(PostCheckAssertions.rowChecked(evaluator.evaluate(
                 testCase.expected(),
                 sent.rawRequest(),
                 sent.response().statusCode(),
                 sent.rawResponse(),
                 profile), testCase, sent.response().statusCode(), sent.rawResponse()),
-                targetSender.deadSession(authProfile, providerFor(authProfile, workspace),
-                testCase.expected(), sent));
+                authProfile, providerFor(authProfile, workspace),
+                testCase.expected(), sent, env, mode), testCase.expected(), sent.response().statusCode(), sent.rawResponse(), profile, sent.csrf());
         PostCheckRunSummary postChecks = postCheckRunner.run(
                 testCase,
                 workspace,
@@ -858,7 +853,8 @@ final class FlowTargetRunner {
     }
     private record StepPreparation(
             StoredRequestTemplate request,
-            String rawRequest) {
+            String rawRequest,
+            dev.nquangit.corestra.http.csrf.ActorCsrf.Fit csrf) {
         private StepPreparation {
             request = Objects.requireNonNull(request, "request");
             rawRequest = Objects.requireNonNull(rawRequest, "rawRequest");

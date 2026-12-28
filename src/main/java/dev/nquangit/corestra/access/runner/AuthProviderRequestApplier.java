@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.access.runner;
 
+import dev.nquangit.corestra.http.cookie.CookieJar;
 import dev.nquangit.corestra.auth.AuthInjectionLocation;
 import dev.nquangit.corestra.auth.AuthInjectionMode;
 import dev.nquangit.corestra.auth.AuthInjectionRule;
@@ -37,6 +38,16 @@ final class AuthProviderRequestApplier {
             AuthProvider provider,
             ScopedVariableStore store,
             RenderMode mode) {
+        return apply(request, provider, store, mode, jar -> jar);
+    }
+
+    /** {@code cookies} = the actor's cookie jar now, from the one in {@code store}. */
+    AuthProviderApplicationResult apply(
+            StoredRequestTemplate request,
+            AuthProvider provider,
+            ScopedVariableStore store,
+            RenderMode mode,
+            java.util.function.UnaryOperator<String> cookieJar) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(provider, "provider");
         Objects.requireNonNull(store, "store");
@@ -48,9 +59,25 @@ final class AuthProviderRequestApplier {
 
         StoredRequestTemplate current = request;
         List<String> warnings = new ArrayList<>();
-        for (AuthInjectionRule rule : provider.injectionRules()) {
+        // the jar first, as on live traffic: a rule that names one cookie wins
+        List<AuthInjectionRule> rules = provider.injectionRules().stream()
+                .sorted(java.util.Comparator.comparing(rule -> rule.location() != AuthInjectionLocation.COOKIE_JAR)).toList();
+        for (AuthInjectionRule rule : rules) {
             if (!rule.enabled() || rule.location() == AuthInjectionLocation.AWS_SIGV4) {
                 continue; // signed by sign(...) once the request is final
+            }
+            if (rule.location() == AuthInjectionLocation.COOKIE_JAR) {
+                String jar = cookieJar.apply(store.resolve("auth." + CookieJar.KEY).orElse(""));
+                if (jar.isBlank()) warnings.add("Auth injection rule '" + rule.name() + "': skipped because the user has no cookies");
+                String host = CookieJar.parse(jar).host(current.headerLines().stream().filter(line -> line.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
+                        .map(line -> line.substring(5).strip()).orElse(current.host()), current.host());
+                CookieJar.Applied cookies = CookieJar.parse(jar).apply(host, current.pathAndQuery(), current.headerLines(),
+                        name -> false, java.util.Set.of(), System.currentTimeMillis());
+                if (!jar.isBlank() && cookies.written().isEmpty()) {
+                    warnings.add("Auth injection rule '" + rule.name() + "': no stored cookie belongs to " + host + " and this path, sent without a session");
+                }
+                current = copyWithHeaders(current, cookies.headers());
+                continue;
             }
             RenderedRuleText target = renderRuleText(rule, "target", rule.target(), store, mode, warnings);
             if (target.hasUnresolvedVariables() || target.value().isBlank()) {
@@ -110,7 +137,7 @@ final class AuthProviderRequestApplier {
             case HEADER -> withHeader(request, target, value, rule.mode());
             case COOKIE -> withCookie(request, target, value, rule.mode());
             case QUERY -> withQueryParameter(request, target, value, rule.mode());
-            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4 -> {
+            case BODY_JSON, BODY_FORM, PATH, AWS_SIGV4, COOKIE_JAR -> {
                 warnings.add("Auth injection rule '" + rule.name() + "': " + location
                         + " injection is not supported; use HEADER, COOKIE, or QUERY");
                 yield request;

@@ -3,6 +3,9 @@ package dev.nquangit.corestra.auth.runtime;
 
 import dev.nquangit.corestra.auth.AuthFailureRule;
 import dev.nquangit.corestra.auth.AuthProvider;
+import dev.nquangit.corestra.flow.FlowDefinition;
+import dev.nquangit.corestra.flow.FlowStep;
+import dev.nquangit.corestra.flow.FlowStepEffective;
 
 import java.util.Objects;
 
@@ -62,4 +65,19 @@ public final class TargetAuthFailureDetector {
                 || rule.options().group() != 0 && rules.stream().anyMatch(other -> other.enabled() && other.options().group() == rule.options().group()
                 && other.options().appliesTo() != dev.nquangit.corestra.auth.AuthRuleScope.AUTH_FLOW && other.type() != dev.nquangit.corestra.auth.AuthRuleType.STATUS_CODE)).toList();
     }
+
+    /** Whether {@code step} of {@code flow} sends a user's credential; {@code credentialKeys} = their names, which a rule may read without {@code credentials.} */
+    public static boolean sendsCredentials(FlowDefinition flow, FlowStep step, java.util.Set<String> credentialKeys) {
+        var request = step.requestTemplate();
+        return !request.method().equalsIgnoreCase("GET") && PASSWORD.matcher(request.body()).find() // also one left as captured
+                || CREDENTIAL.matcher(request.pathAndQuery() + "\n" + request.headerLines() + "\n" + request.body()).find()
+                || FlowStepEffective.of(flow, step).injectRules().stream().anyMatch(rule -> rule.enabled()
+                && (CREDENTIAL.matcher(rule.staticValue()).find() || rule.referencedVariableKeys().stream()
+                        .anyMatch(key -> key.startsWith("credentials.") || credentialKeys.contains(key))));
+    }
+
+    private static final java.util.regex.Pattern CREDENTIAL = java.util.regex.Pattern.compile("\\{\\{\\s*(totp:\\s*)?credentials\\.");
+    /** A password field of a form, JSON or multipart body. */
+    private static final java.util.regex.Pattern PASSWORD = java.util.regex.Pattern.compile(
+            "(?i)(?:password|passwd|passphrase|passcode|pwd|(?<![a-z])pass)(?:[\"\\]\\d_]|%5D)*\\s*(?:[=:]|(?<=\"[\\r\\n]{1,4}))");
 }

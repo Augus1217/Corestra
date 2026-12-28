@@ -12,6 +12,7 @@ import dev.nquangit.corestra.auth.runtime.AuthManager;
 import dev.nquangit.corestra.access.data.DataProfile;
 import dev.nquangit.corestra.access.evaluate.BasicResultEvaluator;
 import dev.nquangit.corestra.access.evaluate.EvaluationProfile;
+import dev.nquangit.corestra.access.evaluate.CsrfRefusal;
 import dev.nquangit.corestra.access.evaluate.EvaluationResult;
 import dev.nquangit.corestra.access.id.AccessIdGenerator;
 import dev.nquangit.corestra.access.id.UuidAccessIdGenerator;
@@ -755,16 +756,22 @@ public final class RaceRunner implements AutoCloseable {
             if (response == null) {
                 throw new IllegalStateException("HTTP client returned no response");
             }
+            String session = requestPreparer.received(prepared.csrf(), response), login = requestPreparer.loginRedirect(prepared.csrf(), response);
             String rawResponse = rawResponse(response);
             int statusCode = response.statusCode();
-            EvaluationResult evaluation = evaluator.evaluate(
+            EvaluationProfile profile = evaluationProfile(target.testCase(), target.workspace()).orElse(null);
+            EvaluationResult evaluation = CsrfRefusal.checked(evaluator.evaluate(
                     target.testCase().expected(),
                     prepared.rawRequest(),
                     statusCode,
                     rawResponse,
-                    evaluationProfile(target.testCase(), target.workspace()).orElse(null));
+                    profile), target.testCase().expected(), statusCode, rawResponse, profile, prepared.csrf());
+            if (!login.isEmpty()) {
+                evaluation = new EvaluationResult(Verdict.REVIEW, "Answered with a redirect to the login page " + login + " (HTTP " + statusCode
+                        + "): the user's session may be over, which says nothing about access control. " + evaluation.reason(), evaluation.warnings());
+            }
             long finishedAt = Math.max(clock.millis(), workerStarted);
-            List<String> resultWarnings = warnings(prepared.warnings(), evaluation.warnings());
+            List<String> resultWarnings = warnings(prepared.warnings(), evaluation.warnings(), session.isEmpty() ? List.of() : List.of(session));
             target.workerEvidence().add(workerEvidence(prepared.rawRequest(), rawResponse, statusCode, true,
                     evaluation.verdict() + " - " + evaluation.reason(), workerIndex, iteration, finishedAt));
             return new RaceWorkerResult(

@@ -20,6 +20,10 @@ final class KeyValueTablePanel extends JPanel {
      *                          {@code {{prefix+key}}}, Ctrl+Shift+C the value
      */
     KeyValueTablePanel(Map<String, String> initialValues, String placeholderPrefix) {
+        this(initialValues, placeholderPrefix, "No values yet.");
+    }
+
+    KeyValueTablePanel(Map<String, String> initialValues, String placeholderPrefix, String empty) {
         super(new BorderLayout(6, 6));
         tableModel = new DefaultTableModel(new Object[]{"Key", "Value"}, 0) {
             @Override
@@ -36,7 +40,7 @@ final class KeyValueTablePanel extends JPanel {
                 .clearAll("rows", this::clearAllRows).install();
 
         add(actions.headerBar(""), BorderLayout.NORTH);
-        add(EmptyHint.wrap(table, "No values yet.", EmptyHint.action("+ Add row", this::addRow)), BorderLayout.CENTER);
+        add(EmptyHint.wrap(table, empty, EmptyHint.action("+ Add row", this::addRow)), BorderLayout.CENTER);
         setValues(initialValues);
     }
 

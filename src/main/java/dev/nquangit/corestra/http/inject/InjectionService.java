@@ -1,5 +1,7 @@
 package dev.nquangit.corestra.http.inject;
 
+import dev.nquangit.corestra.http.cookie.CookieJar;
+import java.util.Set;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.flow.rule.InjectValueTemplate;
 import dev.nquangit.corestra.flow.rule.InjectRule.WriteStrategy;
@@ -41,6 +43,7 @@ import java.util.regex.Pattern;
  */
 public final class InjectionService {
 
+    private static final IdentityScrubber SESSION_COOKIES = new IdentityScrubber();
     private final HeaderInjector headerInjector;
     private final CookieInjector cookieInjector;
     private final JsonBodyInjector jsonBodyInjector;
@@ -138,11 +141,28 @@ public final class InjectionService {
 
             if (rule.target() == InjectRule.Target.REQUEST_STRIP_IDENTITY) {
                 IdentityScrubber.Scrubbed scrubbed = IdentityScrubber.fromConfig(rule.staticValue())
-                        .scrub(requestLine, headers, body);
+                        .scrub(requestLine, headers, body, Set.of(), request.defaultAuthority());
                 requestLine = scrubbed.requestLine();
                 headers = new ArrayList<>(scrubbed.headers());
                 body = scrubbed.body();
                 diagnostics.add("Rule '" + rule.name() + "': " + (scrubbed.changed() ? "removed auth material" : "removed nothing (no auth material present)"));
+                continue;
+            }
+            if (rule.target() == InjectRule.Target.REQUEST_COOKIE_JAR) {
+                String host = headers.stream().filter(line -> line.regionMatches(true, 0, "Host:", 0, 5)).findFirst()
+                        .map(line -> line.substring(5).strip()).orElse(request.defaultAuthority());
+                String[] line = requestLine.split(" ", 3);
+                String target = line.length > 1 ? line[1] : "/", connected = request.defaultAuthority();
+                Set<String> ofUsers = IdentityScrubber.sessionCookies(Objects.requireNonNullElse(rule.targetSelector(), ""), host, connected);
+                java.util.function.Predicate<String> stale = name -> SESSION_COOKIES.isIdentityCookie(name) || ofUsers.contains(name); // the captured user's session must not stay beside this one
+                CookieJar jar = CookieJar.parse(rule.staticValue());
+                String of = jar.host(host, connected);
+                CookieJar.Applied cookies = jar.apply(of, target, headers, stale, Set.of(), clock.millis());
+                headers = new ArrayList<>(cookies.headers());
+                // no cookie for this host is worth knowing: the request goes out without a session
+                diagnostics.add("Rule '" + rule.name() + "': " + (cookies.written().isEmpty() ? RequestMutationResult.NO_COOKIE + of + " and this path"
+                        : "injected cookies " + String.join(", ", cookies.written()))
+                        + (cookies.removed().isEmpty() ? "" : RequestMutationResult.TOOK_OUT + String.join(", ", cookies.removed())));
                 continue;
             }
             if (rule.target() == InjectRule.Target.REQUEST_REMOVE_HEADER) {
@@ -267,7 +287,7 @@ public final class InjectionService {
                         body = value;
                         diagnostics.add("Rule '" + rule.name() + "': replaced raw body content");
                     }
-                    case REQUEST_REMOVE_HEADER, REQUEST_STRIP_IDENTITY -> { } // handled before value resolution
+                    case REQUEST_REMOVE_HEADER, REQUEST_STRIP_IDENTITY, REQUEST_COOKIE_JAR -> { } // handled before value resolution
                     case REQUEST_AWS_SIGV4 -> {
                         body = dev.nquangit.corestra.http.WireText.edited(request.body(), body); // sign the bytes that are sent
                         AwsSigV4Signer.Result signed;
@@ -510,8 +530,8 @@ public final class InjectionService {
      * <p>The {@code requestLine} carries the HTTP request line
      * (e.g. {@code "GET /path?q=1 HTTP/1.1"}). The {@code headers} list holds header lines
      * in {@code "Name: Value"} format. The {@code body} carries the raw request body.
-     * {@code defaultAuthority} ({@code host[:port]}) is the Host that will be sent when the headers
-     * hold none, as for stored templates; only AWS SigV4 signing reads it.
+     * {@code defaultAuthority} ({@code host[:port]}) is the host the request is sent to: the Host when the headers
+     * hold none, as for stored templates (AWS SigV4 signing), and the one whose cookies count when they name another.
      */
     public record MutableHttpRequest(
             String requestLine,

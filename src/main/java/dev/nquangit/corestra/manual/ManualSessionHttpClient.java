@@ -50,6 +50,7 @@ public final class ManualSessionHttpClient implements HttpClient {
         private SessionInjectionPlan currentPlan;
         /** What happened to the CSRF fields of the request being sent, for its response; blank = nothing. */
         private String csrf = "";
+        private dev.nquangit.corestra.http.csrf.CsrfTokens.Applied tokens;
         private Run(String id, ManualRunOptions options, Map<String, String> previous, AtomicBoolean cancelled) {
             this.id = id; this.options = options; this.cancelled = cancelled;
             binding = previous == null ? Map.of() : Map.copyOf(previous);
@@ -136,12 +137,13 @@ public final class ManualSessionHttpClient implements HttpClient {
     }
 
     /** Removes captured identity (Authorization, token parameters, session-like cookies) the way an Anonymous profile does. */
-    private static final dev.nquangit.corestra.http.inject.IdentityScrubber CAPTURED_IDENTITY = new dev.nquangit.corestra.http.inject.IdentityScrubber();
+    private static final dev.nquangit.corestra.http.inject.IdentityScrubber CAPTURED_IDENTITY = new dev.nquangit.corestra.http.inject.IdentityScrubber()
+            .knowingUsersOf(dev.nquangit.corestra.http.inject.IdentityScrubber.ANY_PROVIDER);
 
     // shortcut: a body token written through a transform is not recognised as this run's own, compare transformed values if that comes up.
     private static HttpRequest stripIdentity(HttpRequest request, ExecutionContext context) {
         var scrubbed = CAPTURED_IDENTITY.scrub(request.method() + " " + request.path() + " " + request.httpVersion(),
-                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString(), context.variables().values());
+                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString(), context.variables().values(), HttpRequestMutationAdapter.authority(request));
         return HttpRequestMutationAdapter.apply(request, dev.nquangit.corestra.http.inject.RequestMutationResult.of(
                 scrubbed.requestLine(), scrubbed.headers(), scrubbed.body(), List.of()));
     }
@@ -154,8 +156,8 @@ public final class ManualSessionHttpClient implements HttpClient {
         if (!run.binding.isEmpty()) {
             ExecutionContext bound = run.bound(context);
             String profile = SessionExecutionBinding.read(bound).profileId();
-            return bindings.apply(bound, csrf(profile, request, manager.csrf().enabled(profile) ? bindings.validate(bound, request).rules()
-                    : List.of(), context));
+            return paired(run, bindings.apply(bound, csrf(profile, request, manager.csrf().enabled(profile) ? bindings.validate(bound, request).rules()
+                    : List.of(), context)));
         }
         if (run.options.mode() == ManualRunOptions.Mode.NONE) return request;
         SessionTrafficContext traffic = SessionTrafficContexts.fromRequest(request, run.options.tool());
@@ -191,7 +193,7 @@ public final class ManualSessionHttpClient implements HttpClient {
                     + pinned.authenticationGeneration() + ")", () -> CorestraLog.details("Request", describe(original),
                     "Mode", run.options.mode(), "Tool", run.options.tool()));
             if (!stripHeader.isBlank()) request = request.withRemovedHeader(stripHeader);
-            return bindings.apply(bound, csrf(plan.profileId(), request, plan.rules(), context));
+            return paired(run, bindings.apply(bound, csrf(plan.profileId(), request, plan.rules(), context)));
         }
         run.currentPlan = plan;
         SessionInjectionPlan applied = plan;
@@ -200,28 +202,38 @@ public final class ManualSessionHttpClient implements HttpClient {
                 "Rules", applied.rules().size()));
         request = csrf(plan.profileId(), request, plan.rules(), context);
         if (plan.rules().isEmpty()) return request;
-        return HttpRequestMutationAdapter.apply(request, injections.applyRequired(plan.rules(), Map.of(),
-                new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " " + request.httpVersion(),
-                        request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString())));
+        var mutated = injections.applyRequired(plan.rules(), Map.of(), HttpRequestMutationAdapter.message(request));
+        SessionFlowBindingService.warnProblems(mutated);
+        return paired(run, HttpRequestMutationAdapter.apply(request, mutated));
+    }
+
+    /** {@link dev.nquangit.corestra.http.csrf.CsrfTokens.Applied#paired} */
+    private static HttpRequest paired(Run run, HttpRequest request) {
+        if (run.tokens.cookies().isEmpty()) return request;
+        var sent = HttpRequestMutationAdapter.message(request);
+        return HttpRequestMutationAdapter.apply(request, run.tokens.paired(dev.nquangit.corestra.http.inject.RequestMutationResult.of(
+                sent.requestLine(), sent.headers(), sent.body(), List.of())));
     }
 
     /** The session's own CSRF tokens go in before its rules, as in live traffic. */
     private HttpRequest csrf(String profileId, HttpRequest request, List<dev.nquangit.corestra.flow.rule.InjectRule> rules, ExecutionContext context) {
         var before = new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " " + request.httpVersion(),
-                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString());
+                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString(), csrfHost(request));
         boolean sending = !context.metadata().containsKey(dev.nquangit.corestra.flow.execution.StepExecutor.RENDER_ONLY_STEP);
         var applied = manager.csrf().apply(profileId, csrfHost(request), before, rules, false, sending);
         if (sending) run(context).csrf = dev.nquangit.corestra.session.SessionCsrf.shown(applied);
+        run(context).tokens = applied;
         var after = applied.request();
         return after == before ? request : HttpRequestMutationAdapter.apply(request,
                 dev.nquangit.corestra.http.inject.RequestMutationResult.of(after.requestLine(), after.headers(), after.body(), List.of()));
     }
 
-    private void learnCsrf(SessionInjectionPlan plan, HttpRequest request, HttpResponse response) {
+    private void learnCsrf(SessionInjectionPlan plan, long epoch, HttpRequest request, HttpResponse response) {
         if (plan == null || response == null || !manager.csrf().enabled(plan.profileId())) return;
         List<String> headers = response.headers().stream().map(h -> h.name() + ": " + h.value()).toList();
-        manager.csrf().learn(plan.profileId(), plan.authenticationGeneration(), csrfHost(request), request.path(),
-                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), headers,
+        manager.csrf().learn(plan.profileId(), plan.authenticationGeneration(), epoch, csrfHost(request), request.path(),
+                new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " HTTP/1.1",
+                        request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString()), headers,
                 dev.nquangit.corestra.http.csrf.CsrfTokens.readsBody(headers)
                         ? dev.nquangit.corestra.integration.HttpMessageSnapshots.response(response, List.of()).body() : "");
     }
@@ -239,11 +251,11 @@ public final class ManualSessionHttpClient implements HttpClient {
                 case SCOPED -> manager.selectProfile(traffic).profile().map(SessionProfile::id).orElse("");
                 default -> "";
             };
-            if (id.isEmpty() || !manager.csrf().enabled(id)) return null;
+            if (id.isEmpty() || !manager.csrf().enabled(id) && !manager.keepsCookies(id)) return null;
             SessionInjectionPlan plan = manager.prepareScopedSession(id, traffic);
-            var sent = new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " " + request.httpVersion(),
-                    request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString());
+            var sent = HttpRequestMutationAdapter.message(request);
             var again = injections.apply(plan.rules(), Map.of(), sent);
+            if (run.tokens != null) again = run.tokens.paired(again);
             return again.requestLine().equals(sent.requestLine()) && again.headers().equals(sent.headers())
                     && again.body().equals(sent.body()) ? plan : null;
         } catch (RuntimeException noSession) { return null; }
@@ -275,18 +287,22 @@ public final class ManualSessionHttpClient implements HttpClient {
                 throw new SessionBindingException("Session changed while preparing the manual request");
         }
         run.check();
+        SessionInjectionPlan carried = exact ? carriedSession(run, request) : sentPlan;
+        long epoch = carried == null ? 0L : manager.csrf().epoch(carried.profileId());
         SessionGuard.enter();
         try {
             ManualWatchHook hook = watch;
             HttpResponse response = hook == null ? delegate.send(request, mode)
                     : hook.around(context.runId(), request, () -> delegate.send(request, mode));
             SessionInjectionPlan plan = sentPlan;
-            if (exact) learnCsrf(carriedSession(run, request), request, response);
+            if (exact) learnCsrf(carried, epoch, request, response);
+            if (exact && carried != null) manager.receivedCookies(carried.profileId(), carried.authenticationGeneration(), epoch, request, response);
             if (plan != null) {
                 try {
                     var rules = manager.liveExtractionRules(plan.profileId(), run.options.tool());
                     if (Thread.currentThread().isInterrupted()) return response;
-                    learnCsrf(plan, request, response);
+                    learnCsrf(plan, epoch, request, response);
+                    manager.receivedCookies(plan.profileId(), plan.authenticationGeneration(), epoch, request, response);
                     if (rules.isEmpty()) return response;
                     if (!plan.rules().isEmpty()) {
                         var current = manager.prepareScopedSession(plan.profileId(), SessionTrafficContexts.fromRequest(request, run.options.tool()));

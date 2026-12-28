@@ -1,5 +1,8 @@
 package dev.nquangit.corestra.auth.runtime;
 
+import dev.nquangit.corestra.diagnostics.CorestraLog;
+import dev.nquangit.corestra.http.cookie.CookieJar;
+import dev.nquangit.corestra.flow.execution.FlowCookies;
 import dev.nquangit.corestra.auth.AuthProfile;
 import dev.nquangit.corestra.auth.AuthProvider;
 import dev.nquangit.corestra.variable.RenderMode;
@@ -97,8 +100,25 @@ public final class AuthFlowExecutor implements AuthFlowRunner {
                     Map.of(),
                     clock.millis(),
                     0L);
-            ExecutionResult result = flowEngine.execute(flow.get(), context);
-            return toRunResult(result, variables);
+            if (!provider.keepsCookies()) return toRunResult(flowEngine.execute(flow.get(), context), variables);
+            CookieJar held = CookieJar.parse(profile.state().variables().get(CookieJar.KEY));
+            FlowCookies cookies = new FlowCookies(flow.get(), purpose == AuthFlowPurpose.LOGIN ? CookieJar.EMPTY : held, clock,
+                    (running, step) -> TargetAuthFailureDetector.sendsCredentials(running, step, profile.credentials().keySet()));
+            ExecutionResult result = cookies.during(() -> flowEngine.execute(flow.get(), context));
+            AuthFlowRunResult run = toRunResult(result, variables);
+            LinkedHashMap<String, String> outputs = new LinkedHashMap<>(run.extractedVariables());
+            outputs.put(CookieJar.KEY, cookies.jar().hasCookies(clock.millis()) ? cookies.jar().text() : "");
+            // The provider's own success rules decide alone, and a keep-alive counts only when one of its rules says so.
+            boolean judged = run.success() && purpose != AuthFlowPurpose.KEEP_ALIVE && provider.successRules().stream().noneMatch(rule -> rule.enabled());
+            String refusal = !run.success() ? null : purpose != AuthFlowPurpose.LOGIN && cookies.jar().lostSession(held, clock.millis())
+                    ? "The target deleted the session cookies: the session is over" : judged ? cookies.refusal() : null;
+            String doubt = judged && refusal == null && purpose == AuthFlowPurpose.LOGIN && cookies.jar().hasCookies(clock.millis()) ? cookies.doubt() : null;
+            if (doubt != null) {
+                CorestraLog.warn(CorestraLog.Area.AUTH, provider.name(), "The login of '" + provider.name() + "' " + doubt + ":"
+                        + " Corestra cannot tell whether it worked. Add a success rule to the Auth Provider", CorestraLog.details("User", profile.name(), "Flow", flow.get().name()));
+            }
+            return AuthFlowRunResult.executed(run.success() && refusal == null, refusal == null ? run.reason() : refusal,
+                    run.finalStatusCode(), outputs, run.finalResponseRaw(), run.warnings());
         } catch (RuntimeException exception) {
             return AuthFlowRunResult.executed(
                     false,
@@ -108,6 +128,11 @@ public final class AuthFlowExecutor implements AuthFlowRunner {
                     "",
                     List.of());
         }
+    }
+
+    @Override
+    public Optional<FlowDefinition> flow(String flowId) {
+        return flowRepository.loadAll().stream().filter(flow -> flow.id().equals(flowId)).findFirst();
     }
 
     private AuthFlowRunResult toRunResult(ExecutionResult result, Map<String, String> inputs) {

@@ -11,7 +11,10 @@ import dev.nquangit.corestra.http.WireText;
 import dev.nquangit.corestra.http.inject.InjectionService;
 import dev.nquangit.corestra.http.inject.RequestMutationResult;
 import dev.nquangit.corestra.session.SessionManager;
+import dev.nquangit.corestra.http.csrf.ActorCsrf;
+import dev.nquangit.corestra.http.csrf.CsrfTokens;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -30,14 +33,17 @@ public final class ShadowPreparer implements ShadowEngine.Preparer {
     private final Function<String, AuthEnsureResult> ensure;
     private final InjectionService injections;
     private final AuthInjectionRuleRenderer renderer;
+    private final ActorCsrf csrf;
 
     /**
      * @param auth       Auth Profiles and Providers
      * @param ensure     Auth Profile id → logged-in profile ({@code authManager.ensureAuth(id, "", Map.of(), STRICT)})
      * @param injections applies the rendered rules
+     * @param csrf       the actors' own CSRF tokens
      */
     public ShadowPreparer(AuthStore auth, Function<String, AuthEnsureResult> ensure, InjectionService injections,
-                          AuthInjectionRuleRenderer renderer) {
+                          AuthInjectionRuleRenderer renderer, ActorCsrf csrf) {
+        this.csrf = Objects.requireNonNull(csrf);
         this.auth = Objects.requireNonNull(auth);
         this.ensure = Objects.requireNonNull(ensure);
         this.injections = Objects.requireNonNull(injections);
@@ -46,6 +52,11 @@ public final class ShadowPreparer implements ShadowEngine.Preparer {
 
     @Override
     public ShadowRequest prepare(String actorId, ShadowRequest original) {
+        return fitted(actorId, original).request();
+    }
+
+    @Override
+    public ShadowEngine.Prepared fitted(String actorId, ShadowRequest original) {
         AuthProfile profile = usableActor(auth, actorId);
         if (!profile.manualAuth()) {
             AuthEnsureResult ensured = ensure.apply(actorId);
@@ -59,16 +70,44 @@ public final class ShadowPreparer implements ShadowEngine.Preparer {
         if (!profile.anonymous()) rules.add(AuthInjectionRuleRenderer.stripCapturedIdentityRule(profile, provider));
         rules.addAll(renderer.render(profile, provider));
         List<String> headers = original.headers().stream().filter(line -> !isActorHeader(line)).toList();
-        RequestMutationResult result = injections.apply(rules, Map.of(), new InjectionService.MutableHttpRequest(
-                original.requestLine(), headers, original.body(), original.authority()));
-        if (!result.problems().isEmpty()) {
+        var captured = new InjectionService.MutableHttpRequest(original.requestLine(), headers, original.body(), original.authority());
+        RequestMutationResult result = injections.apply(rules.stream().filter(rule -> !signs(rule)).toList(), Map.of(), captured);
+        List<String> problems = new ArrayList<>(result.problems());
+        RequestMutationResult bare = injections.apply(rules.subList(0, 1), Map.of(), captured); // stripped: what a rule writes is not captured
+        ActorCsrf.Fit fit = csrf.fit(actorId, profile.state().lastUpdatedAtEpochMillis(), CsrfTokens.host(original.host(), original.port()),
+                new InjectionService.MutableHttpRequest(bare.requestLine(), bare.headers(), bare.body(), original.authority()),
+                new InjectionService.MutableHttpRequest(result.requestLine(), result.headers(), result.body(), original.authority()));
+        List<InjectRule> signing = rules.stream().filter(ShadowPreparer::signs).toList(); // after the last change
+        result = injections.apply(signing, Map.of(), new InjectionService.MutableHttpRequest(fit.request().requestLine(),
+                fit.request().headers(), fit.request().body(), original.authority()));
+        problems.addAll(result.problems());
+        if (!problems.isEmpty()) {
             CorestraLog.warn(CorestraLog.Area.SHADOW, profile.name(), "Some auth rules did not change the replayed request",
-                    String.join("\n", result.problems()));
+                    String.join("\n", problems));
         }
         String body = WireText.edited(original.body(), result.body());
         List<String> sentHeaders = result.headers().stream().map(line -> !body.equals(original.body()) && named(line, "Content-Length")
                 ? "Content-Length: " + body.length() : WireText.keepBytes(line)).toList(); // one char = one byte
-        return original.with(WireText.keepBytes(result.requestLine()), sentHeaders, body);
+        return new ShadowEngine.Prepared(original.with(WireText.keepBytes(result.requestLine()), sentHeaders, body), fit);
+    }
+
+    private static boolean signs(InjectRule rule) {
+        return rule.target() == InjectRule.Target.REQUEST_AWS_SIGV4;
+    }
+
+    @Override
+    public void received(ActorCsrf.Fit fit, byte[] response) {
+        if (fit.session().isEmpty() && fit.login() < 0) return;
+        String[] parts = new String(response, StandardCharsets.ISO_8859_1).split("\r?\n\r?\n", 2);
+        List<String> headers = parts[0].lines().skip(1).toList();
+        csrf.received(fit, ShadowStore.status(response), headers, parts.length > 1 && fit.reads(headers) ? parts[1] : "");
+    }
+
+    @Override
+    public String loginRedirect(ActorCsrf.Fit fit, byte[] response) {
+        if (fit.login() < 0) return "";
+        return csrf.loginRedirect(fit, ShadowStore.status(response),
+                new String(response, StandardCharsets.ISO_8859_1).split("\r?\n\r?\n", 2)[0].lines().skip(1).toList());
     }
 
     /** The stored Auth Profile; {@link IllegalStateException} with the reason when it is deleted, archived or disabled. */

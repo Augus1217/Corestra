@@ -52,6 +52,7 @@ final class ActorTestResultsView extends JPanel {
         setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.getColumnModel().getColumn(VERDICT).setCellRenderer(StatusPill.renderer(ResultsPanel::tone, EnumLabels::label));
+        table.getColumn("Reason").setCellRenderer(AccessTables.cutText(false));
         table.getColumnModel().removeColumn(table.getColumnModel().getColumn(RESULT_ID));
         table.getColumnModel().removeColumn(table.getColumnModel().getColumn(ROW_ID));
         RowActions.on(table).edit("Open in Results", this::openSelected).install();

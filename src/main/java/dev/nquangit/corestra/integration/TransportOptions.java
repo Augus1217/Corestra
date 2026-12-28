@@ -2,6 +2,11 @@ package dev.nquangit.corestra.integration;
 
 import burp.api.montoya.http.message.requests.HttpRequest;
 
+import dev.nquangit.corestra.http.inject.RequestMutationResult;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -28,22 +33,26 @@ public final class TransportOptions {
         return SNI.get();
     }
 
-    private static final ThreadLocal<HttpRequest[]> SENT = new ThreadLocal<>();
+    private static final class Capture {
+        private HttpRequest request;
+        private final Set<String> notes = new LinkedHashSet<>();
+    }
 
-    /** A send's result and the request the transport actually put on the wire (null when it did not say). */
-    public record Sent<T>(T value, HttpRequest request) { }
+    private static final ThreadLocal<Capture> SENT = new ThreadLocal<>();
+
+    /** A send's result, the request the transport actually put on the wire (null when it did not say) and what its session left out. */
+    public record Sent<T>(T value, HttpRequest request, Set<String> notes) { }
 
     /**
      * Runs {@code send} and captures the request the transport reports via {@link #recordSent}: decorators (session
      * injection) and Burp's own session-handling rules may change it after Corestra rendered it.
      */
     public static <T> Sent<T> capturingSent(Supplier<T> send) {
-        HttpRequest[] previous = SENT.get();
-        HttpRequest[] slot = new HttpRequest[1];
+        Capture previous = SENT.get(), slot = new Capture();
         SENT.set(slot);
         try {
             T value = send.get();
-            return new Sent<>(value, slot[0]);
+            return new Sent<>(value, slot.request, slot.notes);
         } finally {
             if (previous == null) SENT.remove(); else SENT.set(previous);
         }
@@ -51,7 +60,13 @@ public final class TransportOptions {
 
     /** Called by a transport with the request it sent; ignored when nobody captures on this thread. */
     public static void recordSent(HttpRequest request) {
-        HttpRequest[] slot = SENT.get();
-        if (slot != null && request != null) slot[0] = request;
+        Capture slot = SENT.get();
+        if (slot != null && request != null) slot.request = request;
+    }
+
+    /** Called by a session decorator with its problems: that the session has no cookie for this host is shown on the step. */
+    public static void note(List<String> problems) {
+        Capture slot = SENT.get();
+        if (slot != null) problems.stream().filter(problem -> problem.contains(RequestMutationResult.NO_COOKIE)).forEach(slot.notes::add);
     }
 }

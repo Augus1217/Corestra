@@ -56,7 +56,7 @@ Giới hạn: alias variants cần field viết trực tiếp trong operation (k
 
 1. Chuột phải request upgrade WebSocket (Proxy HTTP history, Repeater…) hoặc một message trong **Proxy > WebSockets history** → **Corestra → Open this WebSocket as actors…**.
 2. Drawer mở ra (vẫn giữ khi đổi tab). Tick các actor (Auth Profile đang bật; profile Anonymous mặc định không tick) rồi nhấn **Connect**.
-3. Với mỗi actor, request upgrade được chuẩn bị như Shadow replay: login nếu cần, xoá identity đã capture, thêm auth của actor, xoá `X-Corestra-User`. Burp mở một socket bằng đúng request đó (`api.websockets().createWebSocket(HttpRequest)`: gửi cả header và cookie).
+3. Với mỗi actor, request upgrade được chuẩn bị như Shadow replay: login nếu cần, xoá identity đã capture, thêm auth của actor, xoá `X-Corestra-User`, và thay CSRF token còn giữ giá trị đã capture (vd. trong query) bằng token của actor nếu provider bật **Keep CSRF tokens fresh**. Burp mở một socket bằng đúng request đó (`api.websockets().createWebSocket(HttpRequest)`: gửi cả header và cookie).
 4. Gõ message và nhấn **Send to all**: một text message tới mọi socket đang mở. Placeholder trong message được điền bằng giá trị riêng của từng actor (xem bên dưới).
 5. Mỗi actor một cột: `→` đã gửi, `←` đã nhận, kèm giờ; frame binary hiện dạng hex. Socket không mở được ghi lý do (login failed, `Burp could not open the WebSocket: connection failed (server answered 403 Forbidden)`…); tooltip ở tiêu đề cột hiện request đã gửi.
 6. **Reconnect** đóng rồi mở lại, log cũ được giữ và nối tiếp dưới dòng `reconnected`. Bấm ra ngoài khi socket còn mở chỉ cất tạm drawer; **Close sockets** hoặc nút **Close** mới đóng hết.

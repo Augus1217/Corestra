@@ -23,6 +23,7 @@ import dev.nquangit.corestra.ui.component.SwitchBox;
 import dev.nquangit.corestra.ui.component.UiPalette;
 import dev.nquangit.corestra.ui.component.UnsavedChanges;
 import dev.nquangit.corestra.ui.component.WrapLayout;
+import dev.nquangit.corestra.ui.component.WrappedText;
 
 import javax.swing.*;
 import javax.swing.table.AbstractTableModel;
@@ -93,6 +94,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
     private final MessageView actorResponse;
     private final JComboBox<String> detailActor = new JComboBox<>();
     private final JLabel detailNote = new JLabel(" ");
+    private final WrappedText detailReason = new WrappedText("");
     private final AtomicBoolean refreshQueued = new AtomicBoolean();
     private final Timer statsTimer = new Timer(1_000, e -> refreshStats());
     private List<String> columnActors = List.of();
@@ -221,7 +223,12 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         originalSide.add(tabs(originalRequest, originalResponse), BorderLayout.CENTER);
         JSplitPane sideBySide = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, originalSide, actorSide);
         sideBySide.setResizeWeight(0.5);
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, top, sideBySide);
+        detailReason.setBorder(BorderFactory.createEmptyBorder(4, 6, 2, 6));
+        detailReason.setVisible(false);
+        JPanel detail = new JPanel(new BorderLayout());
+        detail.add(detailReason, BorderLayout.NORTH); // over both sides: they stay level, and a long reason moves no divider
+        detail.add(sideBySide, BorderLayout.CENTER);
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, top, detail);
         split.setResizeWeight(0.45);
         return split;
     }
@@ -369,8 +376,10 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         ShadowStore.Message message = result == null ? null : result.message();
         actorRequest.show(message == null ? null : message.request(), true);
         actorResponse.show(message == null ? null : message.response(), false);
-        detailNote.setText(result == null ? " " : result.error() != null ? result.marker() + ": " + result.error()
-                : result.marker() + (message != null && message.cut() ? " · body cut at 256 KB" : "")
+        String reason = result == null ? null : result.error() != null ? result.error() : result.csrf();
+        detailReason.setText(reason == null ? "" : result.actorName() + ": " + reason);
+        detailReason.setVisible(reason != null);
+        detailNote.setText(result == null ? " " : result.marker() + (message != null && message.cut() ? " · body cut at 256 KB" : "")
                 + (result.answer().isEmpty() ? "" : " · " + result.answer()));
     }
 
@@ -444,7 +453,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
                 int[] wanted = {font.stringWidth("0000"), font.stringWidth("OPTIONS"), 170, font.stringWidth("403 · 00000")};
                 for (int column = 0; column < table.getColumnModel().getColumnCount(); column++) { // never cut what is compared
                     TableColumn shown = table.getColumnModel().getColumn(column);
-                    int width = (column < FIXED_COLUMNS ? wanted[column] : font.stringWidth("≠ 403 · 00000") + 18) + 12;
+                    int width = (column < FIXED_COLUMNS ? wanted[column] : Math.max(font.stringWidth("≠ 403 · 00000"), font.stringWidth("≠ 403 · CSRF?")) + 18) + 12;
                     shown.setMinWidth(width);
                     shown.setPreferredWidth(width);
                 }
@@ -495,6 +504,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
             pill.setTone(tone(result.marker()));
             pill.setToolTipText(dev.nquangit.corestra.ui.component.Tooltips.text(result.actorName() + ": "
                     + result.marker() + (result.error() == null ? "" : " (" + result.error() + ")")
+                    + (result.csrf() == null ? "" : ". " + result.csrf())
                     + (result.answer().isEmpty() ? "" : " · " + result.answer())));
             return pill;
         }
@@ -505,7 +515,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
             return switch (result.marker()) {
                 case PENDING -> "… Pending";
                 case FAILED -> "! Not sent";
-                default -> result.marker().symbol() + " " + message.status() + " · " + message.length()
+                default -> result.marker().symbol() + " " + message.status() + " · " + (result.unproven() ? "CSRF?" : message.length())
                         + (result.answer().isEmpty() ? "" : " · " + result.answer().split(":", 2)[0]);
             };
         }

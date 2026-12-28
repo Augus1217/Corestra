@@ -28,4 +28,9 @@ public interface AuthFlowRunner {
             Map<String, String> env,
             AuthFlowPurpose purpose,
             RenderMode renderMode);
+
+    /** The flow with this id, to recognise its login page in a redirect; empty when unknown. */
+    default java.util.Optional<dev.nquangit.corestra.flow.FlowDefinition> flow(String flowId) {
+        return java.util.Optional.empty();
+    }
 }
