@@ -45,6 +45,8 @@ Phần điền nằm trên kế hoạch của bài test:
 
 Danh sách bài test xếp theo flow. Dòng thứ hai nói bài test còn thiếu gì, hoặc chạy dưới tên ai và kết quả lần cuối.
 
+**Khi cài đặt thay đổi.** Đổi người chạy, giá trị, flow hoặc vị trí của giá trị thì kết quả cũ vẫn còn, kèm ghi chú *settings changed since*: chạy lại để đánh giá theo cài đặt mới. Sửa step bên trong flow thì không được báo.
+
 **Khi kịch bản thay đổi.** Bài test luôn dùng bản kịch bản mới nhất trong kho, và giữ bản đã dùng ở lần chạy cuối: kết quả cũ hiện ghi chú *The scenario changed since this run*. Nếu kịch bản không còn trong kho, bài test vẫn chạy bằng bản nó giữ; **Add to Library** đưa bản đó trở lại. Trước khi bạn xoá file một kịch bản, các bài test của nó nhận bản mới nhất.
 
 **Function.** View **Functions** trên thanh icon bên phải (khi tab Scenarios đang mở) liệt kê các flow đã được đặt tên và chỗ giá trị của chúng. **▶ Try once** chạy thử một lần, cũng gửi request thật. Xoá function không xoá flow; bài test dùng nó báo *its function was deleted* và chờ bạn chọn cái khác. Trước khi xoá một flow, Corestra nêu các bài test đang dùng flow đó.
