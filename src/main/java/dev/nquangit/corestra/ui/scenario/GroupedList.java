@@ -104,6 +104,7 @@ abstract class GroupedList<T> {
         });
         key("RIGHT", () -> { if (list.getSelectedValue() instanceof Heading heading) fold(heading, false, true); });
         key("SPACE", this::toggleSelected);
+        key("ENTER", this::toggleSelected); // a list whose Enter also edits a row binds it again
         filter.setVisible(false);
         JScrollPane scroll = new JScrollPane(list);
         scroll.setBorder(BorderFactory.createEmptyBorder());

@@ -51,6 +51,17 @@ class BatchPickerTest {
     }
 
     @Test
+    void selectAllLeavesOutWhatIsDoubtful() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            PickList<String> picker = new PickList<>("scenario", "that fit", List.of(new PickList.Row<>("a", "Ready", "A", "", true, false, false, ""), new PickList.Row<>("b", "Doubtful", "B", "", true, false, false, "", true)), chosen -> "");
+            box(picker, "Select all 1 that fit").doClick();
+            assertEquals(List.of("a"), picker.chosen());
+            box(picker, "B").doClick();
+            assertEquals(List.of("a", "b"), picker.chosen());
+        });
+    }
+
+    @Test
     void aVeryLongNameOrReasonLeavesTheOtherRowsReadable() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             String name = "Pay one order twice with the same voucher while the wallet is topped up by somebody else at the same moment";

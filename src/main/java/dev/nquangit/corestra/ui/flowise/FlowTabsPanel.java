@@ -470,10 +470,16 @@ public final class FlowTabsPanel extends JTabbedPane {
         manualTestingAction = Objects.requireNonNull(action, "action");
     }
 
-    /** Adds "Test this flow…" to every tab menu. */
-    public void setTestAction(java.util.function.Consumer<FlowDefinition> action) {
+    /**
+     * Adds "Test this flow…" to every tab menu.
+     *
+     * @param tests what is tested with a flow, by its id: named before the flow is deleted
+     */
+    public void setTestAction(java.util.function.Consumer<FlowDefinition> action, java.util.function.Function<String, List<String>> tests) {
         testAction = Objects.requireNonNull(action, "action");
+        testsOf = Objects.requireNonNull(tests, "tests");
     }
+    private java.util.function.Function<String, List<String>> testsOf = id -> List.of();
     private java.util.function.Consumer<FlowDefinition> testAction;
 
     private JPopupMenu buildTabContextMenu(FlowDefinition flow, FlowGroup group) {
@@ -958,7 +964,7 @@ public final class FlowTabsPanel extends JTabbedPane {
         if (MessageDialogs.confirm(this, message, "Delete flow", "Delete flow", "Keep")) controller.removeFlow(flow);
     }
 
-    /** What runs this flow by id: other flows, Auth Providers, standalone Session profiles, Matrix setup and teardown. Access targets keep their own copy; what is off is left out. */
+    /** What runs this flow by id: other flows, scenario tests, Auth Providers, standalone Session profiles, Matrix setup and teardown. Access targets keep their own copy; what is off is left out. */
     List<String> usersOf(String flowId) {
         List<String> users = new ArrayList<>();
         for (FlowDefinition other : controller.flows()) {
@@ -969,6 +975,7 @@ public final class FlowTabsPanel extends JTabbedPane {
                     .anyMatch(action -> action.enabled() && action.type() == StepActionType.TRIGGER_FLOW && flowId.equals(action.parameters().get("flowId")));
             if (runs) users.add("Flow \"" + other.name() + "\"");
         }
+        users.addAll(testsOf.apply(flowId));
         if (accessController == null) return users;
         for (AuthProvider provider : accessController.authProviders()) {
             if (!provider.enabled()) continue;

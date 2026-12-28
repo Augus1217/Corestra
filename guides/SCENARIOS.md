@@ -8,62 +8,65 @@ Mỗi case gửi **request thật**, và nhiều case lặp lại thanh toán, �
 
 "Scenario" trong **Access Testing** (biến `{{scenario.*}}` và Scenario Policy của setup) là thứ khác, không liên quan tới tab này: xem [Access Testing nâng cao](ACCESS_ADVANCED.md).
 
-## 1. Cách nhanh nhất: hỏi một flow
+## 1. Hai phần: Library và Tests
 
-Chuột phải tab flow trong Flowise hoặc Manual Testing → **Test this flow**:
+- **Library**: kho kịch bản dùng chung cho mọi project. Một kịch bản nói thử những gì và điều gì phải luôn đúng, không chứa host, flow, tài khoản hay token.
+- **Tests**: các bài test của project đang mở. Mỗi bài test là **một kịch bản chạy trên một flow**, kèm những gì kịch bản hỏi (flow nào đọc số dư, chạy dưới tên ai, giới hạn…) và kết quả riêng của nó.
 
-| Câu hỏi | Làm gì |
+Bài test không bao giờ sửa kịch bản và không tạo kịch bản mới. Một kịch bản dùng được cho nhiều flow: mỗi flow là một bài test.
+
+## 2. Tạo bài test
+
+Chuột phải tab flow trong Flowise hoặc Manual Testing → **Test this flow…**, hoặc bấm **+ New test** ở trang Tests. Corestra xét từng kịch bản trong kho với flow đó và chia thành ba nhóm:
+
+| Nhóm | Nghĩa |
 | --- | --- |
-| **Can another person use my requests?** | Gửi từng request có chứa id, hoặc giá trị của bước trước, dưới tên người kia; các request còn lại vẫn là bạn. Cần có user thứ hai trong Authentication |
-| **Can it be done twice at the same time?** | Chạy flow tới request cuối cùng làm thay đổi dữ liệu, rồi gửi request đó nhiều lần cùng lúc với cùng giá trị (mặc định 10, tối đa 30) |
-| **Can a used value be used again?** | Gửi lại request làm thay đổi dữ liệu với giá trị đã dùng, rồi trộn giá trị của lần chạy này với lần chạy khác |
+| **Ready to test** | Chạy được ngay; ghi số case và số request ước tính |
+| **Needs something from you** | Dùng được, còn thiếu điều được nêu bên cạnh, ví dụ nơi đọc số dư |
+| **Does not fit this flow** | Không có gì để thử, kèm lý do |
 
-Corestra tạo scenario và function rồi mở ra. **Chưa gửi gì cho tới khi bạn bấm Test**; thông báo ở dưới có **Undo**. Hỏi lại cùng câu hỏi thì mở lại scenario đã có. Câu hỏi không dùng được với flow đó bị mờ, kèm lý do.
+Tick các kịch bản rồi bấm **Prepare tests**. **Chưa gửi gì cho tới khi bạn bấm ▶ Test**; thông báo ở dưới có **Undo**. Trong Library, nút **Use in a test…** làm việc tương tự với kịch bản đang mở.
 
-## 2. Function: flow có tên
-
-Scenario không chứa host, flow, tài khoản hay token. Nó chỉ gọi **function**, và mỗi project nối function đó với flow của mình.
-
-Khi tab Scenarios đang mở, view **Functions** trên thanh icon bên phải có **New function from a flow…**:
-
-- **Tham số**: field hoặc biến của flow mà scenario sẽ điền, ví dụ số tiền.
-- **Kết quả**: giá trị đọc từ response, ví dụ số dư.
-- **▶ Try once** chạy thử một lần để xem kết quả trước khi dùng. Lần thử này cũng gửi request thật.
-
-Xoá function không xoá flow.
-
-## 3. Mở mẫu và cài đặt
-
-Danh sách bên trái có **Basic templates**, **My scenarios** và các nhóm của bạn. Mẫu có sẵn không sửa được: cài đặt rồi chạy luôn, hoặc bấm **Duplicate to edit**. **+ New scenario** tạo scenario trống.
-
-| Mẫu | Tìm gì |
-| --- | --- |
-| **Break the flow** | Bước mà server tin quá mức: mỗi case đổi một request |
-| **Swap people** | Request mà người khác gửi được |
-| **Odd amounts** | Số tiền âm, rất nhỏ, rất lớn, `null`, dạng mũ, rỗng |
-| **Currency rounding** | Làm tròn khi đổi tiền: lặp lại nhiều lần có sinh ra tiền không |
-| **Same request at once** | Giới hạn được kiểm tra quá muộn |
-| **Find a loop that pays** | Thứ tự thao tác làm số dư tăng lên |
-
-Phần cài đặt nằm trên kế hoạch và thuộc về project:
+Phần điền nằm trên kế hoạch của bài test:
 
 | Dòng | Ý nghĩa |
 | --- | --- |
-| **Functions** | Function của project đứng sau mỗi tên |
-| **Run as** | Session của bạn, và của người kia nếu scenario cần. **As captured** = gửi như lúc capture, không áp session |
-| **Inputs** | Giá trị scenario hỏi, ví dụ tỉ giá |
+| Tên function, ví dụ `transfer` | Flow đứng sau tên đó và chỗ của từng giá trị. Nếu bài test khác đã chọn cho cùng tên, nút **Use …** đưa lại lựa chọn đó. Nếu flow đã chọn mà thiếu một giá trị, nút **Choose where … is…** mở đúng chỗ cần chỉ |
+| **Not used** | Function không bắt buộc. Bỏ qua thì các điều phải đúng cần tới nó không được kiểm tra, và kết quả ghi rõ điều đó |
+| **Run as** | Session của bạn, và của người kia nếu kịch bản cần. **As captured** = gửi như lúc capture, không áp session |
+| **Values** | Giá trị kịch bản hỏi, ví dụ tỉ giá. Chỉ đổi cho bài test này |
 | **Reset** | Function chạy trước mỗi case để đưa mọi thứ về chỗ cũ, ví dụ làm trống giỏ hàng. Chỉ nhận function không có tham số; chạy dưới tên người thứ nhất |
 | **Limits** | Dừng sau bao nhiêu request (mặc định 500, tối đa 20.000), hoặc khi bước quyết định đã gửi đủ số lần bạn cho phép; chờ bao nhiêu ms trước khi đọc lại giá trị |
 
 **Bước quyết định** là request cuối cùng làm thay đổi dữ liệu (method khác GET/HEAD/OPTIONS), ví dụ bước thanh toán. Dòng trạng thái cho biết sẽ có bao nhiêu case, khoảng bao nhiêu request, hoặc **Not ready** kèm lý do.
 
+Danh sách bài test xếp theo flow. Dòng thứ hai nói bài test còn thiếu gì, hoặc chạy dưới tên ai và kết quả lần cuối.
+
+**Khi kịch bản thay đổi.** Bài test luôn dùng bản kịch bản mới nhất trong kho, và giữ bản đã dùng ở lần chạy cuối: kết quả cũ hiện ghi chú *The scenario changed since this run*. Nếu kịch bản không còn trong kho, bài test vẫn chạy bằng bản nó giữ; **Add to Library** đưa bản đó trở lại.
+
+**Function.** View **Functions** trên thanh icon bên phải (khi tab Scenarios đang mở) liệt kê các flow đã được đặt tên và chỗ giá trị của chúng. **▶ Try once** chạy thử một lần, cũng gửi request thật. Xoá function không xoá flow.
+
+## 3. Mẫu có sẵn trong Library
+
+Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **+ New scenario** tạo kịch bản trống.
+
+| Mẫu | Tìm gì |
+| --- | --- |
+| **Break the flow** | Bước mà server tin quá mức: mỗi case đổi một request |
+| **Swap people** | Gửi từng request có chứa id, hoặc giá trị của bước trước, dưới tên người kia. Cần có user thứ hai trong Authentication |
+| **Used value again** | Mã, token hoặc id chỉ được dùng một lần mà dùng lại được, hoặc giá trị của lần chạy này đi cùng giá trị của lần khác |
+| **Same request at once** | Giới hạn được kiểm tra quá muộn: gửi request thay đổi dữ liệu cuối cùng nhiều lần cùng lúc (mặc định 10, tối đa 30) |
+| **Odd amounts** | Số tiền âm, rất nhỏ, rất lớn, `null`, dạng mũ, rỗng |
+| **Currency rounding** | Làm tròn khi đổi tiền: lặp lại nhiều lần có sinh ra tiền không |
+| **Find a loop that pays** | Thứ tự thao tác làm số dư tăng lên |
+
 ## 4. Chạy
 
-- **Plan**: các bước và các điều phải đúng.
-- **Steps**: bảng bước × kiểu thay đổi. Bấm một ô để bật/tắt. Sau khi chạy, bấm ô để mở kết quả; bật/tắt bằng chuột phải. Bằng bàn phím: các phím mũi tên để chọn ô, **Space** để bật/tắt, **Enter** để mở kết quả.
+- **Plan**: các bước và các điều phải đúng, lấy từ kịch bản và chỉ để xem.
+- **Steps**: bảng bước × kiểu thay đổi. Bấm một ô để bật/tắt, chỉ cho bài test này. Sau khi chạy, bấm ô để mở kết quả; bật/tắt bằng chuột phải. Bằng bàn phím: các phím mũi tên để chọn ô, **Space** để bật/tắt, **Enter** để mở kết quả.
 - **Results**: danh sách case.
 
-**▶ Test** bắt đầu, cũng nút đó thành **■ Stop**. Mỗi lúc chỉ một lần chạy. **Test several…** trong menu của danh sách chạy nhiều scenario.
+**▶ Test** bắt đầu, cũng nút đó thành **■ Stop**. Mỗi lúc chỉ một lần chạy. **Test several…** trong menu của danh sách chạy nhiều bài test lần lượt; **Stop** dừng tất cả.
 
 Khi chạy, Corestra:
 
@@ -78,7 +81,7 @@ Khi chạy, Corestra:
 
 ## 5. Tự viết scenario
 
-**Edit** mở trình sửa. Mọi thay đổi tự lưu, Ctrl+Z hoàn tác. Khi lưu không được, dòng đỏ **Not saved: …** nêu lý do kèm nút **Retry** cho tới khi lưu được. Function đã xoá hiện là `tên (removed)` cho tới khi bạn chọn cái khác. Từ 15 scenario trở lên, danh sách có ô lọc.
+Ở trang Library, **Edit** mở trình sửa. Dòng **Used by** cho biết bài test nào của project sẽ theo thay đổi đó. Mọi thay đổi tự lưu, Ctrl+Z hoàn tác. Khi lưu không được, dòng đỏ **Not saved: …** nêu lý do kèm nút **Retry** cho tới khi lưu được. Function đã xoá hiện là `tên (removed)` cho tới khi bạn chọn cái khác. Từ 15 scenario trở lên, danh sách có ô lọc.
 
 | Bước | Tạo case |
 | --- | --- |
@@ -97,7 +100,7 @@ Khi chạy, Corestra:
 | Kết quả | Nghĩa |
 | --- | --- |
 | **Rule broken** | Một điều phải đúng đã sai. Có lý do và giá trị trước/sau |
-| **Check** | Server chấp nhận một việc mà chỉ bạn biết có được phép hay không. Bấm **This must be refused** thì từ lần sau, chấp nhận việc đó là **Rule broken** |
+| **Check** | Server chấp nhận một việc mà chỉ bạn biết có được phép hay không. Bấm **This must be refused** thì từ lần sau, chấp nhận việc đó là **Rule broken** trong bài test này |
 | **No verdict** | Không đủ bằng chứng. Lý do nói thiếu gì. Không bao giờ được tính là OK |
 | **OK** | Server từ chối, hoặc các giá trị cho thấy không có gì sai |
 
@@ -176,8 +179,8 @@ Nếu request có thứ giống chữ ký, Corestra cảnh báo: đổi id có t
 - Mỗi scenario là một file `.yaml` trong thư mục `Corestra/scenarios` ở home của bạn. Thư mục con là một nhóm (sâu tối đa 3 cấp).
 - **Scenario folder…** chọn thư mục khác, ví dụ một repo Git dùng chung. **Reload from disk** đọc lại. Nếu file đã đổi ở ngoài, Corestra hỏi giữ bản nào.
 - **Export file…** và **Import file…** chuyển từng scenario. File không chứa host, tài khoản hay token, nhưng có tên và giá trị bạn tự gõ vào: xem lại trước khi gửi cho người khác.
-- Function, cài đặt và answer rules nằm trong project Burp, đi theo project export/import (dòng **Scenario functions, answer rules, compare ignore rules and retest baselines**). File scenario không nằm trong đó.
-- Lần chạy cuối của mỗi scenario lưu trong project, chỉ kèm request của case không OK. Nó, và lựa chọn **HTTP status is enough**, không được export.
+- Bài test, function và answer rules nằm trong project Burp, đi theo project export/import (dòng **Scenario tests and functions, answer rules, compare ignore rules and retest baselines**). File scenario không nằm trong đó, nhưng mỗi bài test đã chạy hoặc vừa tạo mang theo bản kịch bản của nó, nên vẫn chạy được ở máy khác.
+- Lần chạy cuối của mỗi bài test lưu trong project, chỉ kèm request của case không OK. Nó, và lựa chọn **HTTP status is enough**, không được export.
 
 ## 11. Giới hạn và những việc không làm
 

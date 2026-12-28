@@ -2,7 +2,11 @@ package dev.nquangit.corestra.scenario;
 
 import burp.api.montoya.persistence.PersistedObject;
 import burp.api.montoya.persistence.Persistence;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.persistence.Quarantine;
 import dev.nquangit.corestra.persistence.StoredJson;
 
@@ -49,7 +53,7 @@ public final class StoredScenarioProject implements ScenarioProject {
         Map<String, ProjectFunction> functions = new LinkedHashMap<>();
         Map<String, ScenarioTest> tests = new LinkedHashMap<>();
         if (raw != null && !raw.isBlank()) try {
-            Document document = JSON.readValue(raw, Document.class);
+            Document document = document(JSON.readTree(raw));
             if (document != null) {
                 document.functions().forEach(function -> { if (function != null && function.id() != null && !function.id().isBlank()) functions.put(function.id(), function); });
                 document.tests().forEach(test -> { if (test != null && !test.id().isBlank()) tests.put(test.id(), test); });
@@ -64,6 +68,45 @@ public final class StoredScenarioProject implements ScenarioProject {
             raw = data.getString(STORAGE_KEY);
         }
         return content = new Content(raw, functions, tests);
+    }
+
+    /** A scenario copy that this version cannot read (a newer Corestra wrote it) costs only that copy, not every test and function. */
+    private static Document document(JsonNode root) throws java.io.IOException {
+        try { return JSON.treeToValue(root, Document.class); }
+        catch (java.io.IOException unreadable) {
+            boolean dropped = false;
+            for (JsonNode test : root.path("tests")) if (test instanceof ObjectNode one && one.hasNonNull("scenario")) {
+                try { JSON.treeToValue(one.get("scenario"), Scenario.class); }
+                catch (java.io.IOException copy) {
+                    one.remove("scenario"); dropped = true;
+                    CorestraLog.warn(CorestraLog.Area.SCENARIOS, WHAT, "A test lost the scenario copy it kept, because this version cannot read it. It uses the scenario of the library", CorestraLog.details("Scenario", one.path("scenarioId").asText(), "Problem", copy.getMessage()));
+                }
+            }
+            if (!dropped) throw unreadable;
+            return JSON.treeToValue(root, Document.class);
+        }
+    }
+
+    /**
+     * A document from before tests existed, with each setup that fills something in as the test it becomes when it is read; so two
+     * versions can be merged. The other setups stay: only a stored run says whether they are a test.
+     */
+    public static JsonNode withTests(JsonNode document) {
+        if (!(document instanceof ObjectNode) || !(document.get("setups") instanceof ObjectNode setups) || setups.isEmpty()) return document;
+        try {
+            ObjectNode out = document.deepCopy(), left = JSON.createObjectNode();
+            ArrayNode tests = JSON.createArrayNode();
+            java.util.Set<String> known = new java.util.HashSet<>();
+            for (JsonNode test : document.path("tests")) { tests.add(test); known.add(test.path("id").asText()); }
+            for (Map.Entry<String, JsonNode> each : setups.properties()) {
+                ScenarioSetup setup = JSON.treeToValue(each.getValue(), ScenarioSetup.class);
+                if (setup == null || setup.equals(ScenarioSetup.empty())) left.set(each.getKey(), each.getValue());
+                else if (known.add(each.getKey())) tests.add(JSON.<JsonNode>valueToTree(new ScenarioTest(each.getKey(), each.getKey(), null, setup)));
+            }
+            out.set("tests", tests);
+            out.set("setups", left);
+            return out;
+        } catch (java.io.IOException unreadable) { return document; } // reading it says what is wrong
     }
 
     @Override public List<ProjectFunction> functions() { return List.copyOf(content().functions().values()); }
@@ -85,12 +128,7 @@ public final class StoredScenarioProject implements ScenarioProject {
         Content now = read();
         Map<String, ProjectFunction> functions = new LinkedHashMap<>(now.functions());
         if (functions.remove(id) == null) return;
-        Map<String, ScenarioTest> tests = new LinkedHashMap<>(now.tests());
-        tests.replaceAll((test, value) -> value.withSetup(value.setup().withFunctions(
-                value.setup().functions().entrySet().stream().filter(entry -> !entry.getValue().functionId().equals(id))
-                        .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue,
-                                (left, right) -> left, LinkedHashMap::new))))); // "before each case" stays, so the page can say it is gone
-        store(functions, tests);
+        store(functions, now.tests()); // the tests keep their choice: a deleted function has to be said, an empty one would only leave rules out
     }
 
     @Override public List<ScenarioTest> tests() { return List.copyOf(content().tests().values()); }

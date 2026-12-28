@@ -6,7 +6,7 @@ about: Run a flow up to its last request that changes something, then send that 
 functions:
   - name: action
     about: The flow whose last change may go through only once.
-  - name: checkBalance
+  - name: balance
     returns: [balance]
     about: Reads what one use adds, to see what the calls really did. Without it only the answers are counted.
     optional: true
@@ -26,7 +26,7 @@ run:
         allow: '1'
 rules:
   - value:
-      - call: checkBalance
+      - call: balance
         get: balance
     measure: change
     must: at-most

@@ -100,9 +100,23 @@ class ProjectExtrasExportTest {
         var stored = m.readTree(merged.extras().get(key));
         assertEquals(List.of("a", "b"), stored.get("functions").findValuesAsText("id"));
         assertEquals(List.of("f", "copy"), stored.get("functions").findValuesAsText("flowId"), "the imported function calls the imported flow");
-        assertEquals("x", stored.at("/setups/s1/me").asText());
-        assertEquals("y", stored.at("/setups/s2/me").asText());
-        assertEquals(List.of("t1", "t2"), stored.get("tests").findValuesAsText("id"));
+        assertEquals(List.of("t1", "s1", "t2", "s2"), stored.get("tests").findValuesAsText("id"), "setups of an older version are tests by now");
+        assertEquals("x", stored.at("/tests/1/setup/me").asText());
+        assertEquals("y", stored.at("/tests/3/setup/me").asText());
+    }
+
+    /** The project was opened with this version and saved since; the file is from the one before. */
+    @Test void aFileFromBeforeTestsExistedMeetsTheTestsItBecame() throws Exception {
+        String key = dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY;
+        String old = "{\"functions\":[],\"setups\":{\"s1\":{\"me\":\"x\"},\"never\":{}}}";
+        String now = new ObjectMapper().writeValueAsString(dev.nquangit.corestra.scenario.StoredScenarioProject.withTests(new ObjectMapper().readTree(old)));
+        for (boolean fileIsOld : List.of(true, false)) {
+            var plan = new ProjectImportService(serializer).plan(serializer.readProject(serializer.serializeProject(doc(Map.of(key, fileIsOld ? old : now), ProjectSettings.defaults()))), doc(Map.of(key, fileIsOld ? now : old), ProjectSettings.defaults()), Map.of(ProjectSection.EXTRAS, ProjectImportService.Mode.MERGE));
+            var tests = new ObjectMapper().readTree(plan.merged().extras().get(key)).get("tests");
+            assertEquals(List.of("s1"), tests.findValuesAsText("id"));
+            assertEquals("x", tests.at("/0/setup/me").asText());
+            assertEquals("2 unchanged", plan.results().get(ProjectSection.EXTRAS).summary());
+        }
     }
 
     private static dev.nquangit.corestra.flow.FlowDefinition flow(String id, String name) {

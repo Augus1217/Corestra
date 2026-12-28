@@ -26,7 +26,7 @@ public final class FlowFit {
     public enum Kind { READY, NEEDS, NO }
     /**
      * @param text      what a test would do, what the user still has to choose, or why it makes no sense
-     * @param setup     what could be filled in without guessing; null when {@code kind} is NO
+     * @param setup     what could be filled in without guessing; null when it cannot be tried at all. With {@code kind} NO it only looks useless, such as a GET that changes something
      * @param functions functions of {@code setup} that are new, or got one more parameter or result, and are not stored yet
      */
     public record Fit(Scenario scenario, Kind kind, String text, ScenarioSetup setup, List<ProjectFunction> functions) { }
@@ -57,9 +57,6 @@ public final class FlowFit {
         if (!unfinished.isEmpty()) return no(scenario, "the scenario is not finished: " + unfinished.getFirst());
         Scenario.Fn subject = scenario.function(subject(scenario));
         if (subject == null) return no(scenario, "the scenario calls no flow yet");
-        String why = whyNot(scenario, subject, steps);
-        if (!why.isEmpty()) return no(scenario, why);
-
         List<ProjectFunction> made = new ArrayList<>();
         Map<String, ScenarioSetup.Passed> functions = new LinkedHashMap<>();
         ProjectFunction own = forFlow(subject, flow, made);
@@ -80,7 +77,9 @@ public final class FlowFit {
 
         ScenarioPlanner with = planner.with(java.util.stream.Stream.concat(made.stream(), known.stream()).toList());
         Scenario.Block mutate = ScenarioPlanner.mutation(scenario);
-        if (mutate != null && with.cells(subject.name(), setup).stream().noneMatch(cell -> mutate.changes().contains(cell.change()))) return no(scenario, "no step of this flow can be changed this way");
+        String why = whyNot(scenario, subject, steps);
+        if (mutate != null && with.cells(subject.name(), setup).stream().noneMatch(cell -> mutate.changes().contains(cell.change()))) return no(scenario, why.isEmpty() ? "no step of this flow can be changed this way" : why);
+        if (!why.isEmpty()) return new Fit(scenario, Kind.NO, why, setup.withSkippedCells(List.of()), List.copyOf(made)); // read from the requests, so it may be wrong
         ScenarioPlanner.Estimate estimate = with.estimate(scenario, setup);
         if (estimate.problems().isEmpty()) return new Fit(scenario, Kind.READY, estimate.cases() + (estimate.cases() == 1 ? " case, about " : " cases, about ") + estimate.requests() + " requests", setup, List.copyOf(made));
         String first = estimate.problems().getFirst();
@@ -90,14 +89,14 @@ public final class FlowFit {
 
     /** Tests of one flow, and the functions to store with them. */
     public record Prepared(List<ScenarioTest> tests, List<ProjectFunction> functions) { }
-    /** A test of {@code flow} for each scenario that fits it; what one of them needs made, the next ones use too. */
+    /** A test of {@code flow} for each scenario that can be tried on it; what one of them needs made, the next ones use too. */
     public Prepared prepare(List<Scenario> chosen, FlowDefinition flow) {
         List<ScenarioTest> made = new ArrayList<>();
         Map<String, ProjectFunction> functions = new LinkedHashMap<>(), all = new LinkedHashMap<>();
         known.forEach(function -> all.put(function.id(), function));
         for (Scenario scenario : chosen) {
             Fit fit = new FlowFit(planner, List.copyOf(all.values()), tests, people).fit(scenario, flow);
-            if (fit.kind() == Kind.NO) continue;
+            if (fit.setup() == null) continue;
             fit.functions().forEach(function -> { functions.put(function.id(), function); all.put(function.id(), function); });
             made.add(new ScenarioTest(UUID.randomUUID().toString(), scenario.id(), scenario, fit.setup()));
         }
@@ -160,6 +159,19 @@ public final class FlowFit {
         }
         return found.entrySet().stream().sorted(Map.Entry.<ScenarioSetup.Passed, Long>comparingByValue().reversed())
                 .map(each -> new Known(known.stream().filter(function -> function.id().equals(each.getKey().functionId())).findFirst().orElseThrow(), each.getKey(), each.getValue())).toList();
+    }
+
+    /** What to say when a value of {@code fn} is set in one step while others send one of the same name; reads every request of the flow. */
+    public List<String> elsewhere(Scenario.Fn fn, ScenarioSetup.Passed passed) {
+        ProjectFunction function = passed == null ? null : known.stream().filter(each -> each.id().equals(passed.functionId())).findFirst().orElse(null);
+        FlowDefinition flow = function == null ? null : planner.flow(function.flowId()).orElse(null);
+        if (flow == null) return List.of();
+        List<String> out = new ArrayList<>();
+        for (String param : fn.params()) {
+            List<String> steps = FunctionSlots.elsewhere(flow, planner.manual(flow.id()), function.params().get(passed.name(param)));
+            if (!steps.isEmpty()) out.add(param + " is also in " + String.join(" and ", steps));
+        }
+        return out;
     }
 
     /** A function of the flow with every parameter and result of {@code fn} that has a place of the same name in it; added to {@code made} when it is not stored that way. */

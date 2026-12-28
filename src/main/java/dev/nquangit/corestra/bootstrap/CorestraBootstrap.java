@@ -549,8 +549,9 @@ public final class CorestraBootstrap {
         registry.registerCloseable(scenariosPanel);
         rootPanel.installScenarios(scenariosPanel, api);
         java.util.function.Consumer<FlowDefinition> testFlow = flow -> scenariosPanel.testFlow(flow, () -> rootPanel.showTab("Scenarios"));
-        flowisePanel.setTestAction(testFlow);
-        manualPanel.setTestAction(testFlow);
+        flowisePanel.setTestAction(testFlow, scenariosPanel::testsOfFlow);
+        manualPanel.setTestAction(testFlow, scenariosPanel::testsOfFlow);
+        scenariosPanel.setOpenFlowise(() -> rootPanel.showTab("Flowise"));
 
         // Watch: before/after state probes around Repeater requests, configured in its own tab.
         WatchRepository watchRepository = new WatchRepository(api.persistence());

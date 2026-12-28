@@ -7,7 +7,7 @@ functions:
   - name: buy
   - name: sellBack
   - name: useVoucher
-  - name: checkBalance
+  - name: balance
     returns: [balance]
 inputs:
   - name: longest
@@ -21,7 +21,7 @@ run:
       - call: useVoucher
 rules:
   - value:
-      - call: checkBalance
+      - call: balance
         get: balance
     measure: change
     must: at-most

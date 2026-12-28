@@ -98,7 +98,21 @@ class StoredScenarioProjectTest {
         assertEquals(List.of("2"), project.tests().stream().map(ScenarioTest::id).toList());
         assertTrue(project.lastRun("1").isEmpty());
         project.deleteFunction("fn");
-        assertEquals(Map.of(), project.test("2").orElseThrow().setup().functions());
+        assertEquals(bound, project.test("2").orElseThrow().setup(), "the test can say that its function is gone");
+    }
+
+    @Test
+    void aScenarioCopyOfANewerVersionCostsOnlyThatCopy() {
+        Scenario scenario = Scenario.create("s", "Swap").withRules(List.of(Scenario.Rule.refused(Scenario.Who.OTHER)));
+        project.save(List.of(PAY), List.of(new ScenarioTest("1", "s", scenario, ScenarioSetup.empty().withPeople("x", "")), new ScenarioTest("2", "s", Scenario.create("s", "Swap"), null)));
+        data.compute(StoredScenarioProject.STORAGE_KEY, (key, text) -> text.replaceFirst("\"refuse\"\\s*:\\s*\"other\"", "\"refuse\":\"SOMEBODY\""));
+        assertTrue(data.get(StoredScenarioProject.STORAGE_KEY).contains("SOMEBODY"), data.get(StoredScenarioProject.STORAGE_KEY));
+        StoredScenarioProject again = new StoredScenarioProject(persistence());
+        assertEquals("x", again.test("1").orElseThrow().setup().me());
+        assertEquals(null, again.test("1").orElseThrow().scenario());
+        assertEquals("Swap", again.test("2").orElseThrow().scenario().name());
+        assertEquals(1, again.functions().size());
+        assertTrue(!data.containsKey(StoredScenarioProject.STORAGE_KEY + ".quarantine"));
     }
 
     private static ScenarioTest test(String id, ScenarioSetup setup) { return new ScenarioTest(id, "scenario", null, setup); }

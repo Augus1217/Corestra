@@ -266,7 +266,8 @@ class FlowTabsGroupTest {
             controller.addFlow(with(FlowisePerformanceTest.flow("A"), "A", true, List.of()));
             var tabs = tabs();
             java.util.concurrent.atomic.AtomicReference<FlowDefinition> tested = new java.util.concurrent.atomic.AtomicReference<>();
-            tabs.setTestAction(tested::set);
+            tabs.setTestAction(tested::set, id -> List.of("1 scenario test: Swap people on " + id));
+            assertEquals(List.of("1 scenario test: Swap people on A"), tabs.usersOf("A"));
             controller.updateFlow(FlowisePerformanceTest.flow("A"));
             item(tabs.tabMenu("A"), "Test this flow…").doClick();
             SwingUtilities.invokeLater(() -> assertEquals(1, tested.get().steps().size()));

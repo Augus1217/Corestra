@@ -202,15 +202,15 @@ public final class ScenarioPlanner {
                 out.add(choose(fn)); continue;
             }
             ProjectFunction project = functions.apply(passed.functionId()).orElse(null);
-            if (project == null) { out.add(choose(fn)); continue; }
+            if (project == null) { out.add("Choose another flow for " + fn.name() + ": its function was deleted"); continue; }
             FlowDefinition flow = flows.apply(project.flowId()).orElse(null);
-            if (flow == null) { out.add(fn.name() + ": flow is missing"); continue; }
+            if (flow == null) { out.add("Choose another flow for " + fn.name() + ": its flow was deleted"); continue; }
             if (!flow.enabled()) out.add(fn.name() + ": flow is disabled");
             if (flow.steps().stream().noneMatch(FlowStep::enabled)) out.add(fn.name() + ": flow has no enabled steps");
             for (String param : fn.params()) if (!project.params().containsKey(passed.name(param)))
-                out.add(fn.name() + ": " + param + " is not connected to the flow");
+                out.add("Choose where " + param + " goes (" + fn.name() + ")");
             for (String result : fn.returns()) if (!project.returns().containsKey(passed.name(result)))
-                out.add(fn.name() + ": " + result + " is not connected to the flow");
+                out.add("Choose where " + result + " is read (" + fn.name() + ")");
             Set<String> on = flow.steps().stream().filter(FlowStep::enabled).map(FlowStep::id).collect(java.util.stream.Collectors.toSet());
             List<String> unfilled = unfilled(flow, fn.params().stream().map(param -> project.params().get(passed.name(param))));
             if (!unfilled.isEmpty()) out.add(fn.name() + ": " + unfilled(unfilled));

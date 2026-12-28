@@ -50,10 +50,15 @@ public final class ScenarioRunner {
     /** @param names name of a session by its id, for the report */
     public ScenarioRunner(ScenarioPlanner planner, FlowCaller caller, Answers answers, java.util.function.UnaryOperator<String> names) { this.planner = planner; this.caller = caller; this.answers = answers; this.names = names; }
     private final java.util.function.UnaryOperator<String> names;
+    private static final String NOT_CHECKED = "Not checked: ";
     public enum End { DONE, STOPPED, REQUEST_LIMIT, FAILED }
     /** @param warnings what makes the results as a whole doubtful, e.g. every call was refused; one plain sentence each */
     public record Summary(End end, int cases, int requests, String note, List<String> warnings) {
         public Summary { warnings = List.copyOf(warnings); }
+        /** Whether rules were left out because nothing was chosen for what they read. */
+        public boolean partly() { return warnings.stream().anyMatch(line -> line.startsWith(NOT_CHECKED)); }
+        /** Whether anything else makes the results doubtful. */
+        public boolean doubtful() { return warnings.stream().anyMatch(line -> !line.startsWith(NOT_CHECKED)); }
         public Summary(End end, int cases, int requests, String note) { this(end, cases, requests, note, List.of()); }
     }
     public record Progress(int cases, int requests, String running) { }
@@ -70,8 +75,9 @@ public final class ScenarioRunner {
         ScenarioSetup filled = setup == null ? ScenarioSetup.empty() : setup;
         Summary done = once.runFrozen(scenario, filled, only, results, progress);
         List<String> left = ScenarioPlanner.leftOut(scenario, filled);
-        return left.isEmpty() || done.end() != End.DONE || !done.note().isBlank() ? done : new Summary(done.end(), done.cases(), done.requests(),
-                "Not checked: the rules that read " + String.join(" and ", left) + ", because no flow was chosen for " + (left.size() == 1 ? "it" : "them"), done.warnings());
+        if (left.isEmpty() || done.cases() == 0) return done;
+        String unchecked = NOT_CHECKED + "the rules that read " + String.join(" and ", left) + ", because no flow was chosen for " + (left.size() == 1 ? "it" : "them");
+        return new Summary(done.end(), done.cases(), done.requests(), done.note(), java.util.stream.Stream.concat(java.util.stream.Stream.of(unchecked), done.warnings().stream()).toList());
     }
 
     private Summary runFrozen(Scenario whole, ScenarioSetup setup, String only, Consumer<ScenarioResult> results, Consumer<Progress> progress) {

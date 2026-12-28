@@ -1157,6 +1157,17 @@ class ScenarioVerdictTest {
         assertFalse(row("Whole scenario").reasons().toString().contains("were refused"), row("Whole scenario").toString());
     }
 
+    /** "OK" beside a rule nobody checked would be read as checked. */
+    @Test void rulesThatWereLeftOutAreSaid() {
+        bank();
+        Scenario scenario = FlowFitTest.bundled("same-time");
+        ScenarioSetup setup = ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("pay", Map.of())));
+        var summary = run(scenario, setup, (step, who, values) -> take(step, values));
+        assertEquals(ScenarioRunner.End.DONE, summary.end());
+        assertTrue(summary.partly() && !summary.doubtful(), summary.toString());
+        assertTrue(summary.warnings().getFirst().startsWith("Not checked: the rules that read balance"), summary.toString());
+    }
+
     @Test void aUsedValueThatWorksAgainIsForAPersonToJudge() {
         bank(); Set<String> used = new HashSet<>(); int[] orders = {0};
         Server careful = (step, who, values) -> {

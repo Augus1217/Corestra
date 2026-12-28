@@ -104,11 +104,26 @@ public final class FunctionSlots {
         String wanted = normalized(name);
         for (Choice choice : choices) if (normalized(choice.name()).equals(wanted)) return choice;
         for (Choice choice : choices) {
-            String selector = choice.slot().selector().replaceAll("^pointer:/", "");
-            String[] parts = selector.split("[./\\[\\]]+");
-            if (parts.length > 0 && normalized(parts[parts.length - 1]).equals(wanted)) return choice;
+            if (last(choice.slot().selector()).equals(wanted)) return choice;
         }
         return null;
+    }
+    private static String last(String selector) {
+        String[] parts = selector.replaceAll("^pointer:/", "").split("[./\\[\\]]+");
+        return parts.length == 0 ? "" : normalized(parts[parts.length - 1]);
+    }
+
+    /** Other steps that send a value of the same name as it was captured: the server may go by theirs, and {@code slot} does not reach it. */
+    static List<String> elsewhere(FlowDefinition flow, boolean manual, ProjectFunction.Slot slot) {
+        if (slot == null || slot.isVariable()) return List.of();
+        FlowDefinition effective = FlowStepEffective.materialize(flow);
+        Set<String> names = new LinkedHashSet<>();
+        for (Choice choice : params(flow, manual)) {
+            if (choice.slot().isVariable() || choice.slot().stepId().equals(slot.stepId()) || !last(choice.slot().selector()).equals(last(slot.selector())) || choice.preview().contains("{{")) continue;
+            effective.steps().stream().filter(step -> step.id().equals(choice.slot().stepId()) && step.enabled() && step.injectRules().stream().noneMatch(rule -> rule.enabled()
+                    && rule.target().name().equals(choice.slot().kind()) && last(rule.targetSelector()).equals(last(slot.selector())))).forEach(step -> names.add(step.name()));
+        }
+        return List.copyOf(names);
     }
 
     private static Choice choice(FlowStep step, InjectRule.Target target, String selector, String label, String preview) {

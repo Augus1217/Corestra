@@ -28,8 +28,11 @@ final class PickList<T> extends JPanel {
      * @param detail what ticking it leads to, or why it cannot be ticked
      * @param warns  the detail asks for attention
      * @param hint   more than the detail says; blank = nothing more
+     * @param doubtful can be ticked, but not by "Select all"
      */
-    record Row<T>(T value, String group, String name, String detail, boolean enabled, boolean ticked, boolean warns, String hint) { }
+    record Row<T>(T value, String group, String name, String detail, boolean enabled, boolean ticked, boolean warns, String hint, boolean doubtful) {
+        Row(T value, String group, String name, String detail, boolean enabled, boolean ticked, boolean warns, String hint) { this(value, group, name, detail, enabled, ticked, warns, hint, false); }
+    }
 
     private final Map<Row<T>, JCheckBox> boxes = new LinkedHashMap<>();
     private final JLabel total = new JLabel();
@@ -104,8 +107,8 @@ final class PickList<T> extends JPanel {
         count();
     }
 
-    /** The boxes on screen that can be ticked. */
-    private List<JCheckBox> shown() { return boxes.values().stream().filter(box -> box.isVisible() && box.isEnabled()).toList(); }
+    /** The boxes on screen that "Select all" is for. */
+    private List<JCheckBox> shown() { return boxes.entrySet().stream().filter(row -> !row.getKey().doubtful() && row.getValue().isVisible() && row.getValue().isEnabled()).map(Map.Entry::getValue).toList(); }
 
     private void filter() {
         String text = filter.filter();
@@ -132,7 +135,7 @@ final class PickList<T> extends JPanel {
     private void count() {
         long hidden = boxes.values().stream().filter(box -> box.isSelected() && !box.isVisible()).count();
         List<JCheckBox> shown = shown();
-        long on = shown.stream().filter(JCheckBox::isSelected).count(), ready = boxes.values().stream().filter(JCheckBox::isEnabled).count();
+        long on = shown.stream().filter(JCheckBox::isSelected).count(), ready = boxes.keySet().stream().filter(row -> row.enabled() && !row.doubtful()).count();
         all.setEnabled(!shown.isEmpty());
         all.setSelected(on > 0 && on == shown.size());
         all.putClientProperty("JButton.selectedState", on > 0 && on < shown.size() ? "indeterminate" : null);

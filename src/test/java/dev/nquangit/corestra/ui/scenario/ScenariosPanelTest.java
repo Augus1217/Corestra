@@ -377,6 +377,118 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
     }
 
+    private static void undo(ScenariosPanel panel) {
+        javax.swing.JList<?> list = find(panel.testsPage.side, javax.swing.JList.class, any -> true);
+        list.getActionMap().get(list.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("ctrl Z"))).actionPerformed(null);
+    }
+
+    private ScenariosPanel threeTests(MemoryProject project) throws Exception {
+        for (String id : List.of("one", "two", "three")) { new ScenarioFolder(folder).save(null, calling(id, "The " + id), false); project.put(id, readyToRun()); }
+        project.functions.put("fn", new ProjectFunction("fn", "Act", "f", Map.of(), Map.of()));
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "no answer"));
+        until(() -> panel.testsPage.rows().size() == 3 && panel.testsPage.rows().stream().noneMatch(TestList.Row::needs));
+        return panel;
+    }
+
+    /** Deleting and its Undo are about one test; what the user does with another one meanwhile is left alone. */
+    @Test
+    void deletingAndUndoLeaveTheTestTheUserWentOnWithAlone() throws Exception {
+        MemoryProject project = new MemoryProject();
+        ScenariosPanel panel = threeTests(project);
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.open("one"));
+        SwingUtilities.invokeAndWait(() -> { panel.testsPage.delete(TestList.find(panel.testsPage.rows(), "one")); panel.testsPage.open("two"); }); // before the delete is stored
+        until(() -> panel.testsPage.rows().size() == 2);
+        assertEquals("two", panel.testsPage.testForTest().id());
+
+        SwingUtilities.invokeAndWait(() -> { find(panel.testsPage, JTextField.class, field -> "500".equals(field.getText())).setText("77"); undo(panel); });
+        until(() -> panel.testsPage.rows().size() == 3 && "one".equals(panel.testsPage.testForTest().id()));
+        assertEquals(77, project.setup("two").maxRequests(), "typed in the other test just before");
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
+    @Test
+    void undoOfPreparingKeepsWhatWasWorkedOnSince() throws Exception {
+        MemoryProject project = new MemoryProject();
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "no answer"));
+        List<Scenario> two = panel.scenarios().stream().filter(each -> List.of("basic.same-time", "basic.break-the-flow").contains(each.id())).toList();
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.prepare(pay(), two));
+        until(() -> panel.testsPage.rows().size() == 2 && panel.testsPage.testForTest() != null);
+        String changed = panel.testsPage.testForTest().id();
+        SwingUtilities.invokeAndWait(() -> { find(panel.testsPage, JTextField.class, field -> "500".equals(field.getText())).setText("77"); undo(panel); });
+        until(() -> panel.testsPage.rows().size() == 1);
+        assertEquals(java.util.Set.of(changed), project.tests.keySet());
+        assertEquals(77, project.setup(changed).maxRequests());
+        assertEquals(1, project.functions.size(), "it still uses the function");
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
+    @Test
+    void testsTakeOverTheNewestScenarioBeforeItsFileGoes() throws Exception {
+        MemoryProject project = new MemoryProject();
+        ScenariosPanel panel = threeTests(project);
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(TestList.find(panel.testsPage.rows(), "one"))));
+        until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
+        Scenario edited = panel.scenario("one").withRun(List.of());
+        java.util.concurrent.atomic.AtomicBoolean gone = new java.util.concurrent.atomic.AtomicBoolean();
+        SwingUtilities.invokeAndWait(() -> panel.keepCopy(edited, () -> gone.set(true)));
+        until(gone::get);
+        assertEquals(edited, project.tests.get("one").scenario());
+        until(() -> project.runs.get("one").summary().doubtful());
+        assertTrue(project.runs.get("one").summary().warnings().getLast().startsWith("The scenario was changed after this run"));
+        project.full = "full";
+        gone.set(false);
+        SwingUtilities.invokeAndWait(() -> panel.keepCopy(edited.withRules(List.of()), () -> gone.set(true)));
+        SwingUtilities.invokeAndWait(() -> { });
+        Thread.sleep(200);
+        assertFalse(gone.get(), "a file whose tests could not take it over stays");
+        project.full = null;
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
+    @Test
+    void aFlowNamesItsTestsAndADeletedFunctionIsSaid() throws Exception {
+        MemoryProject project = new MemoryProject();
+        ScenariosPanel panel = threeTests(project);
+        assertEquals(List.of(), panel.testsOfFlow("other"));
+        assertTrue(panel.testsOfFlow("f").getFirst().startsWith("3 scenario tests: The "), panel.testsOfFlow("f").toString());
+        project.functions.clear();
+        SwingUtilities.invokeAndWait(panel::projectChanged);
+        until(() -> panel.testsPage.rows().stream().allMatch(TestList.Row::needs));
+        assertEquals("Choose another flow for act: its function was deleted", panel.testsPage.rows().getFirst().detail());
+        SwingUtilities.invokeAndWait(() -> assertNotNull(find(panel.testsPage, javax.swing.AbstractButton.class, each -> each.getText() != null && each.getText().startsWith("Deleted function"))));
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
+    @Test
+    void anUncheckedRuleIsNeverAPlainOk() {
+        java.util.function.Function<ScenarioRunner.Summary, String> says = summary -> TestsPage.outcome(new ScenarioRun(1, summary, List.of(), Map.of())).text();
+        List<String> left = List.of("Not checked: the rules that read balance, because no flow was chosen for it");
+        assertEquals("OK", says.apply(new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 1, 1, "")));
+        assertEquals("Partly checked", says.apply(new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 1, 1, "", left)));
+        assertEquals("Stopped", says.apply(new ScenarioRunner.Summary(ScenarioRunner.End.STOPPED, 1, 1, "", left)));
+        assertEquals("In doubt", says.apply(new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 1, 1, "", List.of(left.getFirst(), "x"))));
+    }
+
+    @Test
+    void settingsFoldBesideTheResultsAndSayWhatTheyHide() throws Exception {
+        MemoryProject project = new MemoryProject();
+        ScenariosPanel panel = threeTests(project);
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(TestList.find(panel.testsPage.rows(), "one"))));
+        until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
+        java.util.function.Function<String, javax.swing.AbstractButton> button = text -> find(panel.testsPage, javax.swing.AbstractButton.class, each -> each.getText() != null && each.getText().startsWith(text));
+        JTextField limit = find(panel.testsPage, JTextField.class, field -> "500".equals(field.getText()));
+        until(() -> button.apply("▸ Settings") != null);
+        SwingUtilities.invokeAndWait(() -> {
+            assertEquals("▸ Settings · run as captured ↔ Bob · stops after 500 requests", button.apply("▸ Settings").getText());
+            button.apply("▸ Settings").doClick();
+            assertNotNull(button.apply("▾ Settings"));
+            assertFalse(limit.getParent().getParent().getParent().isVisible());
+            button.apply("▸ More").doClick();
+            assertTrue(limit.getParent().getParent().getParent().isVisible());
+        });
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
     /** Tests by id; a test made with {@link #put} has the id of its scenario. */
     static final class MemoryProject implements ScenarioProject {
         final Map<String, ScenarioTest> tests = new java.util.concurrent.ConcurrentHashMap<>();

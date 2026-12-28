@@ -1227,7 +1227,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     private volatile dev.nquangit.corestra.http.answer.AnswerRules.Store answerRules;
 
     /** Adds "Test this flow" to each flow tab's context menu. */
-    public void setTestAction(java.util.function.Consumer<FlowDefinition> action) { flowTabs.setTestAction(action); }
+    public void setTestAction(java.util.function.Consumer<FlowDefinition> action, java.util.function.Function<String, List<String>> tests) { flowTabs.setTestAction(action, tests); }
 
     /** What the answers of a server mean, for the run status and the question about it. */
     public void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules) {

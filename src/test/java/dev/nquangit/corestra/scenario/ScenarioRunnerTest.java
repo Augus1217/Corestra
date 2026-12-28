@@ -398,7 +398,7 @@ class ScenarioRunnerTest {
                 "action", new ProjectFunction("action", "Action", action.id(), Map.of(), Map.of()),
                 "worth", new ProjectFunction("worth", "Worth", worth.id(), Map.of(), Map.of("value", ProjectFunction.Slot.variable("value"))));
         Map<String, FlowDefinition> flows = Map.of(action.id(), action, worth.id(), worth);
-        ScenarioSetup setup = ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("action", Map.of()), "worth", new ScenarioSetup.Passed("worth", Map.of())));
+        ScenarioSetup setup = ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("action", Map.of()), "balance", new ScenarioSetup.Passed("worth", Map.of("balance", "value"))));
 
         for (boolean vulnerable : List.of(true, false)) {
             var runner = runner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id))), new Checkout(vulnerable));

@@ -716,7 +716,8 @@ final class LibraryPage extends JPanel {
                 "Delete scenario", "Delete scenario", "Keep")) return;
         ScenarioFolder.Entry target = open ? entry : chosen; // the open one may have been saved while the question was shown
         ScenarioFolder source = folder;
-        background.execute(() -> {
+        Scenario now = open ? scenario : chosen.scenario();
+        Runnable delete = () -> background.execute(() -> {
             try {
                 source.delete(target);
                 SwingUtilities.invokeLater(() -> {
@@ -730,6 +731,7 @@ final class LibraryPage extends JPanel {
                 SwingUtilities.invokeLater(() -> ioError("Could not delete scenario", failure));
             }
         });
+        if (now == null) delete.run(); else shell.keepCopy(now, delete);
     }
 
     private void importFile() {

@@ -51,6 +51,13 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
         return new ScenarioRun(at, summary, all, before);
     }
 
+    /** The same run with one more reason to doubt it. */
+    public ScenarioRun doubted(String why) {
+        if (summary.warnings().contains(why)) return this;
+        List<String> warnings = new ArrayList<>(summary.warnings()); warnings.add(why);
+        return new ScenarioRun(at, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), warnings), rows, before);
+    }
+
     /** Whether the row comes from a run before the last one. */
     public static boolean earlier(ScenarioResult row) { return !row.reasons().isEmpty() && (row.reasons().getLast().startsWith(EARLIER) || row.reasons().getLast().startsWith(UNFINISHED)); }
 

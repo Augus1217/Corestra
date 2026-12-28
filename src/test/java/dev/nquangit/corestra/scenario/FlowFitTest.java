@@ -107,14 +107,14 @@ class FlowFitTest {
     /** The balance another test already reads is taken over; with two of them the user has to say which. */
     @Test void whatAnotherTestReadsIsTakenOverUnlessThereAreTwo() {
         ProjectFunction balance = new ProjectFunction("bal", "Accounts", "F-2", Map.of(), Map.of("available", ProjectFunction.Slot.variable("id")));
-        ProjectFunction second = new ProjectFunction("bal2", "Wallet", "F-2", Map.of(), Map.of("value", ProjectFunction.Slot.variable("id")));
+        ProjectFunction second = new ProjectFunction("bal2", "Wallet", "F-2", Map.of(), Map.of("balance", ProjectFunction.Slot.variable("id")));
         known.addAll(List.of(balance, second));
-        Scenario.Fn reads = BREAK.functions().stream().filter(fn -> fn.returns().equals(List.of("value"))).findFirst().orElseThrow();
-        assertEquals("Choose where value is read (" + reads.name() + ")", fit(BREAK, transfer()).text());
+        Scenario.Fn reads = BREAK.functions().stream().filter(fn -> fn.returns().equals(List.of("balance"))).findFirst().orElseThrow();
+        assertEquals("Choose where balance is read (" + reads.name() + ")", fit(BREAK, transfer()).text());
         FlowFit offers = new FlowFit(planner(transfer()), known, tests, true);
         assertEquals(List.of("Wallet"), offers.suggestions(reads).stream().map(each -> each.function().name()).toList(), "offered, because its result has the same name");
 
-        ScenarioSetup.Passed available = new ScenarioSetup.Passed("bal", Map.of("value", "available"));
+        ScenarioSetup.Passed available = new ScenarioSetup.Passed("bal", Map.of("balance", "available"));
         tests.add(new ScenarioTest("1", BREAK.id(), BREAK, ScenarioSetup.empty().withFunctions(Map.of(reads.name(), available)).withPeople("alice", "")));
         FlowFit.Fit fit = fit(BREAK, transfer());
         assertEquals(FlowFit.Kind.READY, fit.kind(), fit.text());
@@ -151,6 +151,33 @@ class FlowFitTest {
         assertEquals(1, made.functions().size());
         for (ScenarioTest test : made.tests()) assertEquals(made.functions().getFirst().id(), test.setup().functions().get(FlowFit.subject(test.scenario())).functionId());
         assertEquals(3, made.tests().stream().map(ScenarioTest::id).distinct().count());
+    }
+
+    /** Whether a GET changes something cannot be read from it, so the user may try; what cannot work at all stays closed. */
+    @Test void whatOnlyLooksUselessCanStillBeTried() {
+        FlowDefinition redeem = flow(step("Redeem", "GET", "/redeem?code=1"));
+        FlowFit.Fit fit = fit(AT_ONCE, redeem);
+        assertEquals(FlowFit.Kind.NO, fit.kind());
+        assertEquals(List.of(), new FlowFit(planner(redeem), known, tests, true).prepare(List.of(REUSE), flow(step("Home", "GET", "/").withEnabled(false))).tests());
+        FlowFit.Prepared made = new FlowFit(planner(redeem), known, tests, true).prepare(List.of(AT_ONCE), redeem);
+        assertEquals(1, made.tests().size());
+        assertEquals(List.of(), planner(redeem).with(made.functions()).estimate(AT_ONCE, made.tests().getFirst().setup()).problems());
+        assertEquals(null, fit(bundled("odd-amounts"), flow(step("Home", "POST", "/"))).setup());
+        assertEquals(List.of(), fit(REUSE, flow(gives("Login", "token"), uses(step("Read", "GET", "/me"), "token"))).setup().skippedCells(), "nothing is switched off then: it would send nothing");
+    }
+
+    @Test void aValueThatAnotherStepSendsTooIsNamed() {
+        java.util.function.BiFunction<String, String, FlowStep> json = (name, body) -> { FlowStep step = step(name, "POST", "/" + name); var sent = step.requestTemplate();
+            return step.withRequestTemplate(sent.with(sent.method(), sent.scheme(), sent.host(), sent.port(), sent.pathAndQuery(), List.of("Content-Type: application/json"), body)); };
+        Scenario.Fn transfer = bundled("odd-amounts").functions().getFirst();
+        FlowDefinition both = flow(json.apply("Quote", "{\"amount\":5}"), json.apply("Send", "{\"pay\":{\"amount\":5}}"));
+        ProjectFunction made = new FlowFit(planner(both), known, tests, true).forFlow(transfer, both);
+        known.add(made);
+        ScenarioSetup.Passed passed = new ScenarioSetup.Passed(made.id(), Map.of());
+        assertEquals("Quote", made.params().get("amount").stepId().isEmpty() ? "" : both.steps().stream().filter(step -> step.id().equals(made.params().get("amount").stepId())).findFirst().orElseThrow().name());
+        assertEquals(List.of("amount is also in Send"), new FlowFit(planner(both), known, tests, true).elsewhere(transfer, passed));
+        FlowDefinition filled = flow(both.steps().getFirst(), both.steps().getLast().withInjectRules(List.of(new InjectRule("a", "a", true, InjectRule.Target.REQUEST_JSON_PATH, "pay.amount", InjectRule.ValueSourceType.VARIABLE, "amount", "", InjectRule.WriteStrategy.OVERWRITE, List.of()))));
+        assertEquals(List.of(), new FlowFit(planner(filled), known, tests, true).elsewhere(transfer, passed), "a rule fills in that one");
     }
 
     @Test void largeRequestsDoNotHoldUpTheList() {

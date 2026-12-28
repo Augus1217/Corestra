@@ -66,6 +66,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     final TestsPage testsPage;
     final LibraryPage libraryPage;
     private ViewRail rail;
+    private Runnable openFlowise = () -> { };
     private boolean closed;
 
     /**
@@ -130,11 +131,19 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         newTest(flow.id(), null);
     }
 
+    /** Shows the tab where flows are made. */
+    public void setOpenFlowise(Runnable open) { openFlowise = java.util.Objects.requireNonNull(open); }
+
+    /** The tests that stop working without this flow, as one line; empty = none. */
+    public List<String> testsOfFlow(String flowId) { return testsPage.testsOfFlow(flowId); }
+
     // What one page asks the other. Null-safe, because the first one is built before the second.
     Scenario scenario(String id) { return libraryPage == null ? null : libraryPage.scenario(id); }
     List<Scenario> scenarios() { return libraryPage.scenarios(); }
     boolean libraryLoaded() { return libraryPage != null && libraryPage.loaded(); }
     void add(Scenario copy) { libraryPage.add(copy); }
+    void keepCopy(Scenario now, Runnable after) { testsPage.keepCopy(now, after); }
+    void openFlowise() { openFlowise.run(); }
     void libraryChanged() { testsPage.libraryChanged(); }
     void functionRenamed(Scenario before, String oldName, String newName) { testsPage.functionRenamed(before, oldName, newName); }
     List<ScenarioTest> tests() { return testsPage.tests(); }

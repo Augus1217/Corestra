@@ -6,7 +6,7 @@ Bản sao có ID riêng, không sửa flow gốc và không được dùng làm 
 
 **Manual flow** là flow riêng dùng để thử tay và được lưu trong Burp project bình thường. Nhãn cũ **Draft** chỉ bản sao này, không có nghĩa là chưa lưu hoặc sẽ mất khi đóng extension. Giao diện dùng tên Manual flow để tránh nhầm lẫn. Biến runtime/session binding/lịch sử chạy vẫn chỉ nằm trong RAM.
 
-Để Corestra tự thử nhiều biến thể của một manual flow (gửi hai lần, bỏ bước, người khác gửi) và kiểm tra một điều phải luôn đúng, dùng [Scenarios](SCENARIOS.md): chuột phải tab flow → **Test this flow**.
+Để Corestra tự thử nhiều biến thể của một manual flow (gửi hai lần, bỏ bước, người khác gửi) và kiểm tra một điều phải luôn đúng, dùng [Scenarios](SCENARIOS.md): chuột phải tab flow → **Test this flow…**.
 
 ## 1. Bắt đầu từ flow có sẵn
 

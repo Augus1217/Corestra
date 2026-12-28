@@ -9,7 +9,7 @@ session handling and actor-isolated access-control testing.
 - **Manual Testing**: editable request templates with `{{var}}` placeholders, run as one or more actors (lanes) side
   by side, with breakpoints and response compare.
 - **Scenarios**: runs your flows in unusual ways (skip a step, send twice or at the same time, reuse a value, send as
-  another person, odd amounts) and checks a rule you state, such as "the balance must not grow". Scenarios are YAML files.
+  another person, odd amounts) and checks a rule you state, such as "the balance must not grow". Scenarios are YAML files shared by all projects; each project keeps its own tests.
 - **Authentication**: Auth Providers (login/refresh/validate flows) and per-actor Auth Profiles; the **Session
   Handler** keeps sessions fresh on live Burp traffic (scoped injection, live extraction, re-login and resend).
 - **Access Testing**: authorization matrices across actors, setup/teardown, race runs, evaluation, evidence, findings.

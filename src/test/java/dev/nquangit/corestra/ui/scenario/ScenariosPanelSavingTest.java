@@ -419,7 +419,7 @@ class ScenariosPanelSavingTest {
         assertTrue(project.functions().stream().noneMatch(each -> each.id().equals("new")));
         project.full = null;
         until(() -> !dialogShows("Reading flow…"));
-        answer("OK");
+        answer("Save function");
         until(() -> project.functions.containsKey("new"));
         answer = null;
 

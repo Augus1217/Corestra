@@ -197,7 +197,7 @@ class ScenarioCoreTest {
         assertThrows(java.io.IOException.class, () -> ScenarioFolder.read(ScenarioFolder.write(scenario).replace("vary:", "call: x\n  vary:")));
     }
 
-    @Test void projectStoreRoundTripsAndDeletingFunctionUnbindsSetups() {
+    @Test void projectStoreRoundTripsAndDeletingAFunctionLeavesTheChoiceToBeSaid() {
         Map<String, String> data = new HashMap<>(); Persistence persistence = persistence(data);
         var store = new StoredScenarioProject(persistence);
         store.saveFunction(new ProjectFunction("fn", "Function", "flow", Map.of(), Map.of()));
@@ -205,7 +205,8 @@ class ScenarioCoreTest {
         var loaded = new StoredScenarioProject(persistence);
         assertEquals("Function", loaded.function("fn").orElseThrow().name());
         loaded.deleteFunction("fn");
-        assertTrue(new StoredScenarioProject(persistence).test("t").orElseThrow().setup().functions().isEmpty());
+        assertTrue(new StoredScenarioProject(persistence).functions().isEmpty());
+        assertEquals("fn", new StoredScenarioProject(persistence).test("t").orElseThrow().setup().functions().get("action").functionId());
     }
 
     @Test void aSetupSavedBeforeResetExistedStillLoads() {
@@ -264,6 +265,8 @@ class ScenarioCoreTest {
         assertEquals(validScenario(), ScenarioPlanner.used(scenario, ScenarioSetup.empty()));
         ScenarioSetup given = ScenarioSetup.empty().withFunctions(Map.of("spare", new ScenarioSetup.Passed("fn", Map.of())));
         assertEquals(scenario, ScenarioPlanner.used(scenario, given));
+
+        assertTrue(new ScenarioPlanner(id -> java.util.Optional.empty(), id -> java.util.Optional.empty()).estimate(scenario, given).problems().contains("Choose another flow for spare: its function was deleted"), "deleted is not the same as not used");
 
         Scenario alone = scenario.withRules(List.of(scenario.rules().getLast()));
         assertEquals(alone, ScenarioPlanner.used(alone, ScenarioSetup.empty()), "without a rule nothing could be concluded, so it is needed after all");

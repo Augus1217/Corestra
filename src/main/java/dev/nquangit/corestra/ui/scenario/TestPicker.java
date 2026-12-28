@@ -28,6 +28,8 @@ final class TestPicker extends JPanel {
     private final String preferred;
     private final JPanel body = new JPanel(new BorderLayout());
     private PickList<Choice> list;
+    /** Why the scenario the user came with is not ticked; blank = it is, or there is none. */
+    private String unfit = "";
     private SwingWorker<List<Choice>, Void> reading;
 
     /**
@@ -80,7 +82,9 @@ final class TestPicker extends JPanel {
     }
 
     private void show(List<Choice> choices) {
-        list = new PickList<>("scenario", "that fit this flow", choices.stream().sorted(java.util.Comparator.comparing(choice -> choice.fit().kind())).map(this::row).toList(), this::total);
+        unfit = choices.stream().map(Choice::fit).filter(fit -> fit.kind() == FlowFit.Kind.NO && fit.scenario().id().equals(preferred)).findFirst()
+                .map(fit -> "“" + fit.scenario().name() + "” does not seem to fit this flow: " + fit.text() + ".").orElse("");
+        list = new PickList<>("scenario", "that fit this flow", choices.stream().sorted(java.util.Comparator.comparing((Choice choice) -> choice.fit().kind()).thenComparing(choice -> choice.fit().setup() == null)).map(this::row).toList(), this::total);
         body.removeAll();
         body.add(FormDialogs.pickOnly(list), BorderLayout.CENTER);
         body.revalidate();
@@ -90,15 +94,16 @@ final class TestPicker extends JPanel {
     private PickList.Row<Choice> row(Choice choice) {
         FlowFit.Fit fit = choice.fit();
         String already = choice.already() == 0 ? "" : choice.already() == 1 ? "Already a test of this flow; another one is added · " : "Already " + choice.already() + " tests of this flow; another one is added · ";
-        return new PickList.Row<>(choice, switch (fit.kind()) { case READY -> "Ready to test"; case NEEDS -> "Needs something from you"; case NO -> "Does not fit this flow"; },
-                fit.scenario().name(), fit.kind() == FlowFit.Kind.NO ? fit.text() : already + fit.text(), fit.kind() != FlowFit.Kind.NO,
-                fit.kind() != FlowFit.Kind.NO && fit.scenario().id().equals(preferred), fit.kind() == FlowFit.Kind.NEEDS,
-                fit.scenario().about().isBlank() ? "" : fit.scenario().about() + "\n" + fit.text());
+        boolean no = fit.kind() == FlowFit.Kind.NO, possible = fit.setup() != null;
+        return new PickList.Row<>(choice, switch (fit.kind()) { case READY -> "Ready to test"; case NEEDS -> "Needs something from you"; case NO -> possible ? "Probably shows nothing here, but can be tried" : "Does not fit this flow"; },
+                fit.scenario().name(), possible ? already + fit.text() : fit.text(), possible,
+                !no && fit.scenario().id().equals(preferred), fit.kind() == FlowFit.Kind.NEEDS,
+                fit.scenario().about().isBlank() ? "" : fit.scenario().about() + "\n" + fit.text(), no);
     }
 
     private String total(List<Choice> chosen) {
         FormDialogs.blockOk(this, chosen.isEmpty() ? "Tick at least one scenario" : null);
-        return (chosen.isEmpty() ? "Tick what to try on this flow." : chosen.size() == 1 ? "1 test is prepared." : chosen.size() + " tests are prepared.")
+        return (chosen.isEmpty() ? unfit.isEmpty() ? "Tick what to try on this flow." : unfit : chosen.size() == 1 ? "1 test is prepared." : chosen.size() + " tests are prepared.")
                 + " Nothing is sent yet, and no scenario is changed.";
     }
 
