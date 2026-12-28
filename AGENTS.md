@@ -61,11 +61,13 @@ the bootstrap registers the session scheduler for cleanup through the unloading 
 | `session` | Project session profiles, scoped selection, authentication, extraction/injection and scheduling. |
 | `auth`, `auth.runtime`, `auth.analysis` | Auth Providers/Profiles, auth flows and rules; shared by Session Handler and Access Testing. Storage behind `auth.AuthStore` (implemented by `InMemoryAccessRepository`). |
 | `variable` | `{{scope.key}}` template rendering and variable resolution (shared). |
+| `scenario` | Scenarios tab: YAML scenarios that call flows as functions, planner, runner, judge, folder and report. |
+| `http.answer` | Answer rules: accepted, refused, session lost or unclear, per host. |
 | `access` and subpackages | Access Testing domain, scenarios, matrices, runners, evaluation, evidence and persistence. |
 | `intel`, `intel.flow`, `intel.access` | Offline, deterministic suggestions (no LLM, no traffic): value-based extract→inject correlation for flows; identifier detection, operation inference, risk scoring, strategy readiness and template parameterization for Access Testing. |
 | `persistence` | Flow/project JSON, metadata, settings, migration and UI preferences. |
 | `actions` | Burp context menus, request capture and flow execution actions. |
-| `ui`, `ui.flowise`, `ui.project`, `ui.session`, `ui.access`, `ui.component` | Swing views/controllers, native editors and theme components. |
+| `ui`, `ui.flowise`, `ui.project`, `ui.session`, `ui.access`, `ui.scenario`, `ui.component` | Swing views/controllers, native editors and theme components. |
 
 Keep the entrypoint minimal. Wire shared runtime collaborators in bootstrap and inject
 them into consumers. Avoid adding business logic to Swing listeners or expanding already
@@ -214,9 +216,9 @@ local Javadocs before implementation.
 Before any UI change, read and follow the UI contract; the first section of `CLAUDE.md` says where it is and what to do when it is missing.
 
 The root `CorestraRootPanel` uses **`JTabbedPane.TOP`** with tabs in this order:
-Flowise, Manual Testing, Authentication (sub-tabs Auth Providers, Auth Profiles, Session Handler), Access Testing, Project. Watch, Global Retry and Log are
+Flowise, Manual Testing, Scenarios, Authentication (a segmented control: Auth Providers, Auth Profiles, Session Handler), Access Testing, Project. Watch, Global Retry and Log are
 not tabs: they are global views on the `ui.component.ViewRail` icon rail at Corestra's right edge (Ctrl+Alt+W/G/N),
-opened as drawers; per-tab views (Flowise Target, If/Then, Trigger; Manual Testing If/Then, Compare) follow the global ones on
+opened as drawers; per-tab views (Flowise Target, If/Then, Trigger; Manual Testing If/Then, Compare; Scenarios Functions) follow the global ones on
 the same rail, with number badges (`ViewRail.setCount`); names show on hover, always or never (`ViewRail.Labels`). A click outside or Esc closes a drawer with nothing unsaved and
 stashes it only when it is dirty (`Drawer.Spec.dirty`, `ui.component.UnsavedChanges`); the host keeps one stash per drawer key
 (Flow settings, Auth Provider, Auth Profile, If/Then, …) aside while another drawer is open, each with its own rail item.
@@ -252,6 +254,8 @@ Templates, Flow Targets, Evaluation Profiles, Matrix and Results tabs.
 - Rule clipboard/copy: `flow.rule.RuleClipboard` + `flow.rule.RuleCopy`, UI in `ui.flowise.RuleTransfer`. Read and
   write rule JSON only through `RuleClipboard` (never concatenate strings).
 - Shadow replay (`shadow`, `ui.shadow`): Autorize-style replay of live traffic as chosen Auth Profiles; handler registered last; see CLAUDE.md and `guides/SHADOW_REPLAY.md`.
+- Scenarios (`scenario`, `ui.scenario`) and answer rules (`http.answer`, `ui.retry.AnswerRulesPage`): see CLAUDE.md and `guides/SCENARIOS.md`.
+  Not the `scenario` of Access Testing (setup variables, `ScenarioPolicy`). A case is OK only on evidence; anything doubtful is Check or No verdict with a reason.
 - GraphQL (`http.graphql`, shared parser; never throws) and WebSocket as actors (`websocket`, `ui.websocket`, reuses `ShadowPreparer`): see CLAUDE.md and `guides/GRAPHQL_WEBSOCKET.md`. A GraphQL session-scope criterion parses the body of every live request it checks; keep it next to a HOST/PATH condition.
 - UI kit, drawers, view rail (`ui.component.ViewRail`: Watch, Global Retry, Log, Sessions (`ui.session.SessionQuickPanel`: live-session pause switch `ProjectSettings.liveSessions`, per-profile enable/bind/auth/open) and per-tab views such as Flowise Target/If/Then/Trigger and Manual If/Then/Compare),
   palette, CollapsibleTabs, `EmptyStateCard` and Watch console: see the root UI paragraph and UI conventions in `CLAUDE.md`.

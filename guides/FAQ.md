@@ -34,8 +34,8 @@ Không. Phần "Suggest", "Analyze & apply rules", Insights của Access Testing
 
 Cố ý. Manual Testing và Watch là công cụ quan sát: chúng so sánh, tô màu khác biệt, xếp số trước/sau, còn kết
 luận là của người test. Một verdict tự động trên dữ liệu chưa hiểu dễ tạo false positive mà người dùng tin
-theo. Chỉ **Access Testing** có verdict, và verdict đó dựa trên **Expected** + Evaluation Profile do bạn khai
-báo ([Ma trận và kết quả](https://github.com/nquangit/Corestra/wiki/VI-Access-Testing-Matrix-and-Results)).
+theo. **Access Testing** có verdict, dựa trên **Expected** + Evaluation Profile do bạn khai báo; [Scenarios](SCENARIOS.md) có
+kết quả, dựa trên điều bạn nói phải luôn đúng, và ghi **No verdict** khi thiếu bằng chứng ([Ma trận và kết quả](https://github.com/nquangit/Corestra/wiki/VI-Access-Testing-Matrix-and-Results)).
 
 ### Vì sao UI hiện token, cookie, mật khẩu ở dạng thô?
 
@@ -179,6 +179,7 @@ Corestra ghi lại bản **nó đã giao cho Burp**, không phải bản đã b�
 | **Flowise** | Chuỗi request lặp lại được: login → token → API | Theo scope của Session Handler |
 | **Auto Trigger** | Chạy flow tự động khi một request live khớp | Có thể pin session của request kích hoạt cho cả flow |
 | **Manual Testing** | Sửa tay, chạy từng đoạn, so sánh nhiều actor | Mỗi lane: theo project, hỏi một lần, profile cố định, hoặc không session |
+| **[Scenarios](SCENARIOS.md)** | Chạy flow có sẵn theo nhiều biến thể và kiểm tra một điều phải luôn đúng | Session Profile chọn ở **Run as**, hoặc gửi như lúc capture |
 
 Manual Testing chặn hai lane dùng chung một session, để so sánh giữa actor không bị nhiễm.
 

@@ -52,7 +52,19 @@ class ScenarioCoreTest {
         assertEquals(new BigDecimal("-5"), ScenarioRunner.number("USD -5"));
         assertEquals(0, new BigDecimal("50038000").compareTo(ScenarioRunner.number("5.0038E7")));
         for (String several : List.of("12 items, 5 left", "2026-12-24", "1.2.3", "")) assertNull(ScenarioRunner.number(several), several);
-        assertEquals("1.200 VND (read as 1.2)", ScenarioRunner.readAs("1.200 VND"));
+        assertEquals("1.200 VND (read as 1200)", ScenarioRunner.readAs("1.200 VND"));
+        for (String dong : List.of("950.000 đ", "950.000₫", "VNĐ 950.000", "950.000 vnd", "Rp 950.000", "950.000 đồng"))
+            assertEquals(new BigDecimal("950000"), ScenarioRunner.number(dong), dong);
+        for (String dong : List.of("Rp950.000", "Rp. 950.000", "IDR950.000", "950.000VND", "950.000 đồng", "CLP 950.000", "₫950.000", "950.000đ/tháng"))
+            assertEquals(new BigDecimal("950000"), ScenarioRunner.number(dong), dong);
+        for (String dinar : List.of("KWD 12.500", "12.500 BHD")) assertEquals(new BigDecimal("12.500"), ScenarioRunner.number(dinar), dinar);
+        assertEquals(new BigDecimal("1250.50"), ScenarioRunner.number("1\u2019250.50"));
+        for (String unclear : List.of("950.000 €", "$1.250", "1.250 BTC", "Đã dùng 1.250 GB", "1.250 đô la", "1.250 USD được cộng", "Số dư: 1.250 BTC (đủ)")) assertNull(ScenarioRunner.number(unclear), unclear);
+        assertEquals(new BigDecimal("0.950"), ScenarioRunner.number("0.950 BTC"));
+        assertEquals(new BigDecimal("950.00"), ScenarioRunner.number("950.00 €"));
+        assertEquals("950.000 (read as 950)", ScenarioRunner.readAs("950.000"), "without a unit people must see what the dot was taken for");
+        assertEquals("12.5", ScenarioRunner.readAs("12.5"));
+        for (String huge : List.of("1e99999999", "1e-99999999", "1e999999999999")) assertNull(ScenarioRunner.number(huge), huge);
         assertEquals("1200.5", ScenarioRunner.readAs("1200.5"));
     }
 
@@ -134,6 +146,47 @@ class ScenarioCoreTest {
         assertThrows(ScenarioFolder.Changed.class, () -> folder.save(entry, scenario, false));
         assertEquals("Mine", folder.save(entry, scenario.withIdentity("sample", "Mine"), true).scenario().name());
         assertEquals("Mine", ScenarioFolder.read(Files.readString(entry.path())).name());
+    }
+
+    @Test void textThatLooksLikeAnAnchorIsSavedAndReadBack() throws Exception {
+        var folder = new ScenarioFolder(temp);
+        for (String text : List.of("R &D", "5 *2", "a: &b", "&start", "*star", "x, *y", "<<", "it's &here", "# &no")) {
+            var saved = folder.save(null, Scenario.create("a", text), false);
+            assertEquals("", saved.problem(), text);
+            assertEquals(text, saved.scenario().name());
+            folder.delete(saved);
+        }
+        for (String bad : List.of("name: &n A\nabout: *n", "name: A\nrun: &r []", "name: A\n<<: {about: x}"))
+            assertTrue(assertThrows(java.io.IOException.class, () -> ScenarioFolder.read("corestra: scenario\nversion: 1\nid: a\n" + bad + "\nrules: []\n"))
+                    .getMessage().matches("Line [45]: YAML anchors and aliases are not allowed"), bad);
+    }
+
+    @Test void aScenarioThatCannotBeReadBackNeverReplacesTheFile() throws Exception {
+        var folder = new ScenarioFolder(temp);
+        var entry = folder.save(null, validScenario(), false); String before = Files.readString(entry.path());
+        var tooBig = validScenario().withIdentity("sample", "x".repeat(300_000));
+        assertTrue(assertThrows(java.io.IOException.class, () -> folder.save(entry, tooBig, false)).getMessage().contains("256 KB"));
+        assertEquals(before, Files.readString(entry.path()));
+        try (var files = Files.list(temp)) { assertEquals(1, files.count()); }
+    }
+
+    @Test @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    void aSubFolderThatCannotBeReadHidesNothingElse() throws Exception {
+        var folder = new ScenarioFolder(temp); folder.save(null, validScenario(), false);
+        Path closed = Files.createDirectories(temp.resolve("closed"));
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")));
+        Files.setPosixFilePermissions(closed, java.util.Set.of());
+        try {
+            var own = folder.list().stream().filter(entry -> !entry.bundled()).toList();
+            assertEquals(2, own.size(), own.toString());
+            assertTrue(own.stream().anyMatch(entry -> closed.equals(entry.path()) && !entry.problem().isBlank()));
+        } finally { Files.setPosixFilePermissions(closed, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")); }
+    }
+
+    @Test void aHugeExponentIsRefusedAtOnce() {
+        for (String huge : List.of("1e99999999..2", "1..2 step 1e-99999999", "rounding(1e99999999, 25000, 0.01)"))
+            assertTimeoutPreemptively(Duration.ofSeconds(2), () -> { try { ScenarioPlanner.values(huge, java.util.Map.of()); } catch (IllegalArgumentException refused) { /* or taken as a text */ } }, huge);
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> ScenarioPlanner.problems(validScenario().withRun(List.of(Scenario.Block.repeat("1e99999999", List.of())))));
     }
 
     @Test void halfFilledBlocksSurviveAFileRoundTrip() throws Exception {

@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.ui.scenario;
 
 import burp.api.montoya.MontoyaApi;
+import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.scenario.ScenarioProject;
@@ -34,7 +35,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -47,7 +50,7 @@ final class FunctionsView extends JPanel {
     private final Supplier<List<ScenariosPanel.Person>> people;
     private final Function<String, List<String>> usedBy;
     private final BooleanSupplier busy;
-    private final Runnable changed;
+    private final BiConsumer<Runnable, Consumer<RuntimeException>> change;
     private final Model model = new Model();
     private final JTable table = EmptyHint.table(model, "No functions yet.");
     private final JPanel arguments = new JPanel(new WrapLayout(FlowLayout.LEFT, 6, 3));
@@ -61,9 +64,13 @@ final class FunctionsView extends JPanel {
     private boolean filling;
     private Thread trying;
 
-    /** @param usedBy names of the scenarios that use a function; @param busy a scenario is running */
+    /**
+     * @param usedBy names of the scenarios that use a function
+     * @param busy   a scenario is running
+     * @param change runs a change of the project's functions off the EDT, then tells the page, and hands over null or why it failed
+     */
     FunctionsView(ScenarioProject project, ScenarioRunner runner, ScenarioFlows flows, Supplier<List<ScenariosPanel.Person>> people,
-                  Function<String, List<String>> usedBy, BooleanSupplier busy, Runnable changed, MontoyaApi api) {
+                  Function<String, List<String>> usedBy, BooleanSupplier busy, BiConsumer<Runnable, Consumer<RuntimeException>> change, MontoyaApi api) {
         super(new BorderLayout());
         this.project = project;
         this.runner = runner;
@@ -71,7 +78,7 @@ final class FunctionsView extends JPanel {
         this.people = people;
         this.usedBy = usedBy;
         this.busy = busy;
-        this.changed = changed;
+        this.change = change;
         sent = new SentView(api, () -> selected() == null ? "function" : selected().name());
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setRowHeight(table.getFontMetrics(table.getFont()).getHeight() + 8);
@@ -133,11 +140,21 @@ final class FunctionsView extends JPanel {
         if (function != null) FunctionDialog.show(this, function, null, flows).ifPresent(this::save);
     }
 
-    private void save(ProjectFunction function) {
-        project.saveFunction(function);
-        refresh();
-        for (int i = 0; i < model.rows.size(); i++) if (model.rows.get(i).id().equals(function.id())) table.setRowSelectionInterval(i, i);
-        changed.run();
+    void save(ProjectFunction function) {
+        change.accept(() -> project.saveFunction(function), failure -> {
+            if (failure != null) {
+                failed("Could not store the function “" + function.name() + "”", failure);
+                FunctionDialog.show(this, function, null, flows, "Not stored: " + failure.getMessage()).ifPresent(this::save);
+                return;
+            }
+            refresh();
+            for (int i = 0; i < model.rows.size(); i++) if (model.rows.get(i).id().equals(function.id())) table.setRowSelectionInterval(i, i);
+        });
+    }
+
+    private void failed(String what, RuntimeException failure) {
+        Toast.error(this, what + ": " + failure.getMessage());
+        CorestraLog.report(CorestraLog.Area.SCENARIOS, "Functions", what + ": " + failure.getMessage());
     }
 
     private void delete() {
@@ -147,9 +164,10 @@ final class FunctionsView extends JPanel {
         String consequence = users.isEmpty() ? "No scenario uses it." : "Used by " + String.join(", ", users) + ". They cannot run until you choose another function.";
         if (!MessageDialogs.confirm(this, "Delete “" + function.name() + "”? " + consequence + " Its flow is kept.",
                 "Delete function", "Delete function", "Keep")) return;
-        project.deleteFunction(function.id());
-        refresh();
-        changed.run();
+        change.accept(() -> project.deleteFunction(function.id()), failure -> {
+            if (failure != null) failed("Could not delete the function “" + function.name() + "”", failure);
+            refresh();
+        });
     }
 
     private void showSelected() {

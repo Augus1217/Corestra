@@ -84,6 +84,13 @@ class CsrfTokensTest {
     }
 
     @Test
+    void aSentTokenThatItsPageStillShowsIsNotCalledUsed() {
+        String form = "<form action=/f><input name=_token value=same></form>";
+        page("/f", form); post("/f", "_token=same"); page("/f", form);
+        assertFalse(send("POST /f HTTP/1.1", "_token=old", FORM).replaced().getFirst().contains("already sent once"));
+    }
+
+    @Test
     void sendingTheNewestTokenAgainSaysThatItWasAlreadySent() {
         page("/f", "<form action=/f><input name=_token value=one></form>");
         assertEquals(List.of(), send("POST /f HTTP/1.1", "_token=one", FORM).kept());

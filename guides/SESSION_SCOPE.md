@@ -141,7 +141,7 @@ Bật **Use the session of the triggering request for the whole run** trong view
 
 ## Thao tác nhanh: view Sessions trên rail
 
-Biểu tượng chìa khoá ở đầu nhóm Live traffic của rail bên phải ( phím `Ctrl+Alt+U`, đổi được trong Project > Hotkeys; command palette: "Open Sessions") mở view **Sessions**. Sub-tab **Authentication > Session Handler** vẫn là nơi sửa scope, rule và state; view này chỉ để thao tác nhanh khi đang test ở tab khác.
+Biểu tượng chìa khoá ở đầu nhóm Live traffic của rail bên phải ( phím `Ctrl+Alt+U`, đổi được trong Project > Hotkeys; command palette: "Open Sessions") mở view **Sessions**. Trang **Authentication > Session Handler** vẫn là nơi sửa scope, rule và state; view này chỉ để thao tác nhanh khi đang test ở tab khác.
 
 - **Variables in Proxy** (công tắc thứ hai, mặc định tắt): render mọi `{{biến}}` (`{{credentials.…}}`, `{{auth.…}}`, `{{profile.<tên>.…}}` …) trong traffic Proxy tới các host được phép; **Settings…** mở **Project > Variables** để chọn loại biến và host. Xem [Transforms](TRANSFORMS.md).
 - **Live session handling** (công tắc trên cùng, lưu theo project, mặc định bật): tắt để tạm dừng mọi thứ Session Handler làm trên traffic live của Burp — inject session, live extract, re-login/resend và Burp session rules ("Corestra: run prerequisite flows"). Request đi qua nguyên vẹn. Flowise, Manual Testing và Access Testing **không** bị ảnh hưởng. Khi đang tạm dừng, biểu tượng trên rail có chấm cam và tooltip ghi "paused"; Log ghi một dòng INFO mỗi lần bật/tắt (từng request bị bỏ qua chỉ ghi ở mức DEBUG).

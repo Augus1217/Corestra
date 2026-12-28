@@ -74,7 +74,7 @@ final class AtOnce {
             String version = answers.stream().filter(Objects::nonNull).map(HttpResponse::httpVersion).filter(Objects::nonNull).findFirst().orElse("");
             synchronized (this) { batch = all.size() + " requests left together in one batch" + (version.isBlank() ? "" : " over " + version); }
             for (int i = 0; i < all.size(); i++) all.get(i).answer.complete(new Answer(true, i < answers.size() ? answers.get(i) : null));
-        } catch (RuntimeException failed) {
+        } catch (RuntimeException | Error failed) { // an Error too, or the others would wait forever
             all.forEach(one -> one.answer.completeExceptionally(failed)); // those already answered keep their answer
         }
     }

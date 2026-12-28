@@ -116,7 +116,7 @@ class ScenariosPanelTest {
         ref.get().close();
     }
 
-    private static <T extends Component> T find(Container root, Class<T> type, java.util.function.Predicate<T> matches) {
+    static <T extends Component> T find(Container root, Class<T> type, java.util.function.Predicate<T> matches) {
         for (Component child : root.getComponents()) {
             if (type.isInstance(child) && matches.test(type.cast(child))) return type.cast(child);
             T found = child instanceof Container container ? find(container, type, matches) : null;
@@ -160,12 +160,12 @@ class ScenariosPanelTest {
         ref.get().close();
     }
 
-    private static Scenario calling(String id, String name) {
+    static Scenario calling(String id, String name) {
         return Scenario.create(id, name).withFunctions(List.of(new Scenario.Fn("act", List.of(), List.of(), "")))
                 .withRun(List.of(Scenario.Block.call("act", Scenario.Who.OTHER, Map.of()))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.OTHER)));
     }
 
-    private static void until(java.util.concurrent.Callable<Boolean> done) throws Exception {
+    static void until(java.util.concurrent.Callable<Boolean> done) throws Exception {
         long end = System.currentTimeMillis() + 8000;
         while (System.currentTimeMillis() < end) {
             java.util.concurrent.FutureTask<Boolean> asked = new java.util.concurrent.FutureTask<>(done);

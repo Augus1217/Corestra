@@ -70,6 +70,15 @@ class AtOnceTest {
         assertEquals(java.util.Set.of("for /ok", "No response received from Montoya HTTP send"), java.util.Set.copyOf(got));
     }
 
+    @Test void anErrorInTheBatchReachesEveryCallInsteadOfHangingThem() throws Exception {
+        var broken = new AtOnce.Client(request -> null, calls -> "", requests -> { throw new NoSuchMethodError("sendRequests"); });
+        run(new AtOnce(2), 2, i -> {
+            try { broken.send(ManualTestMessages.request(ManualTestMessages.service("api.test", 443, true), "POST", "/" + i, List.of(), "")); }
+            catch (HttpTransportException failed) { got.add(failed.getMessage()); }
+        });
+        assertEquals(List.of("sendRequests", "sendRequests"), List.copyOf(got));
+    }
+
     @Test void stoppingWhileRequestsAreHeldSendsNothing() throws Exception {
         AtOnce burst = new AtOnce(3); // the third call never comes
         List<Thread> threads = start(burst, 2, i -> { try { send("/" + i); } catch (HttpTransportException stopped) { got.add("stopped"); } });

@@ -35,8 +35,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @ResourceLock("MontoyaObjectFactory")
 class CorestraBootstrapTest {
@@ -76,6 +78,51 @@ class CorestraBootstrapTest {
                 unloadingHandler.get().extensionUnloaded();
             }
         });
+    }
+
+    private static java.awt.Component tab;
+
+    /** Danger Zone and project import are built before the Scenarios page, but must still ask it. */
+    @Test
+    void cleaningAndImportingAskTheScenariosPage() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(), "Skipping full bootstrap test in headless environment");
+        AtomicReference<ExtensionUnloadingHandler> unloadingHandler = new AtomicReference<>();
+        MontoyaApi api = montoyaApi(unloadingHandler);
+        SwingUtilities.invokeAndWait(() -> {
+            new CorestraBootstrap().initialize(api);
+            try {
+                var project = find((java.awt.Container) tab, dev.nquangit.corestra.ui.project.ProjectPanel.class);
+                var scenarios = find((java.awt.Container) tab, dev.nquangit.corestra.ui.scenario.ScenariosPanel.class);
+                for (String check : java.util.List.of("beforeProjectDataClear", "manualIdleCheck")) {
+                    Runnable asked = (Runnable) field(project, check).get(project);
+                    asked.run();
+                    field(scenarios, "running").set(scenarios, true);
+                    assertEquals("Stop the active scenario run and wait for it to finish first", assertThrows(IllegalStateException.class, asked::run).getMessage(), check);
+                    field(scenarios, "running").set(scenarios, false);
+                }
+                ((Runnable) field(project, "clearManual").get(project)).run();
+                ((Runnable) field(project, "accessRefreshCallback").get(project)).run();
+            } catch (ReflectiveOperationException failed) {
+                throw new AssertionError(failed);
+            } finally {
+                unloadingHandler.get().extensionUnloaded();
+            }
+        });
+    }
+
+    private static java.lang.reflect.Field field(Object owner, String name) throws ReflectiveOperationException {
+        java.lang.reflect.Field field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static <T> T find(java.awt.Container root, Class<T> type) {
+        for (java.awt.Component child : root.getComponents()) {
+            if (type.isInstance(child)) return type.cast(child);
+            T found = child instanceof java.awt.Container container ? find(container, type) : null;
+            if (found != null) return found;
+        }
+        return null;
     }
 
     private static MontoyaApi montoyaApi(AtomicReference<ExtensionUnloadingHandler> unloadingHandler) {
@@ -132,7 +179,8 @@ class CorestraBootstrapTest {
         UserInterface userInterface = proxy(UserInterface.class, (proxy, method, args) ->
                 switch (method.getName()) {
                     case "applyThemeToComponent" -> null;
-                    case "registerSuiteTab", "registerContextMenuItemsProvider" -> registration();
+                    case "registerSuiteTab" -> { tab = (java.awt.Component) args[1]; yield registration(); }
+                    case "registerContextMenuItemsProvider" -> registration();
                     case "createHttpRequestEditor" -> requestEditor;
                     case "createHttpResponseEditor" -> responseEditor;
                     case "currentDisplayFont", "currentEditorFont" -> null;

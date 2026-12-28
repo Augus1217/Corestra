@@ -128,7 +128,19 @@ final class ScenarioForms {
         Scenario current = scenario.get();
         JPanel body = column();
         Form form = new Form();
-        form.add("Name", text(current.name(), value -> { if (!value.isBlank()) actions.scenario(scenario.get().withIdentity(current.id(), value.strip()), "name", true); }, "Scenario name"));
+        WrappedText nameless = new WrappedText("A scenario needs a name.", 300);
+        nameless.setForeground(UiPalette.Tone.BAD.foreground());
+        nameless.setVisible(false);
+        JTextField[] name = new JTextField[1];
+        name[0] = text(current.name(), value -> {
+            boolean blank = value.isBlank();
+            if (blank) nameless.setText("A scenario needs a name. It is still saved as “" + scenario.get().name() + "”.");
+            nameless.setVisible(blank);
+            name[0].putClientProperty("JComponent.outline", blank ? "error" : null);
+            if (!blank) actions.scenario(scenario.get().withIdentity(current.id(), value.strip()), "name", true);
+        }, "Scenario name");
+        form.add("Name", name[0]);
+        form.add("", nameless);
         JTextArea about = area(current.about(), value -> actions.scenario(scenario.get().withAbout(value), "about", true));
         form.add("About", new JScrollPane(about));
         JPanel functions = chips();
@@ -240,16 +252,12 @@ final class ScenarioForms {
     }
 
     private void callFields(Form form, Scenario.Block block, List<Integer> path) {
-        JComboBox<String> function = new JComboBox<>(scenario.get().functions().stream().map(Scenario.Fn::name).toArray(String[]::new));
-        function.setSelectedItem(block.call());
-        function.addActionListener(event -> {
-            String next = Objects.toString(function.getSelectedItem(), "");
+        form.add("Function", used(functionNames(), block.call(), next -> {
             Scenario.Fn fn = scenario.get().function(next);
             Map<String, String> args = new LinkedHashMap<>();
             if (fn != null) fn.params().forEach(param -> args.put(param, block(path).with().getOrDefault(param, "")));
             replace(path, Scenario.Block.call(next, block(path).as(), args).withAllow(block(path).allow()), "call.function", false);
-        });
-        form.add("Function", function);
+        }));
         SegmentedControl<Scenario.Who> who = who(block.as());
         who.addChangeListener(value -> replace(path, block(path).withAs(value), "call.person", false));
         form.add("Person", who);
@@ -286,11 +294,8 @@ final class ScenarioForms {
     }
 
     private void mutateFields(Form form, Scenario.Block block, List<Integer> path) {
-        JComboBox<String> function = new JComboBox<>(scenario.get().functions().stream().map(Scenario.Fn::name).toArray(String[]::new));
-        function.setSelectedItem(block.mutate());
-        function.addActionListener(event -> replace(path, Scenario.Block.mutate(Objects.toString(function.getSelectedItem(), ""),
-                block(path).changes()).withAs(block(path).as()).withArgs(block(path).with()), "mutate.function", false));
-        form.add("Function", function);
+        form.add("Function", used(functionNames(), block.mutate(), next -> replace(path, Scenario.Block.mutate(next,
+                block(path).changes()).withAs(block(path).as()).withArgs(block(path).with()), "mutate.function", false)));
         SegmentedControl<Scenario.Who> who = who(block.as());
         who.addChangeListener(value -> replace(path, block(path).withAs(value), "mutate.person", false));
         form.add("Person", who);
@@ -408,16 +413,12 @@ final class ScenarioForms {
         Scenario.Term term = rule.value().get(termIndex);
         JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 3));
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JComboBox<String> result = new JComboBox<>(resultNames());
-        result.setSelectedItem(term.call() + "." + term.get());
-        result.addActionListener(event -> {
-            String value = Objects.toString(result.getSelectedItem(), "");
+        row.add(used(resultNames(), term.call().isBlank() ? "" : term.call() + "." + term.get(), value -> {
             int dot = value.indexOf('.');
             if (dot < 1) return;
             replaceTerm(ruleIndex, termIndex, new Scenario.Term(value.substring(0, dot), value.substring(dot + 1),
                     rule(ruleIndex).value().get(termIndex).times(), rule(ruleIndex).value().get(termIndex).of()), false);
-        });
-        row.add(result);
+        }));
         if (rule.value().size() > 1) {
             SegmentedControl<Scenario.Who> who = who(rule.person(term));
             who.addChangeListener(value -> {
@@ -521,6 +522,28 @@ final class ScenarioForms {
             return;
         }
     }
+
+    /**
+     * The choices with the one in use selected. One that was removed from the scenario stays the selected one and says so:
+     * a combo that fell back to its first item would name something the scenario does not use.
+     */
+    private static JComboBox<String> used(String[] choices, String current, Consumer<String> pick) {
+        JComboBox<String> box = new JComboBox<>(choices);
+        String gone = List.of(choices).contains(current) || current.isBlank() ? null : current + " (removed)";
+        if (gone != null) {
+            box.insertItemAt(gone, 0);
+            box.putClientProperty("JComponent.outline", "error");
+            box.setToolTipText(Tooltips.text("“" + current + "” is no longer in this scenario. Choose another one, or add it again under Functions."));
+        }
+        box.setSelectedItem(gone != null ? gone : current);
+        if (current.isBlank()) box.setSelectedIndex(-1);
+        box.addActionListener(event -> {
+            if (box.getSelectedItem() instanceof String next && !next.equals(gone)) pick.accept(next);
+        });
+        return box;
+    }
+
+    private String[] functionNames() { return scenario.get().functions().stream().map(Scenario.Fn::name).toArray(String[]::new); }
 
     private String[] resultNames() {
         return scenario.get().functions().stream().flatMap(fn -> fn.returns().stream().map(result -> fn.name() + "." + result)).toArray(String[]::new);

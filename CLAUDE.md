@@ -51,7 +51,7 @@ mvn package                               # target/corestra-0.1.0-SNAPSHOT-all.j
 
 ## What the extension is
 
-Corestra (`dev.nquangit.corestra`) is a Burp Suite extension with four feature areas:
+Corestra (`dev.nquangit.corestra`) is a Burp Suite extension with five feature areas:
 
 1. **Flowise** — reusable multi-step HTTP flows: extract values into variables, inject them into
    later requests, conditions/actions (retry, sleep, break, trigger another flow), aggregation.
@@ -61,8 +61,9 @@ Corestra (`dev.nquangit.corestra`) is a Burp Suite extension with four feature a
    Profiles, request templates, flow targets, matrix generation, scenario setup/teardown, race
    runs, evaluation, evidence, findings.
 4. **Manual Testing** — editable request templates (`{{var}}`) run with session selection.
+5. **Scenarios** — runs flows in unusual ways (skip, repeat, at once, borrow, other person, values) and checks a stated rule.
 
-Root UI (`CorestraRootPanel`) uses `JTabbedPane.TOP`: Flowise, Manual Testing, Authentication (a `SegmentedControl`, not tabs: Auth Providers,
+Root UI (`CorestraRootPanel`) uses `JTabbedPane.TOP`: Flowise, Manual Testing, Scenarios, Authentication (a `SegmentedControl`, not tabs: Auth Providers,
 Auth Profiles, Session Handler; `showTab("Session Handler")` selects that page), Access Testing, Project. Right edge (outside the host): `ui.component.ViewRail` (36 px icon rail, Burp's panel colour a shade darker, `KitColors.rail/railTile/railHover/railGlyph/railSelected/railCount`;
 every icon orange on a grey tile (`railGlyph`; names `railName`), view on screen = Burp-orange tile + white glyph, stashed = orange outline; `setCount(name, n)` = neutral dark/light pill top-right ("9+" above 9),
 `setNews` = amber dot bottom-right; order: Search, global views in fixed sections (`arrange(heading, names…)` in `CorestraRootPanel`: Live traffic · Diagnostics · Help; unlisted = "More"), then views of the selected tab via `addView(name, icon, title, view, tab, region)` (`setLabel` when the shown name differs from the unique one), then stashes ("Waiting"). Names (`Labels` NEVER | HOVER default | ALWAYS, menu of the last button, pref `corestra.rail.labels`) run to the left of icons that never move; group titles = small plain capitals on the left + a line, names plain (`nameFont`/`headingFont`, `KitColors.railHeading/railRule`), only the open view stands out; HOVER keeps 36 px in the layout and `CorestraRootPanel.doLayout` → `placeOverlay` widens the rail over the content (polled `hoverTick`: ~250 ms to open, ~300 ms outside to close; a click on a bare icon keeps it shut until the pointer leaves). Inside `Item` write `ViewRail.WIDTH`: `Component` inherits a `WIDTH` = 1. Global views are toggled by
@@ -147,7 +148,7 @@ everything and registers tabs, context menus, the session-handling action and HT
 
 - Transport: `SessionAwareHttpClient → RoutingHttpClient → MontoyaHttpClient | ProxyPipelineHttpClient`
   (send mode from `ProjectSettings`, overridable per step).
-- **Three `FlowEngine` instances**: main (session-aware), `accessFlowEngine` (uses
+- **Four `FlowEngine` instances** (the fourth: `scenarioEngine`, see Scenarios): main (session-aware), `accessFlowEngine` (uses
   `ActorIsolatedHttpClient` so project sessions never overwrite the tested actor), and the Manual
   Testing engine (own repository document). Manual actor lanes: `manual.ManualLaneRunner` runs one range per
   lane through `ManualTestRunner.run(runId, …)` (whole range per lane, sequential or parallel); `ManualLane`/
@@ -200,6 +201,24 @@ everything and registers tabs, context menus, the session-handling action and HT
   (template reuse by source hash, `parameterizeTemplate` for the owner, OWNER_VS_OTHERS rows) → `runTestCase` per row → drawer
   `ActorTestResultsView`; owner from `X-Corestra-User` (`capturingActor`) else asked; `AccessTestingPanel.showResult`. Modes `flow.OrganizerLogMode` (FULL/NO_RESPONSE_BODY/OFF): `FlowRuleSet.organizerLog`
   (absent = FULL) < `FlowStep.organizerLog` (null = flow's). Project switch `ProjectSettings.organizerLog` (absent = on; project-scoped).
+- **Scenarios** (root tab; `scenario`, `ui.scenario`; guide `guides/SCENARIOS.md`; not Access Testing's `scenario.*` variables / `ScenarioPolicy`). `Scenario` = YAML record (functions, inputs, run blocks
+  call/mutate/repeat/vary/orders, rules), never a host, flow, account or token; `ProjectFunction` = a Flowise or Manual flow (`ScenarioFlows`) + parameter/result slots; `ScenarioSetup` = this project's
+  functions, inputs, me/other (Session profile ids, blank = as captured), skipped cells, limits, reset function, `mustRefuse`.
+  `ScenarioPlanner` (problems, estimate, lazy cases; `MAX_CASES` 5000, `MAX_TOGETHER` 30) → `ScenarioRunner` (runs on the calling thread, interrupt = Stop, works on `planner.frozen()`) → `CaseJudge` → `ScenarioResult.Verdict`
+  PROVEN "Rule broken" | CHECK | NO_ANSWER "No verdict" | OK. **Verdict principle: broken only on proof (a request went through or a value moved against a rule), OK only on evidence;
+  anything doubtful = Check or No verdict with the reason, never OK.** A new way to be unsure adds to `state.problems`.
+  A change of the flow is compared with the unchanged "Normal run" of the same values; values are read once first, and after the first accepted case watched up to 8 s (late change = wait for later cases).
+  `ScenarioRunner.number(raw, dots)`: one dot + three digits = thousands beside đ/VND/Rp… (`Units`) or when other readings of the value showed it (`RunState.Dots`, kept by function + arguments + result, then by function + result; both styles seen, or a bare `950.000` beside a bare number below 1000 = unclear), a decimal in a bare number, else null (No verdict). `readAs` shows the reading; limits are read as the money of their rule (`RunState.limit`).
+  `RunState.quiet` = accepted cases that moved nothing: until `lateMillis` has passed, a value finding of a later case is Check, not Rule broken, and a normal run waits for them. A rule broken by a value that did *not* move is watched for `lateMillis` first (`CaseState.standing`).
+  Session lost → `signInAndGoOn` once from that request, not when a later state-changing step may have been carried out (`mayHaveChanged`: then only a sign-in, No verdict). A refusal over an already sent CSRF token proves nothing (`usedTokens` for a burst), unless the same field was accepted again by a changing request of that server (`reusedToken`) or its page still shows it (`CsrfTokens` `again`). A changed flow that loses the session signs in once per run.
+  `AtOnce` holds the finished requests of a burst and sends one batch (`batchSender`), else one by one + warning (throttle below the burst, proxy pipeline). `LostValue` = extra cases of Skip. `FlowQuestion` = "Test this flow".
+  Transport: own `FlowEngine` `scenarioEngine` (`setProfileVariables(true)`, log area `SCENARIOS`) over `ManualSessionHttpClient` → `ThrottledHttpClient`; called through `EngineFlowCaller`.
+  Threads `corestra-scenario-run/-try/-together-N/-io`; one run at a time. `ScenarioFolder`: `*.yaml` ≤ 256 KB, ≤ 3 levels (sub-folder = group), no anchors, unknown fields refused, asks when the file changed on disk;
+  bundled templates in resources `scenarios/`. Keys: `corestra.scenarios` (functions + setups), `corestra.scenarios.run.<id>` (`ScenarioRun`, last run, not exported), prefs `corestra.scenarios.folder/.collapsed`.
+  UI: `ScenariosPanel` (list `ScenarioLibrary`, setup rows, Plan `ScenarioCanvas` | Steps `MutationMatrix` | Results `ResultsView`), editor drawer `ScenarioForms` (saved automatically, `ScenarioHistory` undo), rail view `FunctionsView`.
+- **Answer rules** (`http.answer`; Project > Answer rules = `ui.retry.AnswerRulesPage`, `AnswerRuleDialog`): `AnswerRules` (`Store` key `corestra.answers`; hosts "HTTP status is enough" = `corestra.answers.status`, not exported)
+  read a response as `Answer.Meaning` ACCEPTED/REFUSED/SESSION_LOST/unclear…; no rule = HTTP status. Used by Scenarios, Access evaluation (after the profile, before the status), races, Shadow words, run status of Flowise/Manual;
+  never by flows, If/Then or error strategies. `AnswerGuess` + `AnswerQuestion` = the question bar (≥ 3 answers of a host, all 200, a code field). One-time ids on capture: `intel.flow.OneTimeValues` → `FlowRuleAnalysisAction.askOneTime`.
 - `SessionManager` is late-bound through an `AtomicReference` to break the engine ↔ session cycle.
 - Layering: shared packages (`http`, `flow`, `variable`, `auth`, `session`) never import feature packages (`access`,
   `manual`, `watch`, `intel`, `actions`, `ui`); `auth`/`session` read Auth Profiles through `auth.AuthStore`. `PackageLayeringTest` enforces it.
@@ -253,7 +272,7 @@ everything and registers tabs, context menus, the session-handling action and HT
 - Request throttle: `http.HostThrottle` (per host: max in flight + min gap between starts, `ThrottleLimits` in
   `ProjectSettings.throttle`, absent = off) via `integration.ThrottledHttpClient` right above `RoutingHttpClient` for Access
   rows/teardown, races (`delay=false`; `RaceRunner.useThrottle` drops the single-packet batch when the limit < workers) and
-  Manual sends. Not Flowise, auth flows or live traffic. Plan override = `AccessPlanRunConfig.throttle` →
+  Manual and Scenario sends. Not Flowise, auth flows or live traffic. Plan override = `AccessPlanRunConfig.throttle` →
   `HostThrottle.withOverride` (thread-local, the plan thread). UI: "throttled: N waiting" (`HostThrottle.status`).
 
 - Right user on Auto Trigger: `SessionWrites` (what the Session Handler put on a live request, by messageId) → without `inheritSession` and without a
@@ -388,7 +407,7 @@ Immutable, Jackson-annotated. Rebuild the whole chain on change:
   `integration.ProfileVariableSource`: Auth Profile `auth.*`/`credentials.*`, Data Profile `data.*`, standalone Session profile `session.*`) reads a named
   profile whatever the session. Read-only, no login; missing/disabled/duplicate name = the send stops (expired = WARN). Never in `referencedVariableKeys`:
   `FlowInputValidator.profileKeys` lists them and `StepExecutor` checks before sending, only on engines with `FlowEngine.setProfileVariables(true)`
-  (Flowise, Manual; not `accessFlowEngine`). Live traffic: `integration.ProfileVariableFill`, called by `CorestraSessionHttpHandler` before the session's
+  (Flowise, Manual, Scenarios; not `accessFlowEngine`). Live traffic: `integration.ProfileVariableFill`, called by `CorestraSessionHttpHandler` before the session's
   rules, also without a matching profile (values from it in `decision.request`); `ProjectSettings.profileVariables` = `ProfileVariableConfig` (Repeater,
   Intruder on; Proxy off and always limited to Burp scope or a host list; Replace import turns Proxy off). `proxy` is the master switch
   of every variable in Proxy traffic: the session's own (`renderTemplates` asks `ProfileVariableFill.leftOut`, null = render) follow it too, narrowed by
@@ -728,7 +747,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   (Ctrl+Alt+C / Ctrl+V on rule tables and the step list, focus-scoped; asks before copying STATIC/SigV4 values;
   `RuleSummaryPanel.setBeforeBulkEdit` lets Manual Testing save its editor first).
 - Project tab = `ui.project.SettingsSidebar` (Burp Settings-style searchable page list): "This project" pages (Details,
-  Sending & evidence, Import / Export, Transform groups, Scheduler, Danger Zone) then "Extension (all projects)" pages added
+  Sending & evidence, Import / Export, Transform groups, Scheduler, Answer rules, Danger Zone) then "Extension (all projects)" pages added
   by bootstrap via `ProjectPanel.addExtensionPage` (General, Hotkeys). New settings = a new page or a section on one.
 - Every command key is customizable: `actions.HotkeyAction` (id, label, group, kind BURP/GLOBAL/LOCAL, default) +
   `actions.Hotkeys` registry (prefs `corestra.hotkey.<id>`, `validate` checks format only, duplicates allowed; LOCAL keys
@@ -853,7 +872,7 @@ export/import/clean (`ProjectDataMaintenanceService.setPendingSaves`); a failed 
 than `AccessWorkspaceProjectRepository.STORED_TEXT_CAP` (256 K chars) are cut with a marker in the stored JSON only. Project import/export
 (`ProjectSerializer`) has one mode: every value as it is, secrets included (user decision 2026-12-23); no secrecy/masking features (user decision
 2026-12-21). Import = `ProjectSerializer.readProject`
-(per-`ProjectSection` errors, never defaults; section `EXTRAS` = the documents under `ProjectSection.EXTRA_KEYS` — owner-diff and Manual compare ignore rules, retest baselines — a file can write no other key; Merge merges inside each document by id, else equal content; undo refuses, keeping the snapshot, when a saved section cannot be read) → `persistence.ProjectImportService.plan` (Keep/Merge/Replace per section on
+(per-`ProjectSection` errors, never defaults; section `EXTRAS` = the documents under `ProjectSection.EXTRA_KEYS` — owner-diff and Manual compare ignore rules, retest baselines, answer rules, scenario functions and setups — a file can write no other key; Merge merges inside each document by id, else equal content; undo refuses, keeping the snapshot, when a saved section cannot be read) → `persistence.ProjectImportService.plan` (Keep/Merge/Replace per section on
 canonical FULL trees; items match by id/map key, `name` for transform groups, `resultId` for evidence; values are written as the
 file has them, `<redacted>` placeholders are only counted for a preview warning; a colliding flow with other content becomes a copy and one id map rewrites every equal text in the
 file) → `apply` (snapshot of the changed sections to `ProjectDataMaintenanceService.importUndo()` = key `corestra.import.undo`, writes back on failure)

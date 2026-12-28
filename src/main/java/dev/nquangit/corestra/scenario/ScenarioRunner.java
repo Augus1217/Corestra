@@ -182,9 +182,10 @@ public final class ScenarioRunner {
             return "Nothing was tested. " + notReset;
         }
         Readings first = readValues(state, false);
+        rules.forEach(rule -> run.readsLikeItsLimit(rule, inputs));
         for (Scenario.Rule rule : rules) for (Scenario.Term term : rule.value()) {
             String raw = value(first, rule, term, inputs);
-            if (raw != null && !rule.must().text() && number(raw) == null) state.problems.add(notANumber(term, raw));
+            if (raw != null && !rule.must().text() && run.number(keyOf(rule, term, inputs), raw) == null) state.problems.add(notANumber(term, raw));
         }
         if (!state.problems.isEmpty()) {
             run.emitUnfinished(state.problems.getFirst());
@@ -214,8 +215,16 @@ public final class ScenarioRunner {
     /** The values once more after the last case: a late change would have been blamed on the next case, or on none. */
     private void watchLateChanges(RunState run) {
         if (!run.steady || run.after == null || !run.after.success || run.after.atRequests != run.requests) return;
+        waitForQuiet(run, "Read values again");
         try { moved(run, "after the last case had been judged", "The server may work with a delay: raise the wait under Limits and test again."); }
         catch (RequestLimit limit) { run.warnings.add("The request limit left no room to check for late changes"); }
+    }
+
+    /** Waits until no case can change a value any more that was accepted without moving one. */
+    private void waitForQuiet(RunState run, String label) {
+        if (run.quiet.isEmpty()) return;
+        run.progress.accept(new Progress(run.cases, run.requests, label + " · waiting for late changes of " + run.quiet()));
+        pause(lateMillis - (System.nanoTime() - run.quiet.values().stream().max(Long::compare).orElseThrow()) / 1_000_000);
     }
 
     /** Whether the values stay the same without a request in between; else a warning is added. */
@@ -244,30 +253,65 @@ public final class ScenarioRunner {
     }
 
     private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile(
-            "(?:\\d{1,3}(?:([ \\u00a0\\u202f'.,])\\d{3})(?:\\1\\d{3})*+(?!\\d)|\\d+)(?:[.,]\\d+)?(?:[eE][+-]?\\d+)?(?![\\d])");
+            "(?:\\d{1,3}(?:([ \\u00a0\\u202f'\u2019.,])\\d{3})(?:\\1\\d{3})*+(?!\\d)|\\d+)(?:[.,]\\d+)?(?:[eE][+-]?\\d+)?(?![\\d])");
 
     /**
      * The one number in a text ("1.234,56 €" = 1234.56, "-$5" = -5); null when there is none, or more than one.
-     * A single dot is a decimal point and a single comma before three digits groups thousands; people see how a value was read.
+     * A single comma before three digits groups thousands. A single dot there does so in a currency without decimals ("950.000 đ"), and
+     * is a decimal point in one with three of them and in a bare number. With any other unit nobody can tell: null. People see how a
+     * value was read.
+     *
+     * @param dots what other readings of this value showed: true = its dots group thousands, false = they start the decimals, null = nothing
      */
-    static BigDecimal number(String raw) {
+    static BigDecimal number(String raw, Boolean dots) {
         if (raw == null || raw.length() > 200) return null;
         String text = raw.strip().replace('\u2212', '-');
         var found = NUMBER.matcher(text);
         if (!found.find()) return null;
-        String number = found.group(), before = text.substring(0, found.start());
+        String number = found.group(), before = text.substring(0, found.start()), after = text.substring(found.end());
         if (found.find()) return null;
         String exponent = "";
         int e = Math.max(number.indexOf('e'), number.indexOf('E'));
         if (e >= 0) { exponent = number.substring(e); number = number.substring(0, e); }
-        number = number.replaceAll("[ \\u00a0\\u202f']", "");
+        number = number.replaceAll("[ \\u00a0\\u202f'\u2019]", "");
         int dot = number.lastIndexOf('.'), comma = number.lastIndexOf(',');
         if (dot >= 0 && comma >= 0) number = dot > comma ? number.replace(",", "") : number.replace(".", "").replace(',', '.');
         else if (comma >= 0) number = number.indexOf(',') < comma || !number.startsWith("0") && number.matches("\\d{1,3},\\d{3}") ? number.replace(",", "") : number.replace(',', '.');
-        else if (dot >= 0 && number.indexOf('.') < dot) number = number.replace(".", "");
+        else if (dot >= 0 && (number.indexOf('.') < dot || e < 0 && number.matches("[1-9]\\d{0,2}\\.\\d{3}"))) {
+            if (number.indexOf('.') < dot || Boolean.TRUE.equals(dots) || NO_DECIMALS.beside(before, after)) number = number.replace(".", "");
+            else if (dots == null && !THREE_DECIMALS.beside(before, after) && !text.matches("[+-]?[\\d.]+")) return null;
+        }
         boolean minus = before.matches("(?s)(?:.*[\\s(:=])?-\\s?\\p{Sc}?\\s?") || before.matches("(?s)-\\s?[\\p{L}\\p{Sc}.]{1,4}\\s?");
-        try { BigDecimal value = new BigDecimal(number + exponent); return minus ? value.negate() : value; }
-        catch (NumberFormatException invalid) { return null; }
+        BigDecimal value = decimal(number + exponent);
+        return value == null || !minus ? value : value.negate();
+    }
+    static BigDecimal number(String raw) { return number(raw, null); }
+    /** Whether the dots of this very text group thousands (true) or start the decimals (false); null when it does not show. */
+    private static Boolean dots(String raw) {
+        if (raw.length() > 200 || number(raw, true) == null) return null;
+        var found = NUMBER.matcher(raw); if (!found.find()) return null;
+        String number = found.group(), before = raw.substring(0, found.start()), after = raw.substring(found.end());
+        int dot = number.lastIndexOf('.'), comma = number.lastIndexOf(',');
+        if (dot < 0 || number.matches(".*[eE].*")) return null;
+        if (comma >= 0) return dot < comma;
+        if (number.indexOf('.') < dot) return true;
+        if (!number.matches("[1-9]\\d{0,2}\\.\\d{3}")) return false;
+        return NO_DECIMALS.beside(before, after) ? Boolean.TRUE : THREE_DECIMALS.beside(before, after) ? Boolean.FALSE : null;
+    }
+    /** Currency names, which count only right beside the number: a letter such as đ is also part of ordinary words. */
+    private record Units(java.util.regex.Pattern before, java.util.regex.Pattern after) {
+        Units(String names) {
+            this(java.util.regex.Pattern.compile("(?iu)(?<!\\p{L})(?:" + names + ")[\\s\\u00a0\\u202f]?[+-]?[\\s\\u00a0\\u202f]?$"), java.util.regex.Pattern.compile("(?iu)^[\\s\\u00a0\\u202f]?(?:" + names + ")(?!\\p{L})"));
+        }
+        boolean beside(String left, String right) { return before.matcher(left).find() || after.matcher(right).find(); }
+    }
+    private static final Units NO_DECIMALS = new Units("đ|₫|đồng|vn[dđ]|rp\\.?|idr|clp|pyg|isk|jpy|krw|₩"), THREE_DECIMALS = new Units("bhd|jod|kwd|lyd|omr|tnd");
+    static final java.util.regex.Pattern ONE_DOT = java.util.regex.Pattern.compile("[+-]?[1-9]\\d{0,2}\\.\\d{3}");
+
+    /** A plain number, or null; also for one such as 1e99999999, which nobody means and which would take minutes to write out. */
+    static BigDecimal decimal(String text) {
+        try { BigDecimal value = new BigDecimal(text.strip()); return Math.abs((long) value.scale()) > 100 ? null : value; }
+        catch (NumberFormatException none) { return null; }
     }
 
     private CaseOutcome executeCase(RunState run, Map<String, String> varying, Variant variant, String label, boolean normal) {
@@ -279,11 +323,26 @@ public final class ScenarioRunner {
         if (notReset != null) return new CaseOutcome(new ScenarioResult(run.cases + 1, label, variant.cell, ScenarioResult.Verdict.NO_ANSWER,
                 List.of(notReset + ". The case itself was not sent."), List.of(), run.memory.keep(state.sent, true), 0), Map.of(), normal ? notReset : null, true, Map.of());
         if (variant.mutation != null && variant.mutation.change == Scenario.Change.BORROW) prepareBorrow(state);
-        Readings before = run.after != null && run.after.atRequests == run.requests && run.after.success ? run.after : readValues(state, true);
+        boolean untouched = run.after != null && run.after.atRequests == run.requests && run.after.success;
+        if (normal) waitForQuiet(run, label); // a late change must not become part of what every other case is compared with
+        Readings before = untouched && run.quiet.isEmpty() ? run.after : readValues(state, true);
+        if (!run.quiet.isEmpty() && before.success) {
+            boolean came = untouched && differ(run, run.after, before);
+            if (came) run.warnings.add("The values moved after " + run.quiet() + " had been judged, so that row may be wrong. The server may work with a delay: raise the wait under Limits and test again");
+            run.quiet.values().removeIf(since -> System.nanoTime() - since >= lateMillis * 1_000_000);
+        }
         executeBlocks(run.scenario.run(), state);
+        long acted = System.nanoTime();
         Readings after = run.after = readAfter(state, before);
+        if (run.regrouped && !normal && run.normalBefore != null) run.normal = CaseJudge.measures(run, run.normalBefore, run.normalAfter, run.normalContext);
+        run.regrouped = false;
         int problems = state.problems.size(), notes = state.notes.size();
         CaseJudge.Judged judged = CaseJudge.judge(state, before, after, normal);
+        if (judged.verdict() == ScenarioResult.Verdict.PROVEN && state.standing && lateMillis > 0 && !state.watched && state.through() && before.success && after.success) { // "did not change" is no proof after one look
+            state.problems.subList(problems, state.problems.size()).clear(); state.notes.subList(notes, state.notes.size()).clear();
+            run.after = after = watch(state, before, after, Math.max(run.setup.waitMillis(), run.lateBy)); notes = state.notes.size(); problems = state.problems.size();
+            judged = CaseJudge.judge(state, before, after, normal);
+        }
         if (judged.verdict() == ScenarioResult.Verdict.PROVEN && lateMillis > 0 && run.scenario.rules().stream().anyMatch(Scenario.Rule::twoPeople)) {
             Readings still = atRest(state, after);
             if (still != after) {
@@ -293,6 +352,8 @@ public final class ScenarioRunner {
                 judged = CaseJudge.judge(state, before, after, normal);
             }
         }
+        if (normal) { run.normalBefore = before; run.normalAfter = after; run.normalContext = state.context; }
+        if (!differ(run, before, after) && lateMillis > 0 && run.moved && state.through() && !state.watched && !after.values.isEmpty()) run.quiet.put(label, acted);
         run.count(state);
         boolean blind = judged.verdict() == ScenarioResult.Verdict.NO_ANSWER && !state.through();
         var sent = run.memory.keep(state.sent, judged.verdict() != ScenarioResult.Verdict.OK);
@@ -309,23 +370,35 @@ public final class ScenarioRunner {
 
     /**
      * The values after a case. After the first accepted case of a run they are watched for up to {@link #lateMillis}, until they
-     * have moved and stay where they are: how long that took is how long every later case waits.
+     * have moved and stay where they are: how long that took is how long every later case waits. So is the first accepted case that
+     * moves nothing after others did.
      */
     private Readings readAfter(CaseState state, Readings before) {
-        RunState run = state.run; int requests = run.requests;
+        RunState run = state.run;
         long waited = Math.max(run.setup.waitMillis(), run.lateBy);
         pause(waited);
         Readings now = readValues(state, false);
-        int reads = run.requests - requests;
-        if (run.settled || lateMillis <= 0 || !now.success || !before.success || !state.through()
+        boolean quiet = run.settled && run.moved && !run.quietWatched && !differ(run, before, now);
+        if (run.settled && !quiet || lateMillis <= 0 || !now.success || !before.success || !state.through()
                 || run.scenario.rules().stream().noneMatch(rule -> rule.refuse() == null && (rule.changes() || rule.must().text()))) return now;
-        run.settled = true;
+        run.settled = true; run.quietWatched |= quiet;
+        return watch(state, before, now, waited);
+    }
+
+    /** Reads the values until they have moved and stay where they are, for up to {@link #lateMillis}. When they cannot be read again, the last ones stay and {@code cutShort} says why. */
+    private Readings watch(CaseState state, Readings before, Readings now, long waited) {
+        RunState run = state.run; state.watched = true; int problems = state.problems.size(), reads = valueReads(run);
         boolean moved = arrived(run, before, now); long late = waited;
-        for (long next = 250, spent = next; spent <= lateMillis && run.requests + reads <= run.setup.maxRequests(); next *= 2, spent += next) {
+        for (long next = 250, spent = next; spent <= lateMillis; next *= 2, spent += next) {
+            if (run.requests + reads > run.setup.maxRequests()) { state.cutShort = "the request limit left no room for it"; break; }
             run.progress.accept(new Progress(run.cases, run.requests, state.label + " · waiting for the values"));
             pause(next); waited += next;
-            Readings again = readValues(state, false);
-            if (!again.success) return again;
+            Readings again;
+            try { again = readValues(state, false); } catch (RequestLimit limit) { state.cutShort = "the request limit left no room for it"; break; }
+            if (!again.success) {
+                var failed = state.problems.subList(problems, state.problems.size()); state.cutShort = failed.isEmpty() ? "it could not be read again" : failed.getFirst(); failed.clear();
+                break;
+            }
             boolean same = !differ(run, now, again);
             now = again;
             if (same && moved) break;
@@ -340,7 +413,7 @@ public final class ScenarioRunner {
 
     /** The values once they stay the same; {@code now} itself when they do already, or cannot be read again. Money may reach two people at different times. */
     private Readings atRest(CaseState state, Readings now) {
-        RunState run = state.run; Readings last = now; int reads = Math.max(1, (int) ScenarioPlanner.valueReads(run.scenario, name -> planner.steps(name, run.setup).size()));
+        RunState run = state.run; Readings last = now; int reads = valueReads(run);
         for (long next = 500, spent = next; spent <= lateMillis && run.requests + reads <= run.setup.maxRequests(); next *= 2, spent += next) {
             pause(next);
             Readings again;
@@ -352,13 +425,16 @@ public final class ScenarioRunner {
         return last;
     }
 
+    /** Requests of one look at the values. */
+    private int valueReads(RunState run) { return Math.max(1, (int) ScenarioPlanner.valueReads(run.scenario, name -> planner.steps(name, run.setup).size())); }
+
     static boolean differ(RunState run, Readings a, Readings b) { return a.values.entrySet().stream().anyMatch(entry -> other(run, entry.getKey(), entry.getValue(), b.values.get(entry.getKey()))); }
 
     /** Whether one value is another now: by its number, or by its text where a rule compares that. */
-    private static boolean other(RunState run, ValueKey key, String from, String to) {
+    static boolean other(RunState run, ValueKey key, String from, String to) {
         if (from == null || to == null) return false;
         if (run.scenario.rules().stream().anyMatch(rule -> rule.refuse() == null && rule.must().text() && rule.value().stream().anyMatch(term -> term.call().equals(key.function) && term.get().equals(key.result)))) return !from.equals(to);
-        BigDecimal a = number(from), b = number(to);
+        BigDecimal a = run.number(key, from), b = run.number(key, to);
         return a != null && b != null && a.compareTo(b) != 0;
     }
 
@@ -392,7 +468,7 @@ public final class ScenarioRunner {
                 if (value == null || !why.isEmpty()) {
                     if (why.isEmpty() && called.problem.isBlank() && state.lastStatus > 0) why = ": the server answered " + state.lastAnswer.shown();
                     state.problems.add(read.function + "." + result + " could not be read" + why); success = false;
-                } else values.put(new ValueKey(read.function, read.args, read.who, result), value);
+                } else { values.put(new ValueKey(read.function, read.args, read.who, result), value); state.run.written(new ValueKey(read.function, read.args, read.who, result), value); }
             }
         }
         return new Readings(values, state.run.requests, success);
@@ -580,13 +656,13 @@ public final class ScenarioRunner {
         boolean lost = sessionLost(state, who, answers), room = state.run.requests + 2L * answers.size() <= state.run.setup.maxRequests() && state.run.mayDecide(decide, 2 * answers.size());
         if (lost && !room) state.notes.add("The calls at once were not sent again after a sign-in, because your limits leave no room for that");
         if (lost && room && signIn(state.run, who, person(state, who))) { // all were turned away, so all may go again
-            for (int k = 0; k < answers.size(); k++) record(state, decide, who, answers.get(k), true, " · at once " + rounds.get(k) + "/" + count);
+            for (int k = 0; k < answers.size(); k++) record(state, decide, who, answers.get(k), true, AT_ONCE + rounds.get(k) + "/" + count);
             state.notes.add("Signed in again as " + (who == Scenario.Who.OTHER ? "the other person" : "me") + " and sent the calls at once again, because the first ones answered " + answers.stream().flatMap(called -> called.records().stream()).map(record -> String.valueOf(record.responseStatusCode())).distinct().collect(java.util.stream.Collectors.joining(", ")));
             burst = new AtOnce(variables.size());
             int replaced = answers.size();
             answers = sendAtOnce(burst, decide, person(state, who), variables);
             for (int k = 0; k < replaced; k++) state.blockSent.removeLast(); // the answers below replace them
-            if (sessionLost(state, who, answers)) state.run.renewalFailed.put(who, "signing in again worked, but the answer stayed the same");
+            if (sessionLost(state, who, answers)) state.run.renewalFailed.put(who, STAYED);
         }
         if (first && !answers.isEmpty()) state.focus = state.sent.size();
         // One accepted call shows that the session worked at that very moment.
@@ -594,7 +670,7 @@ public final class ScenarioRunner {
         int answered = 0; Map<String, String> last = prepared.variables; boolean accepted = false;
         List<Integer> goOn = new ArrayList<>(); List<Map<String, String>> goOnWith = new ArrayList<>();
         for (int k = 0; k < answers.size(); k++) {
-            var called = record(state, decide, who, answers.get(k), true, " · at once " + rounds.get(k) + "/" + count);
+            var called = record(state, decide, who, answers.get(k), true, AT_ONCE + rounds.get(k) + "/" + count);
             cancelled |= cancelled(called);
             StepSent at = called.records().isEmpty() ? null : state.blockSent.getLast();
             Answer answer = at == null ? Answer.NOT_SENT : CaseJudge.effective(state.run, at);
@@ -605,7 +681,10 @@ public final class ScenarioRunner {
             accepted |= ok;
             if (called.problem().isBlank()) { goOn.add(rounds.get(k)); goOnWith.add(called.variables()); }
         }
-        if (cancelled) throw new Stopped();
+        if (cancelled) { state.open = (int) answers.stream().filter(called -> called.records().isEmpty()).count(); throw new Stopped(); }
+        List<Call> made = List.copyOf(state.calls.subList(state.calls.size() - answers.size(), state.calls.size()));
+        if (count > 1 && !made.isEmpty()) state.bursts.add(made);
+        usedTokens(state, steps.get(target), made);
         if (!burst.batch().isEmpty()) state.notes.add(burst.batch());
         if (!burst.separately().isEmpty()) {
             String warning = "The calls “at the same time” were sent one by one, close together, because " + burst.separately() + ". A narrow race may be missed.";
@@ -625,6 +704,25 @@ public final class ScenarioRunner {
     }
 
     /**
+     * Says when a race may have been stopped by the CSRF check alone: the calls of a burst carry the newest token of the session, and
+     * a server that takes a token once refuses all but one of them, whatever its payment code would have done.
+     */
+    private static void usedTokens(CaseState state, FlowStep step, List<Call> burst) {
+        List<Call> refused = burst.stream().filter(call -> call.decision.is(Answer.Meaning.REFUSED) && mayRefuseToken(call.at.record)).toList();
+        if (refused.isEmpty() || refused.stream().anyMatch(call -> usedToken(call.at.record) && state.run.reusedToken.contains(tokens(call.at.record, step))) || burst.stream().filter(call -> call.decision.is(Answer.Meaning.ACCEPTED)).count() > 1
+                || burst.stream().allMatch(call -> call.at == null || SessionCsrf.sentBefore(call.at.record.receivedResponse()).isEmpty())) return;
+        state.problems.add(refused.size() + " of " + burst.size() + " calls at once were refused with " + refused.getFirst().decision.shown() + ", but that proves nothing: their CSRF token had already been sent once, and some servers take a token only once. "
+                + "Let the flow read the token itself (an extract rule on the page, an inject rule on this step), so that every call sends its own");
+    }
+
+    private static final String AT_ONCE = " · at once ";
+    /** 409 names a conflict with the thing itself, so it is no token problem. */
+    private static boolean mayRefuseToken(StepExecutionRecord record) { return record.responseStatusCode() != 409 && ActorCsrf.mayRefuseToken(record.responseStatusCode()); }
+    private static boolean usedToken(StepExecutionRecord record) { return mayRefuseToken(record) && !SessionCsrf.sentBefore(record.receivedResponse()).isEmpty(); }
+    /** The server and the CSRF fields that were sent with a used token: what one accepted request shows about reuse holds for these. */
+    private static String tokens(StepExecutionRecord record, FlowStep step) { return origin(record, step) + " " + SessionCsrf.sentBefore(record.receivedResponse()); }
+
+    /**
      * One thread per round; {@link AtOnce} holds the finished requests until all are ready. An interrupt of this thread stops
      * them and waits at most 5 seconds.
      */
@@ -639,7 +737,7 @@ public final class ScenarioRunner {
                 Thread thread = new Thread(() -> {
                     try { ready.countDown(); gate.await(); answers[at] = burst.join(() -> caller.call(flow, profile, variables.get(at))); }
                     catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
-                    catch (RuntimeException failed) { answers[at] = new FlowCaller.Called(List.of(), variables.get(at), shortMessage(failed)); }
+                    catch (RuntimeException | Error failed) { answers[at] = new FlowCaller.Called(List.of(), variables.get(at), shortMessage(failed)); }
                 }, "corestra-scenario-together-" + (i + 1));
                 thread.setDaemon(true);
                 thread.start();
@@ -741,20 +839,35 @@ public final class ScenarioRunner {
         int from = state.answered.size();
         var called = record(state, flow, who, caller.call(flow, person(state, who), variables), blocks, suffix);
         if (cancelled(called)) throw new Stopped();
-        int lost = lostFrom(state.answered.subList(from, state.answered.size()), flow);
-        return lost < 0 ? called : signInAndGoOn(state, flow, who, called, lost, blocks, suffix);
+        List<StepSent> sent = state.answered.subList(from, state.answered.size());
+        int lost = lostFrom(sent, flow);
+        if (lost < 0) return called;
+        if (!mayHaveChanged(sent.subList(lost + 1, sent.size()), flow)) return signInAndGoOn(state, flow, who, called, lost, blocks, suffix);
+        StepSent gone = sent.get(lost); String cell = state.mutation == null ? "" : state.mutation.cell, step = who + CaseJudge.base(gone.record.stepId()) + cell;
+        boolean before = state.run.renewedFor.contains(step); // of a changed flow the change itself may be why, so that is tried once in a run
+        if (before && cell.isEmpty()) state.run.renewalFailed.putIfAbsent(who, STAYED);
+        boolean again = !before && signIn(state.run, who, person(state, who));
+        if (again) state.run.renewedFor.add(step);
+        state.problems.add("The session of " + (who == Scenario.Who.OTHER ? "the other person" : "me") + " was lost at " + gone.label + " (it answered " + gone.answer.shown() + "). A later request may have been carried out all the same, so nothing was sent again"
+                + (again ? "; signed in again for what comes next. Run this case again on its own" : before && !cell.isEmpty() ? "; signing in again was not tried: it did not help this change earlier in this run" : "; signing in again did not help: " + state.run.renewalFailed.get(who)));
+        return called;
     }
+    private static final String STAYED = "signing in again worked, but the answer stayed the same";
 
-    /** Position of the answer that lost the session when nothing was changed after it, else -1. */
+    /** Position of the answer that lost the session, else -1. */
     private static int lostFrom(List<StepSent> sent, FlowDefinition flow) {
         for (int i = 0; i < sent.size(); i++) {
             StepSent each = sent.get(i);
             if (!each.answer.is(Answer.Meaning.SESSION_LOST) && each.record.failureType() != dev.nquangit.corestra.flow.execution.ExecutionFailureType.SESSION_BINDING) continue;
-            boolean changed = sent.subList(i + 1, sent.size()).stream().anyMatch(later -> later.answer.is(Answer.Meaning.ACCEPTED)
-                    && flow.steps().stream().anyMatch(step -> step.id().equals(later.record.stepId()) && ScenarioPlanner.changesState(step)));
-            return changed || flow.steps().stream().noneMatch(step -> step.id().equals(each.record.stepId())) ? -1 : i;
+            return flow.steps().stream().noneMatch(step -> step.id().equals(each.record.stepId())) ? -1 : i;
         }
         return -1;
+    }
+
+    /** Whether one of these requests may have changed something, so that it must not be sent twice. */
+    private static boolean mayHaveChanged(List<StepSent> sent, FlowDefinition flow) {
+        return sent.stream().anyMatch(later -> !later.answer.is(Answer.Meaning.REFUSED) && !later.answer.is(Answer.Meaning.SESSION_LOST) && !later.answer.is(Answer.Meaning.NOT_SENT)
+                && flow.steps().stream().anyMatch(step -> step.id().equals(later.record.stepId()) && ScenarioPlanner.changesState(step)));
     }
 
     /**
@@ -773,8 +886,8 @@ public final class ScenarioRunner {
         int from = state.answered.size();
         var again = record(state, rest, who, caller.call(rest, profile, called.variables()), blocks, suffix);
         if (cancelled(again)) throw new Stopped();
-        if (lostFrom(state.answered.subList(from, state.answered.size()), rest) >= 0) run.renewalFailed.put(who, "signing in again worked, but the answer stayed the same");
-        state.notes.add("Signed in again as " + (who == Scenario.Who.OTHER ? "the other person" : "me") + " before " + gone.label + " (it answered " + gone.answer.shown() + "); that request was sent once more");
+        if (lostFrom(state.answered.subList(from, state.answered.size()), rest) >= 0) run.renewalFailed.put(who, STAYED);
+        state.notes.add("Signed in again as " + (who == Scenario.Who.OTHER ? "the other person" : "me") + " before " + gone.label + " (it answered " + gone.answer.shown() + "); " + (called.records().size() - lost > 1 ? "the flow was sent again from there" : "that request was sent once more"));
         List<StepExecutionRecord> records = new ArrayList<>(called.records().subList(0, lost)); records.addAll(again.records());
         return new FlowCaller.Called(List.copyOf(records), again.variables(), again.problem());
     }
@@ -832,13 +945,21 @@ public final class ScenarioRunner {
             if (answer.is(Answer.Meaning.SESSION_LOST) && called.records().subList(i + 1, called.records().size()).stream().anyMatch(later -> read(state, who, later).is(Answer.Meaning.ACCEPTED)
                     && flow.steps().stream().anyMatch(step -> step.id().equals(later.stepId()) && ScenarioPlanner.changesState(step)))) answer = answer.resolved(false);
             state.lastAnswer = answer; state.lastStatus = record.responseStatusCode();
-            String doubt = blocks && answer.is(Answer.Meaning.REFUSED) ? unproven(state.run, who, record) : "";
-            if (who == Scenario.Who.OTHER) { state.run.otherAsked = true; state.run.otherAccepted |= answer.is(Answer.Meaning.ACCEPTED); }
+            String doubt = blocks && answer.is(Answer.Meaning.REFUSED) ? unproven(state.run, who, record) : "", key = who + CaseJudge.base(record.stepId());
+            boolean alone = !suffix.contains(AT_ONCE); // the calls of a burst carry one token together: usedTokens() judges them
             FlowStep step = flow.steps().stream().filter(s -> s.id().equals(record.stepId())).findFirst().orElse(null);
+            String tokens = tokens(record, step);
+            if (answer.is(Answer.Meaning.ACCEPTED)) {
+                state.run.renewedFor.remove(key);
+                if (alone && !SessionCsrf.sentBefore(record.receivedResponse()).isEmpty() && step != null && ScenarioPlanner.changesState(step)) state.run.reusedToken.add(tokens); // a read is accepted with any token
+            }
+            else if (alone && blocks && doubt.isEmpty() && answer.is(Answer.Meaning.REFUSED) && usedToken(record) && !state.run.reusedToken.contains(tokens))
+                doubt = "its CSRF token had already been sent once, and some servers take a token only once. A flow that opens the page again before this request sends a new one";
+            if (who == Scenario.Who.OTHER) { state.run.otherAsked = true; state.run.otherAccepted |= answer.is(Answer.Meaning.ACCEPTED); }
             String label = step == null ? "request" : (flow.steps().indexOf(step) + 1) + " " + step.name() + suffix;
             state.sent.add(new ScenarioResult.Sent(label, who == Scenario.Who.OTHER ? "other" : "me", record.responseStatusCode(), cut(record.renderedRequest()), cut(record.receivedResponse()), record.errorMessage(), false, origin(record, step), record.responseStatusCode() > 0 ? answer.words() : "", record.startedAtEpochMillis(), Math.max(0, record.completedAtEpochMillis() - record.startedAtEpochMillis()), state.run.name(person(state, who))));
             StepSent known = new StepSent(record, who, label, answer);
-            if (!doubt.isEmpty()) state.problems.add(label + " was refused with " + answer.shown() + ", but that proves nothing: " + doubt);
+            if (!doubt.isEmpty()) (state.run.inNormal ? state.notes : state.problems).add(label + " was refused with " + answer.shown() + ", but that proves nothing: " + doubt);
             state.answered.add(known);
             if (blocks && (state.focus < 0 || !state.focusExact && state.mutation != null && record.stepId().equals(state.mutation.stepId))) {
                 state.focusExact = state.mutation != null && record.stepId().equals(state.mutation.stepId); state.focus = state.sent.size() - 1;
@@ -985,32 +1106,42 @@ public final class ScenarioRunner {
 
     /** The value read for a term, or null when it was not read. */
     static String value(Readings readings, Scenario.Rule rule, Scenario.Term term, Map<String, String> context) {
+        ValueKey key = keyOf(rule, term, context);
+        return key == null ? null : readings.values.get(key);
+    }
+    /** Which value a term reads; null when it is asked with something the case did not give (readValues says so). */
+    static ValueKey keyOf(Scenario.Rule rule, Scenario.Term term, Map<String, String> context) {
         Map<String, String> args = new LinkedHashMap<>();
         try { for (var e : rule.with().entrySet()) args.put(e.getKey(), ScenarioPlanner.render(e.getValue(), context)); }
-        catch (IllegalArgumentException missing) { return null; } // readValues has already said so
-        return readings.values.get(new ValueKey(term.call(), Map.copyOf(args), rule.person(term), term.get()));
+        catch (IllegalArgumentException missing) { return null; }
+        return new ValueKey(term.call(), Map.copyOf(args), rule.person(term), term.get());
     }
 
-    static BigDecimal sum(Scenario.Rule rule, Readings readings, Map<String, String> context, List<String> reasons) {
+    static BigDecimal sum(RunState run, Scenario.Rule rule, Readings readings, Map<String, String> context, List<String> reasons) {
         BigDecimal sum = BigDecimal.ZERO;
         for (Scenario.Term term : rule.value()) {
             String raw = value(readings, rule, term, context); if (raw == null) return null;
-            BigDecimal value = number(raw); if (value == null) { reasons.add(notANumber(term, raw)); return null; }
+            BigDecimal value = run.number(keyOf(rule, term, context), raw); if (value == null) { reasons.add(notANumber(term, raw)); return null; }
             BigDecimal times; try { times = term.times().isBlank() ? BigDecimal.ONE : number(ScenarioPlanner.render(term.times(), context)); } catch (IllegalArgumentException missing) { reasons.add(missing.getMessage()); return null; }
-            if (times == null) { reasons.add("Term times is not a number"); return null; } sum = sum.add(value.multiply(times));
+            if (times == null) { reasons.add("Term times is not a number"); return null; }
+            String factor = ScenarioPlanner.render(term.times(), context).strip();
+            if (ONE_DOT.matcher(factor).matches() && Boolean.TRUE.equals(run.dotsOf(rule, context))) { reasons.add("“" + factor + "” may mean " + plain(number(factor, true)) + " or " + plain(times) + ", because the values beside it group thousands with dots. Write " + plain(number(factor, true)) + " or " + plain(times)); return null; }
+            sum = sum.add(value.multiply(times));
         }
         return sum;
     }
 
-    static String text(Readings readings, Scenario.Rule rule, Map<String, String> context) {
+    static String text(RunState run, Readings readings, Scenario.Rule rule, Map<String, String> context) {
         List<String> values = new ArrayList<>();
-        for (var term : rule.value()) { String raw = value(readings, rule, term, context); if (raw != null) values.add(readAs(raw)); }
+        for (var term : rule.value()) { String raw = value(readings, rule, term, context); if (raw != null) values.add(readAs(raw, run.dotsOf(keyOf(rule, term, context)))); }
         return String.join(" + ", values);
     }
-    /** A value as the server wrote it, plus the number it was taken for when that is not obvious: "1.200 VND (read as 1.2)". */
-    public static String readAs(String raw) {
-        BigDecimal number = raw.strip().matches("[+-]?\\d+(\\.\\d+)?([eE][+-]?\\d+)?") ? null : number(raw);
-        return display(raw) + (number == null ? "" : " (read as " + plain(number) + ")");
+    /** A value as the server wrote it, plus the number it was taken for when that is not obvious: "1.200 VND (read as 1200)". */
+    public static String readAs(String raw) { return readAs(raw, null); }
+    private static String readAs(String raw, Boolean dots) {
+        String text = raw.strip();
+        BigDecimal number = text.matches("[+-]?\\d+(\\.\\d+)?([eE][+-]?\\d+)?") && !ONE_DOT.matcher(text).matches() ? null : number(raw, dots);
+        return number == null ? display(raw) : plain(number).equals(text) ? raw : raw + " (read as " + plain(number) + ")";
     }
     /** Numbers as people write them: a JSON number read as a double comes back as 5.0038E7. */
     static String display(String raw) {
@@ -1032,18 +1163,21 @@ public final class ScenarioRunner {
         return mixed ? out.toString() : out + (rule.value().isEmpty() || rule.person(rule.value().getFirst()) == Scenario.Who.ME ? " of me" : " of other");
     }
     /** The smallest step each value of the rule was seen in, added up: what rounding once on every side can cost. */
-    static BigDecimal unit(Scenario.Rule rule, Map<String, String> context, Readings... all) {
+    static BigDecimal unit(RunState run, Scenario.Rule rule, Map<String, String> context, Readings... all) {
         BigDecimal sum = BigDecimal.ZERO;
         for (Scenario.Term term : rule.value()) {
             int digits = 0;
-            for (Readings readings : all) { BigDecimal read = number(value(readings, rule, term, context)); if (read != null) digits = Math.max(digits, read.scale()); }
+            for (Readings readings : all) { BigDecimal read = run.number(keyOf(rule, term, context), value(readings, rule, term, context)); if (read != null) digits = Math.max(digits, read.scale()); }
             BigDecimal times = term.times().isBlank() ? BigDecimal.ONE : number(ScenarioPlanner.render(term.times(), context));
             sum = sum.add(BigDecimal.ONE.movePointLeft(digits).multiply(times.abs()));
         }
         return sum;
     }
     static String changed(Scenario.Rule rule, BigDecimal measured) { return !rule.changes() ? "ended at " + plain(measured) : measured.signum() == 0 ? "did not change" : "changed by " + signed(measured); }
-    private static String notANumber(Scenario.Term term, String raw) { return term.call() + "." + term.get() + " is not one number: '" + shorten(raw) + "'"; }
+    private static String notANumber(Scenario.Term term, String raw) {
+        return term.call() + "." + term.get() + (number(raw, true) == null ? " is not one number: '" + shorten(raw) + "'"
+                : " is “" + shorten(raw) + "”, and its dot may group thousands or start the decimals; let the function read a plain number" + (ONE_DOT.matcher(raw.strip()).matches() ? ". If it starts the decimals, write the limit with decimals too, such as -1.0 or -1.1250" : ""));
+    }
     private static String signed(BigDecimal value) { return value.signum() > 0 ? "+" + plain(value) : plain(value); }
     static String plain(BigDecimal value) { value = value.stripTrailingZeros(); return value.scale() < 0 ? value.setScale(0).toPlainString() : value.toPlainString(); }
     private static String shorten(String value) { value = value.replaceAll("\\s+", " ").strip(); return value.length() <= 60 ? value : value.substring(0, 59) + "…"; }
@@ -1106,8 +1240,8 @@ public final class ScenarioRunner {
     }
     private static final class Stopped extends RuntimeException { }
     static final class CaseState {
-        final RunState run; final Map<String, String> context; final Mutation mutation; final List<Integer> order; final String label; final List<String> problems = new ArrayList<>(), notes = new ArrayList<>(); final List<ScenarioResult.Sent> sent = new ArrayList<>(); final List<StepSent> blockSent = new ArrayList<>(); final List<ExpectedStep> blockExpected = new ArrayList<>(); Map<String, String> borrowed; int lastStatus, focus = -1; boolean stop, focusExact; /** A planned call was not made. */ boolean cut;
-        final List<Call> calls = new ArrayList<>(); /** Everything sent, value reads included. */ final List<StepSent> answered = new ArrayList<>(); Answer lastAnswer = Answer.NOT_SENT;
+        final RunState run; final Map<String, String> context; final Mutation mutation; final List<Integer> order; final String label; final List<String> problems = new ArrayList<>(), notes = new ArrayList<>(); final List<ScenarioResult.Sent> sent = new ArrayList<>(); final List<StepSent> blockSent = new ArrayList<>(); final List<ExpectedStep> blockExpected = new ArrayList<>(); Map<String, String> borrowed; int lastStatus, focus = -1; /** Calls of a stopped burst without an answer. */ int open; boolean stop, focusExact, /** The values were watched for as long as a late change may take. */ watched, /** A rule is broken by a value that did not move. */ standing; /** Why the values were not watched to the end, or null. */ String cutShort; /** A planned call was not made. */ boolean cut;
+        final List<Call> calls = new ArrayList<>(); /** Calls made at the same time, burst by burst. */ final List<List<Call>> bursts = new ArrayList<>(); /** Everything sent, value reads included. */ final List<StepSent> answered = new ArrayList<>(); Answer lastAnswer = Answer.NOT_SENT;
         CaseState(RunState run, Map<String, String> context, Variant variant, String label) { this.run = run; this.context = context; this.mutation = variant.mutation; this.order = variant.order; this.label = label; }
         /** The blocks of this case: of Every order only those in its sequence. */
         List<Scenario.Block> planned() { return planned(run.scenario.run()); }
@@ -1126,9 +1260,66 @@ public final class ScenarioRunner {
         void works(Scenario.Who who, long millis) { works.merge(who, System.nanoTime() + millis * 1_000_000, (a, b) -> a - b > 0 ? a : b); }
         boolean works(Scenario.Who who) { Long until = works.get(who); return until != null && until - System.nanoTime() > 0; }
         /** settled = the wait for late values is known ({@code lateBy}); moved = some accepted case has changed a value. */
+        /** Server and CSRF field whose token was accepted a second time by a request that changes something, so it is no one-time token. */
+        final Set<String> reusedToken = new HashSet<>();
         boolean inNormal, settled, moved, otherAsked, otherAccepted; long lateBy;
         /** Values that changed while nothing was sent. */
         final Set<ValueKey> restless = new HashSet<>();
+        /** What the readings of a value showed about its dots, by value ({@link ValueKey} without the person) and by "balance.money" for all its arguments. */
+        private final Map<Object, Dots> dots = new HashMap<>();
+        private static final class Dots {
+            /** Dots group thousands; dots start the decimals; "950.000" without a unit was seen; so was a whole number below 1000. */
+            boolean thousands, decimals, open, small;
+            Boolean known() { return thousands == decimals ? null : thousands; }
+            /** Whether a bare "950.000" can be neither: it was seen beside both styles, or beside "0" or "751", which both styles write. */
+            boolean unclear() { return thousands && decimals || known() == null && open && small; }
+        }
+        private static List<Object> places(ValueKey key) { return List.of(List.of(key.function, key.args, key.result), key.function + "." + key.result); }
+        void written(ValueKey key, String raw) {
+            String text = raw.strip(), name = key.function + "." + key.result; Boolean shown = dots(raw); boolean open = ONE_DOT.matcher(text).matches(), warned = false;
+            for (Object place : places(key)) {
+                Dots seen = dots.computeIfAbsent(place, ignored -> new Dots()); Boolean known = seen.known(); boolean unclear = seen.unclear();
+                seen.open |= open; seen.small |= text.matches("[+-]?\\d{1,3}");
+                seen.thousands |= Boolean.TRUE.equals(shown); seen.decimals |= Boolean.FALSE.equals(shown) || text.matches("[+-]?[1-9]\\d{3,}");
+                boolean news = seen.open && known == null && (Boolean.TRUE.equals(seen.known()) || !unclear && seen.unclear());
+                regrouped |= news;
+                if (news && cases > 0 && !warned) { warned = true; warnings.add(name + (Boolean.TRUE.equals(seen.known()) ? " writes" : " may write") + " thousands with dots, which showed only in case " + (cases + 1) + " (" + shorten(raw) + "); before it, a value such as 950.000 was read as 950. Run the earlier cases again"); }
+            }
+        }
+        BigDecimal number(ValueKey key, String raw) {
+            Boolean known = dotsOf(key);
+            return known == null && raw != null && key != null && ONE_DOT.matcher(raw.strip()).matches() && unclear(key) ? null : ScenarioRunner.number(raw, known);
+        }
+        private boolean unclear(ValueKey key) { return places(key).stream().map(dots::get).anyMatch(seen -> seen != null && seen.unclear()); }
+        /** Whether the dots of a value group thousands (true) or start the decimals (false); null when it has not shown, or both did. */
+        Boolean dotsOf(ValueKey key) {
+            if (key == null) return null;
+            for (Object place : places(key)) { Dots seen = dots.get(place); if (seen != null && (seen.thousands || seen.decimals && place instanceof List)) return seen.known(); } // decimals of another wallet say nothing about this one
+            return null;
+        }
+        /** A limit written with decimals (-1.0) says that a bare 950.125 beside it has decimals as well. */
+        void readsLikeItsLimit(Scenario.Rule rule, Map<String, String> context) {
+            if (rule.refuse() != null || rule.must().text() || rule.againstNormal()) return;
+            try { if (!Boolean.FALSE.equals(ScenarioRunner.dots(ScenarioPlanner.render(rule.than(), context)))) return; } catch (IllegalArgumentException missing) { return; } // the judge says so
+            for (Scenario.Term term : rule.value()) { ValueKey key = keyOf(rule, term, context); if (key != null) dots.computeIfAbsent(places(key).getFirst(), ignored -> new Dots()).decimals = true; }
+        }
+        /** The same for the money of a rule, which its limit is written like: -100.000. */
+        Boolean dotsOf(Scenario.Rule rule, Map<String, String> context) {
+            List<Boolean> all = rule.value().stream().map(term -> dotsOf(keyOf(rule, term, context))).toList();
+            return all.contains(true) ? Boolean.TRUE : all.contains(false) ? Boolean.FALSE : null;
+        }
+        BigDecimal limit(Scenario.Rule rule, String text, Map<String, String> context) { return ScenarioRunner.number(text, dotsOf(rule, context)); }
+        /** Cases that were accepted and moved nothing although others did, and when (nanoTime), while their change may still come. */
+        final Map<String, Long> quiet = new LinkedHashMap<>();
+        String quiet() {
+            List<String> all = List.copyOf(quiet.keySet()), last = all.subList(Math.max(0, all.size() - 3), all.size());
+            return "“" + String.join("” or “", last) + "”" + (all.size() > 3 ? " or one of " + (all.size() - 3) + " before them" : "");
+        }
+        boolean quietWatched;
+        /** What the normal run read, to measure it again once it shows how its numbers are written ({@code regrouped}). */
+        Readings normalBefore, normalAfter; Map<String, String> normalContext; boolean regrouped;
+        /** Person, step and change for which a sign-in was made without sending the step again; an unchanged one until it is accepted. */
+        final Set<String> renewedFor = new HashSet<>();
         /** Rules on a text that the unchanged flow itself does not keep, by position. */
         final Set<Integer> normalBreaks = new HashSet<>();
         /** The deciding steps (id, name) and how often each step was sent. */
@@ -1164,7 +1355,8 @@ public final class ScenarioRunner {
         }
         /** Only when the case had begun to act: reading values alone changes nothing. */
         void emitPartial(String why) {
-            if (current != null && !current.blockSent.isEmpty()) emitUnfinished(why + ", after " + current.blockSent.size() + (current.blockSent.size() == 1 ? " request" : " requests") + " of it; the server may have acted on them");
+            if (current != null && (!current.blockSent.isEmpty() || current.open > 0)) emitUnfinished(why + ", after " + current.blockSent.size() + (current.blockSent.size() == 1 ? " request" : " requests") + " of it"
+                    + (current.open > 0 ? " and with " + current.open + " more on their way, whose answers were not waited for" : "") + "; the server may have acted on them");
         }
         Summary end(End end, String note) {
             if (accepted == 0 && !refusals.isEmpty()) warnings.addFirst("Every call was refused (" + refusals.entrySet().stream().map(e -> e.getKey() + (e.getValue() > 1 ? " × " + e.getValue() : "")).collect(java.util.stream.Collectors.joining(", "))

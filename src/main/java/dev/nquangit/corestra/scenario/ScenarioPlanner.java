@@ -713,7 +713,7 @@ public final class ScenarioPlanner {
     static int whole(String text) { try { return Math.max(-1, new BigDecimal(text.strip()).intValueExact()); } catch (ArithmeticException | NumberFormatException other) { return -1; } }
 
     private static boolean hasTemplate(String text) { return text != null && TEMPLATE.matcher(text).find(); }
-    private static BigDecimal decimal(String text) { try { return new BigDecimal(text.strip()); } catch (Exception ignored) { return null; } }
+    private static BigDecimal decimal(String text) { return text == null ? null : ScenarioRunner.decimal(text); }
     private static String plain(BigDecimal value) { value = value.stripTrailingZeros(); return value.scale() < 0 ? value.setScale(0).toPlainString() : value.toPlainString(); }
     private static long saturatingMultiply(long a, long b) { if (a == 0 || b == 0) return 0; return a > Long.MAX_VALUE / b ? Long.MAX_VALUE : a * b; }
     private static List<String> distinct(List<String> values) { return List.copyOf(new LinkedHashSet<>(values)); }

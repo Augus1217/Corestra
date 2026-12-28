@@ -43,6 +43,8 @@ Mỗi dòng là một request gốc (mới nhất ở trên): method, URL, statu
 | `!` | Không gửi được (lý do ở tooltip và dòng chi tiết) |
 | `…` | Đang chờ |
 
+Host có [Answer rule](SCENARIOS.md#8-answer-rules-server-trả-200-nhưng-nghĩa-là-từ-chối) thì cạnh ký hiệu có thêm chữ cho biết server chấp nhận hay từ chối.
+
 **Không có verdict tự động** và không tạo Burp issue: `=` ở một user lẽ ra không được xem dữ liệu là chỗ bạn cần kiểm tra. Bộ lọc: host, actor, **Only same as original**. Chọn dòng để xem request/response gốc và của actor đang chọn cạnh nhau trong editor của Burp. Chuột phải: **Send to Repeater…** (bản gốc hoặc request của bất kỳ actor nào), **Send to Manual Testing…**, **Remove**, **Clear all**.
 
 Thanh trên cùng hiện số request đang chờ, đang chạy, đã gửi lại và đã bỏ; **Pause/Resume** tạm dừng (request vẫn nằm trong hàng đợi). Số trên icon = số dòng mới kể từ lần cuối bạn mở view.

@@ -463,6 +463,7 @@ public final class CorestraBootstrap {
             manualSaves.flush();
             accessSaves.flush();
         });
+        AtomicReference<dev.nquangit.corestra.ui.scenario.ScenariosPanel> scenarios = new AtomicReference<>(); // made below, before anything can be cleaned or imported
         ProjectPanel projectPanel = new ProjectPanel(controller, metadataRepo, projectSerializer,
                 settingsRepo, accessRepository, sessionProfileRepository, () -> {
                     accessUiController.ensureAnonymousProfiles(); // an imported provider may come without its own
@@ -471,19 +472,25 @@ public final class CorestraBootstrap {
                     authenticationPanel.refreshUi();
                     sessionHandlerPanel.refreshProfiles();
                     globalRetryPanel.reloadIfChanged();
+                    scenarios.get().projectChanged();
                 }, projectData, () -> {
                     if (accessUiController.isPlanRunning()) {
                         throw new IllegalStateException("Stop the active Access Testing plan before cleaning project data");
                     }
                     manualPanel.assertIdle();
+                    scenarios.get().assertIdle();
                     sessionHandlerPanel.requireSaved();
                 }, sessionSchedulerService);
-        projectPanel.configureCleanup(sessionManager::clearAllProfiles, manualPanel::clearWorkspace);
+        projectPanel.configureCleanup(sessionManager::clearAllProfiles, () -> {
+            manualPanel.clearWorkspace();
+            scenarios.get().clearProject();
+        });
         projectPanel.configureManualWorkspace(manualController, () -> {
             if (accessUiController.isPlanRunning()) {
                 throw new IllegalStateException("Stop the active Access Testing plan before importing project data");
             }
             manualPanel.assertIdle();
+            scenarios.get().assertIdle();
             sessionHandlerPanel.requireSaved();
         }, manualPanel::resetRuntimeExcept);
         registry.registerCloseable(projectPanel);
@@ -533,6 +540,7 @@ public final class CorestraBootstrap {
                             ? java.nio.file.Path.of(System.getProperty("user.home"), "Corestra", "scenarios") : java.nio.file.Path.of(folder);
                 },
                 folder -> api.persistence().preferences().setString(scenarioFolderPref, folder.toString()), api);
+        scenarios.set(scenariosPanel);
         scenariosPanel.setAnswerRules(answerRules);
         flowisePanel.setAnswerRules(answerRules);
         manualPanel.setAnswerRules(answerRules);

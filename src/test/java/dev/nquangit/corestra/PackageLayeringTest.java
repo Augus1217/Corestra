@@ -22,7 +22,7 @@ class PackageLayeringTest {
     private static final Path ROOT = Path.of("src/main/java/dev/nquangit/corestra");
     private static final List<String> SHARED = List.of("http", "flow", "variable", "auth", "session");
     private static final Pattern FEATURE_REFERENCE = Pattern.compile(
-            "\\bdev\\.nquangit\\.corestra\\.(access|manual|watch|intel|actions|ui)\\.");
+            "\\bdev\\.nquangit\\.corestra\\.(access|manual|scenario|watch|intel|actions|ui)\\.");
     private static final Pattern COMMENTS = Pattern.compile("/\\*.*?\\*/|//[^\\n]*", Pattern.DOTALL);
 
     @Test

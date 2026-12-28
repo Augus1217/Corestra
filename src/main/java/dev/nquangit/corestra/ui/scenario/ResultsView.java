@@ -24,6 +24,7 @@ import dev.nquangit.corestra.ui.component.StatusPill;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.WrapLayout;
 import dev.nquangit.corestra.ui.component.WrappedText;
 
 import javax.swing.BorderFactory;
@@ -41,7 +42,6 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Font;
 import java.util.ArrayList;
 import java.util.List;
@@ -325,24 +325,16 @@ final class ResultsView extends JPanel {
         filter.addChangeListener(ignored -> {
             refreshRows(false);
         });
-        JPanel left0 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3)), right0 = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 3));
-        left0.add(filter);
-        right0.add(when);
-        right0.add(save);
-        JPanel filters = new JPanel(new BorderLayout());
-        filters.add(left0, BorderLayout.WEST);
-        filters.add(right0, BorderLayout.EAST);
+        JPanel filters = new JPanel(new WrapLayout());
+        filters.add(filter);
+        filters.add(when);
+        filters.add(save);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setAutoCreateRowSorter(false);
-        table.setRowHeight(table.getFontMetrics(table.getFont()).getHeight() + 8);
-        table.getColumnModel().getColumn(0).setPreferredWidth(38);
-        table.getColumnModel().getColumn(0).setMaxWidth(56);
         table.getColumnModel().getColumn(1).setPreferredWidth(180);
-        int pill = new StatusPill(verdict(ScenarioResult.Verdict.PROVEN), UiPalette.Tone.BAD).getPreferredSize().width + 16; // the longest one is never cut
-        table.getColumnModel().getColumn(2).setMinWidth(pill);
-        table.getColumnModel().getColumn(2).setPreferredWidth(pill);
-        table.getColumnModel().getColumn(2).setMaxWidth(pill + 40);
         table.getColumnModel().getColumn(3).setPreferredWidth(300);
+        sizeTable();
+        table.addPropertyChangeListener("font", event -> sizeTable());
         table.getColumnModel().getColumn(2).setCellRenderer(StatusPill.renderer(value -> tone((ScenarioResult.Verdict) value),
                 value -> verdict((ScenarioResult.Verdict) value)));
         table.getSelectionModel().addListSelectionListener(event -> {
@@ -393,7 +385,7 @@ final class ResultsView extends JPanel {
         evidence.add(reasons);
         evidence.add(section("Values"));
         JScrollPane valueScroll = new JScrollPane(values);
-        valueScroll.setPreferredSize(new Dimension(250, 90));
+        valueScroll.setPreferredSize(new Dimension(250, values.getRowHeight() * 4)); // the header and three values
         valueScroll.setAlignmentX(Component.LEFT_ALIGNMENT);
         evidence.add(valueScroll);
         evidence.add(section("Requests"));
@@ -427,6 +419,21 @@ final class ResultsView extends JPanel {
         page.add(warnings, BorderLayout.NORTH);
         page.add(split, BorderLayout.CENTER);
         return page;
+    }
+
+    private void sizeTable() {
+        java.awt.FontMetrics metrics = table.getFontMetrics(table.getFont());
+        table.setRowHeight(metrics.getHeight() + 8);
+        javax.swing.table.TableColumn number = table.getColumnModel().getColumn(0), result = table.getColumnModel().getColumn(2);
+        int digit = metrics.charWidth('0');
+        number.setMaxWidth(digit * 6 + 14);
+        number.setPreferredWidth(digit * 4 + 14);
+        StatusPill longest = new StatusPill(verdict(ScenarioResult.Verdict.PROVEN), UiPalette.Tone.BAD);
+        longest.setFont(table.getFont());
+        int pill = longest.getPreferredSize().width + 16; // never cut
+        result.setMaxWidth(pill + 40);
+        result.setMinWidth(pill);
+        result.setPreferredWidth(pill);
     }
 
     private void selectNumber(Integer number, boolean scroll) {

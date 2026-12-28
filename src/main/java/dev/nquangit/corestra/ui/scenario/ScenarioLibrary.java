@@ -1,9 +1,12 @@
 package dev.nquangit.corestra.ui.scenario;
 
 import dev.nquangit.corestra.scenario.ScenarioFolder;
+import dev.nquangit.corestra.ui.component.FilterField;
 import dev.nquangit.corestra.ui.component.StatusPill;
+import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.WrapLayout;
 import dev.nquangit.corestra.util.UniqueLabels;
 
 import javax.swing.BorderFactory;
@@ -12,6 +15,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import java.awt.BorderLayout;
@@ -68,11 +72,19 @@ final class ScenarioLibrary {
         }
         @Override public void setFixedCellHeight(int height) { super.setFixedCellHeight(-1); } // group headings make rows differ in height
     };
+    /** Above the list, from {@link FilterField#FROM} scenarios on. */
+    final FilterField filter = new FilterField("Filter scenarios", list, text -> refilter());
+    private final java.awt.CardLayout cards = new java.awt.CardLayout();
+    private final JLabel filteredOut = new JLabel();
+    /** The list, or what to do when the filter hides all of it. */
+    final JPanel view = new JPanel(cards);
     private final Map<String, Outcome> outcomes = new HashMap<>();
     private Map<String, List<String>> missing = Map.of();
     private String running;
     private List<ScenarioFolder.Entry> entries = List.of();
     private ScenarioFolder.Entry current;
+    /** The scenario opened last; {@link #current} is null while its successor is still being read. */
+    private ScenarioFolder.Entry last;
     /** Names of the user's own scenarios as shown, unique; by file. */
     private Map<java.nio.file.Path, String> names = Map.of();
     private final Set<String> folded = new LinkedHashSet<>();
@@ -97,7 +109,32 @@ final class ScenarioLibrary {
         });
         key("RIGHT", () -> { if (list.getSelectedValue() instanceof Heading heading) fold(heading, false, true); });
         key("SPACE", this::toggleSelected);
+        filter.setVisible(false);
+        JScrollPane scroll = new JScrollPane(list);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        view.add(scroll, "rows");
+        view.add(filteredOut(filteredOut, filter), "filteredOut");
     }
+
+    /** What a list shows when its filter matches nothing. */
+    static JPanel filteredOut(JLabel hidden, FilterField field) {
+        javax.swing.JButton showAll = StyledButton.neutral("Show all");
+        showAll.addActionListener(event -> field.setText(""));
+        JPanel panel = new JPanel(new WrapLayout(java.awt.FlowLayout.CENTER, 8, 12));
+        panel.add(hidden);
+        panel.add(showAll);
+        return panel;
+    }
+
+    /** While the list is filtered every match is shown, and folding waits. */
+    boolean filtering() { return !filter.filter().isEmpty(); }
+
+    private boolean matches(ScenarioFolder.Entry entry) {
+        return Stream.of(names.getOrDefault(entry.path(), name(entry)), group(entry), entry.problem(), entry.scenario() == null ? "" : entry.scenario().about())
+                .anyMatch(text -> text.toLowerCase(java.util.Locale.ROOT).contains(filter.filter()));
+    }
+
+    private void refilter() { fill(); select(current); }
 
     private void key(String key, Runnable action) {
         list.getInputMap().put(javax.swing.KeyStroke.getKeyStroke(key), "corestra.group" + key);
@@ -136,24 +173,35 @@ final class ScenarioLibrary {
 
     /** @param stay the heading keeps the selection (keys); otherwise the open scenario gets it back */
     private void fold(Heading heading, boolean fold, boolean stay) {
+        if (filtering()) return;
         if (fold ? folded.add(heading.key()) : folded.remove(heading.key())) foldsChanged();
         select(stay ? headingOf(heading.key()) : current, stay); // with the mouse the view stays under the pointer
     }
 
     private void foldsChanged() { saveFolded.accept(String.join("\n", folded)); fill(); }
 
+    /** The same file, or the same template: a save gives a file a new entry, and two files can have one scenario id. */
+    static boolean same(ScenarioFolder.Entry a, ScenarioFolder.Entry b) {
+        return java.util.Objects.equals(a, b) || a != null && b != null && a.path() != null && a.path().equals(b.path());
+    }
+
     /** Fills the list and selects {@code current} (null = nothing) without opening it again. */
     void show(List<ScenarioFolder.Entry> entries, ScenarioFolder.Entry current) {
+        boolean seen = this.current != null && indexOf(this.current) >= 0;
         List<ScenarioFolder.Entry> own = entries.stream().filter(entry -> !entry.bundled()).toList();
         this.entries = Stream.concat(own.stream(), entries.stream().filter(ScenarioFolder.Entry::bundled)).toList();
         List<String> unique = UniqueLabels.of(own.stream().map(ScenarioLibrary::name).toList());
         names = new HashMap<>();
         for (int i = 0; i < own.size(); i++) names.put(own.get(i).path(), unique.get(i));
         // Another scenario was opened, so its group opens too; at the start the groups stay as the user left them.
-        boolean another = begun || this.current != null && current != null && !id(this.current).equals(id(current));
+        ScenarioFolder.Entry before = last;
+        boolean another = begun || before != null && current != null && !same(before, current)
+                && (!id(before).equals(id(current)) || entries.stream().anyMatch(entry -> same(entry, before))); // else it was only moved
         if (current != null && another && folded.remove(key(current))) saveFolded.accept(String.join("\n", folded));
-        if (current != null) begun = false;
+        if (current != null) { begun = false; last = current; }
         this.current = current;
+        filter.setVisible(this.entries.size() >= FilterField.FROM);
+        if (filtering() && (!filter.isVisible() || current != null && (another || seen) && !matches(current))) filter.setText(""); // never hides what was just opened or renamed
         fill();
         select(current);
     }
@@ -161,14 +209,20 @@ final class ScenarioLibrary {
     private void fill() {
         List<Object> rows = new ArrayList<>();
         String group = null;
-        for (ScenarioFolder.Entry entry : entries) {
+        boolean filtering = filtering();
+        List<ScenarioFolder.Entry> shown = filtering ? entries.stream().filter(this::matches).toList() : entries;
+        for (ScenarioFolder.Entry entry : shown) {
             String key = key(entry);
+            boolean closed = !filtering && folded.contains(key);
             if (!key.equals(group)) {
                 group = key;
-                rows.add(new Heading(key, group(entry), (int) entries.stream().filter(other -> key(other).equals(key)).count(), folded.contains(key)));
+                rows.add(new Heading(key, group(entry), (int) shown.stream().filter(other -> key(other).equals(key)).count(), closed));
             }
-            if (!folded.contains(key)) rows.add(entry);
+            if (!closed) rows.add(entry);
         }
+        filter.setCount(shown.size(), entries.size());
+        filteredOut.setText(entries.size() + " hidden by the filter");
+        cards.show(view, filtering && shown.isEmpty() ? "filteredOut" : "rows");
         if (rows.equals(Collections.list(model.elements()))) return;
         filling = true;
         try { model.clear(); model.addAll(rows); } finally { filling = false; }
@@ -179,11 +233,16 @@ final class ScenarioLibrary {
     private void select(Object row, boolean reveal) {
         filling = true;
         try {
-            int at = model.indexOf(row);
-            if (at < 0 && row instanceof ScenarioFolder.Entry entry) at = model.indexOf(headingOf(entry));
+            int at = row instanceof ScenarioFolder.Entry entry ? indexOf(entry) : model.indexOf(row);
+            if (at < 0 && !filtering() && row instanceof ScenarioFolder.Entry entry) at = model.indexOf(headingOf(entry));
             if (at < 0) list.clearSelection();
             else { list.setSelectedIndex(at); if (reveal) reveal(); }
         } finally { filling = false; }
+    }
+
+    private int indexOf(ScenarioFolder.Entry entry) {
+        for (int i = 0; i < model.size(); i++) if (model.get(i) instanceof ScenarioFolder.Entry each && same(each, entry)) return i;
+        return -1;
     }
 
     private void reveal() {
@@ -257,6 +316,7 @@ final class ScenarioLibrary {
         private final JLabel group = new JLabel();
         private final JLabel count = new JLabel();
         private final JPanel heading = new JPanel(new BorderLayout(6, 0));
+        private final JPanel facts = new JPanel(new BorderLayout(6, 0));
         private final JLabel picture = new JLabel();
         private final JLabel name = new JLabel();
         private final JLabel about = new JLabel();
@@ -272,7 +332,6 @@ final class ScenarioLibrary {
                     g.drawLine(0, getHeight() / 2, getWidth(), getHeight() / 2);
                 }
             }, BorderLayout.CENTER);
-            JPanel facts = new JPanel(new BorderLayout(6, 0));
             facts.setOpaque(false);
             facts.add(inside, BorderLayout.CENTER);
             facts.add(count, BorderLayout.EAST);
@@ -320,7 +379,13 @@ final class ScenarioLibrary {
                 inside.setFont(font);
                 inside.setVisible(missed != null);
                 if (missed != null) { inside.setText(missed.text()); inside.setTone(missed.tone()); }
-                setToolTipText(null);
+                java.awt.Insets edges = heading.getInsets();
+                int room = list.getWidth() - edges.left - edges.right - facts.getPreferredSize().width - 12; // both gaps of the heading
+                group.setPreferredSize(null);
+                Dimension whole = group.getPreferredSize();
+                boolean clipped = list.getWidth() > 0 && whole.width > room;
+                if (clipped) group.setPreferredSize(new Dimension(Math.max(0, room), whole.height));
+                setToolTipText(clipped ? Tooltips.text(row.title()) : null);
                 getAccessibleContext().setAccessibleName(row.title() + ", " + row.count() + (row.count() == 1 ? " scenario, " : " scenarios, ") + (row.folded() ? "folded" : "open")
                         + (missed == null ? "" : ", " + missed.text()));
                 return this;

@@ -73,5 +73,7 @@ class GettingStartedTest {
         assertEquals(HelpPages.TOPICS.size(), help.size());
         help.stream().filter(c -> c.label().equals("Help: Global Retry")).findFirst().orElseThrow().run().run();
         assertEquals("https://github.com/nquangit/Corestra/wiki/Global-Retry", opened.get());
+        help.stream().filter(c -> c.label().equals("Help: Scenarios and answer rules")).findFirst().orElseThrow().run().run();
+        assertEquals("https://github.com/nquangit/Corestra/wiki/Scenarios", opened.get());
     }
 }

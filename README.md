@@ -8,9 +8,13 @@ session handling and actor-isolated access-control testing.
   target rules, per-step auto triggers on live traffic.
 - **Manual Testing**: editable request templates with `{{var}}` placeholders, run as one or more actors (lanes) side
   by side, with breakpoints and response compare.
+- **Scenarios**: runs your flows in unusual ways (skip a step, send twice or at the same time, reuse a value, send as
+  another person, odd amounts) and checks a rule you state, such as "the balance must not grow". Scenarios are YAML files.
 - **Authentication**: Auth Providers (login/refresh/validate flows) and per-actor Auth Profiles; the **Session
   Handler** keeps sessions fresh on live Burp traffic (scoped injection, live extraction, re-login and resend).
 - **Access Testing**: authorization matrices across actors, setup/teardown, race runs, evaluation, evidence, findings.
+- **Answer rules** (Project): how to tell accepted from refused when a server answers `200` to everything; used by
+  Scenarios, Access Testing, Shadow replay and the run status of Flowise and Manual Testing.
 - **Rail views** (right edge): **Watch** (before/after state probes), **Global Retry** (resend rate-limited or failing
   responses), **Log** (what Corestra did and why), **Sessions** (quick switches). Ctrl+Alt+K opens the command palette.
 
@@ -23,7 +27,7 @@ Burp under **Extensions → Installed → Add** (type Java). Built against Monto
 
 - [Usage guide](USAGE.md): every screen and option.
 - [Wiki](https://github.com/nquangit/Corestra/wiki) ([Getting started](https://github.com/nquangit/Corestra/wiki/Getting-Started), [FAQ](https://github.com/nquangit/Corestra/wiki/FAQ)), in English and Vietnamese.
-- [guides/](guides/): feature guides in Vietnamese (Access Testing, Session Handler, Manual Testing, Global Retry, …).
+- [guides/](guides/): feature guides in Vietnamese (Access Testing, Session Handler, Manual Testing, [Scenarios](guides/SCENARIOS.md), Global Retry, …).
 
 ## Build
 

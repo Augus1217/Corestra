@@ -7,9 +7,11 @@ import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.ui.component.FormDialogs;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
+import dev.nquangit.corestra.ui.component.ShrinkingGridBagLayout;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.WrappedText;
 import dev.nquangit.corestra.util.UniqueLabels;
 
 import javax.swing.BorderFactory;
@@ -25,7 +27,6 @@ import javax.swing.SwingWorker;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
@@ -33,7 +34,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -41,15 +41,28 @@ import java.util.UUID;
 final class FunctionDialog {
     private FunctionDialog() { }
 
+    static Optional<ProjectFunction> show(Component parent, ProjectFunction current, Scenario.Fn required, ScenarioFlows source) {
+        return show(parent, current, required, source, "");
+    }
+
+    /** @param failed why {@code current} could not be stored a moment ago; blank = it was not tried */
     static Optional<ProjectFunction> show(Component parent, ProjectFunction current, Scenario.Fn required,
-                                          ScenarioFlows source) {
+                                          ScenarioFlows source, String failed) {
         List<FlowDefinition> flows = source.all();
         if (flows.isEmpty()) {
             MessageDialogs.showMessageDialog(parent, "Create a flow in Flowise or Manual Testing first.", "Function", javax.swing.JOptionPane.INFORMATION_MESSAGE);
             return Optional.empty();
         }
         Editor editor = new Editor(current, required, flows, source);
-        while (FormDialogs.showForm(parent, editor.panel, current == null ? "New function from a flow" : "Edit function",
+        if (!failed.isBlank()) {
+            WrappedText why = new WrappedText(failed, 600);
+            why.setForeground(UiPalette.Tone.BAD.foreground());
+            JPanel form = new JPanel(new BorderLayout(0, 7));
+            form.add(why, BorderLayout.NORTH);
+            form.add(editor.panel, BorderLayout.CENTER);
+            editor.shown = form;
+        }
+        while (FormDialogs.showForm(parent, editor.shown, current == null ? "New function from a flow" : "Edit function",
                 "scenario.projectFunction")) {
             String problem = editor.problem();
             if (problem != null) {
@@ -62,8 +75,9 @@ final class FunctionDialog {
         return Optional.empty();
     }
 
-    private static final class Editor {
+    static final class Editor {
         final JPanel panel = new JPanel(new BorderLayout(0, 7));
+        JPanel shown = panel;
         final JTextField name = new JTextField(28);
         final JComboBox<FlowItem> flow;
         final JPanel slots = new JPanel();
@@ -251,7 +265,7 @@ final class FunctionDialog {
             final ProjectFunction.Slot stored;
             final boolean required;
             JComboBox<FunctionSlots.Choice> combo;
-            JLabel preview;
+            WrappedText preview;
 
             Row(String name, ProjectFunction.Slot stored, boolean required) {
                 this.name = name;
@@ -260,20 +274,25 @@ final class FunctionDialog {
             }
 
             JPanel panel(List<FunctionSlots.Choice> options, List<Row> owner) {
-                JPanel row = new JPanel(new GridBagLayout());
+                JPanel row = new JPanel(new ShrinkingGridBagLayout()) {
+                    @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }
+                };
                 row.setAlignmentX(Component.LEFT_ALIGNMENT);
-                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 62));
                 JLabel nameLabel = new JLabel(name + (required ? " *" : ""));
+                nameLabel.setToolTipText(Tooltips.text(name));
+                java.awt.FontMetrics metrics = nameLabel.getFontMetrics(nameLabel.getFont());
+                int widest = java.util.stream.Stream.concat(params.stream(), returns.stream()).mapToInt(each -> metrics.stringWidth(each.name + " *")).max().orElse(0);
+                // One width for all names, so the boxes line up; a very long name leaves them half of the row.
+                nameLabel.setPreferredSize(new Dimension(Math.min(widest, metrics.charWidth('n') * 32) + 2, nameLabel.getPreferredSize().height));
                 combo = new JComboBox<>(new DefaultComboBoxModel<>(options.toArray(FunctionSlots.Choice[]::new)));
                 combo.setRenderer(new ChoiceRenderer());
                 FunctionSlots.Choice best = stored == null ? FunctionSlots.best(options, name)
                         : options.stream().filter(choice -> choice.slot().equals(stored)).findFirst().orElse(null);
                 combo.setSelectedItem(best);
-                preview = new JLabel(best != null ? best.preview() : !options.isEmpty() ? "Not connected"
+                preview = new WrappedText(best != null ? best.preview() : !options.isEmpty() ? "Not connected"
                         : owner == returns ? "Nothing to choose from: the flow has no saved response and extracts no variable. Run it once, or add an extract rule."
-                        : "Nothing to choose from: the flow has no field or variable to fill in.");
+                        : "Nothing to choose from: the flow has no field or variable to fill in.", 200);
                 preview.setForeground(best == null ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
-                preview.setToolTipText(Tooltips.text(preview.getText()));
                 combo.addActionListener(event -> {
                     FunctionSlots.Choice choice = choice();
                     preview.setText(choice == null ? "Not connected" : choice.preview());
@@ -282,11 +301,11 @@ final class FunctionDialog {
                 });
                 GridBagConstraints left = new GridBagConstraints();
                 left.gridx = 0; left.gridy = 0; left.gridheight = 2; left.anchor = GridBagConstraints.NORTHWEST;
-                left.insets = new Insets(4, 7, 4, 8); left.weightx = 0.28;
+                left.insets = new Insets(4, 7, 4, 8); left.weightx = 0;
                 row.add(nameLabel, left);
                 GridBagConstraints connect = new GridBagConstraints();
                 connect.gridx = 1; connect.gridy = 0; connect.fill = GridBagConstraints.HORIZONTAL;
-                connect.weightx = 0.72; connect.insets = new Insets(3, 0, 1, 3);
+                connect.weightx = 1; connect.insets = new Insets(3, 0, 1, 3);
                 row.add(combo, connect);
                 GridBagConstraints hint = new GridBagConstraints();
                 hint.gridx = 1; hint.gridy = 1; hint.fill = GridBagConstraints.HORIZONTAL;

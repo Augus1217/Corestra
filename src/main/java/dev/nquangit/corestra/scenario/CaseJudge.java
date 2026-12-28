@@ -211,15 +211,20 @@ final class CaseJudge {
 
     private void value(int i, Scenario.Rule rule, boolean through, boolean allRefused, boolean unclear) {
         if (rule.must().text()) { textRule(i, rule, through, allRefused, unclear); return; }
+        run.readsLikeItsLimit(rule, state.context);
         BigDecimal measured = measure(i, rule);
         if (measured == null) return;
         String label = valueLabel(rule, state.context), moved = label + " " + ScenarioRunner.changed(rule, measured);
         boolean change = rule.changes();
         BigDecimal limit;
         if (rule.againstNormal()) limit = run.normal.get(i);
-        else try { limit = number(ScenarioPlanner.render(rule.than(), state.context)); }
+        else try { limit = run.limit(rule, ScenarioPlanner.render(rule.than(), state.context), state.context); }
         catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return; }
-        if (limit == null) { unknown.add("Rule limit is not a number"); return; }
+        if (limit == null) { unknown.add(rule.againstNormal() ? "What the normal run changed could not be read as a number, so there is nothing to compare " + label + " with" : "The limit of " + label + " is not a number that can be read for certain (" + ScenarioPlanner.render(rule.than(), state.context) + ")"); return; }
+        if (!rule.againstNormal() && thousandTimesTooSmall(rule, limit)) {
+            unknown.add(label + " was read as less than 1000, because a dot in a number without a unit starts the decimals, but the limit is " + plain(limit) + ". If the dot groups thousands here, nothing was compared rightly: let the function read a plain number. If it does start the decimals, write the limit as " + plain(limit) + ".0");
+            return;
+        }
         boolean holds = rule.must().holds(measured, limit);
         String finding = moved + " (" + (rule.againstNormal() ? "normal run: " : "limit: " + rule.must().words + " ") + plain(limit) + times(rule, measured, limit) + ")";
         if (rule.againstNormal() && through && !holds && oneSide(rule, finding)) return;
@@ -227,10 +232,21 @@ final class CaseJudge {
 
         if (!applies(rule, through, allRefused)) notApplied(rule, finding, moved, holds, through, unclear);
         else if (rule.twoPeople() && differ(run, before, after)) between(rule, finding, measured, limit, holds);
+        else if (!holds && !change && measured.equals(endBefore(rule))) unknown.add(finding + "; it was already " + plain(measured) + " before this case, so the case does not show who did that. Use “Before each case” or a new object");
+        else if (!holds && change && measured.signum() == 0 && through && !run.moved) checks.add(finding + ". It has not changed in any accepted case so far, so it may also be the wrong value: check that a normal call changes it");
         else if (!holds) broken(rule, finding);
         else if (change && measured.signum() == 0 && through && !run.moved)
             unknown.add(label + " did not change, and it has not changed in any accepted case so far: it may be the wrong value, or the server needs more time (raise the wait under Limits)");
         else held.add(finding);
+    }
+
+    /** What an end value was before the case, or null. */
+    private BigDecimal endBefore(Scenario.Rule rule) { return sum(run, rule, before, state.context, new ArrayList<>()); }
+
+    /** Whether every reading looks like "950.000" without a unit while the limit is far above what that can be as a decimal. */
+    private boolean thousandTimesTooSmall(Scenario.Rule rule, BigDecimal limit) {
+        return limit.abs().compareTo(BigDecimal.valueOf(1000)) >= 0 && rule.value().stream().allMatch(term -> term.times().isBlank() && run.dotsOf(keyOf(rule, term, state.context)) == null
+                && java.util.stream.Stream.of(before, after).map(readings -> ScenarioRunner.value(readings, rule, term, state.context)).filter(java.util.Objects::nonNull).allMatch(raw -> ONE_DOT.matcher(raw.strip()).matches()));
     }
 
     /** What two people gained and lost together. While only one side moved, the other may be late: that is neither proof nor OK. */
@@ -238,17 +254,17 @@ final class CaseJudge {
         if (oneSide(rule, finding)) return;
         if (!holds) { broken(rule, finding); return; }
         BigDecimal fee = BigDecimal.ZERO;
-        if (!rule.fee().isBlank()) try { fee = number(ScenarioPlanner.render(rule.fee(), state.context)); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return; }
+        if (!rule.fee().isBlank()) try { fee = run.limit(rule, ScenarioPlanner.render(rule.fee(), state.context), state.context); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return; }
         if (fee == null) { unknown.add("The fee is not a number"); return; }
         BigDecimal lost = limit.min(BigDecimal.ZERO).subtract(measured); // a gain that is allowed but did not come is no loss
-        if (rule.must() == Scenario.Compare.AT_MOST && lost.compareTo(fee.abs().add(unit(rule, state.context, before, after))) > 0)
+        if (rule.must() == Scenario.Compare.AT_MOST && lost.compareTo(fee.abs().add(unit(run, rule, state.context, before, after))) > 0)
             checks.add(finding + ": " + plain(lost) + " was lost on the way, more than the fee" + (rule.fee().isBlank() ? " (none is filled in)" : " of " + plain(fee.abs())) + " and rounding explain");
         else held.add(finding);
     }
 
     /** Whether only one of two people had a change, which is then for a person to judge. */
     private boolean oneSide(Scenario.Rule rule, String finding) {
-        List<Scenario.Who> moved = rule.value().stream().filter(term -> { BigDecimal from = number(ScenarioRunner.value(before, rule, term, state.context)), to = number(ScenarioRunner.value(after, rule, term, state.context)); return from != null && to != null && from.compareTo(to) != 0; })
+        List<Scenario.Who> moved = rule.value().stream().filter(term -> { ValueKey key = keyOf(rule, term, state.context); BigDecimal from = run.number(key, ScenarioRunner.value(before, rule, term, state.context)), to = run.number(key, ScenarioRunner.value(after, rule, term, state.context)); return from != null && to != null && from.compareTo(to) != 0; })
                 .map(rule::person).distinct().toList();
         if (rule.twoPeople() && moved.size() == 1) { checks.add("Only " + (moved.getFirst() == Scenario.Who.ME ? "my" : "the other person's") + " value moved: " + finding + ". The other side may need more time (raise the wait under Limits), or the money went somewhere else"); return true; }
         return false;
@@ -327,6 +343,13 @@ final class CaseJudge {
 
     private void broken(Scenario.Rule rule, String finding) {
         if (run.restless.stream().anyMatch(key -> rule.value().stream().anyMatch(term -> key.reads(rule, term)))) { unknown.add(finding + ". This value also changed while nothing was sent, so the case proves nothing"); return; }
+        boolean moved = before.values().keySet().stream().filter(key -> rule.value().stream().anyMatch(term -> key.reads(rule, term))).anyMatch(key -> other(run, key, before.values().get(key), after.values().get(key)));
+        state.standing |= !moved;
+        if (moved && !run.quiet.isEmpty()) {
+            checks.add(finding + ". An earlier case, " + run.quiet() + ", was accepted without moving a value. If this server sometimes works with a delay, its change may show here: run this case again on its own");
+            return;
+        }
+        if (!moved && state.cutShort != null) { checks.add(finding + ". It was not watched to the end (" + state.cutShort + "), so its change may still come: run this case again"); return; }
         proofs.add(finding);
         state.notes.add("Seen once. If someone else uses these accounts, run this case again before you report it");
     }
@@ -440,20 +463,30 @@ final class CaseJudge {
         return one;
     }
 
+    /** Each burst on its own: one that was refused as a whole must not hide behind another. */
     private void atOnce() {
-        List<Call> burst = state.calls.stream().filter(call -> call.atOnce() > 1).toList();
+        for (List<Call> burst : state.bursts) atOnce(burst, state.bursts.size() > 1 ? "calls of " + burst.getFirst().block().call() + " at once" : "calls at once");
+    }
+
+    private void atOnce(List<Call> burst, String calls) {
         for (Answer.Meaning meaning : List.of(UNCLEAR, SESSION_LOST)) {
             List<Call> some = burst.stream().filter(call -> call.decision().is(meaning)).toList();
             if (some.isEmpty()) continue;
-            unknown.add(some.size() + " of " + burst.size() + " calls at once answered " + some.getFirst().decision().shown() + (meaning == UNCLEAR ? ", which says neither accepted nor refused" : ". " + sessionGone(some.getFirst().who())));
+            unknown.add(some.size() + " of " + burst.size() + " " + calls + " answered " + some.getFirst().decision().shown() + (meaning == UNCLEAR ? ", which says neither accepted nor refused" : ". " + sessionGone(some.getFirst().who())));
         }
         long accepted = burst.stream().filter(call -> call.decision().is(ACCEPTED)).count(), refused = burst.stream().filter(call -> call.decision().is(REFUSED)).count();
-        if (burst.isEmpty()) return;
-        String count = accepted + " of " + burst.size() + " calls at once were accepted";
+        String count = accepted + " of " + burst.size() + " " + calls + " were accepted";
+        if (refused == burst.size() && !mayBeRefused(burst)) { unknown.add("All " + refused + " " + calls + " were refused, so nothing shows whether more than one could be accepted. Check that the flow still works on its own, e.g. that nothing in it is used up"); return; }
         if (accepted > 1 && proofs.isEmpty()) {
             String values = String.join("; ", moves());
             checks.add(count + (values.isEmpty() ? "" : "; in total, " + values) + ". Safe replies and lost updates look the same here: check what each call really did, e.g. at the receiver");
         } else if (refused > 0 || accepted > 0) (proofs.isEmpty() ? held : state.notes).add(count + (refused > 0 ? ", " + refused + " were refused" : ""));
+    }
+
+    /** Whether the scenario itself has something to say when all of a burst is refused. */
+    private boolean mayBeRefused(List<Call> burst) {
+        return run.scenario.rules().stream().anyMatch(rule -> rule.refuse() != null && rule.refuse() == burst.getFirst().who() || rule.refuse() == null && rule.when() == Scenario.When.REFUSED)
+                || burst.stream().allMatch(call -> call.block() != null && call.block().allow() != null); // allowed() has counted them
     }
 
     private List<String> moves() {
@@ -465,10 +498,10 @@ final class CaseJudge {
     /** What a rule measures; null when it could not be read, which is then said. */
     private BigDecimal measure(int i, Scenario.Rule rule) {
         boolean end = !rule.changes();
-        BigDecimal from = sum(rule, before, state.context, end ? new ArrayList<>() : unknown), to = sum(rule, after, state.context, unknown);
+        BigDecimal from = sum(run, rule, before, state.context, end ? new ArrayList<>() : unknown), to = sum(run, rule, after, state.context, unknown);
         boolean total = rule.value().size() > 1 || !rule.value().getFirst().times().isBlank();
-        shown.add(new ScenarioResult.Value(valueLabel(rule, state.context), text(before, rule, state.context) + (total && from != null ? " → " + plain(from) : ""),
-                text(after, rule, state.context) + (total && to != null ? " → " + plain(to) : "")));
+        shown.add(new ScenarioResult.Value(valueLabel(rule, state.context), text(run, before, rule, state.context) + (total && from != null ? " → " + plain(from) : ""),
+                text(run, after, rule, state.context) + (total && to != null ? " → " + plain(to) : "")));
         if (to == null || !end && from == null) {
             notRead(rule);
             return null;
@@ -476,6 +509,17 @@ final class CaseJudge {
         BigDecimal measured = end ? to : to.subtract(from);
         measures.put(i, measured);
         return measured;
+    }
+
+    /** What the rules measure between two readings; without those that cannot be read. */
+    static Map<Integer, BigDecimal> measures(RunState run, Readings before, Readings after, Map<String, String> context) {
+        Map<Integer, BigDecimal> measures = new HashMap<>();
+        for (int i = 0; i < run.scenario.rules().size(); i++) {
+            Scenario.Rule rule = run.scenario.rules().get(i); if (rule.refuse() != null || rule.must().text()) continue;
+            BigDecimal to = sum(run, rule, after, context, new ArrayList<>()), from = rule.changes() ? sum(run, rule, before, context, new ArrayList<>()) : BigDecimal.ZERO;
+            if (to != null && from != null) measures.put(i, to.subtract(from));
+        }
+        return measures;
     }
 
     private void notRead(Scenario.Rule rule) {

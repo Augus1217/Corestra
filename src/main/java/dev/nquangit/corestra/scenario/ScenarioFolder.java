@@ -2,21 +2,27 @@ package dev.nquangit.corestra.scenario;
 
 import com.fasterxml.jackson.core.JsonLocation;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
+import com.fasterxml.jackson.dataformat.yaml.YAMLParser;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -65,11 +71,25 @@ public final class ScenarioFolder {
             } catch (Exception failed) { entries.add(new Entry(null, "Basic templates", null, oneLine(failed), 0)); }
         }
         if (Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
-            try (var paths = Files.walk(root, 3)) {
-                paths.filter(path -> !path.equals(root)).filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
-                        .filter(path -> !Files.isSymbolicLink(path)).filter(ScenarioFolder::yaml)
-                        .filter(path -> root.relativize(path.toAbsolutePath().normalize()).getNameCount() <= 3)
-                        .filter(path -> !hidden(root.relativize(path))).sorted().forEach(path -> entries.add(fileEntry(path)));
+            List<Path> files = new ArrayList<>();
+            try {
+                Files.walkFileTree(root, java.util.Set.of(), 3, new SimpleFileVisitor<>() {
+                    @Override public FileVisitResult preVisitDirectory(Path folder, BasicFileAttributes attributes) {
+                        return hidden(root.relativize(folder)) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                    }
+                    @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                        if (attributes.isRegularFile() && yaml(file) && !hidden(root.relativize(file))) files.add(file);
+                        return FileVisitResult.CONTINUE;
+                    }
+                    @Override public FileVisitResult visitFileFailed(Path path, IOException failed) { // one closed folder must not hide the others
+                        if (!hidden(root.relativize(path))) entries.add(new Entry(path, group(path), null, "It could not be read: " + (failed instanceof AccessDeniedException ? "access denied" : oneLine(failed)), 0));
+                        return FileVisitResult.CONTINUE;
+                    }
+                    @Override public FileVisitResult postVisitDirectory(Path folder, IOException failed) {
+                        return failed == null ? FileVisitResult.CONTINUE : visitFileFailed(folder, failed);
+                    }
+                });
+                files.stream().sorted().forEach(path -> entries.add(fileEntry(path)));
             } catch (IOException failed) {
                 entries.add(new Entry(root, "", null, oneLine(failed), 0));
             }
@@ -88,7 +108,6 @@ public final class ScenarioFolder {
     /** Saves a new scenario in {@code group} (blank = none), under a file name nothing else uses. */
     public Entry create(Scenario scenario, String group) throws IOException {
         Entry saved = save(null, scenario, false);
-        if (saved.scenario() == null) { delete(saved); throw new IOException("It could not be read back: " + saved.problem()); }
         return group.isBlank() ? saved : move(saved, group);
     }
 
@@ -107,9 +126,12 @@ public final class ScenarioFolder {
         cache.clear();
     }
 
-    /** Writes atomically. {@code previous} null = new file named after the scenario; throws {@link Changed} when the file is not the one read. */
+    /** Writes atomically, and never what could not be read back. {@code previous} null = new file named after the scenario; throws {@link Changed} when the file is not the one read. */
     public Entry save(Entry previous, Scenario scenario, boolean overwrite) throws IOException {
         Objects.requireNonNull(scenario, "scenario");
+        String output = write(scenario);
+        try { read(output); }
+        catch (IOException unreadable) { throw new IOException("It could not be read back: " + unreadable.getMessage(), unreadable); }
         Files.createDirectories(root);
         Path target;
         if (previous != null) {
@@ -126,7 +148,6 @@ public final class ScenarioFolder {
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !overwrite) throw new IOException("Scenario file already exists");
         }
         Files.createDirectories(target.getParent());
-        String output = write(scenario);
         Path temp = Files.createTempFile(target.getParent(), ".corestra-scenario-", ".tmp");
         try {
             Files.writeString(temp, output, StandardCharsets.UTF_8);
@@ -253,18 +274,13 @@ public final class ScenarioFolder {
         return text.length() > 80 ? text.substring(0, 80).replaceAll("-$", "") : text;
     }
 
+    /** Line of the first anchor, alias or merge key, 0 = none. What cannot be parsed is reported by the reading itself. */
     private static int anchorLine(String yaml) {
-        String[] lines = yaml.split("\\R", -1);
-        Pattern token = Pattern.compile("(^|[\\s:\\[,])([&*])[A-Za-z0-9_-]+(?=($|[\\s,}\\]]))|^\\s*<<\\s*:");
-        for (int i = 0; i < lines.length; i++) {
-            String line = lines[i]; boolean single = false, dbl = false; StringBuilder visible = new StringBuilder();
-            for (int p = 0; p < line.length(); p++) { char c = line.charAt(p);
-                if (c == '#' && !single && !dbl) break;
-                if (c == '\'' && !dbl) single = !single; else if (c == '"' && !single && (p == 0 || line.charAt(p - 1) != '\\')) dbl = !dbl;
-                visible.append(single || dbl ? ' ' : c);
-            }
-            if (token.matcher(visible).find()) return i + 1;
-        }
+        try (YAMLParser parser = (YAMLParser) YAML.getFactory().createParser(yaml)) {
+            while (parser.nextToken() != null)
+                if (parser.isCurrentAlias() || parser.getObjectId() != null || parser.currentToken() == JsonToken.FIELD_NAME && parser.currentName().equals("<<"))
+                    return parser.currentTokenLocation().getLineNr();
+        } catch (IOException invalid) { /* see above */ }
         return 0;
     }
 
