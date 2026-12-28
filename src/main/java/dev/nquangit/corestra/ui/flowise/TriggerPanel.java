@@ -689,7 +689,7 @@ public final class TriggerPanel extends JPanel implements UnsavedChanges {
             lc.gridy = fc.gridy = row++; panel.add(methodsLabel, lc); panel.add(methodPanel, fc);
             lc.gridy = fc.gridy = row++; panel.add(selectorLabel, lc); panel.add(selectorField, fc);
             lc.gridy = fc.gridy = row++; panel.add(patternLabel, lc); panel.add(patternField, fc);
-            JPanel flags = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 0, 0));
+            JPanel flags = new JPanel(new dev.nquangit.corestra.ui.component.WrapLayout(java.awt.FlowLayout.LEFT, 0, 0)); // a narrow drawer: the second switch goes below, never out of sight
             flags.setOpaque(false);
             flags.add(negateBox); flags.add(Box.createHorizontalStrut(12)); flags.add(ignoreCaseBox);
             lc.gridy = fc.gridy = row++; panel.add(flags, fc);

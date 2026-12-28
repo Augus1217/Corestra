@@ -806,7 +806,7 @@ final class TemplatesPanel extends JPanel implements AccessTabPanel {
             }
             raw.setText(rawRequest(method, path, headers, body));
             initialRaw = raw.getText();
-            JPanel flags = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            JPanel flags = new JPanel(new dev.nquangit.corestra.ui.component.WrapLayout(FlowLayout.LEFT, 6, 0));
             flags.add(operation);
             flags.add(stateChanging);
             flags.add(consumable);

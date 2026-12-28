@@ -6,7 +6,9 @@ import javax.swing.JCheckBox;
 import javax.swing.JTable;
 import javax.swing.table.DefaultTableModel;
 import java.awt.Component;
+import java.awt.Font;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,5 +51,29 @@ class SwitchCellsTest {
             assertFalse(table.isEditing());
             assertTrue(before != (Boolean) model.getValueAt(0, column));
         }
+    }
+
+    @Test
+    void aSwitchColumnIsNeverNarrowerThanItsSwitch() {
+        DefaultTableModel model = new DefaultTableModel(new Object[]{"On", "Add", "Name"}, 1) {
+            @Override public Class<?> getColumnClass(int column) { return column < 2 ? Boolean.class : String.class; }
+        };
+        JTable table = new JTable(model);
+        table.getColumnModel().getColumn(0).setMaxWidth(20); // set before
+        SwitchCells.install(table);
+        for (int size = 11; size <= 24; size++) {
+            table.setFont(new Font(Font.DIALOG, Font.PLAIN, size));
+            table.getColumnModel().getColumn(0).setMaxWidth(20); // and after
+            table.setSize(300, 100);
+            table.doLayout();
+            Component on = table.prepareRenderer(table.getCellRenderer(0, 0), 0, 0);
+            assertTrue(table.getColumnModel().getColumn(0).getWidth() >= on.getPreferredSize().width, "font " + size);
+        }
+        table.getColumnModel().getColumn(1).setMaxWidth(20);
+        assertEquals(20, table.getColumnModel().getColumn(1).getMaxWidth(), "other columns keep the width they are given");
+        model.setColumnIdentifiers(new Object[]{"Name", "Enabled"});
+        model.addRow(new Object[]{"x", true});
+        table.getColumnModel().getColumn(1).setMaxWidth(20);
+        assertTrue(table.getColumnModel().getColumn(1).getMinWidth() >= SwitchBox.width(table.getFont()), "columns made later too");
     }
 }
