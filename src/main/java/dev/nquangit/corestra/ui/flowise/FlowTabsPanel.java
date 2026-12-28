@@ -965,7 +965,7 @@ public final class FlowTabsPanel extends JTabbedPane {
     }
 
     /** What runs this flow by id: other flows, scenario tests, Auth Providers, standalone Session profiles, Matrix setup and teardown. Access targets keep their own copy; what is off is left out. */
-    List<String> usersOf(String flowId) {
+    public List<String> usersOf(String flowId) {
         List<String> users = new ArrayList<>();
         for (FlowDefinition other : controller.flows()) {
             if (other.id().equals(flowId)) continue;

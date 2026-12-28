@@ -1032,7 +1032,8 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     }
     private void deleteDraft(FlowDefinition flow) {
         var f = current(flow).orElse(null); if (f == null) return;
-        if (confirm.test("Delete manual flow ‘" + f.name() + "’ with its actors, variables and marks? This cannot be undone.", "Delete flow")) controller.removeFlow(f);
+        List<String> users = flowTabs.usersOf(f.id());
+        if (confirm.test("Delete manual flow ‘" + f.name() + "’ with its actors, variables and marks? This cannot be undone." + (users.isEmpty() ? "" : "\n\nStops working without it:\n• " + String.join("\n• ", users)), "Delete flow")) controller.removeFlow(f);
     }
     private void addRequest() {
         var f = controller.activeFlow(); if (f == null || !commitDisplayed(true)) return; f = controller.activeFlow();

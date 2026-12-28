@@ -445,6 +445,36 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
     }
 
+    /** The results of one flow are not those of the flow chosen since. */
+    @Test
+    void resultsOfOtherSettingsAreSaid() throws Exception {
+        MemoryProject project = new MemoryProject();
+        ScenariosPanel panel = threeTests(project);
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(TestList.find(panel.testsPage.rows(), "one"))));
+        until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
+        until(() -> !TestList.find(panel.testsPage.rows(), "one").detail().contains("changed since"));
+        project.functions.put("fn", new ProjectFunction("fn", "Act", "f", Map.of("amount", ProjectFunction.Slot.variable("amount")), Map.of()));
+        SwingUtilities.invokeAndWait(panel::projectChanged);
+        until(() -> TestList.find(panel.testsPage.rows(), "one").detail().endsWith("settings changed since"));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(TestList.find(panel.testsPage.rows(), "one"))));
+        until(() -> !panel.testsPage.running() && !TestList.find(panel.testsPage.rows(), "one").detail().contains("changed since"));
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
+    @Test
+    void aTestBeingDeletedDoesNotStart() throws Exception {
+        MemoryProject project = new MemoryProject();
+        ScenariosPanel panel = threeTests(project);
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.open("one"));
+        SwingUtilities.invokeAndWait(() -> { TestList.Row one = TestList.find(panel.testsPage.rows(), "one"); panel.testsPage.delete(one); panel.testsPage.startBatch(List.of(one)); });
+        until(() -> panel.testsPage.rows().size() == 2);
+        SwingUtilities.invokeAndWait(() -> { });
+        assertFalse(panel.testsPage.running());
+        assertFalse(project.tests.containsKey("one"));
+        assertTrue(project.runs.isEmpty());
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
     @Test
     void aFlowNamesItsTestsAndADeletedFunctionIsSaid() throws Exception {
         MemoryProject project = new MemoryProject();

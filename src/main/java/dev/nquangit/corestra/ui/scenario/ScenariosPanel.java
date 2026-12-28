@@ -143,6 +143,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     boolean libraryLoaded() { return libraryPage != null && libraryPage.loaded(); }
     void add(Scenario copy) { libraryPage.add(copy); }
     void keepCopy(Scenario now, Runnable after) { testsPage.keepCopy(now, after); }
+    boolean testing(String scenarioId) { return testsPage.testing(scenarioId); }
     void openFlowise() { openFlowise.run(); }
     void libraryChanged() { testsPage.libraryChanged(); }
     void functionRenamed(Scenario before, String oldName, String newName) { testsPage.functionRenamed(before, oldName, newName); }

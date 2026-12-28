@@ -113,13 +113,14 @@ public final class FunctionSlots {
         return parts.length == 0 ? "" : normalized(parts[parts.length - 1]);
     }
 
-    /** Other steps that send a value of the same name as it was captured: the server may go by theirs, and {@code slot} does not reach it. */
+    /** Later steps that send a value of the same name as it was captured: the server may go by theirs, and {@code slot} does not reach it. */
     static List<String> elsewhere(FlowDefinition flow, boolean manual, ProjectFunction.Slot slot) {
         if (slot == null || slot.isVariable()) return List.of();
         FlowDefinition effective = FlowStepEffective.materialize(flow);
+        List<String> order = effective.steps().stream().map(FlowStep::id).toList();
         Set<String> names = new LinkedHashSet<>();
         for (Choice choice : params(flow, manual)) {
-            if (choice.slot().isVariable() || choice.slot().stepId().equals(slot.stepId()) || !last(choice.slot().selector()).equals(last(slot.selector())) || choice.preview().contains("{{")) continue;
+            if (choice.slot().isVariable() || order.indexOf(choice.slot().stepId()) <= order.indexOf(slot.stepId()) || !last(choice.slot().selector()).equals(last(slot.selector())) || choice.preview().contains("{{")) continue;
             effective.steps().stream().filter(step -> step.id().equals(choice.slot().stepId()) && step.enabled() && step.injectRules().stream().noneMatch(rule -> rule.enabled()
                     && rule.target().name().equals(choice.slot().kind()) && last(rule.targetSelector()).equals(last(slot.selector())))).forEach(step -> names.add(step.name()));
         }

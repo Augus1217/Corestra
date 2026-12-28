@@ -53,7 +53,7 @@ public final class StoredScenarioProject implements ScenarioProject {
         Map<String, ProjectFunction> functions = new LinkedHashMap<>();
         Map<String, ScenarioTest> tests = new LinkedHashMap<>();
         if (raw != null && !raw.isBlank()) try {
-            Document document = document(JSON.readTree(raw));
+            Document document = document(JSON.readTree(raw), raw);
             if (document != null) {
                 document.functions().forEach(function -> { if (function != null && function.id() != null && !function.id().isBlank()) functions.put(function.id(), function); });
                 document.tests().forEach(test -> { if (test != null && !test.id().isBlank()) tests.put(test.id(), test); });
@@ -70,8 +70,8 @@ public final class StoredScenarioProject implements ScenarioProject {
         return content = new Content(raw, functions, tests);
     }
 
-    /** A scenario copy that this version cannot read (a newer Corestra wrote it) costs only that copy, not every test and function. */
-    private static Document document(JsonNode root) throws java.io.IOException {
+    /** A scenario copy that this version cannot read (a newer Corestra wrote it) costs only that copy, not every test and function; what was stored is set aside first. */
+    private Document document(JsonNode root, String raw) throws java.io.IOException {
         try { return JSON.treeToValue(root, Document.class); }
         catch (java.io.IOException unreadable) {
             boolean dropped = false;
@@ -79,11 +79,14 @@ public final class StoredScenarioProject implements ScenarioProject {
                 try { JSON.treeToValue(one.get("scenario"), Scenario.class); }
                 catch (java.io.IOException copy) {
                     one.remove("scenario"); dropped = true;
-                    CorestraLog.warn(CorestraLog.Area.SCENARIOS, WHAT, "A test lost the scenario copy it kept, because this version cannot read it. It uses the scenario of the library", CorestraLog.details("Scenario", one.path("scenarioId").asText(), "Problem", copy.getMessage()));
+                    CorestraLog.warn(CorestraLog.Area.SCENARIOS, WHAT, "A test lost the scenario copy it kept, because this version cannot read it. It uses the scenario of the library, if it is there. The original is under Project > Danger Zone > Recovered data", CorestraLog.details("Scenario", one.path("scenarioId").asText(), "Problem", copy.getMessage()));
                 }
             }
             if (!dropped) throw unreadable;
-            return JSON.treeToValue(root, Document.class);
+            Document rest = JSON.treeToValue(root, Document.class);
+            String aside = STORAGE_KEY + ".quarantine";
+            if (!raw.equals(data.getString(aside))) Quarantine.move(data, WHAT, null, aside, raw, unreadable); // the next save would be without the copy
+            return rest;
         }
     }
 

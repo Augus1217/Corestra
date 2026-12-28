@@ -112,7 +112,8 @@ class StoredScenarioProjectTest {
         assertEquals(null, again.test("1").orElseThrow().scenario());
         assertEquals("Swap", again.test("2").orElseThrow().scenario().name());
         assertEquals(1, again.functions().size());
-        assertTrue(!data.containsKey(StoredScenarioProject.STORAGE_KEY + ".quarantine"));
+        assertTrue(data.get(StoredScenarioProject.STORAGE_KEY + ".quarantine").contains("SOMEBODY"), "the next save is without the copy");
+        assertTrue(data.containsKey(StoredScenarioProject.STORAGE_KEY));
     }
 
     private static ScenarioTest test(String id, ScenarioSetup setup) { return new ScenarioTest(id, "scenario", null, setup); }

@@ -127,6 +127,12 @@ public final class ScenarioPlanner {
         return names.isEmpty() || judgedWithoutRule(scenario) || scenario.rules().stream().anyMatch(rule -> names.stream().noneMatch(name -> reads(rule, name))) ? names : List.of();
     }
 
+    /** Names something was chosen for that the scenario does not use any more, because its function was renamed or removed. */
+    public static List<String> noLongerAsked(Scenario scenario, ScenarioSetup setup) {
+        return setup.functions().entrySet().stream().filter(each -> each.getValue().functionId() != null && !each.getValue().functionId().isBlank() && scenario.functions().stream().noneMatch(fn -> fn.name().equals(each.getKey())))
+                .map(Map.Entry::getKey).sorted().toList();
+    }
+
     /** The scenario without the optional functions this setup leaves out, and without the rules that need them. */
     static Scenario used(Scenario scenario, ScenarioSetup setup) {
         List<String> out = leftOut(scenario, setup);
@@ -144,6 +150,8 @@ public final class ScenarioPlanner {
         ScenarioSetup setup = filled == null ? ScenarioSetup.empty() : filled;
         Scenario scenario = used(whole, setup);
         List<String> out = new ArrayList<>(problems(whole));
+        List<String> spare = leftOut(whole, setup), old = noLongerAsked(whole, setup);
+        if (!spare.isEmpty() && !old.isEmpty()) out.add("Choose a flow for " + spare.getFirst() + ", or “Do not use”: the scenario does not ask for " + String.join(" and ", old) + " any more"); // renamed, probably: its rules would go unchecked
         Map<String, String> inputs = inputValues(scenario, setup);
         long combinations = countVary(scenario.run(), inputs, out);
         long mutationCases = 0, orderCases = 0;
@@ -190,7 +198,7 @@ public final class ScenarioPlanner {
             FlowDefinition flow = before == null ? null : flows.apply(before.flowId()).orElse(null);
             if (before == null) out.add("The function to run before each case was deleted; choose another, or Nothing");
             else if (!before.params().isEmpty()) out.add("Before each case: " + before.name() + " has parameters, so it cannot run there");
-            else if (flow == null) out.add("Before each case: the flow of " + before.name() + " is missing");
+            else if (flow == null) out.add("Before each case: the flow of " + before.name() + " was deleted; choose another function, or Nothing");
             else if (!flow.enabled() || flow.steps().stream().noneMatch(FlowStep::enabled)) out.add("Before each case: the flow of " + before.name() + " is off");
             else if (!unfilled(flow, java.util.stream.Stream.empty()).isEmpty()) out.add("Before each case: " + unfilled(unfilled(flow, java.util.stream.Stream.empty())));
             else requests += saturatingMultiply(cases + 1, flow.steps().stream().filter(FlowStep::enabled).count());

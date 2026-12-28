@@ -268,6 +268,9 @@ class ScenarioCoreTest {
 
         assertTrue(new ScenarioPlanner(id -> java.util.Optional.empty(), id -> java.util.Optional.empty()).estimate(scenario, given).problems().contains("Choose another flow for spare: its function was deleted"), "deleted is not the same as not used");
 
+        ScenarioSetup renamed = ScenarioSetup.empty().withFunctions(Map.of("extra", new ScenarioSetup.Passed("fn", Map.of())));
+        assertTrue(new ScenarioPlanner(id -> java.util.Optional.empty(), id -> java.util.Optional.empty()).estimate(scenario, renamed).problems().contains("Choose a flow for spare, or “Do not use”: the scenario does not ask for extra any more"), "a renamed one is not left out unasked");
+
         Scenario alone = scenario.withRules(List.of(scenario.rules().getLast()));
         assertEquals(alone, ScenarioPlanner.used(alone, ScenarioSetup.empty()), "without a rule nothing could be concluded, so it is needed after all");
         Scenario called = scenario.withRun(List.of(Scenario.Block.call("spare", Scenario.Who.ME, Map.of())));

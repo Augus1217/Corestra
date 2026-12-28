@@ -11,8 +11,24 @@ import java.util.Map;
  *
  * @param at     when it ended, epoch milliseconds
  * @param before what was last known of each case before this run, by case label; empty after the first run
+ * @param used   {@link #settings} it ran with; blank = not known
  */
-public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<ScenarioResult> rows, Map<String, ScenarioResult.Verdict> before) {
+public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<ScenarioResult> rows, Map<String, ScenarioResult.Verdict> before, String used) {
+    public ScenarioRun(long at, ScenarioRunner.Summary summary, List<ScenarioResult> rows, Map<String, ScenarioResult.Verdict> before) { this(at, summary, rows, before, ""); }
+
+    /** What a result is about: whose sessions, which values, and which places of which flows. Limits and switched off changes only decide how much was tried. */
+    public static String settings(Scenario scenario, ScenarioSetup setup, java.util.function.Function<String, java.util.Optional<ProjectFunction>> functions) {
+        List<String> parts = new ArrayList<>(List.of(setup.me(), ScenarioPlanner.usesOther(scenario) ? setup.other() : ""));
+        for (Scenario.Input input : scenario.inputs()) parts.add(input.name() + "=" + setup.inputs().getOrDefault(input.name(), input.value()));
+        java.util.function.Function<String, String> places = id -> functions.apply(id).map(function -> function.flowId() + new java.util.TreeMap<>(function.params()) + new java.util.TreeMap<>(function.returns())).orElse("");
+        for (Scenario.Fn fn : scenario.functions()) {
+            ScenarioSetup.Passed passed = setup.functions().get(fn.name());
+            parts.add(fn.name() + "=" + (passed == null ? "" : places.apply(passed.functionId()) + new java.util.TreeMap<>(passed.names())));
+        }
+        parts.add(setup.before().isBlank() ? "" : places.apply(setup.before()));
+        return String.join("\n", parts);
+    }
+
     /** Starts the label of a case that was run once more by hand. */
     public static final String AGAIN = "Again: ";
     /** Characters of requests and responses stored with the project per scenario; findings come first. */
@@ -23,6 +39,7 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
     public ScenarioRun {
         rows = rows == null ? List.of() : List.copyOf(rows);
         before = before == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(before));
+        used = used == null ? "" : used;
         summary = summary == null ? new ScenarioRunner.Summary(ScenarioRunner.End.STOPPED, rows.size(), 0, "") : summary;
     }
 
@@ -48,14 +65,14 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
             if (!earlier(row)) reasons.add((finished == null ? EARLIER : UNFINISHED) + when);
             all.add(new ScenarioResult(++number, row.label(), row.cell(), row.verdict(), reasons, row.values(), row.sent(), row.focus()));
         }
-        return new ScenarioRun(at, summary, all, before);
+        return new ScenarioRun(at, summary, all, before, used);
     }
 
     /** The same run with one more reason to doubt it. */
     public ScenarioRun doubted(String why) {
         if (summary.warnings().contains(why)) return this;
         List<String> warnings = new ArrayList<>(summary.warnings()); warnings.add(why);
-        return new ScenarioRun(at, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), warnings), rows, before);
+        return new ScenarioRun(at, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), warnings), rows, before, used);
     }
 
     /** Whether the row comes from a run before the last one. */
@@ -97,10 +114,10 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
                 return sent;
             }).toList());
         }
-        return new ScenarioRun(at, summary, List.of(out), before);
+        return new ScenarioRun(at, summary, List.of(out), before, used);
     }
 
-    public ScenarioRun withoutTexts() { return new ScenarioRun(at, summary, rows.stream().map(row -> with(row, row.sent().stream().map(ScenarioRun::bare).toList())).toList(), before); }
+    public ScenarioRun withoutTexts() { return new ScenarioRun(at, summary, rows.stream().map(row -> with(row, row.sent().stream().map(ScenarioRun::bare).toList())).toList(), before, used); }
 
     public long textSize() { return rows.stream().flatMap(row -> row.sent().stream()).mapToLong(sent -> sent.request().length() + (long) sent.response().length()).sum(); }
 

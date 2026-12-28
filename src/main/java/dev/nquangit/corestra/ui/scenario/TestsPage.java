@@ -111,6 +111,8 @@ final class TestsPage extends JPanel {
     /** What the user chose, by page; absent = not chosen. */
     private final Map<View, Boolean> settingsShown = new java.util.EnumMap<>(View.class);
     private boolean moreShown;
+    /** Something was missing since the test was opened or run. */
+    private boolean openForMissing;
     /** By function: says that a value of the same name is in other steps too. */
     private final Map<String, JButton> elsewhere = new HashMap<>();
     private final JTextField waitMillis = new JTextField(5);
@@ -137,6 +139,7 @@ final class TestsPage extends JPanel {
     final FunctionsView functionsView;
     private final InlineMessage onlyCopy = new InlineMessage(UiPalette.Tone.WARN, "This scenario is not in the library. The test uses the copy it kept when it was last prepared, run or changed.", "Add to Library", () -> shell().add(scenario()));
     private final InlineMessage gone = new InlineMessage(UiPalette.Tone.BAD, "The scenario of this test is not in the library, and the test has no copy of it. Import its file, or choose the scenario folder it is in.", "Open Library", () -> shell().showLibrary(null));
+    private final InlineMessage changedSettings = new InlineMessage(UiPalette.Tone.INFO, "These results are from before the settings changed: other people, values, flows or places. Test again to judge what is set now.", null, null);
     private final InlineMessage changedSince = new InlineMessage(UiPalette.Tone.INFO, "The scenario changed since this run. Test again to judge with it as it is now.", null, null);
     private final InlineMessage notSaved = new InlineMessage(UiPalette.Tone.BAD, "", "Retry", this::saveAgain);
     /** The text fields of the setup, and what takes over the text typed in each. */
@@ -231,7 +234,7 @@ final class TestsPage extends JPanel {
         view.setSelected(View.PLAN);
         JPanel notes = new JPanel();
         notes.setLayout(new javax.swing.BoxLayout(notes, javax.swing.BoxLayout.Y_AXIS));
-        for (JComponent note : List.of(answerQuestion, onlyCopy, gone, changedSince, notSaved)) { note.setAlignmentX(LEFT_ALIGNMENT); notes.add(note); }
+        for (JComponent note : List.of(answerQuestion, onlyCopy, gone, changedSince, changedSettings, notSaved)) { note.setAlignmentX(LEFT_ALIGNMENT); notes.add(note); }
         JPanel top = new JPanel(new BorderLayout());
         top.add(head(), BorderLayout.NORTH);
         top.add(notes, BorderLayout.CENTER);
@@ -282,6 +285,14 @@ final class TestsPage extends JPanel {
     private boolean changedSinceRun(ScenarioTest each) {
         Scenario now = shell.scenario(each.scenarioId());
         return now != null && each.scenario() != null && kept.containsKey(each.id()) && !now.equals(each.scenario());
+    }
+
+    /** Whether the results on screen are about other people, values, flows or places than the ones chosen now. */
+    private boolean settingsChangedSinceRun(ScenarioTest each) {
+        ScenarioRun last = kept.get(each.id());
+        Scenario its = scenarioOf(each);
+        return last != null && its != null && !last.used().isEmpty() && !changedSinceRun(each)
+                && !last.used().equals(ScenarioRun.settings(its, test != null && test.id().equals(each.id()) ? setup : each.setup(), project::function));
     }
 
     /** The scenarios were read again, or one of them was edited. */
@@ -362,7 +373,7 @@ final class TestsPage extends JPanel {
         boolean now = running && tested.id().equals(each.test().id()), needs = !each.problems().isEmpty();
         String who = who(each, names);
         String detail = needs && !now ? each.problems().getFirst() + (each.problems().size() == 1 ? "" : " · " + (each.problems().size() - 1) + " more") : last == null ? who + " · " + each.cases() + (each.cases() == 1 ? " case, about " : " cases, about ") + each.requests() + " requests"
-                : who + " · " + last.summary().cases() + (last.summary().cases() == 1 ? " case · " : " cases · ") + when(last.at()) + (changedSinceRun(each.test()) ? " · scenario changed since" : "");
+                : who + " · " + last.summary().cases() + (last.summary().cases() == 1 ? " case · " : " cases · ") + when(last.at()) + (changedSinceRun(each.test()) ? " · scenario changed since" : settingsChangedSinceRun(each.test()) ? " · settings changed since" : "");
         GroupedList.Outcome pill = now ? new GroupedList.Outcome("Running", UiPalette.Tone.INFO)
                 : needs && last == null ? null // the whole line is for what is missing
                 : last == null ? new GroupedList.Outcome("Not run", UiPalette.Tone.MUTED) : outcome(last);
@@ -428,6 +439,7 @@ final class TestsPage extends JPanel {
         setupProblem = "";
         told.clear();
         estimate = CHECKING;
+        if (another) openForMissing = false;
         if (another) { // rows of another test would read as this one's
             ScenarioRun last = kept.get(next.id());
             if (last == null) results.clear(); else results.restore(scenario.name(), scenario.about(), last);
@@ -494,7 +506,7 @@ final class TestsPage extends JPanel {
                 SwingUtilities.invokeLater(() -> {
                     if (closed || made.tests().isEmpty()) return;
                     projectChanged();
-                    if (!running) { list.begun(); open(made.tests().getFirst().id()); }
+                    if (!running) flushThen(() -> { list.begun(); open(made.tests().getFirst().id()); });
                     int count = made.tests().size();
                     removed.offer(this, "Prepared " + (count == 1 ? "1 test" : count + " tests") + ". Nothing was sent", () -> takeBack(made.tests(),
                             made.functions().stream().filter(function -> !known.contains(function.id())).toList()));
@@ -506,13 +518,13 @@ final class TestsPage extends JPanel {
     /** Undo of {@link #prepare}: the tests go, and the functions made for them. What was changed or run since stays. */
     private void takeBack(List<ScenarioTest> made, List<ProjectFunction> functions) {
         if (running) { Toast.warn(this, "Not undone: a test is running. Stop it or wait, then delete the tests"); return; }
-        flushThen(() -> writeProject(() -> {
+        flushThen(() -> { Set<String> judged = Set.copyOf(kept.keySet()); writeProject(() -> {
             try {
                 long worked = 0;
                 for (ScenarioTest each : made) {
                     ScenarioTest now = project.test(each.id()).orElse(null);
                     if (now == null) continue;
-                    if (now.equals(each) && project.lastRun(each.id()).isEmpty()) project.deleteTest(each.id()); else worked++;
+                    if (now.equals(each) && !judged.contains(each.id()) && project.lastRun(each.id()).isEmpty()) project.deleteTest(each.id()); else worked++;
                 }
                 for (ProjectFunction each : functions) if (project.function(each.id()).filter(each::equals).isPresent() && project.tests().stream().noneMatch(test -> uses(test, each.id()))) project.deleteFunction(each.id());
                 long stay = worked;
@@ -521,7 +533,7 @@ final class TestsPage extends JPanel {
                     if (stay > 0) Toast.info(this, (stay == 1 ? "1 test stays, because it was" : stay + " tests stay, because they were") + " changed or run since. Delete " + (stay == 1 ? "it" : "them") + " from the list if you want");
                 });
             } catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { ioError("Could not undo", failure); projectChanged(); }); }
-        }));
+        }); });
     }
 
     private static boolean uses(ScenarioTest each, String functionId) {
@@ -530,7 +542,7 @@ final class TestsPage extends JPanel {
 
     private void duplicate() {
         ScenarioTest copy = new ScenarioTest(UUID.randomUUID().toString(), test.scenarioId(), scenarioOf(test), setup);
-        store(List.of(copy), "Could not duplicate the test", () -> { projectChanged(); list.begun(); open(copy.id()); });
+        store(List.of(copy), "Could not duplicate the test", () -> { projectChanged(); flushThen(() -> { list.begun(); open(copy.id()); }); });
     }
 
     private void store(List<ScenarioTest> changed, String problem, Runnable after) {
@@ -542,10 +554,14 @@ final class TestsPage extends JPanel {
         });
     }
 
+    /** Tests whose deletion is not stored yet: they do not start any more, or their results would bring them back. */
+    private final Set<String> deleting = new java.util.HashSet<>();
+
     /** The test and its results go; both can be taken back. */
     void delete(TestList.Row row) {
         if (running) return;
         String id = row.test().id();
+        deleting.add(id);
         boolean open = test != null && test.id().equals(id);
         if (open) { commitSetupFields(); setupSave.stop(); }
         ScenarioTest last = open ? asStored(test, setup) : row.test();
@@ -557,6 +573,7 @@ final class TestsPage extends JPanel {
                 ScenarioRun stored = project.lastRun(id).orElse(null);
                 project.deleteTest(id);
                 SwingUtilities.invokeLater(() -> {
+                    deleting.remove(id);
                     if (closed) return;
                     ScenarioRun result = kept.remove(id);
                     if (test != null && test.id().equals(id)) { if (next == null) openNone(); else open(next.id()); } // else another one was opened meanwhile
@@ -569,7 +586,7 @@ final class TestsPage extends JPanel {
                         } catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> ioError("Could not bring the test back", failure)); }
                     }));
                 });
-            } catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { ioError("Could not delete the test", failure); projectChanged(); }); }
+            } catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { deleting.remove(id); ioError("Could not delete the test", failure); projectChanged(); }); }
         });
     }
 
@@ -578,16 +595,26 @@ final class TestsPage extends JPanel {
         List<ScenarioTest> older = tests().stream().filter(each -> each.scenarioId().equals(now.id()) && !now.equals(each.scenario())).toList();
         if (older.isEmpty()) { after.run(); return; }
         store(older.stream().map(each -> each.withScenario(now)).toList(), "Could not keep the scenario with its tests, so it was not deleted", () -> {
-            for (ScenarioTest each : older) if (each.scenario() != null && kept.containsKey(each.id())) { // nothing else would say so once the file is gone
-                ScenarioRun doubted = kept.get(each.id()).doubted("The scenario was changed after this run. Test again to judge with it as it is now");
-                kept.put(each.id(), doubted);
-                storeRun(each.id(), doubted);
-                if (!running && test != null && test.id().equals(each.id())) results.restore(now.name(), now.about(), doubted);
-            }
-            projectChanged();
-            after.run();
+            List<String> judged = older.stream().filter(each -> each.scenario() != null).map(ScenarioTest::id).toList(); // nothing else would say so once the file is gone
+            writeProject(() -> {
+                try { for (String id : judged) { ScenarioRun stored = project.lastRun(id).orElse(null); if (stored != null) project.saveRun(id, stored.doubted(OLDER)); } } // the stored one: it may hold more than the one in memory
+                catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { projectChanged(); ioError("The scenario was not deleted, because the results of its tests could not be marked as older", failure); }); return; }
+                SwingUtilities.invokeLater(() -> {
+                    if (closed) return;
+                    for (String id : judged) if (kept.containsKey(id)) {
+                        kept.replace(id, kept.get(id).doubted(OLDER));
+                        if (!running && test != null && test.id().equals(id)) results.restore(now.name(), now.about(), kept.get(id));
+                    }
+                    projectChanged();
+                    after.run();
+                });
+            });
         });
     }
+    private static final String OLDER = "The scenario was changed after this run. Test again to judge with it as it is now";
+
+    /** Whether a run judges by this scenario right now. */
+    boolean testing(String scenarioId) { return running && tested.scenarioId().equals(scenarioId); }
 
     /** What stops working without this flow, for the question before it is deleted. */
     List<String> testsOfFlow(String flowId) {
@@ -748,8 +775,9 @@ final class TestsPage extends JPanel {
     /** Folds what is set for a test: all of it beside the results, unless something is missing; what is rarely changed everywhere. */
     private void updateSettings() {
         boolean missing = estimate != CHECKING && !estimate.problems().isEmpty();
-        boolean shown = settingsShown.getOrDefault(view.getSelected(), view.getSelected() != View.RESULTS || missing);
-        boolean resetGone = !setup.before().isBlank() && project.function(setup.before()).isEmpty(), rarely = moreShown || resetGone;
+        openForMissing |= missing; // and stays open: the user is at work in it
+        moreShown |= missing && estimate.problems().stream().anyMatch(problem -> problem.contains("before each case") || problem.startsWith("Before each case") || problem.endsWith("clear the limit"));
+        boolean shown = settingsShown.getOrDefault(view.getSelected(), view.getSelected() != View.RESULTS || openForMissing), rarely = moreShown;
         String limits = "stops after " + setup.maxRequests() + " requests";
         String values = scenario.inputs().stream().map(input -> input.name() + " " + setup.inputs().getOrDefault(input.name(), input.value())).collect(Collectors.joining(", "));
         settings.setText(shown ? "▾ Settings" : "▸ Settings · " + String.join(" · ", java.util.stream.Stream.of("run as " + (setup.me().isBlank() ? "captured" : me.getSelectedItem()) + (ScenarioPlanner.usesOther(scenario) ? " ↔ " + other.getSelectedItem() : ""),
@@ -835,7 +863,9 @@ final class TestsPage extends JPanel {
         content.add(button);
         setupControls.add(button);
         if (!open.isEmpty()) { // the flow is chosen, but not where these values are in it
-            JButton set = StyledButton.neutral("Choose where " + String.join(" and ", open) + (open.size() == 1 ? " is…" : " are…"));
+            List<String> to = open.stream().filter(fn.params()::contains).toList(), from = open.stream().filter(name -> !to.contains(name)).toList();
+            JButton set = StyledButton.neutral("Choose where " + String.join(", and where ", java.util.stream.Stream.of(to.isEmpty() ? "" : String.join(" and ", to) + (to.size() == 1 ? " goes" : " go"),
+                    from.isEmpty() ? "" : String.join(" and ", from) + (from.size() == 1 ? " is read" : " are read")).filter(part -> !part.isEmpty()).toList()) + "…");
             set.addActionListener(event -> placeValues(fn, bound));
             content.add(set);
             setupControls.add(set);
@@ -890,9 +920,12 @@ final class TestsPage extends JPanel {
     }
 
     /** Asks where the values of a function go. Other tests may use the same function: a place they rely on only changes there when the user says so. */
-    private void placeValues(Scenario.Fn required, ProjectFunction current) {
-        ProjectFunction before = functionsView.latest(current);
-        FunctionDialog.show(this, before, required, flows).ifPresent(function -> {
+    private void placeValues(Scenario.Fn required, ProjectFunction current) { placeValues(required, current, ""); }
+    private void placeValues(Scenario.Fn required, ProjectFunction current, String failed) {
+        ProjectFunction shown = functionsView.latest(current);
+        FunctionDialog.show(this, failed.isEmpty() ? shown : current, required, flows, failed).ifPresent(function -> {
+            ProjectFunction before = project.function(function.id()).orElse(null);
+            if (before == null) { storeAndBind(required, function); return; }
             List<String> others = tests().stream().filter(each -> !each.id().equals(test.id()) && uses(each, function.id())).map(this::nameOf).toList();
             boolean same = before.flowId().equals(function.flowId()) && function.params().entrySet().containsAll(before.params().entrySet()) && function.returns().entrySet().containsAll(before.returns().entrySet());
             if (others.isEmpty() || same) { storeAndBind(required, function); return; }
@@ -1037,7 +1070,7 @@ final class TestsPage extends JPanel {
         }
         if (current != null) options.add(new ChooserPopup.Option("Where its values go…", current.name(), false, true,
                 () -> placeValues(required, current)).inGroup("Actions"));
-        if (setup.functions().containsKey(required.name())) options.add(new ChooserPopup.Option(required.optional() ? "Do not use" : "Clear", required.optional() ? "Rules that need it are not checked" : "Choose nothing for now", false, true,
+        if (setup.functions().containsKey(required.name()) || !ScenarioPlanner.noLongerAsked(scenario, setup).isEmpty()) options.add(new ChooserPopup.Option(required.optional() ? "Do not use" : "Clear", required.optional() ? "Rules that need it are not checked" : "Choose nothing for now", false, true,
                 () -> clearBinding(required.name())).inGroup("Actions"));
         ChooserPopup.show(anchor, "Choose a flow for " + required.name(), required.about().isBlank() ? required.signature() : required.about(), options);
     }
@@ -1053,7 +1086,7 @@ final class TestsPage extends JPanel {
             SwingUtilities.invokeLater(() -> {
                 if (closed || running || test == null || !test.id().equals(id)) return;
                 boolean complete = made.params().keySet().containsAll(required.params()) && made.returns().keySet().containsAll(required.returns());
-                if (complete) storeAndBind(required, made); else FunctionDialog.show(this, made, required, flows).ifPresent(function -> storeAndBind(required, function));
+                if (complete) storeAndBind(required, made); else placeValues(required, made);
             });
         });
     }
@@ -1062,6 +1095,7 @@ final class TestsPage extends JPanel {
         commitSetupFields();
         String before = FlowFit.flowOf(scenario, setup, project.functions());
         Map<String, ScenarioSetup.Passed> bindings = new LinkedHashMap<>(setup.functions());
+        bindings.keySet().removeAll(ScenarioPlanner.noLongerAsked(scenario, setup));
         bindings.put(required.name(), passed);
         ScenarioSetup next = setup.withFunctions(bindings);
         if (required.name().equals(FlowFit.subject(scenario)) && !function.flowId().equals(before)) { // other steps: what was switched off means nothing there
@@ -1080,7 +1114,7 @@ final class TestsPage extends JPanel {
     private void pick(Scenario.Fn required, ProjectFunction chosen) {
         ProjectFunction function = functionsView.latest(chosen);
         if (function.params().size() >= required.params().size() && function.returns().size() >= required.returns().size()) bind(required, function);
-        else FunctionDialog.show(this, function, required, flows).ifPresent(completed -> storeAndBind(required, completed));
+        else placeValues(required, function);
     }
 
     void storeAndBind(Scenario.Fn required, ProjectFunction function) {
@@ -1088,7 +1122,7 @@ final class TestsPage extends JPanel {
         functionsView.store(function, failure -> {
             if (failure != null) {
                 ioError("Could not store the function “" + function.name() + "”", failure);
-                FunctionDialog.show(this, function, required, flows, "Not stored: " + ScenariosPanel.message(failure)).ifPresent(again -> storeAndBind(required, again));
+                placeValues(required, function, "Not stored: " + ScenariosPanel.message(failure));
             } else if (test != null && test.id().equals(id) && !running) bind(required, function);
             else Toast.info(this, "Stored the function “" + function.name() + "”. It is not chosen for " + required.name() + " yet"); // the user went on meanwhile
         });
@@ -1158,6 +1192,7 @@ final class TestsPage extends JPanel {
     private void clearBinding(String name) {
         commitSetupFields();
         Map<String, ScenarioSetup.Passed> bindings = new LinkedHashMap<>(setup.functions());
+        bindings.keySet().removeAll(ScenarioPlanner.noLongerAsked(scenario, setup));
         bindings.remove(name);
         changeSetup(setup.withFunctions(bindings));
         rebuildSetup();
@@ -1263,6 +1298,7 @@ final class TestsPage extends JPanel {
         onlyCopy.setVisible(test != null && known && shell.libraryLoaded() && shell.scenario(scenario.id()) == null);
         gone.setVisible(test != null && !known && shell.libraryLoaded());
         changedSince.setVisible(!running && test != null && changedSinceRun(test));
+        changedSettings.setVisible(!running && test != null && settingsChangedSinceRun(test));
         decidingLabel.setText("or when " + (estimate.deciding().size() == 1 ? estimate.deciding().keySet().iterator().next() : "a step that decides") + " was sent");
         setupControls.forEach(component -> component.setEnabled(!running));
         updateStatus();
@@ -1301,9 +1337,13 @@ final class TestsPage extends JPanel {
         if (running) stopRun(); else flushThen(() -> testNow(null));
     }
 
+    /** What the run under way is about. */
+    private String usedNow = "";
+
     /** The estimate on screen may be older than a value committed by this very click. */
     private void testNow(String only) {
         if (functionsView.trying()) { Toast.warn(this, "A function is being tried; wait for it or stop it"); return; }
+        if (test == null || deleting.contains(test.id())) { Toast.warn(this, "This test is being deleted"); return; }
         estimate = estimateNow();
         updateActions();
         if (estimate.problems().isEmpty()) startRun(only); else Toast.warn(this, estimate.problems().getFirst());
@@ -1321,6 +1361,8 @@ final class TestsPage extends JPanel {
         Scenario snapshot = scenario;
         ScenarioSetup setupSnapshot = setup;
         running = true;
+        openForMissing = false;
+        usedNow = ScenarioRun.settings(snapshot, setupSnapshot, project::function);
         if (only == null || test.scenario() == null) test = test.withScenario(snapshot); // the results are judged by this one
         tested = test;
         ScenarioTest judgedBy = tested.withSetup(setup);
@@ -1435,15 +1477,17 @@ final class TestsPage extends JPanel {
 
     /** The run as it is kept: one that ended early keeps the earlier rows of the cases it did not reach. */
     private ScenarioRun ended(ScenarioRunner.Summary summary, long now) {
-        ScenarioRun run = new ScenarioRun(now, summary, results.rows(), results.before());
+        ScenarioRun partOf = runningOnly == null ? null : kept.get(tested.id()); // most rows are still those of that run
+        ScenarioRun run = new ScenarioRun(now, summary, results.rows(), results.before(), partOf == null ? usedNow : partOf.used());
         if (runningOnly != null || summary.end() == ScenarioRunner.End.DONE || earlier == null) return run;
-        ScenarioRun whole = run.over(earlier, java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(earlier.at()).atZone(java.time.ZoneId.systemDefault())));
+        ScenarioRun whole = run.over(earlier, java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(earlier.at()).atZone(java.time.ZoneId.systemDefault()))
+                + (earlier.used().equals(usedNow) ? "" : ", with other settings"));
         int left = whole.rows().size() - run.rows().size();
         if (left == 0) return run;
         List<String> said = new ArrayList<>(summary.warnings());
         said.add("This run did not reach " + left + (left == 1 ? " case; its row is" : " cases; their rows are") + " from an earlier run");
         results.replaceRows(whole.rows());
-        return new ScenarioRun(now, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), said), whole.rows(), run.before());
+        return new ScenarioRun(now, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), said), whole.rows(), run.before(), run.used());
     }
 
     private static long count(List<ScenarioResult> rows, ScenarioResult.Verdict verdict) { return rows.stream().filter(row -> row.verdict() == verdict).count(); }
@@ -1515,7 +1559,7 @@ final class TestsPage extends JPanel {
         while (!batch.stopped && !batch.waiting.isEmpty()) {
             TestList.Row next = batch.waiting.poll();
             batch.started++;
-            if (!next.test().id().equals(test == null ? "" : test.id()) && !open(next.test().id())) { batch.skipped.add(next.name() + " (deleted)"); continue; }
+            if (deleting.contains(next.test().id()) || !next.test().id().equals(test == null ? "" : test.id()) && !open(next.test().id())) { batch.skipped.add(next.name() + " (deleted)"); continue; }
             estimate = estimateNow();
             if (estimate.problems().isEmpty()) { batch.tested.add(next); startRun(null); return; }
             batch.skipped.add(next.name() + " (" + estimate.problems().getFirst() + ")");
@@ -1526,11 +1570,12 @@ final class TestsPage extends JPanel {
         List<String> lines = done.tested.stream().map(each -> each.name() + " on " + each.flow() + ": " + outcome(kept.get(each.test().id())).text()).toList();
         long found = done.tested.stream().filter(each -> found(each) > 0).count();
         long partly = done.tested.stream().filter(each -> kept.get(each.test().id()).summary().partly()).count();
+        long unclear = done.tested.stream().filter(each -> { GroupedList.Outcome its = outcome(kept.get(each.test().id())); return found(each) == 0 && !kept.get(each.test().id()).summary().partly() && its.tone() != UiPalette.Tone.OK; }).count();
         String text = (done.stopped ? "Stopped after " : "Ran ") + done.tested.size() + (done.tested.size() == 1 ? " test: " : " tests: ") + found + " with findings"
-                + (partly == 0 ? "" : ", " + partly + " only partly checked")
+                + (unclear == 0 ? "" : ", " + unclear + " without a clear answer") + (partly == 0 ? "" : ", " + partly + " only partly checked")
                 + (done.skipped.isEmpty() ? "" : ". Not run: " + String.join(", ", done.skipped));
         done.tested.stream().filter(each -> found(each) > 0).max(java.util.Comparator.comparingInt(this::found)).filter(best -> !best.test().id().equals(test.id())).ifPresent(best -> open(best.test().id()));
-        if (done.skipped.isEmpty()) Toast.success(this, text); else Toast.warn(this, text);
+        if (done.skipped.isEmpty() && unclear + partly == 0) Toast.success(this, text); else Toast.warn(this, text);
         CorestraLog.info(CorestraLog.Area.SCENARIOS, "Scenarios", text, String.join("\n", lines));
     }
 

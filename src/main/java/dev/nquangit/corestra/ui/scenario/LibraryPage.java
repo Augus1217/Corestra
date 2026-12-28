@@ -708,6 +708,7 @@ final class LibraryPage extends JPanel {
         if (chosen == null || chosen.bundled()) return;
         boolean open = library.same(chosen, entry);
         String name = open ? scenario.name() : String.valueOf(chosen.path().getFileName());
+        if (chosen.scenario() != null && shell.testing(chosen.scenario().id())) { Toast.warn(this, "A test of “" + name + "” is running. Stop it or wait, then delete the scenario"); return; }
         List<TestList.Row> tests = chosen.scenario() == null ? List.of() : shell.testsOf(chosen.scenario().id());
         String consequence = tests.isEmpty() ? "" : " " + (tests.size() == 1 ? "A test of this project uses it: " : tests.size() + " tests of this project use it: ")
                 + String.join(", ", tests.stream().limit(5).map(test -> test.name() + " on " + test.flow()).toList()) + (tests.size() > 5 ? "…" : "")
@@ -731,7 +732,9 @@ final class LibraryPage extends JPanel {
                 SwingUtilities.invokeLater(() -> ioError("Could not delete scenario", failure));
             }
         });
-        if (now == null) delete.run(); else shell.keepCopy(now, delete);
+        boolean stays = now != null && entries.stream().anyMatch(each -> !library.same(each, chosen) && each.scenario() != null && each.scenario().id().equals(now.id()));
+        if (now != null && shell.testing(now.id())) Toast.warn(this, "A test of “" + name + "” has started meanwhile, so it was not deleted"); // the next one of several
+        else if (now == null || stays) delete.run(); else shell.keepCopy(now, delete); // another file with this id goes on being the scenario of its tests
     }
 
     private void importFile() {

@@ -17,12 +17,13 @@ Bài test không bao giờ sửa kịch bản và không tạo kịch bản mớ
 
 ## 2. Tạo bài test
 
-Chuột phải tab flow trong Flowise hoặc Manual Testing → **Test this flow…**, hoặc bấm **+ New test** ở trang Tests. Corestra xét từng kịch bản trong kho với flow đó và chia thành ba nhóm:
+Chuột phải tab flow trong Flowise hoặc Manual Testing → **Test this flow…**, hoặc bấm **+ New test** ở trang Tests. Corestra xét từng kịch bản trong kho với flow đó và chia thành các nhóm:
 
 | Nhóm | Nghĩa |
 | --- | --- |
 | **Ready to test** | Chạy được ngay; ghi số case và số request ước tính |
 | **Needs something from you** | Dùng được, còn thiếu điều được nêu bên cạnh, ví dụ nơi đọc số dư |
+| **Probably shows nothing here, but can be tried** | Đọc các request thì có vẻ không thử được gì, kèm lý do. Suy đoán này có thể sai (ví dụ một GET vẫn thay đổi dữ liệu), nên bạn vẫn tick được |
 | **Does not fit this flow** | Không có gì để thử, kèm lý do |
 
 Tick các kịch bản rồi bấm **Prepare tests**. **Chưa gửi gì cho tới khi bạn bấm ▶ Test**; thông báo ở dưới có **Undo**. Trong Library, nút **Use in a test…** làm việc tương tự với kịch bản đang mở.
@@ -31,20 +32,22 @@ Phần điền nằm trên kế hoạch của bài test:
 
 | Dòng | Ý nghĩa |
 | --- | --- |
-| Tên function, ví dụ `transfer` | Flow đứng sau tên đó và chỗ của từng giá trị. Nếu bài test khác đã chọn cho cùng tên, nút **Use …** đưa lại lựa chọn đó. Nếu flow đã chọn mà thiếu một giá trị, nút **Choose where … is…** mở đúng chỗ cần chỉ |
+| Tên function, ví dụ `transfer` | Flow đứng sau tên đó và chỗ của từng giá trị. Nếu bài test khác đã chọn cho cùng tên, nút **Use …** đưa lại lựa chọn đó. Nếu flow đã chọn mà thiếu một giá trị, nút **Choose where … is…** mở đúng chỗ cần chỉ. Nếu bước khác cũng gửi một giá trị cùng tên, dòng này nêu tên bước đó. Đổi chỗ giá trị của function mà bài test khác đang dùng thì Corestra hỏi: chỉ bài này hay tất cả |
 | **Not used** | Function không bắt buộc. Bỏ qua thì các điều phải đúng cần tới nó không được kiểm tra, và kết quả ghi rõ điều đó |
 | **Run as** | Session của bạn, và của người kia nếu kịch bản cần. **As captured** = gửi như lúc capture, không áp session |
 | **Values** | Giá trị kịch bản hỏi, ví dụ tỉ giá. Chỉ đổi cho bài test này |
 | **Reset** | Function chạy trước mỗi case để đưa mọi thứ về chỗ cũ, ví dụ làm trống giỏ hàng. Chỉ nhận function không có tham số; chạy dưới tên người thứ nhất |
 | **Limits** | Dừng sau bao nhiêu request (mặc định 500, tối đa 20.000), hoặc khi bước quyết định đã gửi đủ số lần bạn cho phép; chờ bao nhiêu ms trước khi đọc lại giá trị |
 
+**Reset** và **Limits** nằm sau **▸ More**; dòng đó luôn ghi giá trị đang dùng. Khi xem **Results**, cả phần điền gập thành một dòng **▸ Settings**, bấm để mở.
+
 **Bước quyết định** là request cuối cùng làm thay đổi dữ liệu (method khác GET/HEAD/OPTIONS), ví dụ bước thanh toán. Dòng trạng thái cho biết sẽ có bao nhiêu case, khoảng bao nhiêu request, hoặc **Not ready** kèm lý do.
 
 Danh sách bài test xếp theo flow. Dòng thứ hai nói bài test còn thiếu gì, hoặc chạy dưới tên ai và kết quả lần cuối.
 
-**Khi kịch bản thay đổi.** Bài test luôn dùng bản kịch bản mới nhất trong kho, và giữ bản đã dùng ở lần chạy cuối: kết quả cũ hiện ghi chú *The scenario changed since this run*. Nếu kịch bản không còn trong kho, bài test vẫn chạy bằng bản nó giữ; **Add to Library** đưa bản đó trở lại.
+**Khi kịch bản thay đổi.** Bài test luôn dùng bản kịch bản mới nhất trong kho, và giữ bản đã dùng ở lần chạy cuối: kết quả cũ hiện ghi chú *The scenario changed since this run*. Nếu kịch bản không còn trong kho, bài test vẫn chạy bằng bản nó giữ; **Add to Library** đưa bản đó trở lại. Trước khi bạn xoá file một kịch bản, các bài test của nó nhận bản mới nhất.
 
-**Function.** View **Functions** trên thanh icon bên phải (khi tab Scenarios đang mở) liệt kê các flow đã được đặt tên và chỗ giá trị của chúng. **▶ Try once** chạy thử một lần, cũng gửi request thật. Xoá function không xoá flow.
+**Function.** View **Functions** trên thanh icon bên phải (khi tab Scenarios đang mở) liệt kê các flow đã được đặt tên và chỗ giá trị của chúng. **▶ Try once** chạy thử một lần, cũng gửi request thật. Xoá function không xoá flow; bài test dùng nó báo *its function was deleted* và chờ bạn chọn cái khác. Trước khi xoá một flow, Corestra nêu các bài test đang dùng flow đó.
 
 ## 3. Mẫu có sẵn trong Library
 
@@ -112,6 +115,8 @@ Khi chạy, Corestra:
 - một request riêng lẻ bị từ chối khi nó mang lại token CSRF đã gửi một lần: có thể server chỉ nhận token đúng một lần. Điều này không áp dụng khi trang vẫn hiện lại token đó, hoặc khi server đã nhận lại nó ở một request thay đổi dữ liệu;
 - gửi cùng lúc mà tất cả đều bị từ chối: chưa thấy được có thể lọt hơn một request hay không (trừ khi chính scenario yêu cầu phải bị từ chối);
 - số có dấu chấm không rõ nghĩa (mục 7).
+
+Trong danh sách bài test, **Partly checked** nghĩa là các case đều OK nhưng có điều phải đúng không được kiểm tra vì một function đang để **Not used**.
 
 Bộ lọc: **All | Findings | Changed** (khác lần chạy trước). **Findings** là mọi case không OK. Chuột phải một case: chạy lại, **This must be refused**, **Send to Repeater**, **Add to Organizer**, **Create Burp issue…** (bản Professional), chép báo cáo Markdown. **Save report…** ghi mọi case ra file Markdown. Corestra không tự tạo Burp issue.
 

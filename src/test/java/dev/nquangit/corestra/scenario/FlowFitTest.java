@@ -176,6 +176,8 @@ class FlowFitTest {
         ScenarioSetup.Passed passed = new ScenarioSetup.Passed(made.id(), Map.of());
         assertEquals("Quote", made.params().get("amount").stepId().isEmpty() ? "" : both.steps().stream().filter(step -> step.id().equals(made.params().get("amount").stepId())).findFirst().orElseThrow().name());
         assertEquals(List.of("amount is also in Send"), new FlowFit(planner(both), known, tests, true).elsewhere(transfer, passed));
+        known.add(new ProjectFunction("late", "Late", both.id(), Map.of("amount", new ProjectFunction.Slot(both.steps().getLast().id(), "REQUEST_JSON_PATH", "pay.amount")), Map.of()));
+        assertEquals(List.of(), new FlowFit(planner(both), known, tests, true).elsewhere(transfer, new ScenarioSetup.Passed("late", Map.of())), "chosen by hand: only later steps are named");
         FlowDefinition filled = flow(both.steps().getFirst(), both.steps().getLast().withInjectRules(List.of(new InjectRule("a", "a", true, InjectRule.Target.REQUEST_JSON_PATH, "pay.amount", InjectRule.ValueSourceType.VARIABLE, "amount", "", InjectRule.WriteStrategy.OVERWRITE, List.of()))));
         assertEquals(List.of(), new FlowFit(planner(filled), known, tests, true).elsewhere(transfer, passed), "a rule fills in that one");
     }
