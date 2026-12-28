@@ -61,8 +61,9 @@ final class FunctionDialog {
             form.add(why, BorderLayout.NORTH);
             form.add(editor.panel, BorderLayout.CENTER);
             editor.shown = form;
+            FormDialogs.markChanged(form); // closing it would lose what was typed
         }
-        while (FormDialogs.showForm(parent, editor.shown, current == null ? "New function from a flow" : "Edit function",
+        while (FormDialogs.showForm(parent, editor.shown, !failed.isBlank() ? "Function not stored" : current == null ? "New function from a flow" : "Edit function",
                 "scenario.projectFunction")) {
             String problem = editor.problem();
             if (problem != null) {

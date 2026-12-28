@@ -158,6 +158,14 @@ public final class ScenarioFolder {
         return fileEntry(target);
     }
 
+    /** Where {@code entry} is once its group was renamed. The stamp stays the old one, so a change from outside is still noticed. */
+    public Entry afterRename(Entry entry, String group, String name) {
+        if (entry == null || entry.bundled() || !entry.group().equals(group)) return entry;
+        Path relative = root.relativize(entry.path());
+        String next = name.strip();
+        return new Entry(root.resolve(next).resolve(relative.subpath(1, relative.getNameCount())), next, entry.scenario(), entry.problem(), entry.stamp());
+    }
+
     /** Blank, or why {@code group} cannot be a group: it becomes a folder name, also on Windows. */
     public static String groupProblem(String group) {
         String name = group == null ? "" : group.strip();

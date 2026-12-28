@@ -60,6 +60,7 @@ final class FunctionsView extends JPanel {
     private final Map<String, JTextField> fields = new LinkedHashMap<>();
     private final Map<String, Map<String, String>> lastArguments = new HashMap<>();
     final SentView sent;
+    private final Map<String, ProjectFunction> storing = new HashMap<>();
     private ProjectFunction shown;
     private boolean filling;
     private Thread trying;
@@ -137,11 +138,23 @@ final class FunctionsView extends JPanel {
 
     private void edit() {
         ProjectFunction function = selected();
-        if (function != null) FunctionDialog.show(this, function, null, flows).ifPresent(this::save);
+        if (function != null) FunctionDialog.show(this, latest(function), null, flows).ifPresent(this::save);
     }
 
-    void save(ProjectFunction function) {
+    /** Stores off the EDT; {@code after} gets null, or why it failed. */
+    void store(ProjectFunction function, Consumer<RuntimeException> after) {
+        storing.put(function.id(), function);
         change.accept(() -> project.saveFunction(function), failure -> {
+            storing.remove(function.id(), function);
+            after.accept(failure);
+        });
+    }
+
+    /** The version being stored right now, if any: an edit that starts from the older one would undo it. */
+    ProjectFunction latest(ProjectFunction function) { return storing.getOrDefault(function.id(), function); }
+
+    void save(ProjectFunction function) {
+        store(function, failure -> {
             if (failure != null) {
                 failed("Could not store the function “" + function.name() + "”", failure);
                 FunctionDialog.show(this, function, null, flows, "Not stored: " + failure.getMessage()).ifPresent(this::save);

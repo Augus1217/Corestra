@@ -782,7 +782,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         options.add(new ChooserPopup.Option("New function from a flow…", "Connect a flow of Flowise or Manual Testing", false, true,
                 () -> FunctionDialog.show(this, null, required, flows).ifPresent(function -> storeAndBind(required, function))).inGroup("Actions"));
         if (current != null) options.add(new ChooserPopup.Option("Edit…", current.name(), false, true,
-                () -> FunctionDialog.show(this, current, required, flows).ifPresent(function -> storeAndBind(required, function))).inGroup("Actions"));
+                () -> FunctionDialog.show(this, functionsView.latest(current), required, flows).ifPresent(function -> storeAndBind(required, function))).inGroup("Actions"));
         if (current != null) options.add(new ChooserPopup.Option("Clear", "Remove this binding", false, true,
                 () -> clearBinding(required.name())).inGroup("Actions"));
         ChooserPopup.show(anchor, "Choose " + required.name(), required.signature(), options);
@@ -798,14 +798,15 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
 
     /** A function with too few parameters or results is completed first; what it already has stays for the other scenarios. */
-    private void pick(Scenario.Fn required, ProjectFunction function) {
+    private void pick(Scenario.Fn required, ProjectFunction chosen) {
+        ProjectFunction function = functionsView.latest(chosen);
         if (function.params().size() >= required.params().size() && function.returns().size() >= required.returns().size()) bind(required, function);
         else FunctionDialog.show(this, function, required, flows).ifPresent(completed -> storeAndBind(required, completed));
     }
 
     void storeAndBind(Scenario.Fn required, ProjectFunction function) {
         String id = scenario.id();
-        changeFunctions(() -> project.saveFunction(function), failure -> {
+        functionsView.store(function, failure -> {
             if (failure != null) {
                 ioError("Could not store the function “" + function.name() + "”", failure);
                 FunctionDialog.show(this, function, required, flows, "Not stored: " + message(failure)).ifPresent(again -> storeAndBind(required, again));
@@ -1594,17 +1595,22 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
 
     private void renameGroup() {
         if (entry == null || entry.group().isBlank()) return;
-        String old = entry.group(), next = askGroupName(old);
+        String old = entry.group();
+        renameGroup(old, askGroupName(old));
+    }
+
+    private void renameGroup(String old, String next) {
         if (next == null || next.equals(old)) return;
         flushThen(() -> {
             ScenarioFolder source = folder;
-            String open = scenario.id();
+            OpenFile inGroup = file;
             background.execute(() -> {
                 try {
                     source.renameGroup(old, next);
+                    inGroup.onDisk = source.afterRename(inGroup.onDisk, old, next); // edits made meanwhile are saved to the new place
                     SwingUtilities.invokeLater(() -> {
                         if (closed || source != folder) return;
-                        reloadFromDisk(open);
+                        flushThen(() -> reloadFromDisk(scenario.id()));
                         Toast.success(this, "Group renamed to " + next);
                     });
                 } catch (IOException | RuntimeException failure) {
@@ -1619,11 +1625,12 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         flushThen(() -> {
             ScenarioFolder.Entry target = entry;
             OpenFile moving = file;
+            List<ScenarioFolder.Entry> listed = entries;
             ScenarioFolder source = folder;
             if (target == null || target.group().equals(group)) return;
             background.execute(() -> {
                 try {
-                    ScenarioFolder.Entry from = moving.now(source), moved = source.move(from, group);
+                    ScenarioFolder.Entry from = moving.now(source, listed), moved = source.move(from, group);
                     moving.onDisk = moved; // edits typed meanwhile stay and are saved to the new place
                     SwingUtilities.invokeLater(() -> {
                         if (closed || source != folder) return;
@@ -1856,12 +1863,16 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         volatile ScenarioFolder.Entry onDisk;
         OpenFile(ScenarioFolder.Entry onDisk) { this.onDisk = onDisk; }
 
-        /** One that was moved, or whose group was renamed, is found again by its content. Background thread. */
-        ScenarioFolder.Entry now(ScenarioFolder source) {
+        /**
+         * One that was moved outside is found again by its content, when only one new file can be it: an equal copy that was
+         * already {@code listed} is another file and must not be written over. Background thread.
+         */
+        ScenarioFolder.Entry now(ScenarioFolder source, List<ScenarioFolder.Entry> listed) {
             ScenarioFolder.Entry known = onDisk;
             if (known == null || known.bundled() || known.scenario() == null || Files.exists(known.path())) return known;
-            return onDisk = source.list().stream().filter(each -> !each.bundled() && each.stamp() == known.stamp() && each.scenario() != null
-                    && each.scenario().id().equals(known.scenario().id())).findFirst().orElse(known);
+            List<ScenarioFolder.Entry> equal = source.list().stream().filter(each -> !each.bundled() && each.stamp() == known.stamp() && each.scenario() != null
+                    && each.scenario().id().equals(known.scenario().id()) && listed.stream().noneMatch(row -> ScenarioLibrary.same(row, each))).toList();
+            return equal.size() == 1 ? onDisk = equal.getFirst() : known;
         }
     }
 
@@ -1875,6 +1886,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
             library.show(entries, entry);
         }
         OpenFile fileBefore = file;
+        List<ScenarioFolder.Entry> listedBefore = entries;
         Scenario before = scenario;
         ScenarioSetup setupBefore = setup;
         List<String> typedBefore = typedTexts();
@@ -1882,7 +1894,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         java.util.function.BooleanSupplier movedOn = () -> scenario != before || setupDirty && setup != setupBefore || !typedTexts().isEmpty() && !typedTexts().equals(typedBefore);
         background.execute(() -> {
             try {
-                ScenarioFolder.Entry known = fileBefore.now(source);
+                ScenarioFolder.Entry known = fileBefore.now(source, listedBefore);
                 List<ScenarioFolder.Entry> loaded = source.list();
                 Map<String, ScenarioRun> stored = new LinkedHashMap<>();
                 for (ScenarioFolder.Entry each : loaded) if (each.scenario() != null && restored.add(each.scenario().id()))
@@ -1927,9 +1939,11 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         }
         Scenario snapshot = scenario;
         OpenFile target = file;
+        ScenarioFolder.Entry row = entry;
+        List<ScenarioFolder.Entry> listed = entries;
         ScenarioFolder source = folder;
         background.execute(() -> {
-            ScenarioFolder.Entry base = target.now(source);
+            ScenarioFolder.Entry base = target.now(source, listed);
             try {
                 ScenarioFolder.Entry saved = write(source, target, base, snapshot, overwrite);
                 SwingUtilities.invokeLater(() -> {
@@ -1937,7 +1951,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
                     if (source == folder) {
                         if (file == target) { entry = saved; fileProblem = ""; told.remove(named(snapshot)); }
                         if (scenario == snapshot) dirty = false;
-                        replaceEntry(base, saved);
+                        replaceEntry(row, saved); // the file may have been renamed outside since that row was shown
                         updateStatus();
                     }
                     if (after != null) {
@@ -2053,7 +2067,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     private void replaceEntry(ScenarioFolder.Entry before, ScenarioFolder.Entry saved) {
         if (saved.scenario() == null) { reloadFromDisk(scenario.id()); return; } // moved or copied, but not readable now: the list says why
         List<ScenarioFolder.Entry> next = new ArrayList<>(entries);
-        String problem = next.stream().filter(each -> before != null && ScenarioLibrary.same(each, before)).map(ScenarioFolder.Entry::problem).findFirst().orElse("");
+        String problem = next.stream().filter(each -> before != null && ScenarioLibrary.same(each, before) || ScenarioLibrary.same(each, saved)).map(ScenarioFolder.Entry::problem).findFirst().orElse("");
         next.removeIf(each -> before != null && ScenarioLibrary.same(each, before) || ScenarioLibrary.same(each, saved));
         // A save does not take away that another file has the same id.
         boolean twin = !problem.isBlank() && next.stream().anyMatch(each -> each.scenario() != null && each.scenario().id().equals(saved.scenario().id()));
@@ -2124,6 +2138,8 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     JPanel editorForTest() { return editor; }
     /** Test seam: runs {@code task} on the background thread, behind everything queued so far. */
     void behindForTest(Runnable task) { background.execute(task); }
+    /** Test seam: Rename group… once the name is typed. */
+    void renameGroupForTest(String name) { renameGroup(entry.group(), name); }
     /** Test seam: the scenarios as listed now. */
     List<ScenarioFolder.Entry> entriesForTest() { return entries; }
     /** Test seam: the Functions rail view. */
@@ -2162,7 +2178,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         });
         Future<?> scenarioFlush = background.submit(() -> {
             if (!dirty || bundled()) return;
-            try { folder.save(file.now(folder), scenario, false); }
+            try { folder.save(file.now(folder, entries), scenario, false); }
             catch (IOException | RuntimeException failure) { CorestraLog.report(CorestraLog.Area.SCENARIOS, "Scenarios", "Could not save scenario: " + message(failure)); }
         });
         try {

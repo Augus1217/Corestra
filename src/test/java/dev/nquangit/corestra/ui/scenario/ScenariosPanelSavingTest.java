@@ -142,6 +142,66 @@ class ScenariosPanelSavingTest {
     }
 
     @Test
+    void anEqualCopyIsNeverTakenForTheOpenFile() throws Exception {
+        needsADisplay();
+        file(calling("mine", "Mine"));
+        java.nio.file.Path mine = folder.resolve("mine.yaml");
+        Files.copy(mine, folder.resolve("copy.yaml"));
+        open("mine");
+        SwingUtilities.invokeAndWait(() -> panel.openEntryForTest(panel.entriesForTest().stream().filter(each -> mine.equals(each.path())).findFirst().orElseThrow()));
+        Files.delete(mine);
+        answer("Keep my version");
+        add("2");
+        saved();
+        assertEquals(1, asked.size(), "the file is gone, so the user is asked");
+        assertEquals(List.of("copy.yaml=Mine/1", "mine.yaml=Mine/2"), files().stream().sorted().toList());
+    }
+
+    @Test
+    void renamingAGroupHereKeepsTheOpenFileAndWhatIsEditedMeanwhile() throws Exception {
+        needsADisplay();
+        file(calling("mine", "Mine"));
+        ScenarioFolder own = new ScenarioFolder(folder);
+        ScenarioFolder.Entry moved = own.move(own.list().stream().filter(each -> !each.bundled()).findFirst().orElseThrow(), "Old");
+        Files.copy(moved.path(), folder.resolve("copy.yaml"));
+        open("mine");
+        SwingUtilities.invokeAndWait(() -> panel.openEntryForTest(panel.entriesForTest().stream().filter(each -> moved.path().equals(each.path())).findFirst().orElseThrow()));
+        CountDownLatch goOn = edt(this::hold);
+        SwingUtilities.invokeLater(() -> panel.renameGroupForTest("New"));
+        settleEvents();
+        add("2");
+        goOn.countDown();
+        saved();
+        saved();
+        assertEquals(2, edt(() -> panel.scenarioForTest().run().size()), "still on screen");
+        assertEquals(List.of("New/mine.yaml=Mine/2", "copy.yaml=Mine/1"), files().stream().sorted().toList());
+    }
+    private static void settleEvents() throws Exception { SwingUtilities.invokeAndWait(() -> { }); }
+
+    @Test
+    void aFileRenamedOutsideHasOneRowAfterTheNextEdit() throws Exception {
+        file(calling("mine", "Mine"));
+        open("mine");
+        Files.move(folder.resolve("mine.yaml"), folder.resolve("other.yaml"));
+        add("2");
+        saved();
+        assertEquals(List.of("other.yaml=Mine/2"), files());
+        assertEquals(1, edt(() -> panel.entriesForTest().stream().filter(each -> !each.bundled()).count()));
+    }
+
+    @Test
+    void anEditOfAFunctionStartsFromTheVersionBeingStored() throws Exception {
+        file(calling("mine", "Mine"));
+        open("mine");
+        ProjectFunction before = project.functions.get("fn"), renamed = new ProjectFunction("fn", "Renamed", "f", Map.of(), Map.of());
+        CountDownLatch goOn = edt(this::hold);
+        SwingUtilities.invokeAndWait(() -> panel.functionsForTest().save(renamed));
+        assertEquals("Renamed", edt(() -> panel.functionsForTest().latest(before).name()));
+        goOn.countDown();
+        until(() -> "Renamed".equals(project.functions.get("fn").name()));
+    }
+
+    @Test
     void twoFilesWithOneIdStayTwo() throws Exception {
         needsADisplay();
         file(calling("x", "First"));
