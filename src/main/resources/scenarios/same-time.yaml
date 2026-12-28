@@ -2,11 +2,14 @@ corestra: scenario
 version: 1
 id: basic.same-time
 name: Same request at once
-about: Send one action many times at the same moment, to find a limit that is checked too late.
+about: Run a flow up to its last request that changes something, then send that request many times at the same moment, to find a limit that is checked too late.
 functions:
   - name: action
+    about: The flow whose last change may go through only once.
   - name: checkBalance
     returns: [balance]
+    about: Reads what one use adds, to see what the calls really did. Without it only the answers are counted.
+    optional: true
 inputs:
   - name: times
     value: '10'
@@ -17,8 +20,10 @@ inputs:
 run:
   - repeat: '{{times}}'
     together: true
+    prepare-once: true
     do:
       - call: action
+        allow: '1'
 rules:
   - value:
       - call: checkBalance

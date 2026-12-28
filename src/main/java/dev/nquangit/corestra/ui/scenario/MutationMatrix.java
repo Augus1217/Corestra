@@ -36,7 +36,7 @@ import java.util.function.IntConsumer;
 /** Steps of the changed flow × ways to change it: a cell is one kind of case, on or off, and shows its verdict after a run. */
 final class MutationMatrix extends JPanel {
     private final Model model = new Model();
-    private final JTable table = EmptyHint.table(model, "Choose a function for the changed flow first.");
+    private final JTable table = EmptyHint.table(model, "Choose the flow to test first: its steps are listed here.");
     private Set<Scenario.Change> changes = Set.of();
     private Map<String, ScenarioResult> worst = Map.of();
 

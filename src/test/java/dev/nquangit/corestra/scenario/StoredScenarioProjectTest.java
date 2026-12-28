@@ -28,19 +28,19 @@ class StoredScenarioProjectTest {
     void aSaveThatFailsChangesNothingAndSaysWhy() {
         ScenarioSetup bound = ScenarioSetup.empty().withFunctions(Map.of("act", new ScenarioSetup.Passed("fn", Map.of())));
         project.saveFunction(PAY);
-        project.saveSetup("s", bound);
+        project.saveTest(test("s", bound));
         full = "the project file is full";
-        String reason = assertThrows(IllegalStateException.class, () -> project.saveSetup("s", bound.withLimits(60, 0))).getMessage();
+        String reason = assertThrows(IllegalStateException.class, () -> project.saveTest(test("s", bound.withLimits(60, 0)))).getMessage();
         assertTrue(reason.contains("the project file is full"), reason);
         assertThrows(IllegalStateException.class, () -> project.saveFunction(new ProjectFunction("new", "New", "f", Map.of(), Map.of())));
         assertThrows(IllegalStateException.class, () -> project.deleteFunction("fn"));
-        assertEquals(bound, project.setup("s"));
+        assertEquals(bound, project.test("s").orElseThrow().setup());
         assertEquals(List.of(PAY), project.functions());
 
         full = null;
-        project.saveSetup("other", ScenarioSetup.empty().withLimits(7, 0));
+        project.saveTest(test("other", ScenarioSetup.empty().withLimits(7, 0)));
         StoredScenarioProject again = new StoredScenarioProject(persistence());
-        assertEquals(bound, again.setup("s"), "a later save does not bring the failed one along");
+        assertEquals(bound, again.test("s").orElseThrow().setup(), "a later save does not bring the failed one along");
         assertEquals(List.of(PAY), again.functions());
     }
 
@@ -49,26 +49,59 @@ class StoredScenarioProjectTest {
         project.saveFunction(PAY);
         storing = new CountDownLatch(1);
         goOn = new CountDownLatch(1);
-        CompletableFuture<Void> save = CompletableFuture.runAsync(() -> project.saveSetup("s", ScenarioSetup.empty().withLimits(60, 0)));
+        CompletableFuture<Void> save = CompletableFuture.runAsync(() -> project.saveTest(test("s", ScenarioSetup.empty().withLimits(60, 0))));
         assertTrue(storing.await(5, TimeUnit.SECONDS));
         assertEquals(List.of(PAY), CompletableFuture.supplyAsync(project::functions).get(2, TimeUnit.SECONDS));
-        assertEquals(ScenarioSetup.empty(), CompletableFuture.supplyAsync(() -> project.setup("s")).get(2, TimeUnit.SECONDS), "not stored yet");
+        assertEquals(List.of(), CompletableFuture.supplyAsync(project::tests).get(2, TimeUnit.SECONDS), "not stored yet");
         goOn.countDown();
         save.get(5, TimeUnit.SECONDS);
-        assertEquals(60, project.setup("s").maxRequests());
+        assertEquals(60, project.test("s").orElseThrow().setup().maxRequests());
     }
 
     @Test
     void whatAnImportOrACleanWroteIsReadAgain() {
-        project.saveSetup("s", ScenarioSetup.empty().withLimits(60, 0));
+        project.saveTest(test("s", ScenarioSetup.empty().withLimits(60, 0)));
         String imported = data.get(StoredScenarioProject.STORAGE_KEY).replace("60", "777");
         data.put(StoredScenarioProject.STORAGE_KEY, imported);
-        assertEquals(777, project.setup("s").maxRequests());
+        assertEquals(777, project.test("s").orElseThrow().setup().maxRequests());
         project.saveFunction(PAY);
-        assertEquals(777, new StoredScenarioProject(persistence()).setup("s").maxRequests(), "and kept by the next save");
+        assertEquals(777, new StoredScenarioProject(persistence()).test("s").orElseThrow().setup().maxRequests(), "and kept by the next save");
         data.clear();
         assertEquals(List.of(), project.functions());
     }
+
+    @Test
+    void everySetupOfAnOlderVersionBecomesATestThatKeepsItsRun() {
+        data.put(StoredScenarioProject.STORAGE_KEY, "{\"functions\":[],\"setups\":{\"a\":{\"me\":\"x\"},\"ran\":{},\"untouched\":{}}}");
+        ScenarioRun run = new ScenarioRun(5, new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 0, 0, ""), List.of(), Map.of());
+        new StoredScenarioProject(persistence()).saveRun("ran", run);
+        assertEquals(List.of("a", "ran"), project.tests().stream().map(ScenarioTest::id).toList(), "nothing was ever filled in or run for the third");
+        assertEquals("a", project.test("a").orElseThrow().scenarioId());
+        assertEquals("x", project.test("a").orElseThrow().setup().me());
+        assertTrue(project.lastRun("ran").isPresent());
+
+        project.saveTest(project.test("a").orElseThrow().withSetup(ScenarioSetup.empty().withPeople("y", "")));
+        assertTrue(!data.get(StoredScenarioProject.STORAGE_KEY).contains("setups"), data.get(StoredScenarioProject.STORAGE_KEY));
+        StoredScenarioProject again = new StoredScenarioProject(persistence());
+        assertEquals("y", again.test("a").orElseThrow().setup().me());
+        assertEquals(2, again.tests().size());
+    }
+
+    @Test
+    void aScenarioHasAsManyTestsAsTheUserWantsAndEachIsDeletedWithItsRun() {
+        Scenario scenario = Scenario.create("s", "Swap");
+        ScenarioSetup bound = ScenarioSetup.empty().withFunctions(Map.of("act", new ScenarioSetup.Passed("fn", Map.of())));
+        project.save(List.of(PAY), List.of(new ScenarioTest("1", "s", scenario, bound), new ScenarioTest("2", "s", scenario, bound)));
+        project.saveRun("1", new ScenarioRun(5, new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 0, 0, ""), List.of(), Map.of()));
+        assertEquals(scenario, new StoredScenarioProject(persistence()).test("2").orElseThrow().scenario());
+        project.deleteTest("1");
+        assertEquals(List.of("2"), project.tests().stream().map(ScenarioTest::id).toList());
+        assertTrue(project.lastRun("1").isEmpty());
+        project.deleteFunction("fn");
+        assertEquals(Map.of(), project.test("2").orElseThrow().setup().functions());
+    }
+
+    private static ScenarioTest test(String id, ScenarioSetup setup) { return new ScenarioTest(id, "scenario", null, setup); }
 
     private Persistence persistence() {
         PersistedObject stored = (PersistedObject) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{PersistedObject.class}, (proxy, method, args) -> switch (method.getName()) {

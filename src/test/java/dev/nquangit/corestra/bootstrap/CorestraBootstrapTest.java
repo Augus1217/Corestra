@@ -93,12 +93,13 @@ class CorestraBootstrapTest {
             try {
                 var project = find((java.awt.Container) tab, dev.nquangit.corestra.ui.project.ProjectPanel.class);
                 var scenarios = find((java.awt.Container) tab, dev.nquangit.corestra.ui.scenario.ScenariosPanel.class);
+                Object tests = field(scenarios, "testsPage").get(scenarios);
                 for (String check : java.util.List.of("beforeProjectDataClear", "manualIdleCheck")) {
                     Runnable asked = (Runnable) field(project, check).get(project);
                     asked.run();
-                    field(scenarios, "running").set(scenarios, true);
-                    assertEquals("Stop the active scenario run and wait for it to finish first", assertThrows(IllegalStateException.class, asked::run).getMessage(), check);
-                    field(scenarios, "running").set(scenarios, false);
+                    field(tests, "running").set(tests, true);
+                    assertEquals("Stop the running scenario test and wait for it to finish first", assertThrows(IllegalStateException.class, asked::run).getMessage(), check);
+                    field(tests, "running").set(tests, false);
                 }
                 ((Runnable) field(project, "clearManual").get(project)).run();
                 ((Runnable) field(project, "accessRefreshCallback").get(project)).run();

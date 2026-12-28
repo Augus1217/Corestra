@@ -535,7 +535,7 @@ public final class ProjectImportService {
                 counter.unchanged++;
             } else if (entry.getKey().equals(dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY)) {
                 ObjectNode merged = JsonNodeFactory.instance.objectNode();
-                for (String part : List.of("functions", "setups")) {
+                for (String part : List.of("functions", "setups", "tests")) {
                     JsonNode value = mergeKeyed(mine.get(part), theirs.get(part), Mode.MERGE, counter);
                     if (value != null) merged.set(part, value);
                 }

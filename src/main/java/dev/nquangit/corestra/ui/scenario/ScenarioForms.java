@@ -8,6 +8,7 @@ import dev.nquangit.corestra.ui.component.FormDialogs;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.SegmentedControl;
 import dev.nquangit.corestra.ui.component.StyledButton;
+import dev.nquangit.corestra.ui.component.SwitchBox;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UiPalette;
 import dev.nquangit.corestra.ui.component.WrappedText;
@@ -465,11 +466,13 @@ final class ScenarioForms {
         JTextField params = new JTextField(current == null ? "" : String.join(", ", current.params()), 24);
         JTextField returns = new JTextField(current == null ? "" : String.join(", ", current.returns()), 24);
         JTextField about = new JTextField(current == null ? "" : current.about(), 24);
+        SwitchBox optional = new SwitchBox("A test may leave it out; the rules that need it are then not checked", current != null && current.optional());
         Form form = new Form();
         form.add("Name", name);
         form.add("Parameters", params);
         form.add("Returns", returns);
         form.add("About", about);
+        form.add("Optional", optional);
         focusWhenShown(name);
         while (FormDialogs.showForm(parent, form.panel, current == null ? "Add function" : "Edit function", "scenario.function")) {
             String nextName = name.getText().strip();
@@ -478,7 +481,7 @@ final class ScenarioForms {
                         "Function", javax.swing.JOptionPane.WARNING_MESSAGE);
                 continue;
             }
-            Scenario.Fn next = new Scenario.Fn(nextName, names(params.getText()), names(returns.getText()), about.getText().strip());
+            Scenario.Fn next = new Scenario.Fn(nextName, names(params.getText()), names(returns.getText()), about.getText().strip(), optional.isSelected());
             if (current == null) {
                 List<Scenario.Fn> functions = new ArrayList<>(scenario.get().functions());
                 functions.add(next);

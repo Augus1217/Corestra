@@ -201,20 +201,20 @@ class ScenarioCoreTest {
         Map<String, String> data = new HashMap<>(); Persistence persistence = persistence(data);
         var store = new StoredScenarioProject(persistence);
         store.saveFunction(new ProjectFunction("fn", "Function", "flow", Map.of(), Map.of()));
-        store.saveSetup("scenario", ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("fn", Map.of()))));
+        store.saveTest(new ScenarioTest("t", "scenario", null, ScenarioSetup.empty().withFunctions(Map.of("action", new ScenarioSetup.Passed("fn", Map.of())))));
         var loaded = new StoredScenarioProject(persistence);
         assertEquals("Function", loaded.function("fn").orElseThrow().name());
         loaded.deleteFunction("fn");
-        assertTrue(new StoredScenarioProject(persistence).setup("scenario").functions().isEmpty());
+        assertTrue(new StoredScenarioProject(persistence).test("t").orElseThrow().setup().functions().isEmpty());
     }
 
     @Test void aSetupSavedBeforeResetExistedStillLoads() {
         Map<String, String> data = new HashMap<>(); Persistence persistence = persistence(data);
-        new StoredScenarioProject(persistence).saveSetup("s", ScenarioSetup.empty().withBefore("clear"));
-        assertEquals("clear", new StoredScenarioProject(persistence).setup("s").before());
+        new StoredScenarioProject(persistence).saveTest(new ScenarioTest("s", "s", null, ScenarioSetup.empty().withBefore("clear")));
+        assertEquals("clear", new StoredScenarioProject(persistence).test("s").orElseThrow().setup().before());
         data.replaceAll((key, json) -> json.replaceAll(",?\\s*\"before\"\\s*:\\s*\"clear\"", ""));
         assertFalse(data.get(StoredScenarioProject.STORAGE_KEY).contains("before"));
-        assertEquals("", new StoredScenarioProject(persistence).setup("s").before());
+        assertEquals("", new StoredScenarioProject(persistence).test("s").orElseThrow().setup().before());
         assertNull(data.get(StoredScenarioProject.STORAGE_KEY + ".quarantine"));
     }
 
@@ -252,6 +252,23 @@ class ScenarioCoreTest {
         new StoredScenarioProject(persistence(data));
         assertNull(data.get(StoredScenarioProject.STORAGE_KEY));
         assertEquals("{", data.get(StoredScenarioProject.STORAGE_KEY + ".quarantine"));
+    }
+
+    @Test void anOptionalFunctionLeftOutTakesOnlyItsRulesAway() throws Exception {
+        var counts = new Scenario.Fn("spare", List.of(), List.of("value"), "", true);
+        Scenario scenario = validScenario().withFunctions(List.of(validScenario().functions().getFirst(), counts)).withRules(List.of(validScenario().rules().getFirst(),
+                Scenario.Rule.change("spare", "value", Scenario.Compare.AT_MOST, "0", Scenario.When.ALWAYS)));
+        assertEquals(scenario, ScenarioFolder.read(ScenarioFolder.write(scenario)), "optional is kept in the file");
+        assertFalse(ScenarioFolder.write(validScenario()).contains("optional"));
+        assertEquals(List.of("spare"), ScenarioPlanner.leftOut(scenario, ScenarioSetup.empty()));
+        assertEquals(validScenario(), ScenarioPlanner.used(scenario, ScenarioSetup.empty()));
+        ScenarioSetup given = ScenarioSetup.empty().withFunctions(Map.of("spare", new ScenarioSetup.Passed("fn", Map.of())));
+        assertEquals(scenario, ScenarioPlanner.used(scenario, given));
+
+        Scenario alone = scenario.withRules(List.of(scenario.rules().getLast()));
+        assertEquals(alone, ScenarioPlanner.used(alone, ScenarioSetup.empty()), "without a rule nothing could be concluded, so it is needed after all");
+        Scenario called = scenario.withRun(List.of(Scenario.Block.call("spare", Scenario.Who.ME, Map.of())));
+        assertEquals(List.of("spare is used by a step, so it cannot be optional"), ScenarioPlanner.problems(called));
     }
 
     private static Scenario validScenario() {

@@ -38,7 +38,7 @@ import java.util.regex.Pattern;
 public final class ScenarioFolder {
     private static final long MAX_BYTES = 256L * 1024;
     private static final List<String> BUNDLED = List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "currency-rounding.yaml",
-            "same-time.yaml", "profit-loop.yaml");
+            "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml");
     private static final ObjectMapper YAML = new ObjectMapper(YAMLFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .disable(YAMLGenerator.Feature.WRITE_DOC_START_MARKER)

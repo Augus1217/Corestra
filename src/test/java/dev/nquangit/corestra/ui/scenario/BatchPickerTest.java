@@ -1,15 +1,14 @@
 package dev.nquangit.corestra.ui.scenario;
 
 import dev.nquangit.corestra.scenario.Scenario;
-import dev.nquangit.corestra.scenario.ScenarioFolder;
 import dev.nquangit.corestra.scenario.ScenarioPlanner;
+import dev.nquangit.corestra.scenario.ScenarioTest;
 import dev.nquangit.corestra.ui.component.FilterField;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,7 +22,7 @@ class BatchPickerTest {
     @Test
     void aLongListIsFilteredAndHiddenTicksStay() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            BatchPicker picker = new BatchPicker(IntStream.range(0, 20).mapToObj(i -> candidate("Case " + i, i < 10 ? "Cart" : "Wallet")).toList());
+            PickList<BatchPicker.Candidate> picker = BatchPicker.list(IntStream.range(0, 20).mapToObj(i -> candidate("Case " + i, i < 10 ? "Cart" : "Wallet")).toList());
             FilterField filter = ScenariosPanelTest.find(picker, FilterField.class, any -> true);
             JLabel wallet = ScenariosPanelTest.find(picker, JLabel.class, label -> "Wallet".equals(label.getText()));
             JCheckBox nine = box(picker, "Case 9"), twelve = box(picker, "Case 12"), all = box(picker, "Clear all 20");
@@ -55,12 +54,12 @@ class BatchPickerTest {
     void aVeryLongNameOrReasonLeavesTheOtherRowsReadable() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             String name = "Pay one order twice with the same voucher while the wallet is topped up by somebody else at the same moment";
-            BatchPicker.Candidate waiting = new BatchPicker.Candidate(candidate("Swap people", "Cart").entry(), new ScenarioPlanner.Estimate(List.of("Choose a project function for “balance” first: " + name), 0, 0), 100);
+            BatchPicker.Candidate waiting = new BatchPicker.Candidate(candidate("Swap people", "Cart").test(), new ScenarioPlanner.Estimate(List.of("Choose a project function for “balance” first: " + name), 0, 0), 100);
             for (float size : new float[]{11, 20}) {
                 java.awt.Font usual = javax.swing.UIManager.getFont("Label.font");
                 for (String key : List.of("Label.font", "CheckBox.font")) javax.swing.UIManager.put(key, new javax.swing.plaf.FontUIResource(usual.deriveFont(size)));
                 try {
-                    BatchPicker picker = new BatchPicker(List.of(candidate(name, "Cart"), candidate("Refund twice", "Cart"), waiting));
+                    PickList<BatchPicker.Candidate> picker = BatchPicker.list(List.of(candidate(name, "Cart"), candidate("Refund twice", "Cart"), waiting));
                     picker.setSize(620, 400);
                     layout(picker);
                     JCheckBox longest = box(picker, name), refund = box(picker, "Refund twice");
@@ -85,15 +84,15 @@ class BatchPickerTest {
 
     @Test
     void aShortListHasNoFilter() throws Exception {
-        SwingUtilities.invokeAndWait(() -> assertEquals(null, ScenariosPanelTest.find(new BatchPicker(List.of(candidate("One", ""))), FilterField.class, any -> true)));
+        SwingUtilities.invokeAndWait(() -> assertEquals(null, ScenariosPanelTest.find(BatchPicker.list(List.of(candidate("One", ""))), FilterField.class, any -> true)));
     }
 
-    private static JCheckBox box(BatchPicker picker, String text) {
+    private static JCheckBox box(PickList<?> picker, String text) {
         return ScenariosPanelTest.find(picker, JCheckBox.class, box -> text.equals(box.getText()));
     }
 
     private static BatchPicker.Candidate candidate(String name, String group) {
-        return new BatchPicker.Candidate(new ScenarioFolder.Entry(Path.of(name + ".yaml"), group, Scenario.create(name, name), "", 0),
+        return new BatchPicker.Candidate(new TestList.Row(new ScenarioTest(name, name, null, null), Scenario.create(name, name), group, group, name, "", false, null),
                 new ScenarioPlanner.Estimate(List.of(), 2, 4, Map.of(), Set.of()), 100);
     }
 }

@@ -17,7 +17,7 @@ public final class ScenarioReport {
         StringBuilder out = new StringBuilder("# ").append(line(scenario)).append("\n\n");
         if (!about.isBlank()) out.append(line(about)).append("\n\n");
         out.append(switch (summary.end()) {
-            case DONE -> "Finished"; case STOPPED -> "Stopped before the end"; case REQUEST_LIMIT -> "Stopped before the end (" + line(summary.note()) + ")"; case FAILED -> "Not finished";
+            case DONE -> "Finished" + (summary.note().isBlank() ? "" : " (" + line(summary.note()) + ")"); case STOPPED -> "Stopped before the end"; case REQUEST_LIMIT -> "Stopped before the end (" + line(summary.note()) + ")"; case FAILED -> "Not finished";
         }).append(": ").append(summary.cases()).append(summary.cases() == 1 ? " case, " : " cases, ").append(summary.requests()).append(summary.requests() == 1 ? " request." : " requests.");
         if (summary.end() == ScenarioRunner.End.FAILED) out.append(' ').append(line(summary.note()));
         out.append("\n\n");

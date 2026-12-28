@@ -88,10 +88,10 @@ class ProjectExtrasExportTest {
         ObjectMapper m = new ObjectMapper();
         var local = new ProjectDocument(1, ProjectMetadata.createNew(), ProjectSettings.defaults(), List.of(flow("f", "mine")),
                 dev.nquangit.corestra.access.workspace.AccessWorkspace.empty(), List.of(), null, Map.of(), List.of())
-                .withExtras(Map.of(key, "{\"functions\":[{\"id\":\"a\",\"name\":\"mine\",\"flowId\":\"f\"}],\"setups\":{\"s1\":{\"me\":\"x\"}}}"));
+                .withExtras(Map.of(key, "{\"functions\":[{\"id\":\"a\",\"name\":\"mine\",\"flowId\":\"f\"}],\"setups\":{\"s1\":{\"me\":\"x\"}},\"tests\":[{\"id\":\"t1\",\"scenarioId\":\"s\"}]}"));
         var other = new ProjectDocument(1, ProjectMetadata.createNew(), ProjectSettings.defaults(), List.of(flow("f", "theirs")),
                 dev.nquangit.corestra.access.workspace.AccessWorkspace.empty(), List.of(), null, Map.of(), List.of())
-                .withExtras(Map.of(key, "{\"functions\":[{\"id\":\"b\",\"name\":\"theirs\",\"flowId\":\"f\"}],\"setups\":{\"s2\":{\"me\":\"y\"}}}"));
+                .withExtras(Map.of(key, "{\"functions\":[{\"id\":\"b\",\"name\":\"theirs\",\"flowId\":\"f\"}],\"setups\":{\"s2\":{\"me\":\"y\"}},\"tests\":[{\"id\":\"t2\",\"scenarioId\":\"s\"}]}"));
         var file = serializer.readProject(serializer.serializeProject(other));
 
         var merged = new ProjectImportService(serializer, () -> 1L, () -> "copy").plan(file, local, Map.of(
@@ -102,6 +102,7 @@ class ProjectExtrasExportTest {
         assertEquals(List.of("f", "copy"), stored.get("functions").findValuesAsText("flowId"), "the imported function calls the imported flow");
         assertEquals("x", stored.at("/setups/s1/me").asText());
         assertEquals("y", stored.at("/setups/s2/me").asText());
+        assertEquals(List.of("t1", "t2"), stored.get("tests").findValuesAsText("id"));
     }
 
     private static dev.nquangit.corestra.flow.FlowDefinition flow(String id, String name) {

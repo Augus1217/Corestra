@@ -1,0 +1,166 @@
+package dev.nquangit.corestra.scenario;
+
+import dev.nquangit.corestra.flow.FlowDefinition;
+import dev.nquangit.corestra.flow.FlowStep;
+import dev.nquangit.corestra.flow.StoredRequestTemplate;
+import dev.nquangit.corestra.flow.rule.ExtractRule;
+import dev.nquangit.corestra.flow.rule.InjectRule;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class FlowFitTest {
+    private static FlowStep step(String name, String method, String path) {
+        return new FlowStep(name, name, true, "", new StoredRequestTemplate(method, "https", "bank.test", 443, path, List.of(), ""), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
+    }
+    private static FlowDefinition flow(FlowStep... steps) { return new FlowDefinition("F-1", "Transfer", "", true, List.of(steps), null, null, null); }
+    /** Order gives an id that Submit sends; Notify changes something, but with no value of an earlier step. */
+    static FlowDefinition transfer() {
+        return flow(step("Order", "POST", "/order").withExtractRules(List.of(new ExtractRule("e", "id", true, ExtractRule.SourceSide.RESPONSE, ExtractRule.ExtractorType.JSON_PATH, "id", "id", List.of()))),
+                step("Notify", "POST", "/notify"),
+                step("Submit", "POST", "/submit").withInjectRules(List.of(new InjectRule("i", "id", true, InjectRule.Target.REQUEST_HEADER, "X-Id", InjectRule.ValueSourceType.VARIABLE, "id", "", InjectRule.WriteStrategy.OVERWRITE, List.of()))));
+    }
+    private static FlowStep gives(String name, String variable) {
+        return step(name, "POST", "/" + name).withExtractRules(List.of(new ExtractRule(variable, variable, true, ExtractRule.SourceSide.RESPONSE, ExtractRule.ExtractorType.JSON_PATH, variable, variable, List.of())));
+    }
+    private static FlowStep uses(FlowStep step, String... variables) {
+        return step.withInjectRules(java.util.Arrays.stream(variables).map(variable -> new InjectRule(variable, variable, true, InjectRule.Target.REQUEST_JSON_PATH, variable, InjectRule.ValueSourceType.VARIABLE, variable, "", InjectRule.WriteStrategy.OVERWRITE, List.of())).toList());
+    }
+
+    private static final Scenario OTHER = bundled("swap-people"), AT_ONCE = bundled("same-time"), REUSE = bundled("used-value-again"), BREAK = bundled("break-the-flow");
+    private final List<ProjectFunction> known = new ArrayList<>();
+    private final List<ScenarioTest> tests = new ArrayList<>();
+    private boolean people = true;
+
+    static Scenario bundled(String file) {
+        try (var in = ScenarioFolder.class.getResourceAsStream("/scenarios/" + file + ".yaml")) { return ScenarioFolder.read(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)); }
+        catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+    }
+    private ScenarioPlanner planner(FlowDefinition flow) {
+        return new ScenarioPlanner(id -> known.stream().filter(each -> each.id().equals(id)).findFirst(), id -> id.equals(flow.id()) || id.equals("F-2") ? Optional.of(flow) : Optional.empty());
+    }
+    private FlowFit.Fit fit(Scenario scenario, FlowDefinition flow) { return new FlowFit(planner(flow), known, tests, people).fit(scenario, flow); }
+    private ScenarioRunner runner(FlowFit.Fit fit, FlowDefinition flow) { return new ScenarioRunner(planner(flow).with(fit.functions()), (sent, who, values) -> null); }
+
+    @Test void whatTheFlowGivesIsFilledInAndNothingElseIsGuessed() {
+        FlowFit.Fit once = fit(AT_ONCE, transfer()), reuse = fit(REUSE, transfer()), other = fit(OTHER, transfer());
+        assertEquals(FlowFit.Kind.READY, once.kind(), once.text());
+        assertEquals("F-1", once.functions().getFirst().flowId());
+        assertEquals(FlowFit.Kind.READY, reuse.kind(), reuse.text());
+        assertEquals(FlowFit.Kind.NEEDS, other.kind());
+        assertEquals("Choose who the other person is", other.text());
+        people = false;
+        assertEquals("Add a second user under Authentication first", fit(OTHER, transfer()).text());
+    }
+
+    @Test void howOftenTheDecidingStepIsSentIsKnownBeforeAnythingLeaves() {
+        FlowFit.Fit fit = fit(AT_ONCE, transfer());
+        var estimate = planner(transfer()).with(fit.functions()).estimate(AT_ONCE, fit.setup());
+        assertEquals(Map.of("Submit", 10L), estimate.deciding());
+        assertEquals(12, estimate.requests()); // Order and Notify once, Submit 10 times
+        assertEquals("1 case, about 12 requests", fit.text());
+    }
+
+    @Test void onlyRequestsWithAnEarlierValueAreSentAgain() {
+        FlowFit.Fit fit = fit(REUSE, transfer());
+        assertEquals(List.of("Normal run", "Repeat 3 Submit"), runner(fit, transfer()).cases(REUSE, fit.setup(), 20));
+    }
+
+    /** With the id alone the other run is just an ordinary run; its code beside this run's id shows whether the two belong together. */
+    @Test void aValueOfAnotherRunIsOnlyTriedBesideOneOfThisRun() {
+        FlowDefinition flow = flow(gives("Order", "id"), uses(gives("Approve", "code"), "id"), uses(step("Submit", "POST", "/submit"), "id", "code"));
+        FlowFit.Fit fit = fit(REUSE, flow);
+        assertEquals(List.of("Normal run", "Repeat 2 Approve", "Skip 2 Approve, borrow code", "Repeat 3 Submit"), runner(fit, flow).cases(REUSE, fit.setup(), 20));
+        assertNo("no request that changes something sends an earlier value, except a session", REUSE, flow(gives("Login", "token"), uses(step("Read", "GET", "/me"), "token")));
+    }
+
+    @Test void aSessionIsNoUsedValue() {
+        FlowStep pay = step("Pay", "POST", "/pay");
+        InjectRule bearer = new InjectRule("t", "t", true, InjectRule.Target.REQUEST_HEADER, "authorization", InjectRule.ValueSourceType.TEMPLATE, "", "Bearer {{token}}", InjectRule.WriteStrategy.OVERWRITE, List.of());
+        FlowDefinition session = flow(gives("Login", "token"), pay.withInjectRules(List.of(bearer)));
+        assertNo("no request that changes something sends an earlier value, except a session", REUSE, session);
+        assertNotEquals(FlowFit.Kind.NO, fit(OTHER, session).kind());
+        InjectRule csrf = new InjectRule("c", "c", true, InjectRule.Target.REQUEST_HEADER, "X-CSRF", InjectRule.ValueSourceType.VARIABLE, "token", "", InjectRule.WriteStrategy.OVERWRITE, List.of());
+        assertEquals(FlowFit.Kind.READY, fit(REUSE, flow(gives("Form", "token"), pay.withInjectRules(List.of(csrf)))).kind());
+    }
+
+    @Test void aScenarioThatWouldShowNothingSaysWhy() {
+        FlowDefinition reads = flow(step("Home", "GET", "/")), off = flow(step("Home", "POST", "/").withEnabled(false));
+        assertNo("no request holds an id or a value of an earlier step", OTHER, reads);
+        assertNo("every step only reads", AT_ONCE, reads);
+        assertNo("no request that changes something sends an earlier value, except a session", REUSE, reads);
+        for (Scenario scenario : List.of(OTHER, AT_ONCE, REUSE, BREAK)) assertNo("the flow has no step that is on", scenario, off);
+        assertNo("the scenario is not finished: " + ScenarioPlanner.problems(Scenario.create("n", "New")).getFirst(), Scenario.create("n", "New"), transfer());
+        assertNo("nothing in this flow can take amount", bundled("odd-amounts"), flow(step("Home", "POST", "/")));
+    }
+    private void assertNo(String why, Scenario scenario, FlowDefinition flow) {
+        FlowFit.Fit fit = fit(scenario, flow);
+        assertEquals(FlowFit.Kind.NO, fit.kind(), scenario.name());
+        assertEquals(why, fit.text());
+    }
+
+    /** The balance another test already reads is taken over; with two of them the user has to say which. */
+    @Test void whatAnotherTestReadsIsTakenOverUnlessThereAreTwo() {
+        ProjectFunction balance = new ProjectFunction("bal", "Accounts", "F-2", Map.of(), Map.of("available", ProjectFunction.Slot.variable("id")));
+        ProjectFunction second = new ProjectFunction("bal2", "Wallet", "F-2", Map.of(), Map.of("value", ProjectFunction.Slot.variable("id")));
+        known.addAll(List.of(balance, second));
+        Scenario.Fn reads = BREAK.functions().stream().filter(fn -> fn.returns().equals(List.of("value"))).findFirst().orElseThrow();
+        assertEquals("Choose where value is read (" + reads.name() + ")", fit(BREAK, transfer()).text());
+        FlowFit offers = new FlowFit(planner(transfer()), known, tests, true);
+        assertEquals(List.of("Wallet"), offers.suggestions(reads).stream().map(each -> each.function().name()).toList(), "offered, because its result has the same name");
+
+        ScenarioSetup.Passed available = new ScenarioSetup.Passed("bal", Map.of("value", "available"));
+        tests.add(new ScenarioTest("1", BREAK.id(), BREAK, ScenarioSetup.empty().withFunctions(Map.of(reads.name(), available)).withPeople("alice", "")));
+        FlowFit.Fit fit = fit(BREAK, transfer());
+        assertEquals(FlowFit.Kind.READY, fit.kind(), fit.text());
+        assertEquals(available, fit.setup().functions().get(reads.name()));
+        assertEquals("", fit.setup().me(), "whose flow this is was only said for another flow");
+        assertEquals(1, new FlowFit(planner(transfer()), known, tests, true).suggestions(reads).getFirst().tests());
+
+        tests.add(new ScenarioTest("2", BREAK.id(), BREAK, ScenarioSetup.empty().withFunctions(Map.of(reads.name(), new ScenarioSetup.Passed("bal2", Map.of())))));
+        assertEquals(FlowFit.Kind.NEEDS, fit(BREAK, transfer()).kind());
+        assertEquals(2, new FlowFit(planner(transfer()), known, tests, true).suggestions(reads).size());
+    }
+
+    @Test void aFunctionOfTheFlowIsUsedAgainAndGetsWhatIsMissing() {
+        ProjectFunction pay = new ProjectFunction("fn", "pay", "F-1", Map.of(), Map.of());
+        known.addAll(List.of(new ProjectFunction("x", "x", "F-2", Map.of(), Map.of()), pay));
+        FlowFit.Fit fit = fit(REUSE, transfer());
+        assertEquals("fn", fit.setup().functions().get("action").functionId());
+        assertEquals(List.of(), fit.functions(), "nothing new to store");
+
+        FlowStep order = step("Order", "POST", "/order"); var sent = order.requestTemplate();
+        FlowDefinition amounts = flow(order.withRequestTemplate(sent.with(sent.method(), sent.scheme(), sent.host(), sent.port(), sent.pathAndQuery(), List.of("Content-Type: application/json"), "{\"amount\":5}")));
+        Scenario odd = bundled("odd-amounts"); String subject = FlowFit.subject(odd);
+        FlowFit.Fit more = fit(odd, amounts);
+        assertEquals("fn", more.setup().functions().get(subject).functionId());
+        assertTrue(more.functions().getFirst().params().containsKey("amount"));
+        tests.add(new ScenarioTest("1", "s", REUSE, ScenarioSetup.empty().withBefore("fn")));
+        assertNotEquals("fn", fit(odd, amounts).setup().functions().get(subject).functionId(), "one that puts things back takes no parameter");
+    }
+
+    @Test void severalTestsOfOneFlowShareItsFunction() {
+        FlowDefinition flow = transfer();
+        FlowFit.Prepared made = new FlowFit(planner(flow), known, tests, true).prepare(List.of(AT_ONCE, REUSE, OTHER, bundled("odd-amounts")), flow);
+        assertEquals(List.of(AT_ONCE.id(), REUSE.id(), OTHER.id()), made.tests().stream().map(ScenarioTest::scenarioId).toList(), "what does not fit makes no test");
+        assertEquals(1, made.functions().size());
+        for (ScenarioTest test : made.tests()) assertEquals(made.functions().getFirst().id(), test.setup().functions().get(FlowFit.subject(test.scenario())).functionId());
+        assertEquals(3, made.tests().stream().map(ScenarioTest::id).distinct().count());
+    }
+
+    @Test void largeRequestsDoNotHoldUpTheList() {
+        String body = "{\"note\":\"" + "some text ".repeat(48_000) + "\"}";
+        FlowDefinition flow = flow(java.util.stream.IntStream.range(0, 20).mapToObj(i -> { FlowStep step = step("S" + i, "POST", "/s"); var sent = step.requestTemplate();
+            return step.withRequestTemplate(sent.with(sent.method(), sent.scheme(), sent.host(), sent.port(), sent.pathAndQuery(), List.of(), body)); }).toArray(FlowStep[]::new));
+        for (int warm = 0; warm < 5; warm++) for (Scenario scenario : List.of(OTHER, AT_ONCE, REUSE)) fit(scenario, flow);
+        long start = System.nanoTime();
+        for (Scenario scenario : List.of(OTHER, AT_ONCE, REUSE)) fit(scenario, flow);
+        long took = (System.nanoTime() - start) / 1_000_000;
+        assertTrue(took < 400, took + " ms");
+    }
+}

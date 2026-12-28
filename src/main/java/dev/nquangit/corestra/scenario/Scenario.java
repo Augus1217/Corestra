@@ -42,9 +42,13 @@ public record Scenario(String corestra, int version, String id, String name, Str
     /** The declared function of that name, or null. */
     public Fn function(String name) { return functions.stream().filter(f -> f.name().equals(name)).findFirst().orElse(null); }
 
-    /** A function the scenario needs; {@code params} are filled by calls, {@code returns} are read back from its responses. */
+    /**
+     * A function the scenario needs; {@code params} are filled by calls, {@code returns} are read back from its responses.
+     * An {@code optional} one only serves rules: a test may leave it out, and those rules are then not checked.
+     */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
-    public record Fn(String name, List<String> params, List<String> returns, String about) {
+    public record Fn(String name, List<String> params, List<String> returns, String about, @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean optional) {
+        public Fn(String name, List<String> params, List<String> returns, String about) { this(name, params, returns, about, false); }
         public Fn { name = text(name); params = list(params); returns = list(returns); about = text(about); }
         /** {@code transfer(amount) → id}. */
         public String signature() { return name + "(" + String.join(", ", params) + ")" + (returns.isEmpty() ? "" : " → " + String.join(", ", returns)); }

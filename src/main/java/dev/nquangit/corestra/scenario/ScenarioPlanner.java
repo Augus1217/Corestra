@@ -51,6 +51,11 @@ public final class ScenarioPlanner {
         return new ScenarioPlanner(id -> knownFunctions.computeIfAbsent(id, functions), id -> knownFlows.computeIfAbsent(id, flows), manual);
     }
 
+    /** The same planner, also knowing functions that are not stored yet. */
+    ScenarioPlanner with(List<ProjectFunction> more) {
+        return new ScenarioPlanner(id -> more.stream().filter(function -> function.id().equals(id)).findFirst().or(() -> functions.apply(id)), flows, manual);
+    }
+
     /** Variables of the flow that neither it nor the given parameters fill in; empty when conditions may skip the step that needs one. */
     private List<String> unfilled(FlowDefinition flow, java.util.stream.Stream<ProjectFunction.Slot> given) {
         if (FlowStepEffective.materialize(flow).steps().stream().anyMatch(step -> !step.preconditions().isEmpty() || !step.conditionActionRules().isEmpty())) return List.of();
@@ -89,6 +94,7 @@ public final class ScenarioPlanner {
         // The unchanged run must be accepted everywhere; of simultaneous calls some are rightly refused.
         if (mutations[0] > 0 && all.stream().anyMatch(Scenario.Block::together)) out.add("At the same time cannot be used with Change the flow");
         if (!judgedWithoutRule(scenario) && scenario.rules().isEmpty()) out.add("Add a rule, or nothing can be concluded");
+        for (Scenario.Fn fn : scenario.functions()) if (fn.optional() && !onlyForRules(scenario, fn.name())) out.add(fn.name() + " is used by a step, so it cannot be optional");
         boolean hasMutation = mutations[0] == 1;
         for (Scenario.Rule rule : scenario.rules()) validateRule(scenario, rule, supplied, hasMutation, out);
         return distinct(out);
@@ -102,9 +108,42 @@ public final class ScenarioPlanner {
     public record Estimate(List<String> problems, long cases, long requests, Map<String, Long> deciding, Set<String> again) {
         public Estimate(List<String> problems, long cases, long requests) { this(problems, cases, requests, Map.of(), Set.of()); }
     }
-    public Estimate estimate(Scenario scenario, ScenarioSetup setup) {
-        setup = setup == null ? ScenarioSetup.empty() : setup;
-        List<String> out = new ArrayList<>(problems(scenario));
+    /** Whether no step calls the function or uses what it returns. */
+    private static boolean onlyForRules(Scenario scenario, String function) {
+        return flatten(scenario.run()).stream().noneMatch(block -> function.equals(block.function())
+                || java.util.stream.Stream.concat(block.with().values().stream(), java.util.stream.Stream.of(block.repeat(), block.values(), block.orders(), block.allow())).anyMatch(text -> reads(text, function)));
+    }
+    private static boolean reads(String text, String function) { return text != null && TEMPLATE.matcher(text).results().anyMatch(match -> match.group(1).strip().startsWith(function + ".")); }
+    private static boolean reads(Scenario.Rule rule, String function) {
+        return rule.refuse() == null && (rule.value().stream().anyMatch(term -> term.call().equals(function) || reads(term.times(), function))
+                || rule.with().values().stream().anyMatch(text -> reads(text, function)) || reads(rule.than(), function) || reads(rule.fee(), function));
+    }
+
+    /** Names of the optional functions this setup leaves out. */
+    public static List<String> leftOut(Scenario scenario, ScenarioSetup setup) {
+        List<String> names = scenario.functions().stream().filter(Scenario.Fn::optional).map(Scenario.Fn::name)
+                .filter(name -> { ScenarioSetup.Passed passed = setup.functions().get(name); return passed == null || passed.functionId() == null || passed.functionId().isBlank(); }).toList();
+        // Without any rule left nothing could be concluded: then what they give is needed after all.
+        return names.isEmpty() || judgedWithoutRule(scenario) || scenario.rules().stream().anyMatch(rule -> names.stream().noneMatch(name -> reads(rule, name))) ? names : List.of();
+    }
+
+    /** The scenario without the optional functions this setup leaves out, and without the rules that need them. */
+    static Scenario used(Scenario scenario, ScenarioSetup setup) {
+        List<String> out = leftOut(scenario, setup);
+        return out.isEmpty() ? scenario : scenario.withFunctions(scenario.functions().stream().filter(fn -> !out.contains(fn.name())).toList())
+                .withRules(scenario.rules().stream().filter(rule -> out.stream().noneMatch(name -> reads(rule, name))).toList());
+    }
+
+    /** What the user still has to do for a function nothing was chosen for. */
+    private static String choose(Scenario.Fn fn) {
+        return fn.params().isEmpty() && !fn.returns().isEmpty() ? "Choose where " + String.join(" and ", fn.returns()) + (fn.returns().size() == 1 ? " is" : " are") + " read (" + fn.name() + ")"
+                : "Choose a flow for " + fn.name();
+    }
+
+    public Estimate estimate(Scenario whole, ScenarioSetup filled) {
+        ScenarioSetup setup = filled == null ? ScenarioSetup.empty() : filled;
+        Scenario scenario = used(whole, setup);
+        List<String> out = new ArrayList<>(problems(whole));
         Map<String, String> inputs = inputValues(scenario, setup);
         long combinations = countVary(scenario.run(), inputs, out);
         long mutationCases = 0, orderCases = 0;
@@ -124,9 +163,8 @@ public final class ScenarioPlanner {
         }
         long each = mutationCases > 0 ? mutationCases + 1 : Math.max(1, orderCases); // a normal run for every value
         long cases = saturatingMultiply(combinations, each);
-        ScenarioSetup chosen = setup;
-        ToLongFunction<String> steps = function -> enabledSteps(function, chosen), prepared = function -> { List<FlowStep> own = steps(function, chosen); FlowStep decider = decider(own); return Math.max(0, decider == null ? own.size() - 1 : own.indexOf(decider)); };
-        long requests = overValues(scenario, inputs, combinations, values -> sent(scenario, chosen, values, steps, prepared, cell -> mutationDelta(cell, mutation(scenario).mutate(), chosen)))
+        ToLongFunction<String> steps = function -> enabledSteps(function, setup), prepared = function -> { List<FlowStep> own = steps(function, setup); FlowStep decider = decider(own); return Math.max(0, decider == null ? own.size() - 1 : own.indexOf(decider)); };
+        long requests = overValues(scenario, inputs, combinations, values -> sent(scenario, setup, values, steps, prepared, cell -> mutationDelta(cell, mutation(scenario).mutate(), setup)))
                 + saturatingMultiply(cases, valueReads(scenario, steps));
         Map<String, Long> deciding = new LinkedHashMap<>(); Set<String> again = new LinkedHashSet<>(), counted = new HashSet<>();
         ProjectFunction reset = setup.before().isBlank() ? null : functions.apply(setup.before()).orElse(null);
@@ -134,11 +172,11 @@ public final class ScenarioPlanner {
         for (String function : flatten(scenario.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull).distinct().toList()) {
             List<FlowStep> own = steps(function, setup); FlowStep decider = decider(own);
             if (decider == null) continue;
-            long times = overValues(scenario, inputs, combinations, values -> sent(scenario, chosen, values, name -> name.equals(function) ? 1 : 0, name -> 0,
+            long times = overValues(scenario, inputs, combinations, values -> sent(scenario, setup, values, name -> name.equals(function) ? 1 : 0, name -> 0,
                     cell -> function.equals(mutation(scenario).mutate()) ? more(cell, own, decider) : NOTHING_MORE));
             if (counted.add(decider.id())) { // the same step also counts where it reads a value or puts things back
                 times += saturatingMultiply(cases + 1, resetSteps.stream().filter(step -> step.enabled() && step.id().equals(decider.id())).count());
-                times += saturatingMultiply(cases, valueReads(scenario, name -> steps(name, chosen).stream().filter(step -> step.id().equals(decider.id())).count()));
+                times += saturatingMultiply(cases, valueReads(scenario, name -> steps(name, setup).stream().filter(step -> step.id().equals(decider.id())).count()));
             }
             deciding.merge(decider.name(), times, Long::sum);
             String repeats = sendsAgain(own, decider);
@@ -161,10 +199,10 @@ public final class ScenarioPlanner {
         for (Scenario.Fn fn : scenario.functions()) {
             ScenarioSetup.Passed passed = setup.functions().get(fn.name());
             if (passed == null || passed.functionId() == null || passed.functionId().isBlank()) {
-                out.add("Choose a function for " + fn.name()); continue;
+                out.add(choose(fn)); continue;
             }
             ProjectFunction project = functions.apply(passed.functionId()).orElse(null);
-            if (project == null) { out.add("Choose a function for " + fn.name()); continue; }
+            if (project == null) { out.add(choose(fn)); continue; }
             FlowDefinition flow = flows.apply(project.flowId()).orElse(null);
             if (flow == null) { out.add(fn.name() + ": flow is missing"); continue; }
             if (!flow.enabled()) out.add(fn.name() + ": flow is disabled");
@@ -322,6 +360,7 @@ public final class ScenarioPlanner {
 
     Optional<ProjectFunction> projectFunction(String id) { return functions.apply(id); }
     Optional<FlowDefinition> flow(String id) { return flows.apply(id); }
+    boolean manual(String flowId) { return manual.test(flowId); }
 
     static Map<String, String> inputValues(Scenario scenario, ScenarioSetup setup) {
         LinkedHashMap<String, String> values = new LinkedHashMap<>();

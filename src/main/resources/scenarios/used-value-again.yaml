@@ -1,0 +1,11 @@
+corestra: scenario
+version: 1
+id: basic.used-value-again
+name: Used value again
+about: Send each request that changes something once more with the values it has already used, then send a value of one run together with those of another, such as the code of another order. What goes through is worth a look, as some values may be used again.
+functions:
+  - name: action
+    about: The flow whose codes, tokens or ids should work only once.
+run:
+  - mutate: action
+    changes: [repeat, borrow]

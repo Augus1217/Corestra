@@ -2,7 +2,6 @@ package dev.nquangit.corestra.ui.scenario;
 
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFolder;
-import dev.nquangit.corestra.ui.component.UiPalette;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
@@ -21,24 +20,20 @@ class ScenarioLibraryTest {
         Map<String, ScenarioKind> kinds = new ScenarioFolder(Path.of("no-such-folder")).list().stream()
                 .collect(Collectors.toMap(entry -> entry.scenario().name(), entry -> ScenarioKind.of(entry.scenario())));
         assertEquals(Map.of("Break the flow", ScenarioKind.FLOW, "Swap people", ScenarioKind.PEOPLE, "Odd amounts", ScenarioKind.VALUES,
-                "Currency rounding", ScenarioKind.VALUES, "Same request at once", ScenarioKind.TOGETHER, "Find a loop that pays", ScenarioKind.ORDERS), kinds);
+                "Currency rounding", ScenarioKind.VALUES, "Same request at once", ScenarioKind.TOGETHER, "Find a loop that pays", ScenarioKind.ORDERS, "Used value again", ScenarioKind.FLOW), kinds);
         assertEquals(ScenarioKind.BROKEN, ScenarioKind.of(null));
         assertEquals(ScenarioKind.EMPTY, ScenarioKind.of(Scenario.create("s", "New")));
     }
 
     @Test
-    void missingFunctionsHideAnOldResultAndRunningHidesBoth() {
+    void aRowSaysHowManyTestsUseTheScenarioAndNothingAboutTheirResults() {
         ScenarioLibrary library = new ScenarioLibrary(entry -> { });
-        ScenarioFolder.Entry entry = new ScenarioFolder.Entry(Path.of("s.yaml"), "", Scenario.create("s", "Mine"), "", 0);
+        ScenarioFolder.Entry entry = entry("s", "");
         assertNull(library.shown(entry));
-        library.outcome("s", new ScenarioLibrary.Outcome("2 proven", UiPalette.Tone.BAD));
-        library.state(Map.of("s", List.of()), null);
-        assertEquals("2 proven", library.shown(entry).text());
-        library.state(Map.of("s", List.of("transfer", "balance")), null);
-        assertEquals("Not set up", library.shown(entry).text());
-        assertTrue(library.hint(entry).contains("transfer, balance"), library.hint(entry));
-        library.state(Map.of("s", List.of("transfer")), "s");
-        assertEquals("Running…", library.shown(entry).text());
+        library.used(Map.of("s", 1L));
+        assertEquals("1 test", library.shown(entry).text());
+        library.used(Map.of("s", 3L));
+        assertEquals("3 tests", library.shown(entry).text());
     }
 
     @Test
@@ -47,7 +42,7 @@ class ScenarioLibraryTest {
         ScenarioFolder.Entry entry = new ScenarioFolder.Entry(Path.of("s.yaml"), "", Scenario.create("s", "Mine"), "", 0);
         library.show(List.of(entry), null);
         int before = height(library, entry);
-        library.outcome("s", new ScenarioLibrary.Outcome("OK", UiPalette.Tone.OK));
+        library.used(Map.of("s", 2L));
         assertEquals(before, height(library, entry));
     }
 
@@ -99,11 +94,9 @@ class ScenarioLibraryTest {
         assertEquals(List.of(), opened, "folding opens no scenario");
 
         library.foldAll(true);
-        library.outcome("o", new ScenarioLibrary.Outcome("1 broken", UiPalette.Tone.BAD));
-        assertEquals("Orders, 1 scenario, folded, 1 with a broken rule", rows(library).getLast(), "a fold does not hide a finding");
         library.show(List.of(a, b, o), o); // opened from elsewhere
         assertEquals(o, library.selected());
-        assertEquals("o, 1 broken", rows(library).getLast());
+        assertEquals("o", rows(library).getLast());
     }
 
     @Test

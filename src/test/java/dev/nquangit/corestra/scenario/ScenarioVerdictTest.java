@@ -1133,24 +1133,26 @@ class ScenarioVerdictTest {
         assertEquals(0, json.readValue("{\"me\":\"a\"}", ScenarioSetup.class).maxDeciding());
     }
 
-    // --- questions asked from a flow, without a rule
+    // --- bundled scenarios tried on a flow, without a rule
 
-    private void ask(FlowQuestion question, Server server) {
+    private void ask(String template, Server server) {
         rows.clear(); sent.clear();
-        var draft = question.draft(flows.get("pay"), List.of(functions.get("pay")));
-        run(draft.scenario(), draft.setup().withPeople("alice", "bob"), server);
+        Scenario scenario = FlowFitTest.bundled(template);
+        var fit = new FlowFit(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id))), List.of(functions.get("pay")), List.of(), true).fit(scenario, flows.get("pay"));
+        assertEquals(List.of(), fit.functions());
+        run(scenario, fit.setup().withPeople("alice", "bob"), server);
     }
 
     @Test void callsAtOnceAreOkOnlyWhenOneOfThemWorked() {
         bank(); int[] submits = {0};
-        ask(FlowQuestion.AT_ONCE, (step, who, values) -> take(step, values));
+        ask("same-time", (step, who, values) -> take(step, values));
         is(CHECK, "Whole scenario", "10 of 10 calls of action were accepted, at most 1 may be");
         assertEquals(12, sent.size(), sent.toString()); // one order, approved once, submitted 10 times
-        ask(FlowQuestion.AT_ONCE, (step, who, values) -> step.equals("Submit") && ++submits[0] > 1 ? 409 : take(step, values));
+        ask("same-time", (step, who, values) -> step.equals("Submit") && ++submits[0] > 1 ? 409 : take(step, values));
         is(OK, "Whole scenario", "1 of 10 calls of action was accepted, at most 1 may be");
-        ask(FlowQuestion.AT_ONCE, (step, who, values) -> step.equals("Submit") ? 409 : take(step, values));
+        ask("same-time", (step, who, values) -> step.equals("Submit") ? 409 : take(step, values));
         is(NO_ANSWER, "Whole scenario", "All 10 calls were refused");
-        ask(FlowQuestion.AT_ONCE, (step, who, values) -> step.equals("Submit") ? 302 : take(step, values));
+        ask("same-time", (step, who, values) -> step.equals("Submit") ? 302 : take(step, values));
         assertEquals(NO_ANSWER, row("Whole scenario").verdict());
         assertFalse(row("Whole scenario").reasons().toString().contains("were refused"), row("Whole scenario").toString());
     }
@@ -1161,9 +1163,9 @@ class ScenarioVerdictTest {
             if (step.equals("Order")) values.put("id", "" + ++orders[0]);
             return step.equals("Submit") && !used.add(values.get("id")) ? 409 : 200;
         };
-        ask(FlowQuestion.REUSE, careful);
+        ask("used-value-again", careful);
         is(OK, "Repeat 3 Submit", "The second Submit was refused with 409");
-        ask(FlowQuestion.REUSE, (step, who, values) -> take(step, values));
+        ask("used-value-again", (step, who, values) -> take(step, values));
         is(CHECK, "Repeat 3 Submit", "Submit was accepted twice");
     }
 
@@ -1203,7 +1205,7 @@ class ScenarioVerdictTest {
 
     @Test void anotherPersonIsAskedWithoutAnyRuleOfTheUsers() {
         bank();
-        ask(FlowQuestion.OTHER_PERSON, (step, who, values) -> step.equals("Submit") && who.equals("bob") ? 403 : take(step, values));
+        ask("swap-people", (step, who, values) -> step.equals("Submit") && who.equals("bob") ? 403 : take(step, values));
         is(OK, "3 Submit as other person", "other was refused with 403");
         is(CHECK, "2 Approve as other person", "other got 200 on 2 Approve");
     }

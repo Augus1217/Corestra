@@ -179,6 +179,7 @@ final class ResultsView extends JPanel {
         filter.setSegmentEnabled(Show.CHANGED, changed() > 0);
         save.setEnabled(!all.isEmpty());
         List<String> lines = new ArrayList<>(summary.warnings());
+        if (summary.end() == ScenarioRunner.End.DONE && !summary.note().isBlank()) lines.addFirst(summary.note());
         if (summary.end() == ScenarioRunner.End.FAILED) lines.addFirst((summary.note().startsWith("Nothing was tested") ? "" : "Not finished: ") + summary.note());
         if (summary.end() == ScenarioRunner.End.REQUEST_LIMIT) lines.addFirst("Not finished: " + (summary.note().isBlank() ? "Request limit reached" : summary.note()) + ". This run tested " + summary.cases() + (summary.cases() == 1 ? " case" : " cases") + "; raise the limit to run the others.");
         warn(lines);

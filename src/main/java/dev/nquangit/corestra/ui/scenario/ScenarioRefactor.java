@@ -15,8 +15,8 @@ final class ScenarioRefactor {
 
     static Renamed function(Scenario scenario, ScenarioSetup setup, String oldName, String newName) {
         List<Scenario.Fn> functions = scenario.functions().stream().map(fn -> fn.name().equals(oldName)
-                ? new Scenario.Fn(newName, fn.params(), fn.returns(), text(fn.about(), oldName, newName))
-                : new Scenario.Fn(fn.name(), fn.params(), fn.returns(), text(fn.about(), oldName, newName))).toList();
+                ? new Scenario.Fn(newName, fn.params(), fn.returns(), text(fn.about(), oldName, newName), fn.optional())
+                : new Scenario.Fn(fn.name(), fn.params(), fn.returns(), text(fn.about(), oldName, newName), fn.optional())).toList();
         List<Scenario.Input> inputs = scenario.inputs().stream().map(input -> new Scenario.Input(input.name(),
                 text(input.value(), oldName, newName), text(input.about(), oldName, newName))).toList();
         Scenario renamed = new Scenario(scenario.corestra(), scenario.version(), scenario.id(), scenario.name(),

@@ -67,12 +67,17 @@ public final class ScenarioRunner {
         Objects.requireNonNull(results); Objects.requireNonNull(progress);
         ScenarioRunner once = new ScenarioRunner(planner.frozen(), caller, answers, names);
         once.settleMillis = settleMillis; once.lateMillis = lateMillis;
-        return once.runFrozen(scenario, setup == null ? ScenarioSetup.empty() : setup, only, results, progress);
+        ScenarioSetup filled = setup == null ? ScenarioSetup.empty() : setup;
+        Summary done = once.runFrozen(scenario, filled, only, results, progress);
+        List<String> left = ScenarioPlanner.leftOut(scenario, filled);
+        return left.isEmpty() || done.end() != End.DONE || !done.note().isBlank() ? done : new Summary(done.end(), done.cases(), done.requests(),
+                "Not checked: the rules that read " + String.join(" and ", left) + ", because no flow was chosen for " + (left.size() == 1 ? "it" : "them"), done.warnings());
     }
 
-    private Summary runFrozen(Scenario scenario, ScenarioSetup setup, String only, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
-        var estimate = planner.estimate(scenario, setup);
+    private Summary runFrozen(Scenario whole, ScenarioSetup setup, String only, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
+        var estimate = planner.estimate(whole, setup);
         if (!estimate.problems().isEmpty()) return new Summary(End.FAILED, 0, 0, estimate.problems().getFirst());
+        Scenario scenario = ScenarioPlanner.used(whole, setup);
         RunState run = new RunState(scenario, setup, results, progress, names);
         for (Scenario.Block block : ScenarioPlanner.flatten(scenario.run())) if (block.function() != null) {
             FlowStep decider = ScenarioPlanner.decider(planner.steps(block.function(), setup));

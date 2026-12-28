@@ -9,10 +9,10 @@ import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.scenario.ScenarioFolder;
 import dev.nquangit.corestra.scenario.ScenarioPlanner;
-import dev.nquangit.corestra.scenario.ScenarioProject;
 import dev.nquangit.corestra.scenario.ScenarioRun;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
 import dev.nquangit.corestra.scenario.ScenarioSetup;
+import dev.nquangit.corestra.scenario.ScenarioTest;
 import dev.nquangit.corestra.ui.component.InlineMessage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -28,7 +28,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -46,7 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Nothing typed, saved or imported is lost, and what is not saved says so until it is. */
 class ScenariosPanelSavingTest {
     @TempDir Path temp;
-    private final Stored project = new Stored();
+    private final ScenariosPanelTest.MemoryProject project = new ScenariosPanelTest.MemoryProject();
     private final FlowDefinition flow = new FlowDefinition("f", "Act", "", true, List.of(new FlowStep("s1", "Act", true, "",
             new StoredRequestTemplate("GET", "https", "example.test", 443, "/", List.of(), ""), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW)), null, null, null);
     private final ProjectFunction act = new ProjectFunction("fn", "Act", "f", Map.of(), Map.of());
@@ -84,10 +83,10 @@ class ScenariosPanelSavingTest {
         return new ScenarioFolder(folder).list().stream().filter(each -> !each.bundled())
                 .map(each -> folder.relativize(each.path()).toString().replace('\\', '/') + "=" + each.scenario().name() + "/" + each.scenario().run().size()).toList();
     }
-    private void add(String times) throws Exception { SwingUtilities.invokeAndWait(() -> panel.addBlock(Scenario.Block.repeat(times, List.of()), List.of(0))); }
+    private void add(String times) throws Exception { SwingUtilities.invokeAndWait(() -> panel.libraryPage.addBlock(Scenario.Block.repeat(times, List.of()), List.of(0))); }
     private void saved() throws Exception {
-        CountDownLatch done = new CountDownLatch(1);
-        SwingUtilities.invokeAndWait(() -> panel.flushThen(done::countDown));
+        CountDownLatch done = new CountDownLatch(2);
+        SwingUtilities.invokeAndWait(() -> { panel.libraryPage.flushThen(done::countDown); panel.testsPage.flushThen(done::countDown); });
         assertTrue(done.await(5, TimeUnit.SECONDS));
         settle();
     }
@@ -97,7 +96,7 @@ class ScenariosPanelSavingTest {
         panel.behindForTest(() -> { try { goOn.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); } });
         return goOn;
     }
-    private String selected() { return find(panel, javax.swing.JList.class, any -> true).getSelectedValue() instanceof ScenarioFolder.Entry entry ? entry.scenario().name() : null; }
+    private String selected() { return find(panel.libraryPage.side, javax.swing.JList.class, any -> true).getSelectedValue() instanceof ScenarioFolder.Entry entry ? entry.scenario().name() : null; }
 
     @Test
     void anEditAfterAMoveIsSavedInTheNewPlaceWithoutAQuestion() throws Exception {
@@ -106,12 +105,12 @@ class ScenariosPanelSavingTest {
         answer("Keep my version");
         add("2");
         saved();
-        SwingUtilities.invokeAndWait(() -> panel.moveToGroup("Shop"));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.moveToGroup("Shop"));
         settle();
         add("3");
         saved();
         assertEquals(List.of("Shop/a.yaml=A/3"), files());
-        CountDownLatch goOn = edt(() -> { CountDownLatch held = hold(); panel.moveToGroup("Cart"); return held; });
+        CountDownLatch goOn = edt(() -> { CountDownLatch held = hold(); panel.libraryPage.moveToGroup("Cart"); return held; });
         add("4"); // while the file is being moved
         goOn.countDown();
         saved();
@@ -130,7 +129,7 @@ class ScenariosPanelSavingTest {
         CountDownLatch goOn = edt(() -> { // as Rename group does once the name is typed
             panel.behindForTest(() -> { try { new ScenarioFolder(folder).renameGroup("Old", "New"); } catch (java.io.IOException failed) { throw new java.io.UncheckedIOException(failed); } });
             CountDownLatch held = hold();
-            panel.reloadFromDisk("mine");
+            panel.libraryPage.reloadFromDisk("mine");
             return held;
         });
         add("2");
@@ -157,7 +156,7 @@ class ScenariosPanelSavingTest {
         java.nio.file.Path mine = folder.resolve("mine.yaml");
         Files.copy(mine, folder.resolve("copy.yaml"));
         open("mine");
-        SwingUtilities.invokeAndWait(() -> panel.openEntryForTest(panel.entriesForTest().stream().filter(each -> mine.equals(each.path())).findFirst().orElseThrow()));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.openEntryForTest(panel.libraryPage.entriesForTest().stream().filter(each -> mine.equals(each.path())).findFirst().orElseThrow()));
         Files.delete(mine);
         answer("Keep my version");
         add("2");
@@ -174,22 +173,22 @@ class ScenariosPanelSavingTest {
         ScenarioFolder.Entry moved = own.move(own.list().stream().filter(each -> !each.bundled()).findFirst().orElseThrow(), "Old");
         Files.copy(moved.path(), folder.resolve("copy.yaml"));
         open("mine");
-        SwingUtilities.invokeAndWait(() -> panel.openEntryForTest(panel.entriesForTest().stream().filter(each -> moved.path().equals(each.path())).findFirst().orElseThrow()));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.openEntryForTest(panel.libraryPage.entriesForTest().stream().filter(each -> moved.path().equals(each.path())).findFirst().orElseThrow()));
         CountDownLatch goOn = edt(this::hold);
-        SwingUtilities.invokeLater(() -> panel.renameGroupForTest("New"));
+        SwingUtilities.invokeLater(() -> panel.libraryPage.renameGroupForTest("New"));
         settleEvents();
         add("2");
         goOn.countDown();
         saved();
         saved();
-        assertEquals(2, edt(() -> panel.scenarioForTest().run().size()), "still on screen");
+        assertEquals(2, edt(() -> panel.libraryPage.scenarioForTest().run().size()), "still on screen");
         assertEquals(List.of("New/mine.yaml=Mine/2", "copy.yaml=Mine/1"), files().stream().sorted().toList());
     }
     private static void settleEvents() throws Exception { SwingUtilities.invokeAndWait(() -> { }); }
 
     /** Files of the folder as listed, without the templates. On the EDT. */
     private List<String> rows() {
-        return panel.entriesForTest().stream().filter(each -> !each.bundled())
+        return panel.libraryPage.entriesForTest().stream().filter(each -> !each.bundled())
                 .map(each -> folder.relativize(each.path()).toString().replace('\\', '/')).sorted().toList();
     }
 
@@ -201,12 +200,12 @@ class ScenariosPanelSavingTest {
         ScenarioFolder own = new ScenarioFolder(folder);
         for (ScenarioFolder.Entry each : own.list()) if (!each.bundled()) own.move(each, "Old");
         open("a");
-        ScenarioFolder.Entry b = edt(() -> panel.entriesForTest().stream().filter(each -> each.scenario() != null && each.scenario().id().equals("b")).findFirst().orElseThrow());
-        CountDownLatch goOn = edt(() -> { panel.renameGroupForTest("New"); return hold(); }); // held before the list is read again
+        ScenarioFolder.Entry b = edt(() -> panel.libraryPage.entriesForTest().stream().filter(each -> each.scenario() != null && each.scenario().id().equals("b")).findFirst().orElseThrow());
+        CountDownLatch goOn = edt(() -> { panel.libraryPage.renameGroupForTest("New"); return hold(); }); // held before the list is read again
         until(() -> Files.exists(folder.resolve("New/b.yaml")));
         settleEvents();
         until(() -> find(panel, JLabel.class, each -> "Loading scenarios…".equals(each.getText())) != null);
-        SwingUtilities.invokeAndWait(() -> panel.switchTo(b));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.switchTo(b));
         goOn.countDown();
         until(() -> rows().equals(List.of("New/a.yaml", "New/b.yaml")) && "B".equals(selected()));
         add("2");
@@ -222,7 +221,7 @@ class ScenariosPanelSavingTest {
         file(calling("mine", "Mine"));
         open("mine");
         Files.move(folder.resolve("mine.yaml"), folder.resolve("other.yaml"));
-        SwingUtilities.invokeAndWait(() -> panel.moveToGroup("Shop"));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.moveToGroup("Shop"));
         until(() -> rows().equals(List.of("Shop/other.yaml")));
         assertEquals(List.of("Shop/other.yaml=Mine/1"), files());
     }
@@ -235,7 +234,7 @@ class ScenariosPanelSavingTest {
         add("2");
         saved();
         assertEquals(List.of("other.yaml=Mine/2"), files());
-        assertEquals(1, edt(() -> panel.entriesForTest().stream().filter(each -> !each.bundled()).count()));
+        assertEquals(1, edt(() -> panel.libraryPage.entriesForTest().stream().filter(each -> !each.bundled()).count()));
     }
 
     @Test
@@ -244,8 +243,8 @@ class ScenariosPanelSavingTest {
         open("mine");
         ProjectFunction before = project.functions.get("fn"), renamed = new ProjectFunction("fn", "Renamed", "f", Map.of(), Map.of());
         CountDownLatch goOn = edt(this::hold);
-        SwingUtilities.invokeAndWait(() -> panel.functionsForTest().save(renamed));
-        assertEquals("Renamed", edt(() -> panel.functionsForTest().latest(before).name()));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.functionsView.save(renamed));
+        assertEquals("Renamed", edt(() -> panel.testsPage.functionsView.latest(before).name()));
         goOn.countDown();
         until(() -> "Renamed".equals(project.functions.get("fn").name()));
     }
@@ -256,32 +255,30 @@ class ScenariosPanelSavingTest {
         file(calling("x", "First"));
         Files.writeString(folder.resolve("second.yaml"), ScenarioFolder.write(calling("x", "Second")));
         open("x");
-        List<ScenarioFolder.Entry> own = edt(() -> panel.entriesForTest().stream().filter(each -> !each.bundled()).toList());
+        List<ScenarioFolder.Entry> own = edt(() -> panel.libraryPage.entriesForTest().stream().filter(each -> !each.bundled()).toList());
         for (ScenarioFolder.Entry each : own) {
-            SwingUtilities.invokeAndWait(() -> panel.switchTo(each));
+            SwingUtilities.invokeAndWait(() -> panel.libraryPage.switchTo(each));
             settle();
-            assertEquals(each.scenario().name(), edt(() -> panel.scenarioForTest().name()));
+            assertEquals(each.scenario().name(), edt(() -> panel.libraryPage.scenarioForTest().name()));
             add("2");
             saved();
         }
         assertEquals(List.of("first.yaml=First/2", "second.yaml=Second/2"), files());
-        assertEquals(List.of("First", "Second"), edt(() -> panel.entriesForTest().stream().filter(each -> !each.bundled()).map(each -> each.scenario().name()).sorted().toList()));
+        assertEquals(List.of("First", "Second"), edt(() -> panel.libraryPage.entriesForTest().stream().filter(each -> !each.bundled()).map(each -> each.scenario().name()).sorted().toList()));
         assertEquals("Second", edt(this::selected));
-        assertEquals(1, edt(() -> panel.entriesForTest().stream().filter(each -> each.problem().startsWith("Duplicate")).count()), "a save does not take the warning away");
-        project.runs.put("x", new ScenarioRun(1, null, List.of(), Map.of()));
+        assertEquals(1, edt(() -> panel.libraryPage.entriesForTest().stream().filter(each -> each.problem().startsWith("Duplicate")).count()), "a save does not take the warning away");
         answer("Delete scenario");
-        SwingUtilities.invokeAndWait(() -> panel.deleteFile(own.getLast()));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.deleteFile(own.getLast()));
         settle();
         settle();
         assertEquals(List.of("first.yaml=First/2"), files());
-        assertEquals(1, project.runs.size(), "the other file still has this id");
     }
 
     @Test
     void textTypedWhileTheFolderLoadsStays() throws Exception {
         file(calling("mine", "Mine"));
         open("mine");
-        CountDownLatch goOn = edt(() -> { CountDownLatch held = hold(); panel.reloadFromDisk("mine"); return held; });
+        CountDownLatch goOn = edt(() -> { CountDownLatch held = hold(); panel.libraryPage.reloadFromDisk("mine"); return held; });
         SwingUtilities.invokeAndWait(() -> shows("500").setText("4321"));
         goOn.countDown();
         settle();
@@ -298,15 +295,15 @@ class ScenariosPanelSavingTest {
         open("a");
         project.full = "the project file is full";
         answer("Stay here");
-        javax.swing.JList<?> list = edt(() -> find(panel, javax.swing.JList.class, any -> true));
-        SwingUtilities.invokeAndWait(() -> { shows("500").setText("60"); list.setSelectedValue(listed("b"), false); });
+        javax.swing.JList<?> list = edt(this::testList);
+        SwingUtilities.invokeAndWait(() -> { shows("500").setText("60"); list.setSelectedValue(test("b"), false); });
         until(() -> !asked.isEmpty());
         settle();
-        assertEquals("A", edt(() -> panel.scenarioForTest().name()));
-        assertEquals("A", edt(this::selected));
+        assertEquals("a", edt(this::openTest));
+        assertEquals("a", edt(() -> ((TestList.Row) list.getSelectedValue()).test().id()));
         project.full = null;
-        SwingUtilities.invokeAndWait(() -> list.setSelectedValue(listed("b"), false));
-        until(() -> panel.scenarioForTest().id().equals("b"));
+        SwingUtilities.invokeAndWait(() -> list.setSelectedValue(test("b"), false));
+        until(() -> openTest().equals("b"));
         assertEquals(60, project.setup("a").maxRequests());
     }
 
@@ -318,13 +315,13 @@ class ScenariosPanelSavingTest {
         ScenarioFolder.Entry b = edt(() -> listed("b"));
         Path other = temp.resolve("other");
         new ScenarioFolder(other).save(null, calling("z", "Z"), false);
-        CountDownLatch goOn = edt(() -> { CountDownLatch held = hold(); panel.useFolder(other); return held; });
-        assertEquals(List.of(), edt(() -> panel.entriesForTest()), "gone at once");
-        SwingUtilities.invokeAndWait(() -> panel.switchTo(b)); // a click that was on its way
+        CountDownLatch goOn = edt(() -> { CountDownLatch held = hold(); panel.libraryPage.useFolder(other); return held; });
+        assertEquals(List.of(), edt(() -> panel.libraryPage.entriesForTest()), "gone at once");
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.switchTo(b)); // a click that was on its way
         goOn.countDown();
-        until(() -> panel.scenarioForTest().id().equals("z"));
+        until(() -> panel.libraryPage.scenarioForTest().id().equals("z"));
         settle();
-        assertEquals("Z", edt(() -> panel.scenarioForTest().name()));
+        assertEquals("Z", edt(() -> panel.libraryPage.scenarioForTest().name()));
     }
 
     @Test
@@ -337,7 +334,7 @@ class ScenariosPanelSavingTest {
         SwingUtilities.invokeAndWait(() -> { shows("500").setText("60"); shows("60").postActionEvent(); });
         until(() -> notSaved() != null);
         String said = assertThrows(IllegalStateException.class, this::idle).getMessage();
-        assertTrue(said.contains("the project file is full") && said.contains("open another scenario") && said.contains("Continue without saving"), said);
+        assertTrue(said.contains("the project file is full") && said.contains("open another test") && said.contains("Continue without saving"), said);
         SwingUtilities.invokeAndWait(() -> { shows("60").setText("500"); shows("500").postActionEvent(); });
         until(() -> notSaved() == null); // put back to what is stored: nothing is left to save
         idle();
@@ -345,8 +342,8 @@ class ScenariosPanelSavingTest {
         SwingUtilities.invokeAndWait(() -> { shows("500").setText("60"); shows("60").postActionEvent(); });
         until(() -> notSaved() != null);
         answer("Continue without saving");
-        SwingUtilities.invokeAndWait(() -> panel.switchTo(listed("b")));
-        until(() -> panel.scenarioForTest().id().equals("b"));
+        SwingUtilities.invokeAndWait(() -> testList().setSelectedValue(test("b"), false));
+        until(() -> openTest().equals("b"));
         settle();
         idle();
     }
@@ -354,10 +351,10 @@ class ScenariosPanelSavingTest {
     @Test
     void onlyWhatWasTypedIsWrittenOverAnImport() throws Exception {
         file(calling("mine", "Mine").withInputs(List.of(new Scenario.Input("card", "1", ""))));
-        project.setups.put("mine", setup().withInputs(Map.of("card", "1"))); // the default spelled out: taking the field over would drop it
+        project.put("mine", setup().withInputs(Map.of("card", "1"))); // the default spelled out: taking the field over would drop it
         open("mine");
         ScenarioSetup imported = setup().withInputs(Map.of("card", "1")).withLimits(777, 5);
-        project.setups.put("mine", imported);
+        project.put("mine", imported);
         SwingUtilities.invokeAndWait(panel::projectChanged);
         saved();
         assertEquals(imported, project.setup("mine"));
@@ -367,7 +364,7 @@ class ScenariosPanelSavingTest {
         assertTrue(assertThrows(IllegalStateException.class, this::idle).getMessage().contains("still saving"), "typed text is saved before an import may start");
         saved();
         idle();
-        project.setups.put("mine", imported.withLimits(888, 9));
+        project.put("mine", imported.withLimits(888, 9));
         SwingUtilities.invokeAndWait(() -> { shows("1").setText("4242"); panel.projectChanged(); });
         saved();
         assertEquals(imported.withLimits(888, 9).withInputs(Map.of("card", "4242")), project.setup("mine"));
@@ -398,13 +395,13 @@ class ScenariosPanelSavingTest {
     }
 
     @Test
-    void aBatchSavesWhatWasTypedBeforeItOpensAnotherScenario() throws Exception {
+    void aBatchSavesWhatWasTypedBeforeItOpensAnotherTest() throws Exception {
         file(calling("a", "A"));
         file(calling("b", "B"));
         open("a");
-        SwingUtilities.invokeAndWait(() -> { panel.addBlock(Scenario.Block.repeat("5", List.of()), List.of(0)); shows("500").setText("60"); panel.startBatch(List.of(listed("b"))); });
-        until(() -> panel.scenarioForTest().id().equals("b"));
-        settle();
+        SwingUtilities.invokeAndWait(() -> { panel.libraryPage.addBlock(Scenario.Block.repeat("5", List.of()), List.of(0)); shows("500").setText("60"); panel.testsPage.startBatch(List.of(test("b"))); });
+        until(() -> openTest().equals("b") && !panel.testsPage.running());
+        saved();
         assertEquals(60, project.setup("a").maxRequests());
         assertTrue(files().contains("a.yaml=A/2"), files().toString());
     }
@@ -416,7 +413,7 @@ class ScenariosPanelSavingTest {
         open("mine");
         project.full = "the project file is full";
         ProjectFunction typed = new ProjectFunction("new", "Refund an order", "f", Map.of(), Map.of());
-        SwingUtilities.invokeAndWait(() -> panel.functionsForTest().save(typed));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.functionsView.save(typed));
         until(() -> dialogShows("the project file is full"));
         assertTrue(edt(() -> dialogShows("Refund an order")));
         assertTrue(project.functions().stream().noneMatch(each -> each.id().equals("new")));
@@ -429,11 +426,11 @@ class ScenariosPanelSavingTest {
         project.full = "the project file is full";
         asked.clear();
         answer("Cancel");
-        SwingUtilities.invokeAndWait(() -> panel.storeAndBind(panel.scenarioForTest().functions().getFirst(), typed));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.storeAndBind(calling("any", "Any").functions().getFirst(), typed));
         until(() -> !asked.isEmpty());
         assertTrue(asked.getFirst().contains("the project file is full"), asked.getFirst());
         project.full = null;
-        SwingUtilities.invokeAndWait(() -> panel.storeAndBind(panel.scenarioForTest().functions().getFirst(), typed));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.storeAndBind(calling("any", "Any").functions().getFirst(), typed));
         until(() -> "new".equals(project.setup("mine").functions().get("act").functionId()));
     }
     private static boolean dialogShows(String text) {
@@ -450,7 +447,7 @@ class ScenariosPanelSavingTest {
     private void file(Scenario scenario) throws Exception {
         folder = temp.resolve("library");
         new ScenarioFolder(folder).save(null, scenario, false);
-        project.setups.put(scenario.id(), setup());
+        project.put(scenario.id(), setup()); // a test with the id of its scenario
     }
 
     private void open(String wanted) throws Exception {
@@ -459,9 +456,15 @@ class ScenariosPanelSavingTest {
         edt(() -> panel = new ScenariosPanel(project, planner, new ScenarioRunner(planner, (sent, profile, variables) -> caller.call(sent, profile, variables)),
                 new ScenarioFlows(() -> List.of(flow), List::of, List::of), () -> List.of(new ScenariosPanel.Person("bob", "Bob")), () -> folder, ignored -> { }, null));
         if (wanted == null) return;
-        until(() -> panel.scenarioForTest().id().equals(wanted));
+        until(() -> panel.libraryLoaded());
+        settle();
+        SwingUtilities.invokeAndWait(() -> { panel.libraryPage.show(wanted); panel.testsPage.open(wanted); });
+        until(() -> panel.libraryPage.scenarioForTest().id().equals(wanted) && openTest().equals(wanted));
         settle();
     }
+    private String openTest() { ScenarioTest open = panel.testsPage.testForTest(); return open == null ? "" : open.id(); }
+    private TestList.Row test(String id) { return TestList.find(panel.testsPage.rows(), id); }
+    private javax.swing.JList<?> testList() { return find(panel.testsPage.side, javax.swing.JList.class, any -> true); }
 
     private static <T> T edt(Callable<T> task) throws Exception { FutureTask<T> asked = new FutureTask<>(task); SwingUtilities.invokeAndWait(asked); return asked.get(); }
 
@@ -474,18 +477,15 @@ class ScenariosPanelSavingTest {
     private String notSaved() { InlineMessage message = find(panel, InlineMessage.class, each -> each.isVisible() && each.message().startsWith("Not saved")); return message == null ? null : message.message(); }
     private JLabel status(String start) { return find(panel, JLabel.class, label -> label.getText() != null && label.getText().contains(start)); }
     private ScenarioFolder.Entry listed(String id) {
-        return panel.entriesForTest().stream().filter(each -> each.scenario() != null && each.scenario().id().equals(id)).findFirst().orElseThrow();
+        return panel.libraryPage.entriesForTest().stream().filter(each -> each.scenario() != null && each.scenario().id().equals(id)).findFirst().orElseThrow();
     }
 
     @Test
     void anImportedSetupIsReadInsteadOfOverwritten() throws Exception {
         file(calling("mine", "Mine"));
         open("mine");
-        project.setups.put("mine", setup().withLimits(777, 5)); // a project import writes past this page
-        CountDownLatch done = new CountDownLatch(1);
-        SwingUtilities.invokeAndWait(() -> panel.flushThen(done::countDown));
-        assertTrue(done.await(5, TimeUnit.SECONDS));
-        settle();
+        project.put("mine", setup().withLimits(777, 5)); // a project import writes past this page
+        saved();
         assertEquals(777, project.setup("mine").maxRequests());
         assertNotNull(edt(() -> shows("777")), "and the page shows it");
     }
@@ -496,7 +496,7 @@ class ScenariosPanelSavingTest {
         open("mine");
         SwingUtilities.invokeAndWait(() -> {
             shows("1").setText("4242");
-            panel.bind(panel.scenarioForTest().functions().getFirst(), act);
+            panel.testsPage.bind(calling("any", "Any").functions().getFirst(), act);
         });
         assertNotNull(edt(() -> shows("4242")));
         SwingUtilities.invokeAndWait(() -> { shows("4242").setText("5555"); shows("500").setText("4321"); panel.close(); });
@@ -511,11 +511,11 @@ class ScenariosPanelSavingTest {
         Path away = temp.resolve("away");
         Files.move(folder, away);
         Files.writeString(folder, "not a folder");
-        SwingUtilities.invokeAndWait(() -> panel.addBlock(Scenario.Block.repeat("2", List.of()), List.of(0)));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.addBlock(Scenario.Block.repeat("2", List.of()), List.of(0)));
         until(() -> notSaved() != null);
         assertTrue(edt(this::notSaved).length() > "Not saved: ".length() + 5, edt(this::notSaved));
         assertNull(edt(() -> status("Not saved")), "the status line is for the run");
-        SwingUtilities.invokeAndWait(() -> panel.addBlock(Scenario.Block.repeat("3", List.of()), List.of(0)));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.addBlock(Scenario.Block.repeat("3", List.of()), List.of(0)));
         assertNotNull(edt(this::notSaved), "another edit does not take the message away");
 
         Files.delete(folder);
@@ -547,9 +547,9 @@ class ScenariosPanelSavingTest {
     void aFileThatCannotBeReadBackIsAFailedSaveAndTheNextSaveWorks() throws Exception {
         file(calling("mine", "Mine"));
         open("mine");
-        SwingUtilities.invokeAndWait(() -> panel.addBlock(Scenario.Block.repeat("9".repeat(300_000), List.of()), List.of(0)));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.addBlock(Scenario.Block.repeat("9".repeat(300_000), List.of()), List.of(0)));
         until(() -> notSaved() != null);
-        SwingUtilities.invokeAndWait(() -> { panel.deleteBlock(List.of(0)); panel.addBlock(Scenario.Block.repeat("4", List.of()), List.of(0)); });
+        SwingUtilities.invokeAndWait(() -> { panel.libraryPage.deleteBlock(List.of(0)); panel.libraryPage.addBlock(Scenario.Block.repeat("4", List.of()), List.of(0)); });
         until(() -> notSaved() == null);
         assertEquals("4", new ScenarioFolder(folder).list().stream().filter(each -> !each.bundled()).findFirst().orElseThrow().scenario().run().getFirst().repeat());
     }
@@ -557,18 +557,18 @@ class ScenariosPanelSavingTest {
     @Test
     void aSlowLoadDoesNotReplaceWhatWasBegunMeanwhile() throws Exception {
         file(calling("mine", "Mine"));
-        project.lastRunMillis = 150; // seven entries
+        project.lastRunMillis = 800; // the tests are read before the folder
         open(null);
         Thread.sleep(100);
         String begun = edt(() -> {
             find(panel, AbstractButton.class, button -> "+ New scenario".equals(button.getText())).doClick();
-            panel.addBlock(Scenario.Block.repeat("7", List.of()), List.of(0));
-            return panel.scenarioForTest().id();
+            panel.libraryPage.addBlock(Scenario.Block.repeat("7", List.of()), List.of(0));
+            return panel.libraryPage.scenarioForTest().id();
         });
-        until(() -> panel.entriesForTest().stream().anyMatch(each -> each.scenario() != null && each.scenario().id().equals("mine")));
+        until(() -> panel.libraryPage.entriesForTest().stream().anyMatch(each -> each.scenario() != null && each.scenario().id().equals("mine")));
         settle();
-        assertEquals(begun, edt(() -> panel.scenarioForTest().id()));
-        assertEquals("7", edt(() -> panel.scenarioForTest().run().getFirst().repeat()));
+        assertEquals(begun, edt(() -> panel.libraryPage.scenarioForTest().id()));
+        assertEquals("7", edt(() -> panel.libraryPage.scenarioForTest().run().getFirst().repeat()));
     }
 
     @Test
@@ -576,29 +576,85 @@ class ScenariosPanelSavingTest {
         file(calling("a", "A"));
         file(calling("b", "B"));
         open("a");
-        CountDownLatch behind = new CountDownLatch(1);
         ScenarioFolder.Entry a = edt(() -> listed("a")), b = edt(() -> listed("b"));
+        CountDownLatch behind = edt(this::hold);
         SwingUtilities.invokeAndWait(() -> {
-            panel.behindForTest(() -> { try { behind.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); } });
-            panel.addBlock(Scenario.Block.repeat("9", List.of()), List.of(0));
-            shows("500").setText("4321");
-            panel.switchTo(b);
-            panel.switchTo(a);
+            panel.libraryPage.addBlock(Scenario.Block.repeat("9", List.of()), List.of(0));
+            panel.libraryPage.switchTo(b);
+            panel.libraryPage.switchTo(a);
         });
         behind.countDown();
         settle();
         settle();
-        assertEquals("a", edt(() -> panel.scenarioForTest().id()), "the last click wins");
-        assertEquals("9", edt(() -> panel.scenarioForTest().run().getFirst().repeat()));
-        assertNotNull(edt(() -> shows("4321")));
+        assertEquals("a", edt(() -> panel.libraryPage.scenarioForTest().id()), "the last click wins");
+        assertEquals("9", edt(() -> panel.libraryPage.scenarioForTest().run().getFirst().repeat()));
 
-        SwingUtilities.invokeAndWait(() -> { shows("4321").setText("1234"); panel.addBlock(Scenario.Block.repeat("8", List.of()), List.of(0)); panel.switchTo(b); });
-        until(() -> panel.scenarioForTest().id().equals("b"));
-        SwingUtilities.invokeAndWait(() -> panel.switchTo(a)); // the row as it was listed before both saves
-        until(() -> panel.scenarioForTest().id().equals("a"));
-        assertEquals("8", edt(() -> panel.scenarioForTest().run().getFirst().repeat()));
+        SwingUtilities.invokeAndWait(() -> { panel.libraryPage.addBlock(Scenario.Block.repeat("8", List.of()), List.of(0)); panel.libraryPage.switchTo(b); });
+        until(() -> panel.libraryPage.scenarioForTest().id().equals("b"));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.switchTo(a)); // the row as it was listed before both saves
+        until(() -> panel.libraryPage.scenarioForTest().id().equals("a"));
+        assertEquals("8", edt(() -> panel.libraryPage.scenarioForTest().run().getFirst().repeat()));
+    }
+
+    @Test
+    void goingBackToATestWhileItIsStillBeingSavedShowsWhatWasTyped() throws Exception {
+        file(calling("a", "A"));
+        file(calling("b", "B"));
+        open("a");
+        CountDownLatch behind = edt(this::hold);
+        SwingUtilities.invokeAndWait(() -> {
+            shows("500").setText("4321");
+            testList().setSelectedValue(test("b"), false);
+            testList().setSelectedValue(test("a"), false);
+        });
+        behind.countDown();
+        settle();
+        settle();
+        assertEquals("a", edt(this::openTest), "the last click wins");
+        assertNotNull(edt(() -> shows("4321")));
+        SwingUtilities.invokeAndWait(() -> { shows("4321").setText("1234"); testList().setSelectedValue(test("b"), false); });
+        until(() -> openTest().equals("b"));
+        SwingUtilities.invokeAndWait(() -> testList().setSelectedValue(test("a"), false));
+        until(() -> openTest().equals("a"));
         assertNotNull(edt(() -> shows("1234")));
         assertEquals(1234, project.setup("a").maxRequests());
+    }
+
+    @Test
+    void anEqualCopySeenByAReloadThatLandedOnAnotherFileIsStillAnotherFile() throws Exception {
+        needsADisplay();
+        file(calling("a", "A"));
+        file(calling("b", "B"));
+        open("a");
+        ScenarioFolder.Entry b = edt(() -> listed("b"));
+        Files.copy(folder.resolve("b.yaml"), folder.resolve("copy.yaml"));
+        CountDownLatch goOn = edt(() -> { CountDownLatch held = hold(); panel.libraryPage.reloadFromDisk("a"); return held; });
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.switchTo(b));
+        goOn.countDown();
+        settle();
+        settle();
+        assertEquals(List.of("a.yaml", "b.yaml", "copy.yaml"), edt(this::rows));
+        Files.delete(folder.resolve("b.yaml"));
+        answer("Keep my version");
+        add("2");
+        saved();
+        assertEquals(List.of("a.yaml=A/1", "b.yaml=B/2", "copy.yaml=B/1"), files().stream().sorted().toList());
+        assertEquals(1, asked.size());
+    }
+
+    @Test
+    void aScenarioMovedHereAndPutBackOutsideIsFoundAgain() throws Exception {
+        file(calling("mine", "Mine"));
+        open("mine");
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.moveToGroup("Shop"));
+        settle();
+        settle();
+        Files.move(folder.resolve("Shop/mine.yaml"), folder.resolve("mine.yaml"));
+        answer("Keep my version");
+        add("2");
+        saved();
+        assertEquals(List.of("mine.yaml=Mine/2"), files());
+        assertEquals(List.of(), asked);
     }
 
     private void idle() throws Exception {
@@ -616,10 +672,9 @@ class ScenariosPanelSavingTest {
         };
         open("mine");
         idle();
-        ScenarioFolder.Entry mine = edt(() -> listed("mine"));
-        SwingUtilities.invokeAndWait(() -> panel.startBatch(List.of(mine)));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(test("mine"))));
         assertNotNull(edt(() -> status("Running")));
-        assertTrue(assertThrows(IllegalStateException.class, this::idle).getMessage().startsWith("Stop the active scenario run"));
+        assertTrue(assertThrows(IllegalStateException.class, this::idle).getMessage().startsWith("Stop the running scenario test"));
         project.saveRunGate = new CountDownLatch(1);
         hang.countDown();
         until(() -> find(panel, AbstractButton.class, button -> "▶ Test".equals(button.getText())) != null);
@@ -630,12 +685,12 @@ class ScenariosPanelSavingTest {
         assertEquals(1, project.runs.size());
 
         SwingUtilities.invokeAndWait(() -> { panel.assertIdle(); panel.clearProject(); });
-        project.runs.clear(); project.setups.clear(); project.functions.clear();
+        project.runs.clear(); project.tests.clear(); project.functions.clear();
         SwingUtilities.invokeAndWait(panel::projectChanged);
         settle();
         SwingUtilities.invokeAndWait(panel::close);
         assertEquals(Map.of(), project.runs);
-        assertEquals(Map.of(), project.setups);
+        assertEquals(Map.of(), project.tests);
     }
 
     @Test
@@ -647,10 +702,10 @@ class ScenariosPanelSavingTest {
             return new FlowCaller.Called(List.of(), Map.of(), "no answer");
         };
         open("mine");
-        SwingUtilities.invokeAndWait(() -> { panel.functionsForTest().refresh(); find(panel.functionsForTest(), AbstractButton.class, button -> "▶ Try once".equals(button.getText())).doClick(); });
+        SwingUtilities.invokeAndWait(() -> { panel.testsPage.functionsView.refresh(); find(panel.testsPage.functionsView, AbstractButton.class, button -> "▶ Try once".equals(button.getText())).doClick(); });
         assertTrue(assertThrows(IllegalStateException.class, this::idle).getMessage().contains("function"));
         hang.countDown();
-        until(() -> !panel.functionsForTest().trying());
+        until(() -> !panel.testsPage.functionsView.trying());
         idle();
     }
 
@@ -662,34 +717,9 @@ class ScenariosPanelSavingTest {
             return new FlowCaller.Called(List.of(), Map.of(), "");
         };
         open("mine");
-        ScenarioFolder.Entry mine = edt(() -> listed("mine"));
-        SwingUtilities.invokeAndWait(() -> panel.startBatch(List.of(mine)));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(test("mine"))));
         AbstractButton stop = edt(() -> find(panel, AbstractButton.class, button -> "■ Stop".equals(button.getText())));
         assertFalse(edt(stop::getForeground).equals(dev.nquangit.corestra.ui.component.UiPalette.Tone.BAD.foreground()));
         assertEquals(edt(() -> dev.nquangit.corestra.ui.component.StyledButton.neutral("x").getForeground()), edt(stop::getForeground));
-    }
-
-    /** One setup per scenario, unlike the store of {@link ScenariosPanelTest}. */
-    private static final class Stored implements ScenarioProject {
-        final Map<String, ScenarioSetup> setups = new ConcurrentHashMap<>();
-        final Map<String, ProjectFunction> functions = new ConcurrentHashMap<>();
-        final Map<String, ScenarioRun> runs = new ConcurrentHashMap<>();
-        volatile String full;
-        volatile long lastRunMillis;
-        volatile CountDownLatch saveRunGate;
-        @Override public List<ProjectFunction> functions() { return List.copyOf(functions.values()); }
-        @Override public Optional<ProjectFunction> function(String id) { return Optional.ofNullable(functions.get(id)); }
-        @Override public void saveFunction(ProjectFunction function) { if (full != null) throw new IllegalStateException(full); functions.put(function.id(), function); }
-        @Override public void deleteFunction(String id) { functions.remove(id); }
-        @Override public ScenarioSetup setup(String id) { return setups.getOrDefault(id, ScenarioSetup.empty()); }
-        @Override public void saveSetup(String id, ScenarioSetup setup) { if (full != null) throw new IllegalStateException(full); setups.put(id, setup); }
-        @Override public Optional<ScenarioRun> lastRun(String id) {
-            try { Thread.sleep(lastRunMillis); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
-            return Optional.ofNullable(runs.get(id));
-        }
-        @Override public void saveRun(String id, ScenarioRun run) {
-            if (saveRunGate != null) try { saveRunGate.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
-            if (run == null) runs.remove(id); else runs.put(id, run);
-        }
     }
 }

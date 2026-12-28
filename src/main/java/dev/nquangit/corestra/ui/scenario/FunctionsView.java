@@ -66,8 +66,8 @@ final class FunctionsView extends JPanel {
     private Thread trying;
 
     /**
-     * @param usedBy names of the scenarios that use a function
-     * @param busy   a scenario is running
+     * @param usedBy names of the tests that use a function
+     * @param busy   a test is running
      * @param change runs a change of the project's functions off the EDT, then tells the page, and hands over null or why it failed
      */
     FunctionsView(ScenarioProject project, ScenarioRunner runner, ScenarioFlows flows, Supplier<List<ScenariosPanel.Person>> people,
@@ -107,7 +107,7 @@ final class FunctionsView extends JPanel {
         split.setBorder(BorderFactory.createEmptyBorder());
         ScenariosPanel.placeOnFirstLayout(split, 0.38);
         add(split, BorderLayout.CENTER);
-        // Flows, people and scenarios change elsewhere.
+        // Flows, people and tests change elsewhere.
         addHierarchyListener(event -> { if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) refresh(); });
         refresh();
     }
@@ -175,7 +175,7 @@ final class FunctionsView extends JPanel {
         ProjectFunction function = selected();
         if (function == null) return;
         List<String> users = usedBy.apply(function.id());
-        String consequence = users.isEmpty() ? "No scenario uses it." : "Used by " + String.join(", ", users) + ". They cannot run until you choose another function.";
+        String consequence = users.isEmpty() ? "No test uses it." : "Used by " + String.join(", ", users) + ". They cannot run until you choose something else there.";
         if (!MessageDialogs.confirm(this, "Delete “" + function.name() + "”? " + consequence + " Its flow is kept.",
                 "Delete function", "Delete function", "Keep")) return;
         change.accept(() -> project.deleteFunction(function.id()), failure -> {
@@ -220,7 +220,7 @@ final class FunctionsView extends JPanel {
     private void start() {
         ProjectFunction function = selected();
         if (function == null) return;
-        if (busy.getAsBoolean()) { Toast.warn(this, "Wait for the scenario run, or stop it first"); return; } // it would change the values being compared
+        if (busy.getAsBoolean()) { Toast.warn(this, "Wait for the test, or stop it first"); return; } // it would change the values being compared
         Map<String, String> values = keepArguments();
         ScenariosPanel.Person person = (ScenariosPanel.Person) as.getSelectedItem();
         tryButton.setText("■ Stop");
