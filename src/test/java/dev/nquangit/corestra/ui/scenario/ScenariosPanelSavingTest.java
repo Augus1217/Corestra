@@ -142,6 +142,15 @@ class ScenariosPanelSavingTest {
     }
 
     @Test
+    void aFileProblemIsToldInWords() {
+        assertEquals("access to mine.yaml was denied. It may be read-only, or open in another program",
+                ScenariosPanel.message(new java.nio.file.AccessDeniedException(".corestra.tmp", "mine.yaml", null)));
+        assertEquals("mine.yaml is not there any more", ScenariosPanel.message(new java.nio.file.NoSuchFileException("mine.yaml")));
+        assertEquals("a.tmp -> mine.yaml: in use", ScenariosPanel.message(new java.nio.file.FileSystemException("a.tmp", "mine.yaml", "in use")));
+        assertEquals("NullPointerException", ScenariosPanel.message(new NullPointerException()));
+    }
+
+    @Test
     void anEqualCopyIsNeverTakenForTheOpenFile() throws Exception {
         needsADisplay();
         file(calling("mine", "Mine"));

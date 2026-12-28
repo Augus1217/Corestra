@@ -725,7 +725,11 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         refreshPlan();
     }
 
-    private void openResult(int number) { view.setSelected(View.RESULTS); results.selectResult(number); }
+    private void openResult(int number) {
+        view.setSelected(View.RESULTS);
+        results.selectResult(number);
+        results.table.requestFocusInWindow(); // the Steps table that had it is gone
+    }
 
     /** Texts, plan and step matrix of the scenario as it is now. */
     private void refreshPlan() {
@@ -2123,7 +2127,14 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         CorestraLog.report(CorestraLog.Area.SCENARIOS, "Scenarios", problem);
     }
 
-    private static String message(Throwable failure) {
+    /** Why something failed, in words. The message of a file exception is often only a path. */
+    static String message(Throwable failure) {
+        if (failure instanceof java.nio.file.FileSystemException file) {
+            String path = file.getOtherFile() != null ? file.getOtherFile() : file.getFile();
+            if (file instanceof java.nio.file.AccessDeniedException) return "access to " + path + " was denied. It may be read-only, or open in another program";
+            if (file instanceof java.nio.file.NoSuchFileException) return path + " is not there any more";
+            if (file.getReason() == null) return file.getClass().getSimpleName() + ": " + path;
+        }
         return failure.getMessage() == null || failure.getMessage().isBlank() ? failure.getClass().getSimpleName() : failure.getMessage();
     }
 

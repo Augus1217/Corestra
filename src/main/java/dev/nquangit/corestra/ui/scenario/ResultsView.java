@@ -58,7 +58,7 @@ final class ResultsView extends JPanel {
     private final JPanel card = new JPanel(cards);
     private final List<ScenarioResult> all = new ArrayList<>();
     private final ResultModel model = new ResultModel();
-    private final JTable table = EmptyHint.table(model, "No matching results.");
+    final JTable table = EmptyHint.table(model, "No matching results.");
     private enum Show { ALL, FINDINGS, CHANGED }
     private final SegmentedControl<Show> filter = new SegmentedControl<Show>()
             .addSegment(Show.ALL, "All", "Every case")

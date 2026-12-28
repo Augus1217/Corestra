@@ -14,15 +14,19 @@ import dev.nquangit.corestra.ui.component.ThemeBorder;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.WrappedText;
 
+import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.ListSelectionModel;
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Font;
 import java.util.List;
@@ -34,7 +38,10 @@ final class SentView {
     private final MontoyaApi api;
     private final DefaultListModel<ScenarioResult.Sent> model = new DefaultListModel<>();
     final JList<ScenarioResult.Sent> list = new JList<>(model);
-    final JTabbedPane messages = new JTabbedPane();
+    /** Request and response of the selected one, below a line that says why one of them is empty. */
+    final JPanel messages = new JPanel(new BorderLayout());
+    private final JTabbedPane tabs = new JTabbedPane();
+    final WrappedText empty = new WrappedText("");
     private final MessageView request;
     private final MessageView response;
     private final Supplier<String> caption;
@@ -47,8 +54,12 @@ final class SentView {
         this.caption = caption;
         request = MessageView.request(api);
         response = MessageView.response(api);
-        messages.addTab("Request", request.component());
-        messages.addTab("Response", response.component());
+        tabs.addTab("Request", request.component());
+        tabs.addTab("Response", response.component());
+        empty.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        empty.setVisible(false);
+        messages.add(empty, BorderLayout.NORTH);
+        messages.add(tabs, BorderLayout.CENTER);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(new Renderer());
         list.addListSelectionListener(event -> { if (!event.getValueIsAdjusting()) showSelected(); });
@@ -69,6 +80,16 @@ final class SentView {
         ScenarioResult.Sent sent = list.getSelectedValue();
         request.show(sent == null ? "" : sent.request());
         response.show(sent == null ? "" : sent.response());
+        empty.setText(sent == null ? "" : whyEmpty(sent));
+        empty.setVisible(!empty.getText().isEmpty());
+        messages.revalidate();
+    }
+
+    /** Why the request or the response has no text; blank = both are there. */
+    static String whyEmpty(ScenarioResult.Sent sent) {
+        if (sent.dropped()) return "The text of this request and its answer was not kept, to save memory. Run the case again to see it.";
+        String why = sent.problem().isBlank() ? "" : ": " + sent.problem();
+        return sent.request().isBlank() ? "Not sent" + why : sent.response().isBlank() ? "No answer" + why : "";
     }
 
     void sendToRepeater() {
