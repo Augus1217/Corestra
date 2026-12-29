@@ -98,7 +98,8 @@ public final class CallHeaders {
     private static Map<String, JsonNode> arguments(String call, String text) {
         Map<String, JsonNode> args = new LinkedHashMap<>();
         if (text == null) return args;
-        try (JsonParser parser = JSON.createParser(text)) {
+        // \{{ is no escape of JSON, and here it means the same as in the request: the text itself
+        try (JsonParser parser = JSON.createParser(text.replaceAll("(?<!\\\\)((?:\\\\{2})*)\\\\(?=\\{\\{)", "$1\\\\\\\\"))) {
             parser.nextToken();
             while (parser.nextToken() == JsonToken.FIELD_NAME) {
                 String name = parser.currentName();

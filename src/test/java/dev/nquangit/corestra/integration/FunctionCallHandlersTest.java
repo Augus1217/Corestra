@@ -81,7 +81,6 @@ class FunctionCallHandlersTest {
     private ToolType tool = ToolType.REPEATER;
     private int lastId;
     private HttpResponse stopped;
-    private String firstLine;
 
     @BeforeEach void setUp() {
         previousFactory = ObjectFactoryLocator.FACTORY;
@@ -202,10 +201,20 @@ class FunctionCallHandlersTest {
     private long missed() { return log.snapshot().stream().filter(e -> e.level() == CorestraLog.Level.WARN && e.message().contains("have not run: undo = refund")).count(); }
 
     @Test void aRequestLineThatCannotBeReadIsNotSentWithItsPlaceholder() {
-        firstLine = "GET GET /start?id={{order.id}} HTTP/1.1"; // Burp keeps the line, and its path is only "GET"
-        String body = stop("Alice", firstLine + "\r\nHost: app.test\r\n" + BEFORE + "\r\n");
+        String line = "GET GET /start?id={{order.id}} HTTP/1.1"; // Burp keeps the line, and its path is only "GET"
+        String body = stop("Alice", line + "\r\nHost: app.test\r\n" + BEFORE + "\r\n");
         assertTrue(body.contains("GET GET /start") && body.contains("{{order.id}}"), body);
         assertEquals(List.of(), calls);
+    }
+
+    /** Measured in Burp: the path ends at the first space, so the rest of the line went out as it was typed. */
+    @Test void spacesInAPlaceholderOfTheFirstLineDoNotHideIt() {
+        String sent = send("Alice", "GET /{{ order.id | sha256 }}?t={{runtime.epoch | sha256}}&j={{7*7|x}} HTTP/1.1\r\nHost: app.test\r\n" + BEFORE + "\r\n").toString();
+        assertTrue(sent.matches("(?s)GET /[0-9a-f]{64}\\?t=[0-9a-f]{64}&j=\\{\\{7\\*7\\|x}} HTTP/1\\.1\r\n.*"), sent);
+        sent = send("Alice", "GET /?t={{ runtime.epoch | sha256 }}&j={{config.items|x}} HTTP/1.1\r\nHost: app.test\r\n\r\n").toString(); // without a call
+        assertTrue(sent.matches("(?s)GET /\\?t=[0-9a-f]{64}&j=\\{\\{config\\.items\\|x}} HTTP/1\\.1\r\n.*"), sent);
+        String body = stop("Alice", "GET /{{order.id | append:a b}} HTTP/1.1\r\nHost: app.test\r\n" + BEFORE + "\r\n");
+        assertTrue(body.contains("with %20 for a space"), body);
     }
 
     @Test void aValueThatBringsTheRequestToSomeoneElseStopsIt() {
@@ -368,7 +377,6 @@ class FunctionCallHandlersTest {
         return ManualTestMessages.proxy(HttpRequestToBeSent.class, (p, m, a) -> switch (m.getName()) {
             case "messageId" -> id;
             case "toolSource" -> source;
-            case "toString" -> firstLine == null ? request.toString() : request.toString().replaceFirst(".*", java.util.regex.Matcher.quoteReplacement(firstLine));
             default -> Proxy.getInvocationHandler(request).invoke(request, m, a);
         });
     }

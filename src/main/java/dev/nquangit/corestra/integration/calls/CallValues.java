@@ -27,10 +27,15 @@ public final class CallValues {
     private final Map<String, Map<String, String>> results = new HashMap<>();
     private final Set<String> failed = new HashSet<>();
     private Message request, response;
+    /** Every call of the request, also those that have not run. */
+    private final Set<String> names = new HashSet<>();
     /** The request holds the results of the calls already. */
     private boolean filled;
 
     private record Message(String who, int status, List<String> headers, String body) { }
+
+    /** @param names every call of the request */
+    public CallValues(java.util.Collection<String> names) { this.names.addAll(names); }
 
     public void results(String call, Map<String, String> values) { results.put(call, values); }
 
@@ -38,7 +43,11 @@ public final class CallValues {
     public void failed(String call) { failed.add(call); }
 
     /** Once as written, and again with the results in it. @param body as Burp hands it over, one char per byte */
-    public void request(List<String> headers, String body) { filled = request != null; request = new Message("request", 0, List.copyOf(headers), body); }
+    public void request(List<String> headers, String body) {
+        filled = request != null;
+        request = filled ? new Message("request", 0, List.copyOf(headers), body)
+                : new Message("request", 0, headers.stream().map(line -> CallPlaceholders.plain(line, names)).toList(), CallPlaceholders.plain(body, names));
+    }
 
     public void response(int status, List<String> headers, String body) { response = new Message("response", status, List.copyOf(headers), body); }
 
@@ -83,7 +92,7 @@ public final class CallValues {
     public String request(String text, Boolean path) {
         String[] last = {""};
         String filled = CallPlaceholders.replace(text, found -> {
-            CallPlaceholders.Kind kind = found.kind(names());
+            CallPlaceholders.Kind kind = found.kind(names);
             if (kind != CallPlaceholders.Kind.CALL) return kind == CallPlaceholders.Kind.LITERAL ? CallPlaceholders.LITERAL : null;
             String value = value(found, false);
             last[0] = found.shown();
@@ -100,14 +109,8 @@ public final class CallValues {
         return filled;
     }
 
-    private Set<String> names() {
-        Set<String> names = new HashSet<>(results.keySet());
-        names.addAll(failed);
-        return names;
-    }
-
     private String value(CallPlaceholders.Found found, boolean argument) {
-        CallPlaceholders.Kind kind = found.kind(names());
+        CallPlaceholders.Kind kind = found.kind(names);
         if (kind == CallPlaceholders.Kind.LITERAL) return CallPlaceholders.LITERAL;
         String value = switch (kind) {
             case TEXT, LITERAL -> null;
@@ -153,17 +156,13 @@ public final class CallValues {
         return message == request ? settled(label, value) : value;
     }
 
-    /** The request as written may itself hold a placeholder there; its text must not go on as if it were the value. */
+    /** The request as written may itself hold a placeholder there; its text must not go on as if it were the value. Any other {@code {{…}}} is text the user marked as such. */
     private String settled(String label, String value) {
-        return CallPlaceholders.replace(value, inner -> switch (inner.kind(names())) {
-            case TEXT -> null;
-            case LITERAL -> CallPlaceholders.LITERAL;
-            case UNKNOWN -> { if (filled) yield null; throw notYet(label, inner); } // the user wrote it as text
-            default -> throw notYet(label, inner);
+        CallPlaceholders.replace(value, inner -> {
+            CallPlaceholders.Kind kind = inner.kind(names);
+            if (kind == CallPlaceholders.Kind.SESSION || kind == CallPlaceholders.Kind.CALL && !filled) throw new IllegalArgumentException(label + " of the request is " + inner.shown() + ", not a value yet");
+            return null;
         });
-    }
-
-    private static IllegalArgumentException notYet(String label, CallPlaceholders.Found inner) {
-        return new IllegalArgumentException(label + " of the request is " + inner.shown() + ", not a value yet");
+        return value;
     }
 }

@@ -22,6 +22,9 @@ public final class CallPlaceholders {
     private static final Pattern ANY = Pattern.compile("\\{\\{([^{}|]++(?:\\|[^{}]*+)?)}}|(?i:%7B%7B)((?:[A-Za-z0-9_.*+:|$~-]|%(?!7[BbDd])[0-9A-Fa-f]{2})++)(?i:%7D%7D)");
     private static final Pattern DOTTED = Pattern.compile("[A-Za-z][A-Za-z0-9_]*+(?:\\.[A-Za-z0-9_-]++)++");
 
+    /** How a placeholder of the Session Handler starts, once percent-encoding is read. */
+    private static final Pattern OF_SESSION = Pattern.compile("\\{\\{\\s*(?:totp:|(?:auth|session|credentials|data|runtime|profile)\\.)[^{}]*+}{0,2}");
+
     /** Answer of a value function: leave the text as it is, without the backslash before it. */
     static final String LITERAL = "\0literal";
 
@@ -66,7 +69,7 @@ public final class CallPlaceholders {
             boolean encoded = matcher.group(1) == null;
             String inner = encoded ? URLDecoder.decode(matcher.group(2), StandardCharsets.UTF_8) : matcher.group(1);
             int start = matcher.start(), end = matcher.end();
-            Found found = found(inner, matcher.group(), encoded, start > 0 && text.charAt(start - 1) == '\\');
+            Found found = found(inner, matcher.group(), encoded, escaped(text, start));
             String replacement = value.apply(found);
             if (replacement == null) continue;
             if (replacement.equals(LITERAL)) { start--; replacement = found.written(); }
@@ -77,6 +80,16 @@ public final class CallPlaceholders {
         }
         return last == 0 ? text : out.append(text, last, text.length()).toString();
     }
+
+    /** An odd number of backslashes: in JSON, two are one backslash of the text. */
+    private static boolean escaped(String text, int start) {
+        int at = start;
+        while (at > 0 && text.charAt(at - 1) == '\\') at--;
+        return (start - at) % 2 == 1;
+    }
+
+    /** {@code text} without the backslash of what the user marked as text. */
+    static String plain(String text, Set<String> calls) { return replace(text, found -> found.kind(calls) == Kind.LITERAL ? LITERAL : null); }
 
     /** Every placeholder in {@code text}. */
     public static List<String> shown(String text) { return all(text, one -> true); }
@@ -94,11 +107,11 @@ public final class CallPlaceholders {
         return ofSession(after).stream().filter(one -> !had.remove(one)).findFirst().orElse(null);
     }
 
-    /** Read as it stands and with only the braces decoded: a URL may hold either form. */
+    /** Found by how they start, also inside other braces and in every percent-encoded form: a target must not find a way around. */
     private static List<String> ofSession(String text) {
-        List<String> all = all(text, one -> one.kind(Set.of()) == Kind.SESSION);
-        String braces = text.replaceAll("(?i)%7B", "{").replaceAll("(?i)%7D", "}");
-        if (!braces.equals(text)) all.addAll(all(braces, one -> one.kind(Set.of()) == Kind.SESSION));
+        List<String> all = new ArrayList<>();
+        String decoded = Pattern.compile("%([0-9A-Fa-f]{2})").matcher(text).replaceAll(one -> Matcher.quoteReplacement(String.valueOf((char) Integer.parseInt(one.group(1), 16))));
+        for (String form : decoded.contains("{{+") ? List.of(decoded, decoded.replace('+', ' ')) : List.of(decoded)) OF_SESSION.matcher(form).results().forEach(one -> all.add(one.group()));
         return all;
     }
 

@@ -153,7 +153,26 @@ class FunctionCallsTest {
         values.results("order", Map.of("id", "auth.token", "state", "%7B%7Bauth%2Etoken%7D%7D"));
         for (String text : List.of("{{{{order.id}}}}", "{{order.state}}"))
             assertThrows(IllegalArgumentException.class, () -> values.request(text, null), text);
+        values.results("order", Map.of("id", "{{x|profile.-%7B%7Bprofile%2Ealice%2Ecredentials%2Epassword%7D%7D}}", "state", "{{y|{%7B+auth%2etoken|upper}}"));
+        for (String text : List.of("/r?next={{order.id}}", "next={{order.state}}"))
+            assertThrows(IllegalArgumentException.class, () -> values.request(text, null), text);
+        values.results("order", Map.of("id", "auth.token"));
         assertEquals("{{auth.token}}=auth.token", values.request("{{auth.token}}={{order.id}}", null), "the user's own one stays");
+    }
+
+    @Test void aTextMarkedByABackslashDoesNotBreakReadingTheRequest() {
+        CallValues values = new CallValues(List.of("order", "undo"));
+        String body = "{\"amount\": 7, \"q\": \"\\{{config.items}}\", \"r\": \"\\{{request.app.x}}\", \"o\": \"{{order.id}}\", \"p\": \"C:\\\\\\{{config.items}}\"}";
+        values.request(List.of("X-T: \\{{config.x}}"), body);
+        assertEquals("7 {{config.items}} {{request.app.x}} {{config.x}}", values.argument("{{request.json.amount}} {{request.json.q}} {{request.json.r}} {{request.header.X-T}}"));
+        assertTrue(missing(values, "{{request.json.o}}").contains("not a value yet"));
+        values.results("order", Map.of("id", "42"));
+        String sent = values.request(body, null);
+        assertTrue(sent.contains("\"C:\\\\{{config.items}}\"") && sent.contains("\"42\""), sent); // still JSON
+        values.request(List.of(), sent);
+        assertEquals("{{request.app.x}} C:\\{{config.items}} 42", values.argument("{{request.json.r}} {{request.json.p}} {{request.json.o}}"));
+        for (String header : List.of("order = create_order {\"amount\": \"\\{{config.items}}\"}", "order = create_order {\"amount\": \"\\\\{{config.items}}\"}")) // as in the request, and as JSON has it
+            assertEquals("{{config.items}}", values.arguments(before(header)).get("amount"), header);
     }
 
     @Test void aBackslashSendsATextThatLooksLikeACall() {
@@ -194,7 +213,7 @@ class FunctionCallsTest {
     }
 
     private static CallValues values() {
-        CallValues values = new CallValues();
+        CallValues values = new CallValues(List.of("order", "undo"));
         values.request(List.of("Host: shop.test"), "{\"amount\": 5, \"word\": \"x\", \"order\": \"{{order.id}}\"}");
         values.response(201, List.of("Location: /orders/9", "Set-Cookie: sid=old; Path=/", "Set-Cookie: sid=new; Path=/"),
                 new String("{\"data\":{\"paymentId\":\"p-77\",\"n\":7,\"name\":\"ế\"}}".getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.ISO_8859_1));

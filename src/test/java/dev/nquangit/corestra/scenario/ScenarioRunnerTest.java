@@ -346,6 +346,24 @@ class ScenarioRunnerTest {
         }
     }
 
+    @Test void aFunctionWhoseWorkWasNotSentDidNotWork() {
+        FlowDefinition flow = quoteFlow();
+        List<StepExecutionRecord> only = List.of(record(flow.steps().get(2), 200, true, ExecutionFailureType.NONE));
+        FlowCaller caller = (called, profile, variables) -> new FlowCaller.Called(only, variables, ""); // “If … then break flow” before the POST
+        for (String decides : List.of("", "create")) {
+            ProjectFunction function = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of(), decides);
+            assertTrue(runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(flow)), caller).tryFunction(function, Map.of(), "").problem().startsWith("2 Create was not sent"), decides);
+        }
+    }
+
+    @Test void aSessionLostBeforeAnUnclearAnswerIsSaid() {
+        FlowDefinition flow = quoteFlow();
+        FlowCaller caller = (called, profile, variables) -> new FlowCaller.Called(List.of(record(flow.steps().get(2), 401, false, ExecutionFailureType.NONE), record(flow.steps().get(1), 302, true, ExecutionFailureType.NONE)), variables, "");
+        ProjectFunction function = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of(), "create");
+        String problem = runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(flow)), caller).tryFunction(function, Map.of(), "").problem();
+        assertTrue(problem.contains("The session of me was lost"), problem);
+    }
+
     @Test void aFunctionThatStopsNamesTheRefusalBeforeIt() {
         FlowDefinition flow = quoteFlow();
         FlowCaller caller = (called, profile, variables) -> new FlowCaller.Called(List.of(record(flow.steps().get(0), 422, false, ExecutionFailureType.NONE), record(flow.steps().get(1), 0, false, ExecutionFailureType.INPUT_ERROR)), variables, "Step 'Create' could not be sent: it needs quoteId");

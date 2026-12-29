@@ -120,10 +120,10 @@ public final class FunctionCallHandlers implements AutoCloseable {
     // ── the request ─────────────────────────────────────────────────────────
 
     private RequestToBeSentAction outgoing(HttpRequestToBeSent request) {
-        if (!CallHeaders.has(request)) return RequestToBeSentAction.continueWith(request);
+        if (!CallHeaders.has(request)) return RequestToBeSentAction.continueWith(RequestLinePlaceholders.readable(request, false));
         try (LogTrace.Scope ignored = LogTrace.open(RequestLogText.trace(request::messageId))) {
             take(request.messageId());
-            HttpRequest plain = CallHeaders.strip(request);
+            HttpRequest plain = RequestLinePlaceholders.readable(CallHeaders.strip(request), true);
             if (origin != null && origin.owns(request) || SessionGuard.isActive() || AutoTriggerHttpHandler.hasProxyPipelineMarker(request)
                     || request.hasHeader(CorestraSessionHandlingAction.INTERACTION_ABORT_HEADER)) {
                 return RequestToBeSentAction.continueWith(plain);
@@ -161,13 +161,13 @@ public final class FunctionCallHandlers implements AutoCloseable {
         String path = Objects.requireNonNullElse(plain.path(), "/"), body = Objects.requireNonNullElse(plain.bodyToString(), "");
         List<String> headers = headerLines(plain.headers());
         List<String> problems = new ArrayList<>();
-        CallPlan plan = plan(request, path, headers, body, problems);
+        CallPlan plan = plan(request, RequestLinePlaceholders.firstLine(plain), path, headers, body, problems);
         if (!problems.isEmpty()) throw new Stop("a function call cannot run", String.join("\n", problems) + "\n\nNo function was called.");
         String tool = request.toolSource().toolType().name();
-        CorestraSessionHttpHandler.Person who = person.apply(request, tool);
+        CorestraSessionHttpHandler.Person who = person.apply(plain, tool);
         if (!who.problem().isEmpty()) throw new Stop("no session for the function calls", who.problem() + "\n\nNo function was called.");
 
-        CallValues values = new CallValues();
+        CallValues values = new CallValues(java.util.stream.Stream.concat(plan.before().stream(), plan.after().stream()).map(step -> step.call().name()).toList());
         values.request(headers, ContentDecoding.text(body, header(headers, "content-encoding")));
         Map<String, String> result = new LinkedHashMap<>();
         List<String> done = new ArrayList<>();
@@ -193,7 +193,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
         return filled;
     }
 
-    private CallPlan plan(HttpRequestToBeSent request, String path, List<String> headers, String body, List<String> problems) {
+    private CallPlan plan(HttpRequestToBeSent request, String line, String path, List<String> headers, String body, List<String> problems) {
         List<CallHeaders.Call> calls = new ArrayList<>();
         request.headers().stream().filter(header -> CallHeaders.isCall(header.name())).forEach(header -> {
             try { calls.add(CallHeaders.read(CallHeaders.BEFORE.equalsIgnoreCase(header.name()), header.value())); }
@@ -203,10 +203,9 @@ public final class FunctionCallHandlers implements AutoCloseable {
             CallPlan.of(calls, functions.get(), List.of(), problems);
             return null;
         }
-        String line = request.toString().lines().findFirst().orElse("");
         List<String> known = CallPlaceholders.shown(path);
         CallPlaceholders.shown(line).stream().filter(one -> !known.contains(one)).findFirst().ifPresent(lost ->
-                problems.add("The first line of the request, “" + line.strip() + "”, cannot be read, so " + lost + " in it cannot be filled in. Write it as: METHOD /path HTTP/1.1"));
+                problems.add("The first line of the request, “" + line.strip() + "”, cannot be read, so " + lost + " in it cannot be filled in. Write it as: METHOD /path HTTP/1.1, with %20 for a space"));
         List<String> texts = new ArrayList<>(headers);
         texts.add(path);
         texts.add(body);
@@ -310,7 +309,9 @@ public final class FunctionCallHandlers implements AutoCloseable {
             return task.get(limit.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException slow) {
             thread.interrupt();
-            return new Tried(Map.of(), whatWasSent(task), "it took longer than " + limit.toSeconds() + " seconds and was stopped. What it had sent may still have been carried out");
+            List<ScenarioResult.Sent> sent = whatWasSent(task);
+            return new Tried(Map.of(), sent, "it took longer than " + limit.toSeconds() + " seconds and was stopped. What it had sent may still have been carried out"
+                    + (sent.isEmpty() ? ". It is still waiting for an answer, so what it sent is not known here: look at the end of Burp's Logger" : ""));
         } catch (InterruptedException stop) {
             Thread.currentThread().interrupt();
             return failed("Stopped. What it had sent may still have been carried out");
@@ -361,9 +362,13 @@ public final class FunctionCallHandlers implements AutoCloseable {
         if (state.plan().after().isEmpty()) return;
         String trace = LogTrace.current();
         CompletableFuture.delayedExecutor(missedAfter.toMillis(), TimeUnit.MILLISECONDS).execute(() -> {
-            synchronized (waiting) { if (waiting.get(messageId) != state) return; }
+            boolean sent;
+            synchronized (waiting) {
+                if (waiting.get(messageId) != state) return;
+                sent = left.contains(messageId);
+            }
             try (LogTrace.Scope ignored = LogTrace.open(trace)) {
-                CorestraLog.warn(CorestraLog.Area.SCENARIOS, "Function calls", "No response after " + missedAfter.toSeconds() + " seconds, so the calls after the response have not run: "
+                CorestraLog.warn(CorestraLog.Area.SCENARIOS, "Function calls", (sent ? "No response after " + missedAfter.toSeconds() + " seconds" : "The request was stopped before it was sent") + ", so the calls after the response have not run: "
                         + String.join(", ", state.plan().after().stream().map(step -> step.call().shown()).toList()), "They run only when a response comes. If the connection failed or you cancelled the request, run what they should clean up by hand.\n" + state.request());
             }
         });
