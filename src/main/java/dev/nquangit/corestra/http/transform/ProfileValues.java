@@ -107,6 +107,7 @@ public final class ProfileValues {
         private final Map<String, String> found = new HashMap<>();
         private final Map<String, String> problems = new HashMap<>();
         private final Set<String> warnings = new LinkedHashSet<>();
+        private final Map<String, String> slugs = new HashMap<>(); // a list of every variable asks for each profile's many times
         private List<Profile> snapshot;
 
         private Values(Map<String, String> underlying, Supplier<List<Profile>> profiles, long now) {
@@ -146,7 +147,7 @@ public final class ProfileValues {
             String namespace = key.substring(0, second);
             if (snapshot == null) snapshot = profiles.get();
             List<Profile> named = snapshot.stream()
-                    .filter(p -> p.namespaces().contains(namespace) && slug(p.name()).equals(slug)).toList();
+                    .filter(p -> p.namespaces().contains(namespace) && slugs.computeIfAbsent(p.name(), ProfileValues::slug).equals(slug)).toList();
             if (named.isEmpty()) {
                 problems.put(full, "'" + full + "': no profile named '" + slug + "' has " + namespace + ".* values");
             } else if (named.size() > 1) {

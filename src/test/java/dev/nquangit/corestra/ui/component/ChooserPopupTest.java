@@ -149,6 +149,50 @@ class ChooserPopupTest {
     }
 
     @Test
+    void keysTypedBeforeTheListIsThereGoToItsFilterAndALongRowHidesNoDetail() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        JFrame[] frame = new JFrame[1];
+        JTextField[] editor = new JTextField[1];
+        List<String> picked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                frame[0] = new JFrame();
+                frame[0].add(editor[0] = new JTextField("request"));
+                frame[0].setSize(900, 700);
+                frame[0].setVisible(true);
+                editor[0].requestFocus();
+            });
+            for (int i = 0; i < 50 && !editor[0].isFocusOwner(); i++) Thread.sleep(20);
+            Assumptions.assumeTrue(editor[0].isFocusOwner(), "no window has the focus here");
+            SwingUtilities.invokeAndWait(() -> {
+                ChooserPopup.holdKeys();
+                var keyboard = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager();
+                for (char c : "pas\n".toCharArray()) {
+                    keyboard.dispatchEvent(new java.awt.event.KeyEvent(editor[0], java.awt.event.KeyEvent.KEY_PRESSED, 0, 0,
+                            c == '\n' ? java.awt.event.KeyEvent.VK_ENTER : Character.toUpperCase(c), c));
+                    keyboard.dispatchEvent(new java.awt.event.KeyEvent(editor[0], java.awt.event.KeyEvent.KEY_TYPED, 0, 0, 0, c));
+                }
+                List<ChooserPopup.Option> options = new ArrayList<>();
+                for (String name : List.of("username", "password", "very long ".repeat(30))) {
+                    options.add(new ChooserPopup.Option(name, "detail", false, false, () -> picked.add(name)));
+                }
+                assertTrue(ChooserPopup.show(editor[0], "Quick list", "", () -> options, 0, List.of(), true));
+                JPopupMenu popup = (JPopupMenu) MenuSelectionManager.defaultManager().getSelectedPath()[0];
+                JList<ChooserPopup.Row> list = find(popup, JList.class);
+                assertTrue(list.getPreferredSize().width <= popup.getPreferredSize().width, "details stay in view");
+            });
+            for (int i = 0; i < 100 && picked.isEmpty(); i++) Thread.sleep(20);
+            assertEquals(List.of("password"), picked);
+            assertEquals("request", editor[0].getText());
+        } finally {
+            SwingUtilities.invokeAndWait(() -> {
+                MenuSelectionManager.defaultManager().clearSelectedPath();
+                if (frame[0] != null) frame[0].dispose();
+            });
+        }
+    }
+
+    @Test
     void aLongDetailNeverCutsTheName() throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         JFrame[] frame = new JFrame[1];

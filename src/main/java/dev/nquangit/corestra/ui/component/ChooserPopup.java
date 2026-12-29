@@ -13,6 +13,7 @@ import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.UIManager;
@@ -312,7 +313,7 @@ public final class ChooserPopup {
         DefaultListModel<Row> model = new DefaultListModel<>();
         JList<Row> list = new JList<>(model);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setCellRenderer((l, row, index, selected, focus) -> render(row, selected));
+        list.setCellRenderer((l, row, index, selected, focus) -> render(row, selected, l.getWidth() > 0 ? l.getWidth() : Integer.MAX_VALUE));
         list.setFocusable(false);
         JScrollPane scroll = new JScrollPane(list, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
                 ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
@@ -320,12 +321,12 @@ public final class ChooserPopup {
         // One size for every row, so a filter key never measures them; the tallest of a header, a plain and a bold row.
         int rowHeight = Stream.of(new Row(null, "Ag"), new Row(new Option("Ag", "Ag", false, false, null), null),
                         new Row(new Option("Ag", "Ag", true, false, null), null))
-                .mapToInt(row -> render(row, false).getPreferredSize().height).max().orElseThrow();
+                .mapToInt(row -> render(row, false, Integer.MAX_VALUE).getPreferredSize().height).max().orElseThrow();
         list.setFixedCellHeight(rowHeight);
         int widest = Math.max(widest(flatten(current.getFirst(), null)),
                 widest(current.getFirst().stream().filter(Option::folder).toList()));
-        list.setFixedCellWidth(widest); // a row wider than the popup loses the end of its detail, never its name
         int width = Math.max(340, Math.min(560, widest + 40));
+        list.setFixedCellWidth(Math.min(widest, width - 40)); // never wider than the popup: one long row would push every detail out of view
         int maxHeight = (int) (GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().height * 0.6);
 
         java.util.function.BiFunction<List<Option>, String, List<Row>> shown = (level, query) ->
@@ -349,7 +350,7 @@ public final class ChooserPopup {
             model.addAll(visible); // one event: row by row, each one moved the selection and measured every row again
             int first = best(visible, everywhere ? search.getText() : "");
             for (int i = 0; i < model.size() && first < 0; i++) if (model.get(i).header() == null) first = i;
-            if (first >= 0) { list.setSelectedIndex(first); list.ensureIndexIsVisible(first); }
+            if (first >= 0) { list.setSelectedIndex(first); list.ensureIndexIsVisible(first == 1 ? 0 : first); } // with its header
             crumb.setText(path.isEmpty() ? "" : "‹ " + String.join(" / ", path));
             crumb.setVisible(!path.isEmpty());
             long options = visible.stream().filter(r -> r.header() == null).count();
@@ -476,6 +477,10 @@ public final class ChooserPopup {
         early.giveTo(search);
         popup.show(anchor, at.x, at.y);
         SwingUtilities.invokeLater(search::requestFocusInWindow);
+        // Another popup that closes for this one gives the focus back to the editor, sometimes after the line above.
+        Timer again = new Timer(80, event -> { if (popup.isVisible() && !search.isFocusOwner()) search.requestFocusInWindow(); });
+        again.setRepeats(false);
+        again.start();
         return true;
     }
 
@@ -494,7 +499,8 @@ public final class ChooserPopup {
         EarlyKeys.hold();
     }
 
-    private static JComponent render(Row entry, boolean selected) {
+    /** A row wider than {@code width} loses the end of its detail first, its name last. */
+    private static JComponent render(Row entry, boolean selected, int width) {
         if (entry.header() != null) {
             JLabel header = new JLabel(entry.header());
             header.setFont(header.getFont().deriveFont(Font.BOLD));
@@ -518,15 +524,18 @@ public final class ChooserPopup {
         detail.setForeground(option.onPick() == null ? UiTheme.pick(new Color(0xB00020), new Color(0xFF8A80))
                 : selected ? fg : muted());
         detail.setFont(detail.getFont().deriveFont(detail.getFont().getSize2D() - 1f));
-        row.add(name, BorderLayout.CENTER);
-        row.add(detail, BorderLayout.EAST);
+        detail.setHorizontalAlignment(SwingConstants.RIGHT);
+        Dimension whole = name.getPreferredSize();
+        name.setPreferredSize(new Dimension(Math.min(whole.width, width - row.getInsets().left - row.getInsets().right), whole.height));
+        row.add(name, BorderLayout.WEST);
+        row.add(detail, BorderLayout.CENTER);
         return row;
     }
 
     private static int widest(List<Option> options) {
         // Measuring a row costs far more than comparing lengths: only the longest are candidates.
         return options.stream().sorted(Comparator.comparingInt((Option o) -> o.label().length() + Math.min(o.detail().length(), MAX_DETAIL_CHARS)).reversed())
-                .limit(20).mapToInt(o -> render(new Row(o, null), false).getPreferredSize().width).max().orElse(300);
+                .limit(20).mapToInt(o -> render(new Row(o, null), false, Integer.MAX_VALUE).getPreferredSize().width).max().orElse(300);
     }
 
     /** Moves the selection by {@code delta}, skipping headers; {@code wrap} wraps around at the ends. */

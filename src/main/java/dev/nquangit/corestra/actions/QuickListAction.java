@@ -103,6 +103,14 @@ public final class QuickListAction {
         }
     }
 
+    /**
+     * What a variable would do in the request, by key.
+     *
+     * @param noValue why a profile variable has no value
+     * @param text    why the placeholder would be sent as it is
+     */
+    private record Check(Function<String, String> noValue, Function<String, String> text) { }
+
     /** The list for one key press. */
     record Listing(String title, String subtitle, List<Option> rows) { }
 
@@ -128,7 +136,7 @@ public final class QuickListAction {
         long now = clock.getAsLong();
         HttpRequest request = place.request();
         Person person = request == null || place.own() ? NOBODY : personOf.apply(request, place.tool());
-        Function<String, String> left = request == null || place.own() ? key -> null : whyNotFilled.apply(request, place.tool());
+        Check left = new Check(ProfileValues.over(Map.of())::problem, request == null || place.own() ? key -> null : whyNotFilled.apply(request, place.tool()));
         List<Option> rows = new ArrayList<>();
 
         String ownId = "";
@@ -175,11 +183,12 @@ public final class QuickListAction {
         }).toList();
     }
 
-    private Option variable(Place place, InsertVariableAction.Variable variable, String person, Function<String, String> left) {
+    private Option variable(Place place, InsertVariableAction.Variable variable, String person, Check left) {
         String key = variable.placeholder().replaceFirst("^\\{\\{(totp:)?", "").replaceFirst("}}$", "");
-        String problem = ProfileValues.isProfileKey(key) ? ProfileValues.over(Map.of()).problem(key) : null;
-        String text = left.apply(key);
-        return new Option(variable.placeholder(), problem != null ? problem : text != null ? "stays text: " + text
+        String problem = ProfileValues.isProfileKey(key) ? left.noValue().apply(key) : null;
+        String text = left.text().apply(key);
+        String label = variable.placeholder().replaceFirst("(profile\\.[^.]{18})[^.]{4,}", "$1…"); // the key at the end stays in view
+        return new Option(label, problem != null ? problem : text != null ? "stays text: " + text
                 : variable.placeholder().startsWith("{{totp:") ? "the code when it is sent" : variable.detail(), false, false,
                 problem != null ? null : new Variable(place, variable.placeholder(), person, text));
     }
@@ -227,7 +236,7 @@ public final class QuickListAction {
     }
 
     /** One level per person or data profile: its values, then the variables that read it whatever the session. */
-    private List<Option> people(Place place, String ownId, Function<String, String> left, long now) {
+    private List<Option> people(Place place, String ownId, Check left, long now) {
         Map<String, List<InsertVariableAction.Variable>> variables = InsertVariableAction.profileVariables(now);
         Map<String, List<Option>> people = new LinkedHashMap<>();
         List<AuthProfile> profiles = authProfiles.get();
@@ -303,7 +312,7 @@ public final class QuickListAction {
         /** @param text why the placeholder would be sent as it is, or null */
         Variable(Place place, String placeholder, String person, String text) { this.place = place; this.placeholder = placeholder; this.person = person; this.text = text; }
 
-        @Override public String says() { return QuickListAction.says(place); }
+        @Override public String says() { return (text == null ? "" : "Sent as this text, not filled · ") + QuickListAction.says(place); }
 
         @Override public Runnable copy() { return () -> told(place, "copied", copied()); }
 

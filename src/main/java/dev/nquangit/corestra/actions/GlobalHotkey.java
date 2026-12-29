@@ -17,7 +17,7 @@ import java.util.function.Consumer;
  * while a Burp window has focus, and it consumes the key press it handles.
  */
 public final class GlobalHotkey implements AutoCloseable {
-    private final KeyEventDispatcher dispatcher;
+    final KeyEventDispatcher dispatcher;
 
     private GlobalHotkey(KeyEventDispatcher dispatcher) {
         this.dispatcher = dispatcher;
