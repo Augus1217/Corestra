@@ -264,8 +264,8 @@ public final class ChooserPopup {
         list.setFixedCellHeight(rowHeight);
         int widest = Math.max(widest(flatten(current.getFirst(), null)),
                 widest(current.getFirst().stream().filter(Option::folder).toList()));
-        list.setFixedCellWidth(widest); // a row wider than the popup loses the end of its detail, never its name
         int width = Math.max(340, Math.min(560, widest + 40));
+        list.setFixedCellWidth(Math.min(widest, width - 24)); // one long row must not push the details of all others out of sight
         int maxHeight = (int) (GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().height * 0.6);
 
         Runnable refill = () -> {
@@ -416,8 +416,9 @@ public final class ChooserPopup {
         detail.setForeground(option.onPick() == null ? UiTheme.pick(new Color(0xB00020), new Color(0xFF8A80))
                 : selected ? fg : muted());
         detail.setFont(detail.getFont().deriveFont(detail.getFont().getSize2D() - 1f));
-        row.add(name, BorderLayout.CENTER);
-        row.add(detail, BorderLayout.EAST);
+        detail.setHorizontalAlignment(JLabel.RIGHT);
+        row.add(name, BorderLayout.WEST);
+        row.add(detail, BorderLayout.CENTER); // cut before the name
         return row;
     }
 

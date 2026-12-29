@@ -230,8 +230,9 @@ public final class FlowTabsPanel extends JTabbedPane {
         });
 
         putClientProperty("JTabbedPane.tabsPopupPolicy", "never"); // FlatLaf's own list of hidden tabs has no groups and no filter
-        JPanel end = new JPanel(new BorderLayout());
-        end.setOpaque(false);
+        JPanel end = new JPanel(new BorderLayout()) {
+            @Override public Color getBackground() { return RecordStrip.tray(); }
+        };
         end.add(new IconButton(IconButton.Glyph.CHEVRON_DOWN, "All flows: find one by its name or group", HotkeyAction.MANUAL_QUICK_SWITCH, this::chooseFlow), BorderLayout.EAST);
         putClientProperty("JTabbedPane.trailingComponent", end);
         if (!selectorOnly) bindFlowList(this);
