@@ -305,6 +305,7 @@ public final class CorestraBootstrap {
                 new ManualAuthApplier(raceTemplateRenderer),
                 requestAdapter);
         var answerRules = new dev.nquangit.corestra.http.answer.AnswerRules.Store(api.persistence().extensionData());
+        var ignoredEverywhere = new dev.nquangit.corestra.http.diff.IgnoredEverywhere(api.persistence().extensionData());
         SingleAccessTestRunner accessRunner = new SingleAccessTestRunner(
                 accessRequestTemplateRenderer,
                 accessStoreFactory,
@@ -351,6 +352,7 @@ public final class CorestraBootstrap {
                 raceRunner,
                 controller::updateFlow);
         accessUiController.setAnswerRules(answerRules);
+        accessUiController.setIgnoredEverywhere(ignoredEverywhere); // before the Results panel is built
         accessUiController.setRequestPreparer(raceRequestPreparer); // Send to Repeater as …: render only, no TOTP wait
         accessUiController.setThrottle(hostThrottle::status, () -> settingsRepo.load().throttle());
         accessUiController.setFlowAdder(controller::addFlows); // Auth Provider templates add their flows to Flowise
@@ -468,6 +470,7 @@ public final class CorestraBootstrap {
                 settingsRepo, accessRepository, sessionProfileRepository, () -> {
                     accessUiController.ensureAnonymousProfiles(); // an imported provider may come without its own
                     sessionManager.enableAnonymousProfiles();
+                    ignoredEverywhere.changed(); // every comparison reads its own list and this one again
                     accessTestingPanel.refreshUi();
                     authenticationPanel.refreshUi();
                     sessionHandlerPanel.refreshProfiles();
@@ -539,12 +542,16 @@ public final class CorestraBootstrap {
                             ? java.nio.file.Path.of(System.getProperty("user.home"), "Corestra", "scenarios") : java.nio.file.Path.of(folder);
                 },
                 folder -> api.persistence().preferences().setString(scenarioFolderPref, folder.toString()), api);
+        scenarioRunner.setIgnoredEverywhere(ignoredEverywhere::rules);
         scenarios.set(scenariosPanel);
         scenariosPanel.setAnswerRules(answerRules);
         flowisePanel.setAnswerRules(answerRules);
         manualPanel.setAnswerRules(answerRules);
+        manualPanel.setIgnoredEverywhere(ignoredEverywhere);
         projectPanel.addProjectPage(dev.nquangit.corestra.ui.retry.AnswerRulesPage.NAME, "What the answers of a server mean: accepted or refused. Used by Scenarios, Access Testing, Shadow replay and the run status of a flow",
                 new dev.nquangit.corestra.ui.retry.AnswerRulesPage(answerRules), true);
+        projectPanel.addProjectPage(dev.nquangit.corestra.ui.manual.IgnoredEverywherePage.NAME, dev.nquangit.corestra.ui.manual.IgnoredEverywherePage.DESCRIPTION,
+                new dev.nquangit.corestra.ui.manual.IgnoredEverywherePage(ignoredEverywhere), true);
         registry.registerCloseable(scenariosPanel);
         rootPanel.installScenarios(scenariosPanel, api);
         java.util.function.Consumer<FlowDefinition> testFlow = flow -> scenariosPanel.testFlow(flow, () -> rootPanel.showTab("Scenarios"));
@@ -568,6 +575,7 @@ public final class CorestraBootstrap {
         WatchPanel watchPanel = new WatchPanel(watchRepository, api,
                 definition -> watchProbeContexts.test(watchEngine, definition), watchEngine);
         registry.registerCloseable(watchPanel);
+        watchPanel.setIgnoredEverywhere(ignoredEverywhere);
         watchPanel.setAccounts(() -> dev.nquangit.corestra.auth.AuthProfile.anonymousLast(accessRepository.authProfiles()).stream()
                 .map(profile -> new WatchPanel.Account(profile.id(), profile.name(), accessUiController.archived(profile))).toList());
         // Manual Testing is built earlier; its transport late-binds the Watch hook (off until the user enables it).
@@ -881,6 +889,7 @@ public final class CorestraBootstrap {
                     }
                 });
         registry.registerCloseable(shadowPanel);
+        shadowPanel.setIgnoredEverywhere(ignoredEverywhere);
         rootPanel.installShadow(shadowPanel, api);
 
         registry.registerCloseable(prompts);

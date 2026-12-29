@@ -109,6 +109,11 @@ public record ShadowConfig(boolean enabled, List<String> actors, List<String> to
         return new ManualIgnoreRules(ignoreRules);
     }
 
+    /** {@link #comparison()} plus the rules ignored in every comparison. */
+    public ManualIgnoreRules comparison(List<ManualIgnoreRules.Rule> everywhere) {
+        return new ManualIgnoreRules(ignoreRules, everywhere);
+    }
+
     private static List<String> clean(List<String> values, boolean upper) {
         if (values == null) return List.of();
         return values.stream().filter(Objects::nonNull).map(String::strip).filter(v -> !v.isEmpty())

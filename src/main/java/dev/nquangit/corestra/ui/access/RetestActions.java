@@ -175,7 +175,7 @@ final class RetestActions {
                     List<RetestComparison.Change> changes = RetestComparison.compare(baseline.entries(), after);
                     String summary = summary(baseline, after.size(), changes);
                     CorestraLog.info(CorestraLog.Area.ACCESS, "Retest", "Retested “" + baseline.name() + "”: " + summary, null);
-                    showChanges(baseline, summary, changes);
+                    showChanges(baseline, summary, changes, after.stream().filter(entry -> !entry.leftOut().isEmpty()).count());
                 } catch (Exception failed) {
                     Toast.error(button, "Retest failed: " + failed.getMessage());
                     CorestraLog.warn(CorestraLog.Area.ACCESS, "Retest", "Retest of " + baseline.name() + " failed", CorestraLog.describe(failed));
@@ -193,7 +193,7 @@ final class RetestActions {
                 + (rerun - changes.size()) + " unchanged" + (missing > 0 ? " · " + missing + " deleted rows skipped" : "");
     }
 
-    private void showChanges(RetestBaseline baseline, String summary, List<RetestComparison.Change> changes) {
+    private void showChanges(RetestBaseline baseline, String summary, List<RetestComparison.Change> changes, long withIgnored) {
         DefaultTableModel model = new DefaultTableModel(new Object[]{"Row", "Outcome", "Baseline", "Now"}, 0) {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
@@ -212,7 +212,9 @@ final class RetestActions {
         JComponent list = EmptyHint.wrap(table, "Nothing moved: every rerun row has the same verdict, status class and Vs owner summary.");
         body.add(list, BorderLayout.CENTER);
         Drawer.open(button, new Drawer.Spec("Retest · " + baseline.name()).body(body)
-                .footerText("Only rows whose verdict, status class or Vs owner summary moved are listed"));
+                .footerText("Only rows whose verdict, status class or Vs owner summary moved are listed"
+                        + (withIgnored == 0 ? "" : " · " + (withIgnored == 1 ? "1 row differs" : withIgnored + " rows differ")
+                        + " from the owner in ignored fields: see Vs owner")));
     }
 
     static Tone tone(Object kind) {

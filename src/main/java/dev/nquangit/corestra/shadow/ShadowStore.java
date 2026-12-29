@@ -1,5 +1,7 @@
 package dev.nquangit.corestra.shadow;
 
+import dev.nquangit.corestra.http.diff.RawHttpMessage;
+import dev.nquangit.corestra.http.diff.ResponseDiff;
 import dev.nquangit.corestra.manual.ManualIgnoreRules;
 import dev.nquangit.corestra.manual.ManualLaneMatrix;
 
@@ -70,9 +72,28 @@ public final class ShadowStore {
     /**
      * One actor's replay. {@code message} is null when nothing was sent; {@code error} says why. {@code csrf} = why the answer may
      * only be a refused CSRF token, else null; {@code unproven} = the request still had the captured user's; {@code answer} = what
-     * the answer rule says, "" when none covers it.
+     * the answer rule says, "" when none covers it. {@code ignored} = what the ignore rules left out ("3 fields ignored
+     * (2 everywhere)"), else ""; {@code oldRules} = the rules changed since, and the kept body is cut, so it was not compared again.
      */
-    public record Result(String actorId, String actorName, Marker marker, Message message, String error, String csrf, boolean unproven, String answer) {
+    public record Result(String actorId, String actorName, Marker marker, Message message, String error, String csrf, boolean unproven, String answer,
+                         String ignored, boolean oldRules) {
+        public Result(String actorId, String actorName, Marker marker, Message message, String error, String csrf, boolean unproven, String answer) {
+            this(actorId, actorName, marker, message, error, csrf, unproven, answer, "", false);
+        }
+
+        /** The marker as shown: "=*" is the same only because of the ignore rules. */
+        public String symbol() { return marker.symbol() + (marker == Marker.SAME && !ignored.isEmpty() ? "*" : ""); }
+
+        /** What the marker rests on: "Same as original only after the ignore rules". */
+        public String meaning() {
+            return marker + (marker == Marker.SAME && !ignored.isEmpty() ? " only after the ignore rules" : "")
+                    + (oldRules ? " · compared with the ignore rules of that time (the kept body is cut)" : "");
+        }
+
+        private Result compared(Compared now) {
+            return new Result(actorId, actorName, now.marker(), message, error, csrf, unproven, answer, now.ignored(), false);
+        }
+
         public Result(String actorId, String actorName, Marker marker, Message message, String error) {
             this(actorId, actorName, marker, message, error, null, false, "");
         }
@@ -129,6 +150,29 @@ public final class ShadowStore {
         fire();
     }
 
+    /**
+     * Compares every kept answer again after the ignore rules changed; slow, so not on the EDT. An answer whose body was cut
+     * keeps its marker and says so. Nothing is stored when {@code outdated} turns true meanwhile.
+     */
+    void compareAgain(ManualIgnoreRules rules, java.util.function.BooleanSupplier outdated) {
+        Map<Long, List<Result>> changed = new LinkedHashMap<>();
+        for (Row row : rows()) for (Result old : row.results().values()) {
+            if (outdated.getAsBoolean()) return;
+            if (old.message() == null || old.marker() == Marker.PENDING || old.marker() == Marker.FAILED) continue;
+            Result next = row.original().cut() || old.message().cut()
+                    ? new Result(old.actorId(), old.actorName(), old.marker(), old.message(), old.error(), old.csrf(), old.unproven(), old.answer(), old.ignored(), true)
+                    : old.compared(compared(row.original().response(), old.message().response(), rules));
+            if (!next.equals(old)) changed.computeIfAbsent(row.id(), id -> new java.util.ArrayList<>()).add(next);
+        }
+        if (changed.isEmpty()) return;
+        synchronized (this) {
+            changed.forEach((id, results) -> {
+                for (Result result : results) rows.computeIfPresent(id, (key, row) -> row.with(result)); // same messages: the size stays
+            });
+        }
+        fire();
+    }
+
     /** Every row, oldest first. */
     public synchronized List<Row> rows() { return List.copyOf(rows.values()); }
 
@@ -172,16 +216,22 @@ public final class ShadowStore {
      * Compares a replay's response with the original: same status and equal body after {@code rules} → SAME; same
      * status class → SAME_STATUS; otherwise DIFFERENT. Reuses Manual Testing Compare's normalisation.
      */
-    public static Marker compare(byte[] original, byte[] replay, ManualIgnoreRules rules) {
+    public static Marker compare(byte[] original, byte[] replay, ManualIgnoreRules rules) { return compared(original, replay, rules).marker(); }
+
+    /** @param ignored what the rules left out of the bodies, as {@link Result#ignored} */
+    record Compared(Marker marker, String ignored) { }
+
+    static Compared compared(byte[] original, byte[] replay, ManualIgnoreRules rules) {
         int a = status(original);
         int b = status(replay);
+        Marker byStatus = a / 100 == b / 100 ? Marker.SAME_STATUS : Marker.DIFFERENT;
         try {
-            if (a == b && ManualLaneMatrix.normalize(original, rules).bodyKey().equals(ManualLaneMatrix.normalize(replay, rules).bodyKey())) {
-                return Marker.SAME;
-            }
+            boolean same = a == b && ManualLaneMatrix.normalize(original, rules).bodyKey().equals(ManualLaneMatrix.normalize(replay, rules).bodyKey());
+            return new Compared(same ? Marker.SAME : byStatus,
+                    ResponseDiff.diff(RawHttpMessage.parse(original), RawHttpMessage.parse(replay), rules).leftOut(false).toString());
         } catch (RuntimeException unreadable) { // compare by status only
+            return new Compared(byStatus, "");
         }
-        return a / 100 == b / 100 ? Marker.SAME_STATUS : Marker.DIFFERENT;
     }
 
     static byte[] capped(byte[] raw) {

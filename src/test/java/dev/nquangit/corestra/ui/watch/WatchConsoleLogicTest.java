@@ -155,6 +155,10 @@ class WatchConsoleLogicTest {
         assertEquals(List.of(ResponseDiff.Change.CHANGED, ResponseDiff.Change.REMOVED, ResponseDiff.Change.ADDED),
                 changes.stream().map(ResponseDiff.Field::change).toList());
         assertFalse(WatchBodyDiff.json("<html>", "{}").json());
+        ResponseDiff.Result left = WatchBodyDiff.json("{\"balance\":1,\"updatedAt\":1,\"t\":1}", "{\"balance\":1,\"updatedAt\":2,\"t\":2}",
+                List.of(dev.nquangit.corestra.http.diff.DiffIgnoreRules.forPath("$.t")));
+        assertEquals("1 field ignored (1 everywhere)", left.leftOut(false).toString(), "what other tools ignore by default still counts in Watch");
+        assertEquals(2, WatchBodyDiff.changes(left).size());
     }
 
     @Test

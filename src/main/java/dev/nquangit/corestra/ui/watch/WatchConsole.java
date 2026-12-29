@@ -7,6 +7,8 @@ import dev.nquangit.corestra.actions.HotkeyAction;
 import dev.nquangit.corestra.actions.Hotkeys;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.StoredRequestTemplate;
+import dev.nquangit.corestra.http.diff.DiffIgnoreRules;
+import dev.nquangit.corestra.http.diff.IgnoredEverywhere;
 import dev.nquangit.corestra.http.diff.ResponseDiff;
 import dev.nquangit.corestra.manual.ManualWatchHook;
 import dev.nquangit.corestra.ui.component.EmptyHint;
@@ -18,8 +20,10 @@ import dev.nquangit.corestra.ui.component.StatusPill;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.UndoSlot;
 import dev.nquangit.corestra.ui.component.WrapLayout;
 import dev.nquangit.corestra.ui.component.WrappedText;
+import dev.nquangit.corestra.ui.manual.ManualIgnoreRulesDialog;
 import dev.nquangit.corestra.watch.WatchDefinition;
 import dev.nquangit.corestra.watch.WatchEngine;
 import dev.nquangit.corestra.watch.WatchObservation;
@@ -127,6 +131,12 @@ final class WatchConsole extends JPanel implements AutoCloseable {
     private final StyledButton watchPath = StyledButton.neutral("Watch this JSON path");
     private final JsonDiffModel jsonModel = new JsonDiffModel();
     private final JTable jsonTable = new JTable(jsonModel);
+    private IgnoredEverywhere everywhere = new IgnoredEverywhere(null);
+    private final UndoSlot ignored = new UndoSlot();
+    private final StyledButton leftOut = StyledButton.ghost("");
+    private boolean showIgnored;
+    /** Every changed field, ignored ones included. */
+    private ResponseDiff.Result jsonDiff;
     /** Whose probe body the diff shows (watches with accounts). */
     private final javax.swing.JComboBox<DiffAccount> diffAccount = new javax.swing.JComboBox<>();
     private String pickedAccount;
@@ -410,6 +420,7 @@ final class WatchConsole extends JPanel implements AutoCloseable {
         jsonTable.getColumnModel().getColumn(3).setCellRenderer(StatusPill.renderer(v -> switch (String.valueOf(v)) {
             case "Added" -> UiPalette.Tone.OK;
             case "Removed" -> UiPalette.Tone.BAD;
+            case "Ignored" -> UiPalette.Tone.MUTED;
             default -> UiPalette.Tone.WARN;
         }, String::valueOf));
         jsonTable.getColumnModel().getColumn(3).setMinWidth(80);
@@ -418,13 +429,24 @@ final class WatchConsole extends JPanel implements AutoCloseable {
                 .item("Watch this JSON path", this::watchSelectedPath).group(MenuGroup.CREATE)
                 .copy("Copy JSON path", row -> WatchBodyDiff.selector(jsonModel.rows.get(row).path()))
                 .copyValue("Copy value (B)", row -> Objects.toString(jsonModel.rows.get(row).other(), ""))
+                .item("Ignore everywhere", () -> ManualIgnoreRulesDialog.add(this, ignored, () -> DiffIgnoreRules.forPath(selectedField().path()),
+                        "every comparison", everywhere::rules, everywhere::save))
+                .hiddenWhen(() -> selectedField() == null || selectedField().ignored())
+                .item("Edit ignore rules…", () -> ManualIgnoreRulesDialog.show(this, DiffIgnoreRules.onlyEverywhere(everywhere.rules()), new int[0], null,
+                        "Ignored in every comparison", "Watch has no list of its own and shows every other change; the raw diff always shows all.")
+                        .ifPresent(lists -> everywhere.save(lists.everywhere())))
+                .undo(ignored)
                 .install();
+        leftOut.setName("watchLeftOut");
+        leftOut.setVisible(false);
+        leftOut.setToolTipText("Fields ignored in every comparison: show or hide their changes");
+        leftOut.addActionListener(e -> { showIgnored = !showIgnored; showFields(); });
         rawTable.setTableHeader(null);
         rawTable.setShowGrid(false);
         rawTable.getColumnModel().getColumn(0).setMaxWidth(22);
         rawTable.setDefaultRenderer(Object.class, new RawRenderer());
         rawTable.setFont(new java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, rawTable.getFont().getSize()));
-        diffBody.add(EmptyHint.wrap(jsonTable, "No JSON differences between the two observations."), "json");
+        diffBody.add(EmptyHint.wrap(jsonTable, () -> leftOut.isVisible() ? "The only differences are in ignored fields." : "No JSON differences between the two observations."), "json");
         diffBody.add(EmptyHint.wrap(rawTable, "No body to compare."), "raw");
 
         JPanel tools = new JPanel(new WrapLayout(FlowLayout.LEFT, 4, 0));
@@ -439,6 +461,7 @@ final class WatchConsole extends JPanel implements AutoCloseable {
         tools.add(diffAccount);
         tools.add(diffMode);
         tools.add(watchPath);
+        tools.add(leftOut);
         tools.add(toComparer);
         JPanel header = new JPanel(new BorderLayout(0, 4)); // a long title above the buttons, never under them
         header.add(diffTitle, BorderLayout.NORTH);
@@ -773,7 +796,8 @@ final class WatchConsole extends JPanel implements AutoCloseable {
         if (!pair.ready()) {
             shownPair = null;
             keysModel.setRows(List.of());
-            jsonModel.setRows(List.of());
+            jsonDiff = null;
+            showFields();
             rawModel.setRows(List.of());
             diffTitle.setText(watch == null ? "Probe response diff" : pair.reason());
             toComparer.setEnabled(false);
@@ -820,15 +844,33 @@ final class WatchConsole extends JPanel implements AutoCloseable {
         return part == null ? "" : part.probeBody();
     }
 
+    /** The project's list "Ignored in every comparison". */
+    void setIgnoredEverywhere(IgnoredEverywhere list) {
+        everywhere = list;
+        list.onChange(() -> { if (shownPair != null) computeDiff(shownPair); });
+    }
+
+    /** Changed fields without the ignored ones, which the button counts and shows; keeps the selected field. */
+    private void showFields() {
+        ResponseDiff.Field selected = selectedField();
+        ResponseDiff.LeftOut out = jsonDiff == null || !jsonDiff.json() ? new ResponseDiff.LeftOut(0, 0, false) : jsonDiff.leftOut(false);
+        leftOut.setText(showIgnored ? "Hide " + out : out.toString());
+        leftOut.setVisible(out.total() > 0);
+        jsonModel.setRows(jsonDiff == null ? List.of() : WatchBodyDiff.changes(jsonDiff).stream().filter(field -> showIgnored || !field.ignored()).toList());
+        for (int row = 0; selected != null && row < jsonModel.rows.size(); row++)
+            if (jsonModel.rows.get(row).path().equals(selected.path())) jsonTable.setRowSelectionInterval(row, row);
+    }
+
     private void computeDiff(WatchCompare.Pair pair) {
         if (diffWorker != null) diffWorker.cancel(true);
         String a = diffBody(pair.a().snapshot()), b = diffBody(pair.b().snapshot());
         String title = diffTitle.getText().replaceFirst(" \\(body not kept.*", "");
         diffTitle.setText(title);
+        List<DiffIgnoreRules.Rule> rules = everywhere.rules();
         diffWorker = new SwingWorker<>() {
             @Override protected Object[] doInBackground() {
-                ResponseDiff.Result json = WatchBodyDiff.json(a, b);
-                return new Object[]{json, WatchBodyDiff.changes(json), WatchBodyDiff.lines(a, b)};
+                ResponseDiff.Result json = WatchBodyDiff.json(a, b, rules);
+                return new Object[]{json, WatchBodyDiff.lines(a, b)};
             }
 
             @Override @SuppressWarnings("unchecked") protected void done() {
@@ -836,8 +878,9 @@ final class WatchConsole extends JPanel implements AutoCloseable {
                 try {
                     Object[] out = get();
                     ResponseDiff.Result json = (ResponseDiff.Result) out[0];
-                    jsonModel.setRows((List<ResponseDiff.Field>) out[1]);
-                    rawModel.setRows((List<WatchBodyDiff.Line>) out[2]);
+                    jsonDiff = json;
+                    showFields();
+                    rawModel.setRows((List<WatchBodyDiff.Line>) out[1]);
                     diffMode.setSegmentEnabled(Boolean.TRUE, json.json());
                     if (!json.json() && Boolean.TRUE.equals(diffMode.getSelected())) diffMode.setSelected(Boolean.FALSE);
                     if (a.isEmpty() || b.isEmpty()) {
@@ -952,7 +995,7 @@ final class WatchConsole extends JPanel implements AutoCloseable {
                 case 0 -> field.path();
                 case 1 -> field.ref() == null ? "(absent)" : field.ref();
                 case 2 -> field.other() == null ? "(absent)" : field.other();
-                default -> switch (field.change()) {
+                default -> field.ignored() ? "Ignored" : switch (field.change()) {
                     case ADDED -> "Added";
                     case REMOVED -> "Removed";
                     default -> "Changed";

@@ -446,7 +446,7 @@ final class CaseJudge {
 
     private void otherAccepted(Call call) {
         var mine = run.normalSteps.get(base(call.at().record().stepId()));
-        String text = "other got " + call.decision().shown() + " on " + call.label() + "; " + comparedWithMine(mine == null ? null : mine.response(), call.at().record().receivedResponse());
+        String text = "other got " + call.decision().shown() + " on " + call.label() + "; " + comparedWithMine(mine == null ? null : mine.response(), call.at().record().receivedResponse(), run.ignore);
         if (mustBeRefused()) proved(call, text + ". You said this must be refused"); else checks.add(text);
     }
 
@@ -663,23 +663,34 @@ final class CaseJudge {
 
     /**
      * How the other person's answer relates to the one I got for the same step in the normal run. A hint for the reader, never
-     * a verdict: a public page looks the same to everybody, and a refusal may come as 200.
+     * a verdict: a public page looks the same to everybody, and a refusal may come as 200. It names what the ignore rules left out.
      */
-    static String comparedWithMine(String mine, String theirs) {
+    static String comparedWithMine(String mine, String theirs, DiffIgnoreRules rules) {
         if (mine == null || mine.isBlank() || theirs == null || theirs.isBlank()) return "compare the response";
         RawHttpMessage a = RawHttpMessage.parse(mine.getBytes(StandardCharsets.UTF_8)), b = RawHttpMessage.parse(cut(theirs).getBytes(StandardCharsets.UTF_8));
-        ResponseDiff.Result diff = ResponseDiff.diff(a, b, DiffIgnoreRules.builtIn());
+        ResponseDiff.Result diff = ResponseDiff.diff(a, b, rules);
+        String leftOut = diff.leftOut(false).toString(), ignored = names(diff.fields().stream().filter(field -> field.ignored() && field.change() != ResponseDiff.Change.SAME));
+        return compared(diff) + (leftOut.isEmpty() ? "" : "; " + leftOut + (ignored.isEmpty() ? "" : ": " + ignored));
+    }
+
+    private static String compared(ResponseDiff.Result diff) {
         if (diff.bodiesIdentical()) return diff.refSize() == 0 ? "the answer is empty, as mine was in the normal run" : "the answer is the same as mine in the normal run";
+        if (diff.bodyBy() != null) return "the answer is the same as mine in the normal run only after the ignore rules";
         if (!diff.json()) return "the answer differs from mine in the normal run (" + diff.otherSize() + " bytes, mine " + diff.refSize() + "); compare the response";
         long same = diff.count(ResponseDiff.Change.SAME), changed = diff.count(ResponseDiff.Change.CHANGED);
         String missing = names(diff, ResponseDiff.Change.REMOVED), extra = names(diff, ResponseDiff.Change.ADDED);
         if (missing.isEmpty() && extra.isEmpty()) return "the answer has the same fields as mine in the normal run" + (changed == 0 ? "" : "; other values in " + names(diff, ResponseDiff.Change.CHANGED));
-        if (same + changed == 0) return "the answer has none of the fields I got in the normal run, only " + (extra.isEmpty() ? "an empty body" : extra) + ": this may be a refusal sent as a success";
+        boolean ignoredShared = diff.fields().stream().anyMatch(field -> field.ignored() && (field.change() == ResponseDiff.Change.SAME || field.change() == ResponseDiff.Change.CHANGED));
+        if (same + changed == 0) return "the answer has none of the fields I got in the normal run" + (ignoredShared ? " except ignored ones" : "") + ", only " + (extra.isEmpty() ? "an empty body" : extra) + ": this may be a refusal sent as a success";
         return "the answer differs from mine in the normal run: " + (missing.isEmpty() ? "" : "without " + missing) + (missing.isEmpty() || extra.isEmpty() ? "" : ", ") + (extra.isEmpty() ? "" : "with " + extra + " added");
     }
 
     private static String names(ResponseDiff.Result diff, ResponseDiff.Change change) {
-        List<String> names = diff.fields().stream().filter(field -> !field.ignored() && field.change() == change).map(field -> field.path().replaceFirst("^\\$\\.", "")).toList();
+        return names(diff.fields().stream().filter(field -> !field.ignored() && field.change() == change));
+    }
+
+    private static String names(java.util.stream.Stream<ResponseDiff.Field> fields) {
+        List<String> names = fields.map(field -> field.path().replaceFirst("^\\$\\.", "")).toList();
         return names.stream().limit(3).collect(java.util.stream.Collectors.joining(", ")) + (names.size() > 3 ? " and " + (names.size() - 3) + " more" : "");
     }
 }

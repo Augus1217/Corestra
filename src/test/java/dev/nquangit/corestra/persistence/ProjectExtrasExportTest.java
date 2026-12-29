@@ -25,6 +25,7 @@ class ProjectExtrasExportTest {
         Map<String, String> extras = Map.of(
                 OwnerDiff.STORAGE_KEY, "[{\"where\":\"HEADER\",\"pattern\":\"Date\"}]",
                 RetestBaselineStore.STORAGE_KEY, "[{\"name\":\"b1\"}]",
+                dev.nquangit.corestra.http.diff.IgnoredEverywhere.STORAGE_KEY, "[{\"where\":\"JSON_PATH\",\"pattern\":\"$.t\"}]",
                 ManualIgnoreRules.STORAGE_KEY, "[{\"where\":\"JSON_KEY\",\"pattern\":\"ts\"}]");
         String json = serializer.serializeProject(doc(extras, ProjectSettings.defaults()));
         var parsed = serializer.readProject(json);

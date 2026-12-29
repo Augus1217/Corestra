@@ -29,15 +29,49 @@ public final class ResponseDiff {
     /** ADDED = only in the other response; REMOVED = only in the reference. */
     public enum Change { CHANGED, ADDED, REMOVED, SAME }
 
-    /** One JSON leaf; a side's value is null when that side lacks the path. */
-    public record Field(String path, String ref, String other, Change change, boolean ignored) { }
+    /** One JSON leaf; a side's value is null when that side lacks the path; {@code by} = whose rule ignores it (null = counted). */
+    public record Field(String path, String ref, String other, Change change, boolean ignored, DiffIgnoreRules.Origin by) {
+        public Field(String path, String ref, String other, Change change, boolean ignored) { this(path, ref, other, change, ignored, null); }
+    }
 
     /** One non-noise header (all values of the name joined by " | "). */
-    public record HeaderRow(String name, String ref, String other, Change change, boolean ignored) { }
+    public record HeaderRow(String name, String ref, String other, Change change, boolean ignored, DiffIgnoreRules.Origin by) {
+        public HeaderRow(String name, String ref, String other, Change change, boolean ignored) { this(name, ref, other, change, ignored, null); }
+    }
 
-    /** Diff of one pair. {@code json} is false when either body is not JSON (or too large): then only hashes count. */
+    /**
+     * How many differences the ignore rules left out, and how many of them only because of {@link IgnoredEverywhere}.
+     * {@code truncated} = only the first {@link #MAX_FIELDS} fields were looked at.
+     */
+    public record LeftOut(int total, int everywhere, boolean truncated) {
+        /** "3 fields ignored (2 everywhere)"; "" when nothing was left out. */
+        @Override public String toString() {
+            if (total == 0) return "";
+            return total + (total == 1 ? " field" : " fields") + " ignored" + (everywhere == 0 ? "" : " (" + everywhere + " everywhere)")
+                    + (truncated ? " in the first " + MAX_FIELDS : "");
+        }
+    }
+
+    /**
+     * Diff of one pair. {@code json} is false when either body is not JSON (or too large): then only hashes count, and
+     * {@code bodyBy} = whose Body regex makes two different text bodies equal (null = none does).
+     */
     public record Result(boolean json, List<Field> fields, boolean truncated, List<HeaderRow> headers,
-                         int refStatus, int otherStatus, int refSize, int otherSize, String refHash, String otherHash) {
+                         int refStatus, int otherStatus, int refSize, int otherSize, String refHash, String otherHash, DiffIgnoreRules.Origin bodyBy) {
+        public Result(boolean json, List<Field> fields, boolean truncated, List<HeaderRow> headers,
+                      int refStatus, int otherStatus, int refSize, int otherSize, String refHash, String otherHash) {
+            this(json, fields, truncated, headers, refStatus, otherStatus, refSize, otherSize, refHash, otherHash, null);
+        }
+
+        /** What differs but does not count; {@code withHeaders} for a comparison that counts headers. */
+        public LeftOut leftOut(boolean withHeaders) {
+            List<DiffIgnoreRules.Origin> by = new ArrayList<>();
+            for (Field f : fields) if (f.ignored() && f.change() != Change.SAME) by.add(f.by());
+            if (withHeaders) for (HeaderRow h : headers) if (h.ignored() && h.change() != Change.SAME) by.add(h.by());
+            if (bodyBy != null) by.add(bodyBy);
+            return new LeftOut(by.size(), (int) by.stream().filter(origin -> origin == DiffIgnoreRules.Origin.EVERYWHERE).count(), truncated);
+        }
+
         /** Fields with this change that are not ignored. */
         public long count(Change change) { return fields.stream().filter(f -> !f.ignored() && f.change() == change).count(); }
         public long ignoredCount() { return fields.stream().filter(Field::ignored).count(); }
@@ -48,17 +82,32 @@ public final class ResponseDiff {
         JsonNode a = ref.binary() ? null : ref.json(), b = other.binary() ? null : other.json();
         List<Field> fields = new ArrayList<>();
         boolean[] truncated = {false};
-        if (a != null && b != null) walk(a, b, "$", "", false, rules, new Sel(rules.select(a), rules.select(b)), fields, truncated, 0);
+        if (a != null && b != null) walk(a, b, "$", "", -1, rules, new Sel(rules.select(a), rules.select(b)), fields, truncated, 0);
         return new Result(a != null && b != null, List.copyOf(fields), truncated[0], headers(ref, other, rules),
-                ref.status(), other.status(), ref.body().length, other.body().length, ref.bodyHash(), other.bodyHash());
+                ref.status(), other.status(), ref.body().length, other.body().length, ref.bodyHash(), other.bodyHash(),
+                a != null && b != null ? null : bodyRule(ref, other, rules));
+    }
+
+    /** Whose Body regex makes two different text bodies equal, the shared list named when it took part; null = still different. */
+    private static DiffIgnoreRules.Origin bodyRule(RawHttpMessage ref, RawHttpMessage other, DiffIgnoreRules rules) {
+        if (ref.binary() || other.binary() || Math.max(ref.body().length, other.body().length) > RawHttpMessage.MAX_BODY
+                || java.util.Arrays.equals(ref.body(), other.body())) return null;
+        int[] hits = new int[rules.rules().size()];
+        if (!rules.stripBody(ref.bodyLatin1(), hits).equals(rules.stripBody(other.bodyLatin1(), hits))) return null;
+        DiffIgnoreRules.Origin by = null;
+        for (int i = 0; i < hits.length; i++) if (hits[i] > 0) by = rules.origin(i);
+        return by;
     }
 
     /** Fields full-JSONPath ignore rules select on each side; a child counts as ignored when either side selects it. */
     private record Sel(DiffIgnoreRules.Selected a, DiffIgnoreRules.Selected b) {
-        boolean hit(JsonNode parentA, JsonNode parentB, String childA, String childB) {
-            return a.rule(parentA, childA) >= 0 || b.rule(parentB, childB) >= 0;
+        int rule(int already, JsonNode parentA, JsonNode parentB, String childA, String childB) {
+            return first(already, first(a.rule(parentA, childA), b.rule(parentB, childB)));
         }
     }
+
+    /** The earlier of two rule indexes, -1 = none: a field counts as ignored everywhere only when no other rule covers it. */
+    private static int first(int a, int b) { return a < 0 ? b : b < 0 ? a : Math.min(a, b); }
 
     /** Element (by identity) → "[i]" for one array; empty for a missing side. */
     private static Map<JsonNode, String> positions(JsonNode array) {
@@ -67,10 +116,10 @@ public final class ResponseDiff {
         return out;
     }
 
-    private static void walk(JsonNode a, JsonNode b, String path, String key, boolean ignored, DiffIgnoreRules rules,
+    private static void walk(JsonNode a, JsonNode b, String path, String key, int ignored, DiffIgnoreRules rules,
                              Sel sel, List<Field> out, boolean[] truncated, int depth) {
         if (out.size() >= MAX_FIELDS) { truncated[0] = true; return; }
-        ignored = ignored || rules.jsonRule(path, key) >= 0;
+        if (rules.origin(ignored) != DiffIgnoreRules.Origin.BUILT_IN) ignored = first(ignored, rules.jsonRule(path, key));
         boolean deep = depth > MAX_DEPTH;
         if (!deep && isObject(a, b)) {
             Set<String> names = new LinkedHashSet<>();
@@ -78,7 +127,7 @@ public final class ResponseDiff {
             if (b != null) b.fieldNames().forEachRemaining(names::add);
             for (String name : names)
                 walk(a == null ? null : a.get(name), b == null ? null : b.get(name), childPath(path, name), name,
-                        ignored || sel.hit(a, b, name, name), rules, sel, out, truncated, depth + 1);
+                        sel.rule(ignored, a, b, name, name), rules, sel, out, truncated, depth + 1);
             return;
         }
         if (!deep && isArray(a, b)) {
@@ -90,7 +139,7 @@ public final class ResponseDiff {
                 for (String id : ids) {
                     if (out.size() >= MAX_FIELDS) { truncated[0] = true; return; }
                     walk(left.get(id), right.get(id), path + "[" + idKey + "=" + id + "]", "",
-                            ignored || sel.hit(a, b, leftAt.getOrDefault(left.get(id), ""), rightAt.getOrDefault(right.get(id), "")),
+                            sel.rule(ignored, a, b, leftAt.getOrDefault(left.get(id), ""), rightAt.getOrDefault(right.get(id), "")),
                             rules, sel, out, truncated, depth + 1);
                 }
             } else {
@@ -98,14 +147,14 @@ public final class ResponseDiff {
                 for (int i = 0; i < size; i++) {
                     if (out.size() >= MAX_FIELDS) { truncated[0] = true; return; }
                     walk(a == null ? null : a.get(i), b == null ? null : b.get(i), path + "[" + i + "]", "",
-                            ignored || sel.hit(a, b, "[" + i + "]", "[" + i + "]"), rules, sel, out, truncated, depth + 1);
+                            sel.rule(ignored, a, b, "[" + i + "]", "[" + i + "]"), rules, sel, out, truncated, depth + 1);
                 }
             }
             return;
         }
         String left = text(a), right = text(b);
         Change change = a == null ? Change.ADDED : b == null ? Change.REMOVED : a.equals(b) ? Change.SAME : Change.CHANGED;
-        out.add(new Field(path, left, right, change, ignored));
+        out.add(new Field(path, left, right, change, ignored >= 0, rules.origin(ignored)));
     }
 
     /** Both present sides are objects (a missing side counts as matching). */
@@ -161,7 +210,8 @@ public final class ResponseDiff {
             if (ResponseExtractionSuggestionService.isNoiseHeader(name)) return;
             String a = left.get(lower), b = right.get(lower);
             Change change = a == null ? Change.ADDED : b == null ? Change.REMOVED : a.equals(b) ? Change.SAME : Change.CHANGED;
-            rows.add(new HeaderRow(name, a, b, change, rules.headerRule(name) >= 0));
+            int rule = rules.headerRule(name);
+            rows.add(new HeaderRow(name, a, b, change, rule >= 0, rules.origin(rule)));
         });
         return List.copyOf(rows);
     }
