@@ -156,6 +156,12 @@ class FunctionCallsTest {
         values.results("order", Map.of("id", "{{x|profile.-%7B%7Bprofile%2Ealice%2Ecredentials%2Epassword%7D%7D}}", "state", "{{y|{%7B+auth%2etoken|upper}}"));
         for (String text : List.of("/r?next={{order.id}}", "next={{order.state}}"))
             assertThrows(IllegalArgumentException.class, () -> values.request(text, null), text);
+        for (String value : List.of("%7B%7B%20+profile.alice.credentials.password%7D%7D", "%7B%7B%09+totp:credentials.otp%7D%7D", "{{+ auth.token}}")) {
+            values.results("order", Map.of("id", value));
+            assertThrows(IllegalArgumentException.class, () -> values.request("next={{order.id}}", null), value);
+        }
+        values.results("order", Map.of("id", "{{+x}}"));
+        assertEquals("{{auth.token}} {{+x}}", values.request("{{auth.token}} {{order.id}}", null), "harmless, and the user's own one stays");
         values.results("order", Map.of("id", "auth.token"));
         assertEquals("{{auth.token}}=auth.token", values.request("{{auth.token}}={{order.id}}", null), "the user's own one stays");
     }

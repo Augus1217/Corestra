@@ -22,7 +22,7 @@ final class RequestLinePlaceholders {
         String path = request.path();
         if (path == null || !path.contains("{{")) return request; // nearly every request ends here
         String line = firstLine(request);
-        Predicate<String> ours = one -> RequestTemplateRenderer.hasPlaceholder(one) || calls && CALL_VALUE.matcher(one).matches();
+        Predicate<String> ours = one -> RequestTemplateRenderer.opensPlaceholder(one) || calls && CALL_VALUE.matcher(one).matches();
         String compact = ONE.matcher(line).replaceAll(found -> Matcher.quoteReplacement(ours.test(found.group()) ? compact(found.group(1)) : found.group()));
         return compact.equals(line) ? request : HttpRequest.httpRequest(request.httpService(), compact + request.toString().substring(line.length()));
     }

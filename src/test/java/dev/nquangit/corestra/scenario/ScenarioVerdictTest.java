@@ -1873,6 +1873,10 @@ class ScenarioVerdictTest {
             rows.clear(); Scenario scenario = scenario(List.of(together("1", calls.toArray(Scenario.Block[]::new)).withAllow("1")), Scenario.Rule.refused(Scenario.Who.ME));
             run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 200 : 403);
             is(CHECK, "Whole scenario", "Only you know which of them must be refused");
+            rows.clear(); // and once the user has said which, there is nothing left to ask
+            scenario = scenario(List.of(together("1", calls.stream().map(call -> call.call().equals("approve") ? mustNot(call) : call).toArray(Scenario.Block[]::new))), Scenario.Rule.refused(Scenario.Who.ME));
+            run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 200 : 403);
+            assertEquals(OK, rows.getLast().verdict(), rows.toString());
         }
     }
 
@@ -1890,6 +1894,10 @@ class ScenarioVerdictTest {
         Scenario scenario = eachValue("1..200", mustNot(pay("{{n}}")));
         ScenarioRunner.Summary summary = run(scenario, setup(scenario), (step, who, values) -> 500);
         assertEquals(10, rows.size()); assertTrue(summary.note().contains("10 cases in a row went nowhere"), summary.toString());
+        rows.clear(); // the balance is read each time, so the server is not broken: the last value is tried too
+        Scenario withRule = withFunction(eachValue("1..12, -5", pay("{{n}}")), new Scenario.Fn("balance", List.of(), List.of("money"), "")).withRules(List.of(money(Scenario.Compare.AT_MOST, "0")));
+        run(withRule, setup(withRule), (step, who, values) -> { if (step.equals("Balance")) return 200; if (!"-5".equals(values.get("value"))) return 500; money[0] += 5; return 200; });
+        is(PROVEN, "n = -5", "changed by +5");
         rows.clear(); // one value it does handle: the others are findings, however many
         run(scenario, setup(scenario), (step, who, values) -> "1".equals(values.get("value")) ? 403 : 500);
         assertTrue(rows.size() >= 200, rows.size() + "");

@@ -356,6 +356,19 @@ class ScenarioRunnerTest {
         }
     }
 
+    /** “Find the cart, else create it”: it was found. */
+    @Test void aFunctionThatGotItsResultNeedNotHaveCreatedAnything() {
+        FlowDefinition flow = quoteFlow();
+        for (int status : new int[]{200, 404}) {
+            FlowCaller caller = (called, profile, variables) -> { Map<String, String> found = new HashMap<>(variables); found.put("id", "7"); return new FlowCaller.Called(List.of(record(flow.steps().get(2), status, status < 400, ExecutionFailureType.NONE)), found, ""); };
+            for (String decides : List.of("", "create")) {
+                ProjectFunction function = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of("id", ProjectFunction.Slot.variable("id")), decides);
+                String problem = runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(flow)), caller).tryFunction(function, Map.of(), "").problem();
+                assertEquals(status == 200 && decides.isEmpty(), problem.isEmpty(), status + decides + problem);
+            }
+        }
+    }
+
     @Test void aSessionLostBeforeAnUnclearAnswerIsSaid() {
         FlowDefinition flow = quoteFlow();
         FlowCaller caller = (called, profile, variables) -> new FlowCaller.Called(List.of(record(flow.steps().get(2), 401, false, ExecutionFailureType.NONE), record(flow.steps().get(1), 302, true, ExecutionFailureType.NONE)), variables, "");

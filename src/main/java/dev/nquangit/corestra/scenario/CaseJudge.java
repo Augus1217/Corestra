@@ -273,9 +273,13 @@ final class CaseJudge {
         else if (!holds && !change && same(measured, endBefore(rule))) unknown.add(finding + "; it was already " + plain(measured) + " before this case, so the case does not show who did that. Use “Before each case” or a new object");
         else if (!holds && change && measured.signum() == 0 && through && !run.moved) checks.add(finding + ". It has not changed in any accepted case so far, so it may also be the wrong value: check that a normal call changes it");
         else if (!holds) broken(rule, finding);
-        else if ((change ? measured.signum() == 0 : same(measured, endBefore(rule))) && through && !run.moved)
+        else if (change && measured.signum() == 0 && through && !run.moved)
             unknown.add(label + " did not change, and it has not changed in any accepted case so far: it may be the wrong value, or the server needs more time (raise the wait under Limits)");
-        else held.add(finding);
+        else {
+            held.add(finding);
+            // Where a value ends says enough by itself, and it was watched for late changes; still, it may be the wrong value.
+            if (!change && through && !run.moved && same(measured, endBefore(rule))) state.notes.add(label + " has not changed in any accepted case so far; if a normal call should change it, it may be the wrong value");
+        }
     }
 
     private static boolean same(BigDecimal one, BigDecimal other) { return other != null && one.compareTo(other) == 0; }
@@ -456,7 +460,8 @@ final class CaseJudge {
         while (at >= 0 && !(mine.get(at).name().equals(last.name()) && mine.get(at).decision().is(ACCEPTED))) at--;
         Call found = at < 0 ? null : mine.get(at);
         List<Call> together = mine.stream().filter(call -> sameBurst(last, call)).toList(), passed = together.stream().filter(call -> call.decision().is(ACCEPTED)).toList();
-        if (!state.cut && !passed.isEmpty() && passed.size() < together.size() && together.stream().map(Call::name).distinct().count() > 1) { // which of them is the last is only the order they are written in
+        if (!state.cut && !passed.isEmpty() && together.stream().anyMatch(call -> mustRefuse(state, call))) return; // allowed() judges the calls that say so
+        if (!state.cut && !passed.isEmpty() && !passed.stream().map(Call::name).toList().containsAll(together.stream().map(Call::name).toList())) { // which of them is the last is only the order they are written in
             checks.add("Of my different calls at once, " + String.join(", ", passed.stream().map(Call::name).distinct().toList()) + " was accepted and " + String.join(", ", together.stream().filter(call -> !passed.contains(call)).map(Call::name).distinct().toList()) + " was not. Only you know which of them must be refused: set “Must be refused” at that call");
             return;
         }
@@ -550,7 +555,7 @@ final class CaseJudge {
         String count = accepted + " of " + burst.size() + " " + calls + " were accepted";
         if (refused == burst.size() && block.allow() == null && !mayBeRefused(burst)) { unknown.add("All " + refused + " " + calls + " were refused, so nothing shows whether more than one could be accepted. Check that the flow still works on its own, e.g. that nothing in it is used up"); return; }
         Call never = accepted > 0 && proofs.isEmpty() && burst.stream().noneMatch(call -> call.decision().is(ACCEPTED) && refusedBefore(call) != null) ? burst.stream().filter(call -> call.decision().is(REFUSED) && refusedBefore(call) != null).findFirst().orElse(null) : null;
-        if (never != null) unknown.add(burst.stream().filter(call -> call.decision().is(REFUSED) && refusedBefore(call) != null).count() + " of " + burst.size() + " " + calls + " never had a chance: " + refusedBefore(never).label() + " before it was refused with " + effective(run, refusedBefore(never)).shown() + ". So nothing shows whether more could be accepted at once");
+        if (never != null) unknown.add(burst.stream().filter(call -> call.decision().is(REFUSED) && refusedBefore(call) != null).count() + " of " + burst.size() + " " + calls + " never had a chance: " + refusedBefore(never).label() + " before it was refused with " + effective(run, refusedBefore(never)).shown() + ". So nothing shows whether more could be accepted at once. If that request is the one that counts, choose it as the “Step that decides” of the function");
         burst.stream().filter(call -> call.decision().is(REFUSED) && !mustRefuse(state, call) && accepted > 0 && !run.everWorked(call) && burst.stream().noneMatch(other -> other.key().equals(call.key()) && other.decision().is(ACCEPTED))).findFirst()
                 .ifPresent(call -> state.notes.add(call.name() + " has not been accepted in this run so far, so check that it works on its own"));
         if (block.allow() != null) return; // allowed() has counted them

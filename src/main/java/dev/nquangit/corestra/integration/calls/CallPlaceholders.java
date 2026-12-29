@@ -22,8 +22,8 @@ public final class CallPlaceholders {
     private static final Pattern ANY = Pattern.compile("\\{\\{([^{}|]++(?:\\|[^{}]*+)?)}}|(?i:%7B%7B)((?:[A-Za-z0-9_.*+:|$~-]|%(?!7[BbDd])[0-9A-Fa-f]{2})++)(?i:%7D%7D)");
     private static final Pattern DOTTED = Pattern.compile("[A-Za-z][A-Za-z0-9_]*+(?:\\.[A-Za-z0-9_-]++)++");
 
-    /** How a placeholder of the Session Handler starts, once percent-encoding is read. */
-    private static final Pattern OF_SESSION = Pattern.compile("\\{\\{\\s*(?:totp:|(?:auth|session|credentials|data|runtime|profile)\\.)[^{}]*+}{0,2}");
+    /** How a placeholder of the Session Handler starts, once percent-encoding is read; a + is a space there. */
+    private static final Pattern OF_SESSION = Pattern.compile("\\{\\{[\\s+]*(?:totp:|(?:auth|session|credentials|data|runtime|profile)\\.)[^{}]*+}{0,2}");
 
     /** Answer of a value function: leave the text as it is, without the backslash before it. */
     static final String LITERAL = "\0literal";
@@ -111,7 +111,7 @@ public final class CallPlaceholders {
     private static List<String> ofSession(String text) {
         List<String> all = new ArrayList<>();
         String decoded = Pattern.compile("%([0-9A-Fa-f]{2})").matcher(text).replaceAll(one -> Matcher.quoteReplacement(String.valueOf((char) Integer.parseInt(one.group(1), 16))));
-        for (String form : decoded.contains("{{+") ? List.of(decoded, decoded.replace('+', ' ')) : List.of(decoded)) OF_SESSION.matcher(form).results().forEach(one -> all.add(one.group()));
+        OF_SESSION.matcher(decoded).results().forEach(one -> all.add(one.group()));
         return all;
     }
 

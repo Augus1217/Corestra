@@ -417,8 +417,8 @@ public final class ScenarioRunner {
         Set<String> refusal = judged.verdict() != ScenarioResult.Verdict.OK ? Set.of() : state.calls.stream()
                 .filter(call -> call.decision.is(Answer.Meaning.REFUSED) && (!state.through() || run.workedBefore(state, call))).map(Call::key).collect(java.util.stream.Collectors.toSet());
         run.count(state);
-        // A 500 to a value is a finding, but while the server has not answered anything properly in this run it may as well be broken.
-        boolean blind = !state.through() && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && judged.verdict() == ScenarioResult.Verdict.CHECK);
+        // A 500 to a value is a finding, but while nothing of the server has worked in this run it may as well be broken.
+        boolean blind = !state.through() && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && before.values.isEmpty() && judged.verdict() == ScenarioResult.Verdict.CHECK);
         var sent = run.memory.keep(state.sent, judged.verdict() != ScenarioResult.Verdict.OK);
         return new CaseOutcome(new ScenarioResult(run.cases + 1, label, variant.cell, judged.verdict(), judged.reasons(), judged.values(), sent, Math.max(0, state.focus)),
                 judged.measures(), judged.unchangedFailure(), blind, normal ? normalSteps(state) : Map.of(), whole(state) && judged.unchangedFailure() == null,
@@ -912,8 +912,7 @@ public final class ScenarioRunner {
             fn.params().forEach(param -> filled.put(param, args.getOrDefault(param, "")));
             CallResult called = callFunction(state, fn, function, new ScenarioSetup.Passed(function.id(), Map.of()), filled, Scenario.Who.ME, null, true);
             String unread = fn.returns().stream().filter(result -> !called.outputs.containsKey(result)).findFirst().map(result -> result + " could not be read").orElse("");
-            String problem = tryProblem(state, flow, function, called.problem.isBlank() ? unread : called.problem);
-            return new Tried(called.outputs, state.sent, problem.isBlank() && !state.problems.isEmpty() ? state.problems.getFirst() : problem);
+            return new Tried(called.outputs, state.sent, tryProblem(state, flow, function, called.problem.isBlank() ? unread : called.problem));
         } catch (Stopped stopped) { Thread.currentThread().interrupt(); return new Tried(Map.of(), state.sent, "Stopped"); }
         catch (RequestLimit limit) { return new Tried(Map.of(), state.sent, "Request limit reached"); }
         catch (RuntimeException failed) { return new Tried(Map.of(), state.sent, shortMessage(failed)); }
@@ -929,15 +928,19 @@ public final class ScenarioRunner {
         List<FlowStep> steps = flow.steps().stream().filter(FlowStep::enabled).toList();
         FlowStep decides = steps.stream().filter(step -> step.id().equals(function.decides())).findFirst().orElse(null);
         List<FlowStep> count = decides != null ? List.of(decides) : steps.stream().filter(ScenarioPlanner::changesState).toList();
-        if (count.isEmpty()) count = steps.stream().filter(step -> last.containsKey(step.id())).reduce((first, second) -> second).map(List::of).orElse(List.of()); // it only reads: the flow may end when it has what it needs
-        else if (problem.isBlank() && count.stream().noneMatch(step -> last.containsKey(step.id())))
+        boolean none = count.stream().noneMatch(step -> last.containsKey(step.id()));
+        // It only reads, or “find it, else create it” found it: the flow may end when it has what it needs.
+        if (count.isEmpty() || none && decides == null && !function.returns().isEmpty()) count = steps.stream().filter(step -> last.containsKey(step.id())).reduce((first, second) -> second).map(List::of).orElse(List.of());
+        else if (problem.isBlank() && none)
             problem = (steps.indexOf(count.getLast()) + 1) + " " + count.getLast().name() + " was not sent: the flow ended before it or left it out";
         for (FlowStep step : problem.isBlank() ? count : steps) {
             StepSent sent = last.get(step.id());
             String said = sent == null || !problem.isBlank() && sent.record.responseStatusCode() <= 0 ? "" : notAccepted(state.run, sent);
             if (!said.isEmpty()) return problem.isBlank() ? said : problem + ". Before that, " + said;
         }
-        return problem;
+        // An unclear answer (a redirect) is no success when something went wrong before it, such as a lost session.
+        boolean accepted = count.stream().map(step -> last.get(step.id())).anyMatch(sent -> sent != null && sent.answer.is(Answer.Meaning.ACCEPTED));
+        return problem.isBlank() && !accepted && !state.problems.isEmpty() ? state.problems.getFirst() : problem;
     }
     private static String notAccepted(RunState run, StepSent sent) {
         Answer answer = sent.answer; int status = sent.record.responseStatusCode();
