@@ -2,7 +2,7 @@
 
 Một request thử trong Repeater thường cần chuẩn bị trước (tạo đơn mới) và dọn dẹp sau (hoàn tiền, huỷ đơn). Thay vì tự
 chạy từng bước, ghi vào request header gọi **hàm** của project. Hàm là một flow Flowise hoặc Manual Testing đã được đặt tên ở
-**Scenarios > Functions** (xem [Scenarios](SCENARIOS.md)).
+**Scenarios > Functions** (xem [Scenarios](SCENARIOS.md)); nó cũng có thể chỉ là vài bước liền nhau của flow (**Steps from … to …**).
 
 ```
 POST /pay HTTP/2
@@ -106,6 +106,7 @@ Các header này không bao giờ tới target. Mỗi lời gọi có một dòn
 - Nút **Cancel** của Repeater không dừng được hàm đang chạy: Burp không báo việc đó cho extension. Hàm tự dừng khi xong hoặc sau 60 giây.
 - **Global Retry** không gửi lại request có lời gọi hàm, để hàm không chạy hai lần. Đăng nhập lại rồi gửi lại do hết session thì vẫn có, với đúng giá trị đã điền; hàm không chạy lại.
 - Request do hàm gửi không gọi thêm hàm khác.
+- Hàm là một phần của flow mà cần giá trị của bước bị bỏ ra, hoặc bước đầu/cuối của nó đã bị xoá: request bị dừng bằng 503 kèm lý do, hàm đó không gửi gì.
 - Một lời gọi chạy quá 60 giây bị dừng; request nó đã gửi vẫn có thể đã được target xử lý. Nếu hàm bị dừng khi còn đang chờ target trả lời, 503 không liệt kê được các request đó: xem cuối **Logger** của Burp.
 - Một request bị dừng giữa chừng có thể đã tạo dữ liệu ở target: phần **Already done** của 503 cho biết.
 - Kết quả dài hơn 1.000 ký tự bị cắt trong `X-Corestra-Result` (có ghi rõ); giá trị điền vào request thì đủ.

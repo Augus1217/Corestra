@@ -53,6 +53,14 @@ Danh sách bài test xếp theo flow. Dòng thứ hai nói bài test còn thiế
 
 **Function.** View **Functions** trên thanh icon bên phải (khi tab Scenarios đang mở) liệt kê các flow đã được đặt tên và chỗ giá trị của chúng. **▶ Try once** chạy thử một lần, cũng gửi request thật. Xoá function không xoá flow; bài test dùng nó báo *its function was deleted* và chờ bạn chọn cái khác. Trước khi xoá một flow, Corestra nêu các bài test đang dùng flow đó.
 
+**Function chỉ là một phần của flow.** Trong hộp thoại function, **Steps from … to …** chọn bước đầu và bước cuối; mặc định là cả flow. Nhờ vậy có thể áp mã giảm giá ba lần, hoặc nhảy thẳng tới bước cuối, mà không phải chép flow. Chỉ các bước đó được gửi, được thay đổi và được tính vào số request; số thứ tự của bước vẫn là số trong flow. Quy tắc và giá trị mặc định ở Flow settings vẫn áp dụng.
+
+- **From the steps left out** liệt kê giá trị mà một bước bị bỏ ra đáng lẽ tạo ra, ví dụ *cartId, set by 1 Create cart*. Dấu tick biến nó thành tham số của function; khi bạn đổi khoảng bước, dấu tick có sẵn. Giá trị đã có mặc định trong Flow settings thì được gửi bằng mặc định đó. Không có gì điền vào thì bài test ghi **Not ready** và không gửi gì.
+- **Sent as captured** là giá trị nằm sẵn trong request (token, id) mà Corestra nhận ra là do bước bị bỏ ra trả về. Nó được gửi nguyên như lúc capture nên có thể đã hết hạn: server từ chối vì vậy không có nghĩa là server kiểm tra đúng. Danh sách này dựa trên các response đã lưu, nên có thể thiếu.
+- Lựa chọn không còn nằm trong khoảng bước (tham số, kết quả, bước quyết định) được nêu tên và chờ bạn chọn lại.
+- Nếu bước đầu hoặc bước cuối bị xoá khỏi flow, hay bị kéo sang sai thứ tự, function dừng và nói cần chọn lại; Corestra không tự chạy cả flow thay vào đó.
+- **Retry flow from start** quay về bước đầu của phần đã chọn. **Run flow** vẫn chạy trọn flow kia.
+
 ## 3. Mẫu có sẵn trong Library
 
 Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **+ New scenario** tạo kịch bản trống.

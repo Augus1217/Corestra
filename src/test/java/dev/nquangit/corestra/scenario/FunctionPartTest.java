@@ -53,6 +53,7 @@ class FunctionPartTest {
         assertEquals(PART.withDecides("pay").from(), "coupon");
         FlowDefinition flow = shop();
         assertSame(flow, WHOLE.of(flow));
+        assertSame(flow.rules(), PART.of(flow).rules(), "the flow settings apply to a part");
         assertEquals(List.of("coupon", "pay"), PART.of(flow).steps().stream().filter(FlowStep::enabled).map(FlowStep::id).toList());
         assertEquals(List.of("", " · steps 4–5", " · step 4"), List.of(WHOLE.part(flow), PART.part(flow), WHOLE.withSteps("coupon", "coupon").part(flow)));
     }

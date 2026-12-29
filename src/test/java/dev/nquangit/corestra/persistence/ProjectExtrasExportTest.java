@@ -105,6 +105,21 @@ class ProjectExtrasExportTest {
         assertEquals("y", stored.at("/tests/3/setup/me").asText());
     }
 
+    @Test void aPartOfAFlowStaysAPartWhenItsFlowIsImportedAsACopy() throws Exception {
+        String key = dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY;
+        java.util.function.Function<String, dev.nquangit.corestra.flow.FlowDefinition> flow = name -> new dev.nquangit.corestra.flow.FlowDefinition("f", name, "", true, java.util.stream.Stream.of("s1", "s2", "s3").map(id ->
+                new dev.nquangit.corestra.flow.FlowStep(id, name + id, true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "shop.test", 443, "/", List.of(), ""), List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW)).toList(), null, null, null);
+        java.util.function.Function<String, ProjectDocument> project = name -> new ProjectDocument(1, ProjectMetadata.createNew(), ProjectSettings.defaults(), List.of(flow.apply(name)),
+                dev.nquangit.corestra.access.workspace.AccessWorkspace.empty(), List.of(), null, Map.of(), List.of());
+        var file = serializer.readProject(serializer.serializeProject(project.apply("theirs").withExtras(Map.of(key, "{\"functions\":[{\"id\":\"b\",\"name\":\"Pay\",\"flowId\":\"f\",\"from\":\"s2\",\"to\":\"s3\"}]}"))));
+        var merged = new ProjectImportService(serializer).plan(file, project.apply("mine"), Map.of(ProjectSection.FLOWS, ProjectImportService.Mode.MERGE, ProjectSection.EXTRAS, ProjectImportService.Mode.MERGE)).merged();
+        var function = new ObjectMapper().treeToValue(new ObjectMapper().readTree(merged.extras().get(key)).at("/functions/0"), dev.nquangit.corestra.scenario.ProjectFunction.class);
+        var copy = merged.flows().stream().filter(each -> each.id().equals(function.flowId())).findFirst().orElseThrow();
+        assertNotEquals("f", copy.id());
+        assertEquals("", function.partProblem(copy));
+        assertEquals(" · steps 2–3", function.part(copy));
+    }
+
     /** The project was opened with this version and saved since; the file is from the one before. */
     @Test void aFileFromBeforeTestsExistedMeetsTheTestsItBecame() throws Exception {
         String key = dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY;

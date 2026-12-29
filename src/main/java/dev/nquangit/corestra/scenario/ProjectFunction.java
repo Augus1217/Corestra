@@ -48,7 +48,7 @@ public record ProjectFunction(String id, String name, String flowId, Map<String,
         String why = first < 0 ? "the first of its steps was deleted from the flow" : last < 0 ? "the last of its steps was deleted from the flow"
                 : first > last ? "its first step, " + flow.steps().get(first).name() + ", now comes after its last one, " + flow.steps().get(last).name() : "";
         if (!why.isEmpty()) return why + ". Choose its steps again in the function";
-        return flow.steps().subList(first, last + 1).stream().noneMatch(FlowStep::enabled) ? "none of its steps is on" : "";
+        return flow.steps().subList(first, last + 1).stream().noneMatch(FlowStep::enabled) ? "none of its steps is on. Turn one on in the flow, or choose its steps again in the function" : "";
     }
 
     /** " · steps 3–5" to write behind the name of the flow, or blank for the whole flow. */
