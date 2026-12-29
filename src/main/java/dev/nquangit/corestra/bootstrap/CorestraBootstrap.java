@@ -608,10 +608,10 @@ public final class CorestraBootstrap {
         dev.nquangit.corestra.ui.palette.PaletteCommands.install(commandPalette, rootPanel, controller, manualController,
                 manualPanel, sessionManager, accessUiController, projectPanel);
         commandPalette.register(() -> List.of(new dev.nquangit.corestra.ui.palette.CommandRegistry.Command(
-                dev.nquangit.corestra.ui.palette.CommandRegistry.ACTIONS, "Test a template as other actors…",
+                dev.nquangit.corestra.ui.palette.CommandRegistry.RUN, "Test a template as other actors…",
                 accessUiController.templates().isEmpty() ? "No Access templates yet" : "Access Testing", null,
                 accessUiController.templates().stream().map(template -> new dev.nquangit.corestra.ui.palette.CommandRegistry.Command(
-                        dev.nquangit.corestra.ui.palette.CommandRegistry.ACTIONS, template.name(), "Access template",
+                        dev.nquangit.corestra.ui.palette.CommandRegistry.RUN, template.name(), "Access template",
                         () -> actorTests.testTemplate(template.id(), rootPanel))).toList())));
         rootPanel.installCommandPalette(commandPalette);
         dev.nquangit.corestra.ui.onboarding.Onboarding.install(rootPanel, commandPalette, controller, accessUiController,

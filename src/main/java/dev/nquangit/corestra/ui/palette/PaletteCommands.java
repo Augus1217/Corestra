@@ -29,8 +29,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
-import static dev.nquangit.corestra.ui.palette.CommandRegistry.ACTIONS;
 import static dev.nquangit.corestra.ui.palette.CommandRegistry.GO_TO;
+import static dev.nquangit.corestra.ui.palette.CommandRegistry.LOG_IN;
+import static dev.nquangit.corestra.ui.palette.CommandRegistry.RUN;
+import static dev.nquangit.corestra.ui.palette.CommandRegistry.VIEWS;
 
 /** The palette's built-in providers, wired by bootstrap from the existing controllers and managers. */
 public final class PaletteCommands {
@@ -80,45 +82,44 @@ public final class PaletteCommands {
     private static List<CommandRegistry.Command> actions(CorestraRootPanel root, FlowWorkspaceController flowise, SessionManager sessions) {
         List<CommandRegistry.Command> out = new ArrayList<>();
         FlowDefinition active = flowise.activeFlow();
-        List<FlowDefinition> flows = new ArrayList<>(flowise.flows());
-        if (active != null) flows.removeIf(f -> f.id().equals(active.id()));
-        if (active != null) flows.addFirst(active); // the selected flow first
-        List<String> labels = UniqueLabels.of(flows.stream().map(FlowGroups::displayName).toList());
+        List<FlowDefinition> flows = flowise.flows();
+        List<String> labels = UniqueLabels.of(flows.stream().map(FlowGroups::displayName).toList()); // numbered as under "Go to"
         for (int i = 0; i < flows.size(); i++) {
             String id = flows.get(i).id();
             boolean isActive = active != null && id.equals(active.id());
-            out.add(new CommandRegistry.Command(ACTIONS, "Run flow · " + labels.get(i),
+            CommandRegistry.Command run = new CommandRegistry.Command(RUN, "Run flow · " + labels.get(i),
                     isActive ? "Flowise · selected flow · sends requests" : "Flowise · sends requests",
-                    () -> runFlow(root, flowise, id)));
+                    () -> runFlow(root, flowise, id));
+            if (isActive) out.addFirst(run); else out.add(run); // the selected flow first
         }
         for (SessionProfile profile : sessions.listedProfiles()) {
             Map<SessionAction, String> problems = sessions.actionProblems(profile.id());
             List<CommandRegistry.Command> children = new ArrayList<>();
             for (SessionAction action : SessionAction.values()) {
                 String problem = problems.get(action);
-                children.add(new CommandRegistry.Command(ACTIONS, action.label(), problem,
+                children.add(new CommandRegistry.Command(LOG_IN, action.label(), problem,
                         problem == null ? () -> runAuth(root, sessions, profile.id(), action) : null));
             }
-            out.add(new CommandRegistry.Command(ACTIONS, "Run Auth Now · " + profile.displayName(), "Session Handler", null, children));
+            out.add(new CommandRegistry.Command(LOG_IN, "Run Auth Now · " + profile.displayName(), "Session Handler", null, children));
         }
-        out.add(new CommandRegistry.Command(ACTIONS, "Open Log", "Runtime log" + Hotkeys.hint(HotkeyAction.VIEW_LOG), () -> root.showTab("Log")));
-        out.add(new CommandRegistry.Command(ACTIONS, "Open Sessions", "Quick session switches, binds and auth"
+        out.add(new CommandRegistry.Command(VIEWS, "Open Log", "Runtime log" + Hotkeys.hint(HotkeyAction.VIEW_LOG), () -> root.showTab("Log")));
+        out.add(new CommandRegistry.Command(VIEWS, "Open Sessions", "Quick session switches, binds and auth"
                 + Hotkeys.hint(HotkeyAction.VIEW_SESSIONS), () -> root.showTab("Sessions")));
-        out.add(new CommandRegistry.Command(ACTIONS, "Open Watch", "Before/after state checks" + Hotkeys.hint(HotkeyAction.VIEW_WATCH),
+        out.add(new CommandRegistry.Command(VIEWS, "Open Watch", "Before/after state checks" + Hotkeys.hint(HotkeyAction.VIEW_WATCH),
                 () -> root.showTab("Watch")));
-        out.add(new CommandRegistry.Command(ACTIONS, "Open Shadow", "Live requests replayed as other actors",
+        out.add(new CommandRegistry.Command(VIEWS, "Open Shadow", "Live requests replayed as other actors",
                 () -> root.showTab("Shadow")));
-        out.add(new CommandRegistry.Command(ACTIONS, "Open Global Retry", "Retry rules for live traffic"
+        out.add(new CommandRegistry.Command(VIEWS, "Open Global Retry", "Retry rules for live traffic"
                 + Hotkeys.hint(HotkeyAction.VIEW_GLOBAL_RETRY), () -> root.showTab("Global Retry")));
-        for (var view : root.tabViews()) out.add(new CommandRegistry.Command(ACTIONS, "Open " + view.label() + " · " + view.tab(), view.title(),
+        for (var view : root.tabViews()) out.add(new CommandRegistry.Command(VIEWS, "Open " + view.label() + " · " + view.tab(), view.title(),
                 () -> root.showTab(view.name())));
-        out.add(new CommandRegistry.Command(ACTIONS, "Toggle details", "Collapse / restore detail tabs"
+        out.add(new CommandRegistry.Command(VIEWS, "Toggle details", "Collapse / restore detail tabs"
                 + Hotkeys.hint(HotkeyAction.TOGGLE_DETAILS), () -> {
             CollapsibleTabs details = CommandPalette.find(root.selectedTab(), CollapsibleTabs.class);
             if (details == null) Toast.show(root, "This tab has no detail tabs to collapse");
             else details.toggleCollapsed();
         }));
-        out.add(new CommandRegistry.Command(ACTIONS, "Validate Access project", "Access Testing · read-only, sends nothing", () -> {
+        out.add(new CommandRegistry.Command(VIEWS, "Validate Access project", "Access Testing · read-only, sends nothing", () -> {
             Component tab = root.showTab("Access Testing");
             if (tab == null || !CommandPalette.click(tab, "Validate")) Toast.show(root, "Use Validate Project in Access Testing");
         }));

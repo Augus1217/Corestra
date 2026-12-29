@@ -1,6 +1,11 @@
 package dev.nquangit.corestra.ui.component;
 
+import dev.nquangit.corestra.actions.HotkeyAction;
+
+import javax.swing.AbstractAction;
+import javax.swing.JComponent;
 import javax.swing.JTabbedPane;
+import javax.swing.KeyStroke;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.Insets;
@@ -20,6 +25,41 @@ public final class RecordStrip {
     public static final int PAD = 6;
 
     private RecordStrip() {
+    }
+
+    /** What the keys of a strip do with its open record. */
+    public interface Keys {
+        /** Home, End. */
+        void openEnd(boolean last);
+        /** F2. */
+        void rename();
+        /** Delete: asks as the menu does. */
+        void delete();
+        /** Alt+Left, Alt+Right and the list keys "Move up" and "Move down": one place to the left (-1) or right (1). */
+        void move(int by);
+        /** Shift+F10 and the menu key. */
+        void menu();
+    }
+
+    /** The keys every strip answers to while it has the focus; Left and Right are the strip's own. */
+    public static void bindKeys(JComponent strip, Keys keys) {
+        key(strip, "HOME", () -> keys.openEnd(false));
+        key(strip, "END", () -> keys.openEnd(true));
+        key(strip, "F2", keys::rename);
+        key(strip, "DELETE", keys::delete);
+        key(strip, "alt LEFT", () -> keys.move(-1));
+        key(strip, "alt RIGHT", () -> keys.move(1));
+        key(strip, "shift F10", keys::menu);
+        key(strip, "CONTEXT_MENU", keys::menu);
+        HotkeyBinder.bind(strip, JComponent.WHEN_FOCUSED, HotkeyAction.MOVE_UP, "corestra.strip.alt LEFT");
+        HotkeyBinder.bind(strip, JComponent.WHEN_FOCUSED, HotkeyAction.MOVE_DOWN, "corestra.strip.alt RIGHT");
+    }
+
+    static void key(JComponent strip, String stroke, Runnable action) {
+        strip.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(stroke), "corestra.strip." + stroke);
+        strip.getActionMap().put("corestra.strip." + stroke, new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent event) { action.run(); }
+        });
     }
 
     /** What the cards lie on: the panel colour, a step darker (light theme) or lighter (dark theme). */
