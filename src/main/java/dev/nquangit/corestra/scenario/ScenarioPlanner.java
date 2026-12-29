@@ -279,6 +279,7 @@ public final class ScenarioPlanner {
             fn.params().forEach(param -> slotProblem(fn, param, project.params().get(passed.name(param)), on, out));
             fn.returns().forEach(result -> slotProblem(fn, result, project.returns().get(passed.name(result)), on, out));
         }
+        calculations(scenario, inputs, out);
         numbers(scenario, inputs, out);
         boolean other = usesOther(scenario);
         if (other && setup.other().isBlank()) out.add("Choose who the other person is");
@@ -298,10 +299,11 @@ public final class ScenarioPlanner {
         }
     }
     private static void numbers(String text, String use, Map<String, String> inputs, List<String> out) {
+        if (Calculation.is(text)) return; // it says itself what it cannot use
         for (String name : TEMPLATE.matcher(text).results().map(match -> match.group(1).strip()).toList()) {
             String value = inputs.get(name);
             if (value != null && value.isBlank()) out.add("Fill in " + name + ": a rule " + use);
-            else if (value != null && ScenarioRunner.number(value) == null) out.add(name + " must be one number, because a rule " + use);
+            else if (value != null && !inputs.containsKey(Calculation.INPUT + name) && ScenarioRunner.number(value) == null) out.add(name + " must be one number, because a rule " + use);
         }
     }
 
@@ -431,7 +433,11 @@ public final class ScenarioPlanner {
 
     static Map<String, String> inputValues(Scenario scenario, ScenarioSetup setup) {
         LinkedHashMap<String, String> values = new LinkedHashMap<>();
-        scenario.inputs().forEach(input -> values.put(input.name(), setup.inputs().getOrDefault(input.name(), input.value())));
+        scenario.inputs().forEach(input -> {
+            String value = setup.inputs().getOrDefault(input.name(), input.value());
+            values.put(input.name(), value);
+            if (Calculation.is(value)) values.put(Calculation.INPUT + input.name(), "");
+        });
         return values;
     }
 
@@ -525,16 +531,36 @@ public final class ScenarioPlanner {
 
     /** "12 values", or why the list cannot be read; blank while it depends on an input. */
     public static String valuesHint(String source) {
-        if (hasTemplate(source)) return "";
+        String odd = splitValues(source).stream().map(ScenarioPlanner::calculation).filter(line -> !line.isEmpty()).findFirst().orElse("");
+        if (hasTemplate(source)) return odd;
         try { int count = items(source, Map.of()).size(); return count + (count == 1 ? " value" : " values"); }
         catch (IllegalArgumentException problem) { return problem.getMessage(); }
     }
 
     /** One value to try; {@code text} = it was in quotes, so {@code "null"} is sent as that text and {@code "5"} not as a number. */
-    record Item(String value, boolean text) { Item(String value) { this(value, false); } }
+    record Item(String value, boolean text, Map<String, String> marks) {
+        Item(String value, boolean text) { this(value, text, Map.of()); }
+        Item(String value) { this(value, false); }
+        /** A number Corestra wrote itself: its dot starts the decimals. */
+        static Item number(BigDecimal value) { return new Item(plain(value), false, Map.of(Calculation.DOTS, "false")); }
+        static Item calculated(String text, Map<String, String> context) {
+            try { Calculation.Made made = Calculation.of(text, context); return new Item(plain(made.value()), false, Map.of(Calculation.DOTS, "false", Calculation.HOW, made.how())); }
+            catch (Calculation.Bad bad) { return new Item(text, true, Map.of(Calculation.BAD, bad.getMessage())); }
+        }
+    }
 
     static List<Item> items(String source, Map<String, String> context) {
-        String rendered = render(source, context);
+        List<String> parts = splitValues(source);
+        if (parts.stream().noneMatch(Calculation::is)) return written(source, context);
+        List<Item> result = new ArrayList<>();
+        for (String part : parts) if (Calculation.is(part)) result.add(Item.calculated(part.strip(), context)); else if (!part.isBlank()) result.addAll(written(part, context));
+        if (result.size() > 1_000) throw new IllegalArgumentException("Try values may contain at most 1000 values");
+        return List.copyOf(result);
+    }
+
+    /** The values of a list without calculations. */
+    private static List<Item> written(String source, Map<String, String> context) {
+        String rendered = fill(source, context);
         List<Item> result = new ArrayList<>();
         for (String raw : splitValues(rendered)) {
             String item = raw.strip();
@@ -562,19 +588,19 @@ public final class ScenarioPlanner {
                     if (half.compareTo(min) >= 0) edge.add(half);
                     if (just.compareTo(min) >= 0) edge.add(just);
                 }
-                edge.stream().map(ScenarioPlanner::plain).map(Item::new).forEach(result::add); continue;
+                edge.stream().map(Item::number).forEach(result::add); continue;
             }
             Matcher range = Pattern.compile("^([^.].*?|\\..+?)\\.\\.([^/.].*?)(?:\\s+step\\s+(.+))?$", Pattern.CASE_INSENSITIVE).matcher(item);
             if (range.matches()) {
                 BigDecimal start = decimal(range.group(1)), end = decimal(range.group(2));
                 BigDecimal step = range.group(3) == null ? BigDecimal.ONE : decimal(range.group(3));
                 if (start == null || end == null || step == null || step.signum() == 0)
-                    throw new IllegalArgumentException("Range needs numeric ends and a non-zero step");
+                    throw new IllegalArgumentException("Range needs numeric ends and a non-zero step. An end is not calculated here: make an input that holds the calculation");
                 if (start.compareTo(end) < 0 && step.signum() < 0 || start.compareTo(end) > 0 && step.signum() > 0)
                     throw new IllegalArgumentException("Range step goes the wrong way");
                 BigDecimal current = start;
                 for (int count = 0; count < 1_000 && (step.signum() > 0 ? current.compareTo(end) <= 0 : current.compareTo(end) >= 0); count++) {
-                    result.add(new Item(plain(current))); current = current.add(step);
+                    result.add(Item.number(current)); current = current.add(step);
                 }
                 if (step.signum() > 0 ? current.compareTo(end) <= 0 : current.compareTo(end) >= 0)
                     throw new IllegalArgumentException("A value range may contain at most 1000 values");
@@ -587,17 +613,29 @@ public final class ScenarioPlanner {
         return List.copyOf(result);
     }
 
+    /** The names in the {{…}} of a text. */
+    static List<String> names(String text) { return text == null ? List.of() : TEMPLATE.matcher(text).results().map(match -> match.group(1).strip()).toList(); }
     /** Whether a text holds {{name}}. */
     static boolean holds(String text, String name) { return TEMPLATE.matcher(text).results().anyMatch(match -> match.group(1).strip().equals(name)); }
 
-    static String render(String text, Map<String, String> context) {
+    /** The text with its values filled in, or the number it stands for when it is a calculation. */
+    static String render(String text, Map<String, String> context) { return Calculation.is(text) ? plain(Calculation.of(text, context).value()) : fill(text, context); }
+
+    /** The same for a comma list of texts, each of which may be a calculation. */
+    static String renderList(String text, Map<String, String> context) {
+        List<String> parts = splitValues(text);
+        return parts.stream().noneMatch(Calculation::is) ? fill(text, context) : parts.stream().map(part -> render(part.strip(), context)).collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /** The text with its values filled in; a calculation in it stays a text. */
+    static String fill(String text, Map<String, String> context) {
         if (text == null) return "";
         Matcher matcher = TEMPLATE.matcher(text); StringBuilder out = new StringBuilder(); int at = 0;
         while (matcher.find()) {
             out.append(text, at, matcher.start());
             String key = matcher.group(1).strip();
             if (!context.containsKey(key)) throw new IllegalArgumentException("{{" + key + "}} has no value");
-            out.append(context.get(key)); at = matcher.end();
+            out.append(context.containsKey(Calculation.INPUT + key) ? plain(Calculation.of(context.get(key), context).value()) : context.get(key)); at = matcher.end();
         }
         return out.append(text, at, text.length()).toString();
     }
@@ -614,7 +652,7 @@ public final class ScenarioPlanner {
                 else {
                     for (String arg : block.with().keySet()) if (!fn.params().contains(arg)) out.add(block.function() + ": unknown argument " + arg);
                     for (String arg : fn.params()) if (!block.with().containsKey(arg)) out.add(block.function() + ": add argument " + arg);
-                    block.with().values().forEach(value -> templates(value, supplied, out));
+                    block.with().values().forEach(value -> { templates(value, supplied, out); if (Calculation.is(value)) numeric(value, out); });
                     templates(block.allow(), supplied, out);
                     numeric(block.allow(), out);
                     templates(block.blockedAfter(), supplied, out); templates(block.blockedText(), supplied, out);
@@ -658,13 +696,14 @@ public final class ScenarioPlanner {
                 if (!NAME.matcher(block.vary() == null ? "" : block.vary()).matches()) out.add("Try values name has invalid characters");
                 if (block.blocks().isEmpty()) out.add("Try values needs blocks to run");
                 templates(block.values(), supplied, out);
+                splitValues(block.values()).stream().filter(Calculation::is).forEach(value -> numeric(value, out));
                 try {
-                    Map<String, String> known = new LinkedHashMap<>();
-                    scenario.inputs().forEach(input -> known.put(input.name(), input.value()));
+                    Map<String, String> known = inputValues(scenario, ScenarioSetup.empty());
                     if (!TEMPLATE.matcher(block.values()).results().map(match -> match.group(1).strip()).allMatch(known::containsKey)) {
                         if (!hasTemplate(block.values())) values(block.values(), Map.of());
                     } else values(block.values(), known);
-                } catch (IllegalArgumentException bad) { out.add(bad.getMessage()); }
+                } catch (Calculation.Bad open) { /* a test may give other inputs: said when it is planned */ }
+                catch (IllegalArgumentException bad) { out.add(bad.getMessage()); }
                 Set<String> nested = new LinkedHashSet<>(supplied); nested.add(block.vary());
                 validateBlocks(scenario, block.blocks(), depth + 1, nested, mutations, out);
             }
@@ -685,7 +724,7 @@ public final class ScenarioPlanner {
             else if (block.kind() != Scenario.Block.Kind.CALL) out.add("Only a call can say after how many refused tries it must be blocked");
             else if (!no.isEmpty()) out.add(block.shown() + ": “must be blocked after” " + no);
             else if (!repeated) out.add(block.shown() + ": “must be blocked after” counts the tries of one case, so put the call into a Repeat. For each value makes a case of its own, with one try, for every value");
-            else if (TEMPLATE.matcher(block.blockedAfter()).results().allMatch(match -> inputs.containsKey(match.group(1).strip()))) {
+            else if (ScenarioRunner.renders(block.blockedAfter(), inputs)) {
                 int most = number(block.blockedAfter(), inputs);
                 if (most < 1) out.add(block.shown() + ": the number of refused tries after which it must be blocked must be a whole number, 1 or more");
                 else if (tries > 0 && most >= tries) out.add(block.shown() + " is called " + tries + (tries == 1 ? " time" : " times") + " in one case, so nobody can see whether it is blocked after " + most + " refused tries. Repeat it more than " + most + " times, better " + 2L * most);
@@ -712,7 +751,7 @@ public final class ScenarioPlanner {
             templates(term.times(), supplied, out);
         }
         for (String arg : rule.with().keySet()) if (!params.contains(arg)) out.add("Rule has unknown argument " + arg);
-        rule.with().values().forEach(value -> templates(value, supplied, out));
+        rule.with().values().forEach(value -> { templates(value, supplied, out); if (Calculation.is(value)) numeric(value, out); });
         Set<String> made = scenario.functions().stream().flatMap(fn -> fn.returns().stream().map(result -> fn.name() + "." + result)).collect(java.util.stream.Collectors.toSet());
         for (Scenario.Block block : flatten(scenario.run())) if (block.name() != null && block.call() != null && scenario.function(block.call()) != null) scenario.function(block.call()).returns().forEach(result -> made.add(block.name() + "." + result));
         if (rule.changes()) rule.with().values().stream().flatMap(value -> TEMPLATE.matcher(value).results()).map(match -> match.group(1).strip()).filter(made::contains).findFirst()
@@ -735,11 +774,32 @@ public final class ScenarioPlanner {
 
     private static final String OPERAND = "(?:\\{\\{[^{}]+}}|\\d+(?:[.,]\\d+)?)";
     private static final Pattern SUM = Pattern.compile("\\s*" + OPERAND + "(?:(?:\\s*[*/]\\s*|\\s+[+-]\\s+|(?<=}})\\+(?=\\d))" + OPERAND + ")+\\s*");
-    /** What to say when a text looks like a sum, which is sent, or read as a number, as it stands; else blank. */
-    public static String sum(String text) {
-        return hasTemplate(text) && SUM.matcher(text).matches() ? "“" + text.strip() + "” stays a text: Corestra does not calculate. Use an input with the finished number" : "";
+    /** Nothing but values, numbers, operators and brackets, and something no id, date or phone number has. */
+    private static final Pattern ALMOST = Pattern.compile("(?i)(?=.*(?:\\*|round\\(|\\s[-+/]\\s|}}\\s*[+%^]))(?:\\{\\{[^{}]+}}|round|[-\\d.,+*/%^()\\s])+");
+    /** What to say when a text looks like a calculation but is sent, or read as a number, as it stands, or cannot be calculated; else blank. */
+    public static String calculation(String text) {
+        return Calculation.is(text) ? Calculation.problem(text) : hasTemplate(text) && text.length() <= 2_000 && (SUM.matcher(text).matches() || ALMOST.matcher(text).matches())
+                ? "“" + text.strip() + "” stays a text. A calculation needs at least one + - * / with a space on both sides, a dot for decimals, and nothing else but numbers, {{values}}, ( ) and round(…, digits)" : "";
     }
-    private static void numeric(String text, List<String> out) { if (text != null && !sum(text).isEmpty()) out.add(sum(text)); }
+    private static void numeric(String text, List<String> out) { if (text != null && !calculation(text).isEmpty()) out.add(calculation(text)); }
+
+    /** What can be said about the calculations of a test before it runs: a value that is known by now and cannot be calculated with. */
+    private static void calculations(Scenario scenario, Map<String, String> inputs, List<String> out) {
+        Set<String> given = new HashSet<>(inputs.keySet()); given.addAll(varies(scenario));
+        for (Scenario.Fn fn : scenario.functions()) for (Scenario.Block block : flatten(scenario.run())) if (fn.name().equals(block.function())) fn.returns().forEach(result -> given.add(block.result() + "." + result));
+        for (Scenario.Input input : scenario.inputs()) if (inputs.containsKey(Calculation.INPUT + input.name())) templates(inputs.get(input.name()), given, out);
+        List<String> texts = new ArrayList<>();
+        scenario.inputs().forEach(input -> texts.add("{{" + input.name() + "}}"));
+        for (Scenario.Block block : flatten(scenario.run())) {
+            texts.addAll(block.with().values()); java.util.stream.Stream.of(block.repeat(), block.orders(), block.allow(), block.blockedAfter()).filter(Objects::nonNull).forEach(texts::add);
+            // a value to try that cannot be calculated is one case without a verdict: the other values can still be tried
+        }
+        for (Scenario.Rule rule : scenario.rules()) if (rule.refuse() == null) {
+            texts.addAll(rule.with().values()); texts.addAll(rule.must().text() ? splitValues(rule.than()) : List.of(rule.than())); texts.add(rule.fee());
+            rule.value().forEach(term -> texts.add(term.times()));
+        }
+        for (String text : texts) if (hasTemplate(text)) try { render(text, inputs); } catch (Calculation.Bad bad) { out.add(bad.getMessage()); } catch (IllegalArgumentException later) { /* a value only the case gives */ }
+    }
 
     private static void names(List<String> names, String kind, List<String> out) {
         Set<String> seen = new HashSet<>();

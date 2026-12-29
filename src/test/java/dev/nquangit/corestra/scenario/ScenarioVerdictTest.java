@@ -1843,12 +1843,110 @@ class ScenarioVerdictTest {
         assertEquals(AT_END + "a = 5", rows.getLast().label());
     }
 
-    // --- sums
+    // --- calculated values
 
-    @Test void aSumInATextIsNotCalculated() {
-        assertEquals("", ScenarioPlanner.sum("{{amount}}")); assertEquals("", ScenarioPlanner.sum("5 + 1")); assertEquals("", ScenarioPlanner.sum("+84 {{phone}}"));
-        assertEquals("", ScenarioPlanner.sum("{{a}}-{{b}}"), "an id may look like this");
-        for (String text : List.of("{{amount}} + 1", "{{amount}}*2", "2 * {{rate}}", "{{a}} - {{b}}")) assertTrue(ScenarioPlanner.sum(text).contains("does not calculate"), text);
+    private static String calculated(String text, String... values) {
+        Map<String, String> context = new HashMap<>(); for (int i = 0; i < values.length; i += 2) context.put(values[i], values[i + 1]);
+        return ScenarioPlanner.render(text, context);
+    }
+
+    @Test void aCalculationIsExactAndWrittenPlainly() {
+        assertEquals("101", calculated("{{a}} + 1", "a", "100")); assertEquals("0.3", calculated("{{a}} + 0.2", "a", "0.1")); assertEquals("-5", calculated("0 - {{a}}", "a", "5"));
+        assertEquals("7", calculated("1 + {{a}} * 3", "a", "2")); assertEquals("9", calculated("(1 + {{ a }}) * 3", "a", "2")); assertEquals("1", calculated("{{a}} - 2 - 3", "a", "6"));
+        assertEquals("0.3333333333", calculated("{{a}} / 3", "a", "1")); assertEquals("0.6666666667", calculated("{{a}} / 3", "a", "2")); assertEquals("100", calculated("{{a}} * 10", "a", "10.0"));
+        assertEquals("33.33", calculated("round({{a}} / 3, 2)", "a", "100")); assertEquals("3", calculated("round({{a}} * 1, 0)", "a", "2.5")); assertEquals("-10", calculated("{{a}} * -1", "a", "10"));
+        assertEquals("1000000000000000000001", calculated("{{a}} + 1", "a", "1000000000000000000000"), "no double in between");
+        assertEquals("50000", calculated("{{a}} * 2", "a", "25.000 \u20ab"), "a clear amount of money is a number"); assertEquals("1234.5", calculated("{{a}} + 0", "a", "$1,234.50"));
+    }
+
+    @Test void onlyAWholeTextWithASpacedOperatorIsACalculation() {
+        for (String text : List.of("{{a}}", "{{a}}-{{b}}", "5 + 1", "+84 {{a}}", "2026-12-{{a}}", "{{a}}*2", "{{a}} + 1,5", "round({{a}}, 2)", "id {{a}} + 1", "{{a}} + ", "({{a}} + 1", "{{a}} + 007", "{{a}} + 1e3", "\"{{a}} + 1\""))
+            assertEquals(text.replace("{{a}}", "8").replace("{{b}}", "9"), calculated(text, "a", "8", "b", "9"));
+        assertEquals("010.50", calculated("{{a}}", "a", "010.50"), "a value alone is never rewritten");
+        assertEquals("", ScenarioPlanner.calculation("{{a}} + 1"));
+        for (String text : List.of("{{a}}", "{{a}}-{{b}}", "5 + 1", "+84 {{a}}", "2026-12-{{a}}", "ORD-{{a}} / x")) assertEquals("", ScenarioPlanner.calculation(text), text);
+        for (String text : List.of("{{a}}*2", "2*{{a}}", "{{a}} + 1,5", "round({{a}}, 2)", "({{a}} + 1", "{{a}}+1", "{{a}} % 2 ")) assertTrue(ScenarioPlanner.calculation(text).contains("stays a text"), text);
+        assertTrue(ScenarioPlanner.calculation("{{a}} + 25.200").contains("25.200 may mean 25200 or 25.2"), ScenarioPlanner.calculation("{{a}} + 25.200"));
+        assertTrue(ScenarioPlanner.calculation("{{a}} / 0").contains("divides by 0"));
+        assertEquals("", ScenarioPlanner.calculation("{{a}} / ({{b}} - 1)"));
+    }
+
+    @Test void aValueThatIsNotClearlyANumberIsNeverGuessed() {
+        for (String odd : List.of("1,234", "950.000", "007", "", " ", "12 of 30", "abc", "1.2.3", "Order 12", "true")) {
+            var bad = assertThrows(Calculation.Bad.class, () -> calculated("{{a}} + 1", "a", odd), odd);
+            assertTrue(bad.getMessage().startsWith("“{{a}} + 1” cannot be calculated: {{a}} is "), bad.getMessage());
+        }
+        assertThrows(Calculation.Bad.class, () -> calculated("1 / {{a}}", "a", "0.00"));
+        var none = assertThrows(IllegalArgumentException.class, () -> calculated("{{a}} + 1"));
+        assertEquals("{{a}} has no value", none.getMessage());
+    }
+
+    /** "pay" and "mix" as in {@link #orders}, and "balance", which reads "money". */
+    private Scenario sums(Scenario.Block... blocks) {
+        Scenario scenario = orders(blocks);
+        return scenario.withFunctions(List.of(PAY, MIX, new Scenario.Fn("balance", List.of(), List.of("money"), "")));
+    }
+
+    @Test void aCallSendsTheCalculatedNumberAndTheResultSaysHow() {
+        List<String> got = new ArrayList<>(); money[0] = 100;
+        Server server = (step, who, values) -> { if (step.equals("Mix")) got.add(values.get("one") + "|" + values.get("two")); return step.equals("Mix") ? 403 : 200; };
+        Scenario scenario = sums(call("balance").getFirst(), mix("{{balance.money}} + 1", "{{balance.money}}-1").withAllow("0"));
+        run(scenario, setup(scenario), server);
+        assertEquals(List.of("101|100-1"), got);
+        is(OK, "Whole scenario", "one = 101, calculated as {{balance.money}} + 1 (100 + 1)");
+        got.clear(); rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Balance")) values.put("money", "1,234"); return server.answer(step, who, values); });
+        assertEquals(List.of(), got, "nothing is sent with a guess");
+        is(NO_ANSWER, "Whole scenario", "mix was not sent, nor what comes after it: “{{balance.money}} + 1” cannot be calculated: {{balance.money}} is “1,234”, which is not clearly one number");
+    }
+
+    @Test void valuesToTryInputsAndLimitsCalculateToo() {
+        List<String> got = new ArrayList<>(); money[0] = 100;
+        Scenario scenario = sums(Scenario.Block.vary("n", "{{rate}} * 2, 5, {{half}} / {{none}}, \"{{rate}} + 1\"", List.of(mix("{{n}}", "{{half}}").withAllow("0"))))
+                .withInputs(List.of(new Scenario.Input("rate", "25200", ""), new Scenario.Input("half", "{{rate}} / 2", ""), new Scenario.Input("none", "0", "")));
+        assertEquals(List.of(), problems(scenario));
+        assertEquals(4, planner().estimate(scenario, setup(scenario)).cases());
+        var summary = run(scenario, setup(scenario), (step, who, values) -> { got.add(values.get("one") + "|" + values.get("two")); return step.equals("Mix") ? 403 : 200; });
+        assertEquals(ScenarioRunner.End.DONE, summary.end(), summary.toString());
+        assertTrue(got.containsAll(List.of("50400|12600", "5|12600", "25200 + 1|12600")), got + " " + rows);
+        assertEquals(3, got.stream().distinct().count(), got.toString());
+        is(OK, "n = 50400", "n = 50400, calculated as {{rate}} * 2 (25200 * 2)");
+        is(OK, "n = 50400", "half = 12600, calculated as {{rate}} / 2 (25200 / 2)");
+        assertTrue(rows.stream().anyMatch(row -> row.verdict() == NO_ANSWER && row.reasons().getFirst().contains("it divides by 0. The case itself was not sent")), rows.toString());
+    }
+
+    @Test void aLimitIsCalculatedAndNamedInTheResult() {
+        bank(); money[0] = 100;
+        Scenario scenario = scenario(call("pay"), money(Scenario.Compare.AT_LEAST, "{{fee}} * -2")).withInputs(List.of(new Scenario.Input("fee", "5", "")));
+        assertEquals(List.of(), problems(scenario));
+        run(scenario, setup(scenario), (step, who, values) -> take(step, values));
+        is(OK, "Whole scenario", "The limit = -10, calculated as {{fee}} * -2 (5 * -2)");
+        rows.clear(); run(scenario, setup(scenario).withInputs(Map.of("fee", "4")), (step, who, values) -> take(step, values));
+        is(PROVEN, "Whole scenario", "The limit = -8");
+    }
+
+    @Test void aCalculationThatCannotWorkIsSaidBeforeTheRun() {
+        Scenario scenario = sums(mix("{{rate}} + 1", "{{twice}}").withAllow("0")).withInputs(List.of(new Scenario.Input("rate", "1", ""), new Scenario.Input("twice", "{{rate}} * 2", "")));
+        assertEquals(List.of(), planner().estimate(scenario, setup(scenario)).problems());
+        for (String odd : List.of("1,234", "950.000", "x", "{{twice}} + 1"))
+            assertTrue(planner().estimate(scenario, setup(scenario).withInputs(Map.of("rate", odd))).problems().stream().anyMatch(line -> line.contains("cannot be calculated")), odd);
+        assertTrue(planner().estimate(scenario, setup(scenario).withInputs(Map.of("rate", "{{nobody}} + 1"))).problems().stream().anyMatch(line -> line.contains("nobody")));
+    }
+
+    @Test void theNumbersCorestraMakesAreReadAsItWroteThem() {
+        List<String> got = new ArrayList<>();
+        Scenario scenario = sums(Scenario.Block.vary("n", "0.125..0.125, {{rate}} / 8", List.of(mix("{{n}} * 1", "x").withAllow("0")))).withInputs(List.of(new Scenario.Input("rate", "9", "")));
+        run(scenario, setup(scenario), (step, who, values) -> { got.add(values.get("one")); return 403; });
+        assertTrue(got.containsAll(List.of("0.125", "1.125")), got + " " + rows); // 1.125 typed by a person could be 1125
+    }
+
+    @Test void aRepeatAndItsLimitCalculate() {
+        Scenario scenario = sums(Scenario.Block.repeat("{{n}} + 1", List.of(pay().withAllow("{{n}} - 1")))).withInputs(List.of(new Scenario.Input("n", "2", "")));
+        assertEquals(List.of(), problems(scenario));
+        int[] n = {0}; run(scenario, setup(scenario), (step, who, values) -> ++n[0] == 1 ? 200 : 409);
+        assertEquals(3, rows.getFirst().sent().size());
+        is(OK, "Whole scenario", "The number of accepted calls = 1, calculated as {{n}} - 1 (2 - 1)");
+        is(OK, "Whole scenario", "The number of repeats = 3");
     }
 
     // --- calls with a name

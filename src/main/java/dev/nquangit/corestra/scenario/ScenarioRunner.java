@@ -306,8 +306,9 @@ public final class ScenarioRunner {
         return steady;
     }
 
+    /** Whether every value of the text is there, be it one nobody can calculate with. */
     static boolean renders(String text, Map<String, String> values) {
-        try { ScenarioPlanner.render(text, values); return true; } catch (IllegalArgumentException missing) { return false; }
+        try { ScenarioPlanner.render(text, values); return true; } catch (Calculation.Bad bad) { return true; } catch (IllegalArgumentException missing) { return false; }
     }
 
     private static void pause(long millis) {
@@ -349,6 +350,8 @@ public final class ScenarioRunner {
         return value == null || !minus ? value : value.negate();
     }
     static BigDecimal number(String raw) { return number(raw, null); }
+    /** A limit, fee or factor of a rule as a number; one that was calculated is read as it was written, whatever the dots of other values mean. */
+    static BigDecimal number(String text, Map<String, String> context, Boolean dots) { return number(ScenarioPlanner.render(text, context), Calculation.made(text, context) ? Boolean.FALSE : dots); }
     /** Whether the dots of this very text group thousands (true) or start the decimals (false); null when it does not show. */
     private static Boolean dots(String raw) {
         if (raw.length() > 200 || number(raw, true) == null) return null;
@@ -384,9 +387,11 @@ public final class ScenarioRunner {
         run.inNormal = normal;
         run.alive.removeAll(run.ended); run.ended.clear();
         run.alive.removeIf(who -> run.after == null || run.after.atRequests != run.requests || run.after.values.keySet().stream().noneMatch(key -> key.who == who)); // seen working just now, or not at all
-        String notReset = putBack(state);
+        context.forEach((mark, how) -> { if (mark.startsWith(Calculation.HOW)) state.how.add(mark.substring(1) + " = " + context.get(mark.substring(1)) + ", calculated as " + how); });
+        String uncalculated = context.entrySet().stream().filter(each -> each.getKey().startsWith(Calculation.BAD)).map(Map.Entry::getValue).findFirst().orElse(null);
+        String notReset = uncalculated != null ? uncalculated : putBack(state);
         if (notReset != null) return new CaseOutcome(new ScenarioResult(run.cases + 1, label, variant.cell, ScenarioResult.Verdict.NO_ANSWER,
-                List.of(notReset + ". The case itself was not sent."), List.of(), run.memory.keep(state.sent, true), 0), Map.of(), normal ? notReset : null, true, Map.of(), false, Set.of(), Set.of(), null);
+                List.of(notReset + ". The case itself was not sent."), List.of(), run.memory.keep(state.sent, true), 0), Map.of(), normal ? notReset : null, uncalculated == null, Map.of(), false, Set.of(), Set.of(), null);
         if (variant.mutation != null && variant.mutation.change == Scenario.Change.BORROW) prepareBorrow(state);
         boolean untouched = run.after != null && run.after.atRequests == run.requests && run.after.success;
         if (normal && run.moved) waitForQuiet(run, label); // a late change must not become part of what every other case is compared with; while nothing has moved at all, no 8 s for each value
@@ -530,11 +535,13 @@ public final class ScenarioRunner {
         for (Scenario.Rule rule : state.run.scenario.rules()) if (rule.refuse() == null) for (Scenario.Term term : rule.value()) {
             Map<String, String> args = new LinkedHashMap<>();
             try { for (var e : rule.with().entrySet()) args.put(e.getKey(), ScenarioPlanner.render(e.getValue(), state.context)); }
+            catch (Calculation.Bad bad) { state.problem(bad.getMessage()); success = false; continue; }
             catch (IllegalArgumentException missing) {
                 if (!early && state.calls.stream().noneMatch(call -> call.decision.is(Answer.Meaning.REFUSED))) state.problems.add(missing.getMessage()); // a refused call created nothing to read
                 success &= early;
                 continue;
             }
+            rule.with().forEach((name, text) -> state.calculated(name, text));
             calls.add(new ValueCall(term.call(), Map.copyOf(args), rule.person(term)));
         }
         for (ValueCall read : calls) {
@@ -579,7 +586,7 @@ public final class ScenarioRunner {
                 case CALL -> executeCall(block, state, null);
                 case MUTATE -> executeCall(block, state, state.mutation);
                 case REPEAT -> {
-                    int count;
+                    int count; state.calculated("The number of repeats", block.repeat());
                     try { count = new BigDecimal(ScenarioPlanner.render(block.repeat(), state.context)).intValueExact(); }
                     catch (ArithmeticException | NumberFormatException bad) { state.problems.add("Repeat must be a whole number"); state.stop = state.cut = true; return; }
                     catch (IllegalArgumentException missing) { state.problems.add(missing.getMessage()); state.stop = state.cut = true; return; }
@@ -597,7 +604,7 @@ public final class ScenarioRunner {
         Scenario.Block block = ScenarioPlanner.flatten(state.run.scenario.run()).stream()
                 .filter(candidate -> candidate.kind() == Scenario.Block.Kind.MUTATE).findFirst().orElseThrow();
         Map<String, String> args = new LinkedHashMap<>();
-        try { for (var entry : block.with().entrySet()) args.put(entry.getKey(), ScenarioPlanner.render(entry.getValue(), state.context)); }
+        try { for (var entry : block.with().entrySet()) { args.put(entry.getKey(), ScenarioPlanner.render(entry.getValue(), state.context)); state.calculated(entry.getKey(), entry.getValue()); } }
         catch (IllegalArgumentException missing) { state.problems.add(missing.getMessage()); state.stop = true; return; }
         Scenario.Fn fn = state.run.scenario.function(block.mutate()); ScenarioSetup.Passed passed = state.run.setup.functions().get(block.mutate());
         ProjectFunction project = planner.projectFunction(passed.functionId()).orElseThrow();
@@ -631,14 +638,14 @@ public final class ScenarioRunner {
         boolean explained = call.blocker != null || call.decision.is(Answer.Meaning.REFUSED) || call.decision.is(Answer.Meaning.SESSION_LOST) || call.decision.is(Answer.Meaning.UNCLEAR);
         if (!called.problem.isBlank() && !explained) state.problems.add(called.problem);
         if (!called.problem.isBlank() && !call.decision.is(Answer.Meaning.REFUSED) || call.decision.is(Answer.Meaning.SESSION_LOST)) state.stop = true;
-        called.outputs.forEach((name, value) -> state.context.put(block.result() + "." + name, value));
+        called.outputs.forEach((name, value) -> state.gave(block, args, who, name, value));
     }
 
     /** What counts as a block while this call runs, or null when it does not say when it must be blocked. */
     private Blocking blocking(Scenario.Block block, CaseState state) {
         if (block.blockedAfter() == null) return null;
         String text = "";
-        try { text = ScenarioPlanner.render(block.blockedText(), state.context); } catch (IllegalArgumentException missing) { if (!state.problems.contains(missing.getMessage())) state.problems.add(missing.getMessage()); }
+        try { text = ScenarioPlanner.fill(block.blockedText(), state.context); } catch (IllegalArgumentException missing) { state.problem(missing.getMessage()); }
         List<FlowStep> steps = planner.steps(block.function(), state.run.setup);
         return new Blocking(text.strip(), steps.get(target(steps, block.function(), state.run.setup).at).id());
     }
@@ -727,10 +734,15 @@ public final class ScenarioRunner {
         Map<String, String> args = new LinkedHashMap<>();
         try {
             for (var e : block.with().entrySet()) {
-                String text = e.getValue(); args.put(e.getKey(), ScenarioPlanner.render(text, state.context));
+                String text = e.getValue(); args.put(e.getKey(), ScenarioPlanner.render(text, state.context)); state.calculated(e.getKey(), text);
                 String whole = text.strip(); // only a value that is the whole argument keeps its quotes
                 if (whole.startsWith("{{") && whole.indexOf("}}") == whole.length() - 2 && state.context.containsKey(QUOTED + whole.substring(2, whole.length() - 2).strip())) args.put(QUOTED + e.getKey(), "");
             }
+        }
+        catch (Calculation.Bad bad) {
+            state.problem(block.shown() + " was not sent, nor what comes after it: " + bad.getMessage());
+            state.stop = state.cut = true;
+            return null;
         }
         catch (IllegalArgumentException missing) {
             boolean refused = state.calls.stream().anyMatch(call -> call.decision.is(Answer.Meaning.REFUSED));
@@ -857,7 +869,7 @@ public final class ScenarioRunner {
         if (answered == 0) state.stop = true;
         if (units.isEmpty()) state.cut = true;
         lanes.sort(Comparator.comparing(accepted::contains)); // one function called twice at once: what an accepted call gave counts
-        for (Lane lane : lanes) outputs(lane.fn, lane.project, lane.passed, last.getOrDefault(lane, lane.prepared.variables)).forEach((name, value) -> state.context.put(lane.block.result() + "." + name, value));
+        for (Lane lane : lanes) outputs(lane.fn, lane.project, lane.passed, last.getOrDefault(lane, lane.prepared.variables)).forEach((name, value) -> state.gave(lane.block, Map.of(), lane.who, name, value));
     }
 
     private static String named(List<Scenario.Who> people) { return people.stream().map(who -> who == Scenario.Who.OTHER ? "the other person" : "me").collect(java.util.stream.Collectors.joining(" and ")); }
@@ -1321,20 +1333,22 @@ public final class ScenarioRunner {
                     List<ScenarioPlanner.Item> values = choices.get(depth);
                     if (indexes[depth] < values.size()) {
                         ScenarioPlanner.Item item = values.get(indexes[depth]++); String name = varies.get(depth).name;
-                        current.put(name, item.value()); if (item.text()) current.put(QUOTED + name, ""); else current.remove(QUOTED + name);
+                        clear(name); current.put(name, item.value()); if (item.text()) current.put(QUOTED + name, "");
+                        item.marks().forEach((mark, value) -> current.put(mark + name, value));
                         depth++;
                         while (choices.size() > depth) choices.removeLast();
                     } else {
-                        choices.removeLast(); current.remove(varies.get(depth).name); current.remove(QUOTED + varies.get(depth).name); depth--;
+                        choices.removeLast(); clear(varies.get(depth).name); depth--;
                     }
                 }
             }
+            private void clear(String name) { for (String mark : List.of("", QUOTED, Calculation.INPUT, Calculation.DOTS, Calculation.HOW, Calculation.BAD)) current.remove(mark + name); }
         };
     }
     /** "null" in quotes is another case than null; a long text is named by its ends, its length and, unless it is one repeated letter, a mark of its own: a verdict hangs on the name. */
     static String shown(Map<String, String> values, String name) {
         String value = values.get(name), text = value.length() <= 60 ? value : value.substring(0, 20) + "…" + (value.chars().distinct().count() == 1 ? "" : value.substring(value.length() - 10)) + " (" + value.length() + " characters" + (value.chars().distinct().count() == 1 ? ")" : String.format(", #%08x)", value.hashCode()));
-        return value.isBlank() || values.containsKey(QUOTED + name) && (ScenarioPlanner.values(quote(value), Map.of()).size() != 1 || JsonCast.valid("json", value)) ? "\"" + text + "\"" : text;
+        return value.isBlank() || values.containsKey(QUOTED + name) && !values.containsKey(Calculation.BAD + name) && (ScenarioPlanner.values(quote(value), Map.of()).size() != 1 || JsonCast.valid("json", value)) ? "\"" + text + "\"" : text;
     }
     private static String quote(String value) { return value.contains("\"") ? "'" + value.replace("'", "") + "'" : "\"" + value + "\""; }
     private static String caseLabel(Map<String, String> values, List<Vary> varies, Variant variant) { List<String> parts = new ArrayList<>(); Set<String> names = new LinkedHashSet<>(); for (Vary vary : varies) if (names.add(vary.name)) parts.add(vary.name + " = " + shown(values, vary.name)); if (!variant.label.isEmpty()) parts.add(variant.label); return parts.isEmpty() ? "Whole scenario" : String.join(", ", parts); }
@@ -1357,10 +1371,10 @@ public final class ScenarioRunner {
         for (Scenario.Term term : rule.value()) {
             String raw = value(readings, rule, term, context); if (raw == null) return null;
             BigDecimal value = run.number(keyOf(rule, term, context), raw); if (value == null) { reasons.add(notANumber(term, raw)); return null; }
-            BigDecimal times; try { times = term.times().isBlank() ? BigDecimal.ONE : number(ScenarioPlanner.render(term.times(), context)); } catch (IllegalArgumentException missing) { reasons.add(missing.getMessage()); return null; }
+            BigDecimal times; try { times = term.times().isBlank() ? BigDecimal.ONE : number(term.times(), context, null); } catch (IllegalArgumentException missing) { reasons.add(missing.getMessage()); return null; }
             if (times == null) { reasons.add("Term times is not a number"); return null; }
             String factor = ScenarioPlanner.render(term.times(), context).strip();
-            if (ONE_DOT.matcher(factor).matches() && Boolean.TRUE.equals(run.dotsOf(rule, context))) { reasons.add("“" + factor + "” may mean " + plain(number(factor, true)) + " or " + plain(times) + ", because the values beside it group thousands with dots. Write " + plain(number(factor, true)) + " or " + plain(times)); return null; }
+            if (ONE_DOT.matcher(factor).matches() && !Calculation.made(term.times(), context) && Boolean.TRUE.equals(run.dotsOf(rule, context))) { reasons.add("“" + factor + "” may mean " + plain(number(factor, true)) + " or " + plain(times) + ", because the values beside it group thousands with dots. Write " + plain(number(factor, true)) + " or " + plain(times)); return null; }
             sum = sum.add(value.multiply(times));
         }
         return sum;
@@ -1403,7 +1417,7 @@ public final class ScenarioRunner {
         for (Scenario.Term term : rule.value()) {
             int digits = 0;
             for (Readings readings : all) { BigDecimal read = run.number(keyOf(rule, term, context), value(readings, rule, term, context)); if (read != null) digits = Math.max(digits, read.scale()); }
-            BigDecimal times = term.times().isBlank() ? BigDecimal.ONE : number(ScenarioPlanner.render(term.times(), context));
+            BigDecimal times = term.times().isBlank() ? BigDecimal.ONE : number(term.times(), context, null);
             sum = sum.add(BigDecimal.ONE.movePointLeft(digits).multiply(times.abs()));
         }
         return sum;
@@ -1507,6 +1521,23 @@ public final class ScenarioRunner {
             endedByCall |= calls.stream().anyMatch(call -> call.who == who && call.decision.is(Answer.Meaning.ACCEPTED) && !call.name.startsWith(calling + "{"));
             if (blockSent.stream().anyMatch(each -> each.who == who && CaseJudge.effective(run, each).is(Answer.Meaning.ACCEPTED))) newSession.add(who);
         }
+        void problem(String why) { if (!problems.contains(why)) problems.add(why); }
+        /** What was calculated in this case and how: "amount = 101, calculated as …". */
+        final Set<String> how = new LinkedHashSet<>();
+        /** Notes how {@code text} became a number, when Corestra calculated it or an input in it. */
+        void calculated(String what, String text) {
+            try {
+                if (Calculation.is(text)) { var made = Calculation.of(text, context); how.add(what + " = " + plain(made.value()) + ", calculated as " + made.how()); }
+                for (String name : ScenarioPlanner.names(text)) if (context.containsKey(Calculation.INPUT + name)) calculated(name, context.get(name));
+            } catch (IllegalArgumentException open) { /* said where the value was needed */ }
+        }
+        /** At most five of them: a repeat may calculate another number in every round. */
+        List<String> how() { List<String> all = List.copyOf(how); return all.size() <= 6 ? all : java.util.stream.Stream.concat(all.stream().limit(5), java.util.stream.Stream.of("… and " + (all.size() - 5) + " more calculated values; the requests show them")).toList(); }
+        /** Keeps a result for the calls after it, with what is known by now about its dots. */
+        void gave(Scenario.Block block, Map<String, String> args, Scenario.Who who, String name, String value) {
+            String key = block.result() + "." + name; Boolean dots = run.dotsOf(new ValueKey(block.function(), Map.copyOf(args), who, name));
+            context.put(key, value); if (dots == null) context.remove(Calculation.DOTS + key); else context.put(Calculation.DOTS + key, dots.toString());
+        }
         boolean through() { return calls.stream().anyMatch(call -> call.decision.is(Answer.Meaning.ACCEPTED)); }
     }
     static final class RunState {
@@ -1559,6 +1590,7 @@ public final class ScenarioRunner {
         /** A limit written with decimals (-1.0) says that a bare 950.125 beside it has decimals as well. */
         void readsLikeItsLimit(Scenario.Rule rule, Map<String, String> context) {
             if (rule.refuse() != null || rule.must().text() || rule.againstNormal()) return;
+            if (Calculation.made(rule.than(), context)) return; // Corestra wrote it, so it shows nothing
             try { if (!Boolean.FALSE.equals(ScenarioRunner.dots(ScenarioPlanner.render(rule.than(), context)))) return; } catch (IllegalArgumentException missing) { return; } // the judge says so
             for (Scenario.Term term : rule.value()) { ValueKey key = keyOf(rule, term, context); if (key != null) dots.computeIfAbsent(places(key).getFirst(), ignored -> new Dots()).decimals = true; }
         }
@@ -1567,7 +1599,7 @@ public final class ScenarioRunner {
             List<Boolean> all = rule.value().stream().map(term -> dotsOf(keyOf(rule, term, context))).toList();
             return all.contains(true) ? Boolean.TRUE : all.contains(false) ? Boolean.FALSE : null;
         }
-        BigDecimal limit(Scenario.Rule rule, String text, Map<String, String> context) { return ScenarioRunner.number(text, dotsOf(rule, context)); }
+        BigDecimal limit(Scenario.Rule rule, String text, Map<String, String> context) { return ScenarioRunner.number(text, context, dotsOf(rule, context)); }
         /** Cases that were accepted and moved nothing, and when (nanoTime), while their change may still come. */
         final Map<String, Long> quiet = new LinkedHashMap<>();
         /** Those of them that were OK. */

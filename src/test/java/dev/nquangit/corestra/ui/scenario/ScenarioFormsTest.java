@@ -92,13 +92,13 @@ class ScenarioFormsTest {
     }
 
     @Test
-    void anEndedSessionCanBeTheRefusalAndASumIsNotCalculated() throws Exception {
-        Scenario.Block pay = Scenario.Block.call("pay", null, java.util.Map.of("amount", "{{amount}} + 1"));
+    void anEndedSessionCanBeTheRefusalAndASumWithoutSpacesStaysAText() throws Exception {
+        Scenario.Block pay = Scenario.Block.call("pay", null, java.util.Map.of("amount", "{{amount}}*2"));
         AtomicReference<Scenario> scenario = new AtomicReference<>(new Scenario("scenario", 1, "s", "S", "", List.of(new Scenario.Fn("pay", List.of("amount"), List.of(), "")), List.of(), List.of(pay), List.of()));
         SwingUtilities.invokeAndWait(() -> {
             ScenarioCanvas.Selection call = new ScenarioCanvas.Selection(false, List.of(0));
             JComponent form = forms(scenario).form(call);
-            assertTrue(ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> area.getText().contains("does not calculate")).isVisible());
+            assertTrue(ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> area.getText().contains("stays a text")).isVisible());
             assertNull(ScenariosPanelTest.find(form, SwitchBox.class, box -> true), "only where a refusal is judged");
             scenario.set(scenario.get().withRun(List.of(pay.withAllow("0"))));
             ScenariosPanelTest.find(forms(scenario).form(call), SwitchBox.class, box -> box.getText().contains("ended session")).doClick();

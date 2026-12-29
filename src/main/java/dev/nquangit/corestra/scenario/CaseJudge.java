@@ -56,7 +56,7 @@ final class CaseJudge {
         LinkedHashSet<String> reasons = new LinkedHashSet<>(judge.proofs);
         reasons.addAll(judge.checks); reasons.addAll(judge.unknown);
         if (verdict == ScenarioResult.Verdict.OK) reasons.addAll(normal ? List.of("The unchanged flow works; the other cases are compared with it") : judge.held);
-        reasons.addAll(state.notes);
+        reasons.addAll(state.notes); reasons.addAll(state.how());
         return new Judged(verdict, List.copyOf(reasons), List.copyOf(new LinkedHashSet<>(judge.shown)), judge.measures, unchanged);
     }
 
@@ -210,7 +210,7 @@ final class CaseJudge {
     private void textRule(int i, Scenario.Rule rule, boolean through, boolean allRefused, boolean unclear) {
         String ended = ended(rule), label = valueLabel(rule, state.context), first = ScenarioRunner.value(before, rule, rule.value().getFirst(), state.context);
         if (ended == null) return;
-        String moved = label + " ended as “" + ended + "”", finding = moved + " (must " + (rule.must() == Scenario.Compare.IS_NOT ? "not " : "") + "be one of: " + ScenarioPlanner.render(rule.than(), state.context) + ")";
+        String moved = label + " ended as “" + ended + "”", finding = moved + " (must " + (rule.must() == Scenario.Compare.IS_NOT ? "not " : "") + "be one of: " + ScenarioPlanner.renderList(rule.than(), state.context) + ")";
         boolean holds = allows(rule, ended);
         if (!applies(rule, through, allRefused)) notApplied(rule, finding, moved, holds, through, unclear);
         else if (holds && through && !run.moved && first != null) unknown.add(moved + " as before, and no value has changed in any accepted case so far: it may be the wrong value, or the server needs more time (raise the wait under Limits)");
@@ -226,13 +226,13 @@ final class CaseJudge {
         String from = ScenarioRunner.value(before, rule, rule.value().getFirst(), state.context), to = ScenarioRunner.value(after, rule, rule.value().getFirst(), state.context);
         shown.add(new ScenarioResult.Value(valueLabel(rule, state.context), from == null ? "" : from, to == null ? "" : to));
         if (to == null) notRead(rule);
-        try { if (to != null) ScenarioPlanner.render(rule.than(), state.context); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return null; }
+        try { if (to != null) ScenarioPlanner.renderList(rule.than(), state.context); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return null; }
         return to == null ? null : to.strip();
     }
 
     /** Upper and lower case are the same, and so are 1 and 1.0. */
     private boolean allows(Scenario.Rule rule, String ended) {
-        boolean named = ScenarioPlanner.texts(ScenarioPlanner.render(rule.than(), state.context)).stream().anyMatch(text -> text.equalsIgnoreCase(ended)
+        boolean named = ScenarioPlanner.texts(ScenarioPlanner.renderList(rule.than(), state.context)).stream().anyMatch(text -> text.equalsIgnoreCase(ended)
                 || text.matches(PLAIN) && ended.matches(PLAIN) && new BigDecimal(text).compareTo(new BigDecimal(ended)) == 0);
         return named == (rule.must() == Scenario.Compare.IS);
     }
@@ -251,13 +251,14 @@ final class CaseJudge {
     private void value(int i, Scenario.Rule rule, boolean through, boolean allRefused, boolean unclear) {
         if (rule.must().text()) { textRule(i, rule, through, allRefused, unclear); return; }
         run.readsLikeItsLimit(rule, state.context);
+        rule.value().forEach(term -> state.calculated("The factor of " + term.get(), term.times()));
         BigDecimal measured = measure(i, rule);
         if (measured == null) return;
         String label = valueLabel(rule, state.context), moved = label + " " + ScenarioRunner.changed(rule, measured);
         boolean change = rule.changes();
         BigDecimal limit;
         if (rule.againstNormal()) limit = run.normal.get(i);
-        else try { limit = run.limit(rule, ScenarioPlanner.render(rule.than(), state.context), state.context); }
+        else try { limit = run.limit(rule, rule.than(), state.context); state.calculated("The limit", rule.than()); }
         catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return; }
         if (limit == null) { unknown.add(rule.againstNormal() ? "What the normal run changed could not be read as a number, so there is nothing to compare " + label + " with" : "The limit of " + label + " is not a number that can be read for certain (" + ScenarioPlanner.render(rule.than(), state.context) + ")"); return; }
         if (!rule.againstNormal() && thousandTimesTooSmall(rule, limit)) {
@@ -299,7 +300,7 @@ final class CaseJudge {
         if (oneSide(rule, finding)) return;
         if (!holds) { broken(rule, finding); return; }
         BigDecimal fee = BigDecimal.ZERO;
-        if (!rule.fee().isBlank()) try { fee = run.limit(rule, ScenarioPlanner.render(rule.fee(), state.context), state.context); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return; }
+        if (!rule.fee().isBlank()) try { fee = run.limit(rule, rule.fee(), state.context); state.calculated("The fee", rule.fee()); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return; }
         if (fee == null) { unknown.add("The fee is not a number"); return; }
         BigDecimal lost = limit.min(BigDecimal.ZERO).subtract(measured); // a gain that is allowed but did not come is no loss
         if (rule.must() == Scenario.Compare.AT_MOST && lost.compareTo(fee.abs().add(unit(run, rule, state.context, before, after))) > 0)
@@ -321,13 +322,13 @@ final class CaseJudge {
         for (Call each : state.calls) {
             if (each.block() == null || each.block().allow() == null || !blocks.add(each.block())) continue;
             int most;
-            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(each.block().allow(), state.context)); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
+            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(each.block().allow(), state.context)); state.calculated("The number of accepted calls", each.block().allow()); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
             if (most < 0) { unknown.add("How many calls of " + each.block().shown() + " may be accepted is not a whole number"); continue; }
             counted(most, state.calls.stream().filter(call -> call.block() == each.block()).toList(), "of " + each.block().shown());
         }
         for (Burst burst : state.bursts) if (burst.block().allow() != null) {
             int most;
-            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(burst.block().allow(), state.context)); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
+            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(burst.block().allow(), state.context)); state.calculated("The number of accepted calls", burst.block().allow()); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
             if (most < 0) unknown.add("How many of the calls at once may be accepted is not a whole number"); else counted(most, burst.calls(), "at once");
         }
         for (Scenario.Block block : ScenarioPlanner.flatten(state.planned()))
@@ -341,7 +342,7 @@ final class CaseJudge {
     private void blockedAfter() {
         for (Scenario.Block block : ScenarioPlanner.flatten(state.planned())) if (block.blockedAfter() != null) {
             int most;
-            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(block.blockedAfter(), state.context)); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
+            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(block.blockedAfter(), state.context)); state.calculated("The number of refused tries", block.blockedAfter()); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
             List<Integer> tries = java.util.stream.IntStream.range(0, state.calls.size()).filter(i -> state.calls.get(i).block() == block).boxed().toList();
             if (most < 1) unknown.add("After how many refused tries " + block.shown() + " must be blocked is not a whole number, 1 or more");
             else if (!tries.isEmpty()) blockedAfter(block, most, tries);

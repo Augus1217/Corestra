@@ -256,7 +256,7 @@ final class ScenarioForms {
                 values.getDocument().addDocumentListener(new Documents(counted));
                 counted.run();
                 form.add("", count);
-                WrappedText help = new WrappedText("One case per value. Separate with commas or new lines. null, true, [] and {} go into a JSON body as that type; in quotes they are a text. 1000..1400 step 25 is a range, long(5000) a text of that length, rounding(min, rate, unit) amounts just past a rounding edge. Use {{" + block.vary() + "}} in the steps inside.", 300);
+                WrappedText help = new WrappedText("One case per value. Separate with commas or new lines. null, true, [] and {} go into a JSON body as that type; in quotes they are a text. 1000..1400 step 25 is a range, long(5000) a text of that length, rounding(min, rate, unit) amounts just past a rounding edge, {{price}} * 2 + 1 a calculation (a space on both sides of + - * /). Use {{" + block.vary() + "}} in the steps inside.", 300);
                 help.setForeground(UiPalette.muted());
                 form.add("", help);
             }
@@ -373,13 +373,13 @@ final class ScenarioForms {
         form.add("At most", commit(expression(block.allow(), ScenarioScope.names(scenario.get(), path)), next -> replace(path, block(path).withAllow(next.strip()), "call.allow.times", true)));
     }
 
-    /** Says under the field that {@code {{amount}} + 1} is not calculated. */
+    /** Says under the field why {@code {{amount}}*2} is not calculated. */
     private static void sumHint(Form form, JComboBox<String> value) {
         WrappedText hint = new WrappedText("", 300);
         hint.setForeground(UiPalette.Tone.WARN.foreground());
         Runnable show = () -> {
             String now = value.getEditor().getEditorComponent() instanceof JTextField field ? field.getText() : String.valueOf(value.getSelectedItem());
-            String says = dev.nquangit.corestra.scenario.ScenarioPlanner.sum(now);
+            String says = dev.nquangit.corestra.scenario.ScenarioPlanner.calculation(now);
             hint.setText(says);
             hint.setVisible(!says.isEmpty());
         };
