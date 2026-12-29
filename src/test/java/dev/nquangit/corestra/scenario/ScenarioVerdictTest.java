@@ -1504,6 +1504,14 @@ class ScenarioVerdictTest {
         assertEquals(List.of(OK, NO_ANSWER, NO_ANSWER), rows.stream().sorted(java.util.Comparator.comparing(ScenarioResult::number)).filter(row -> !row.label().equals("n = 3")).map(ScenarioResult::verdict).toList(), rows.toString());
     }
 
+    @Test void aLateChangeIsNotBlamedOnTheNextCaseWhenNothingHasMovedYet() {
+        flow("pay", step("Submit", "POST")); late = 1500;
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2, 3", call("pay"))), money(Scenario.Compare.AT_LEAST, "-50"));
+        int[] n = {0};
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Submit") && ++n[0] == 3) money[0] -= 160; return 200; }); // booked by the second case
+        is(CHECK, "n = 3", "An earlier case, “n = 2”");
+    }
+
     @Test void aLateChangeInTheNextNormalRunIsSaid() {
         flow("pay", step("Submit", "POST")); late = 1500;
         Scenario.Rule change = money(Scenario.Compare.AT_LEAST, "0");

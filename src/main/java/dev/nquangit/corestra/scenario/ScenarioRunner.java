@@ -416,8 +416,7 @@ public final class ScenarioRunner {
         }
         if (normal && !run.quiet.isEmpty() && differ(run, before, after)) run.movedAfterQuiet(); // it was not waited for, see above
         if (normal) { run.normalBefore = before; run.normalAfter = after; run.normalContext = state.context; }
-        boolean ends = run.scenario.rules().stream().anyMatch(rule -> rule.refuse() == null && !rule.changes() && !rule.must().text()); // OK even when nothing has moved yet
-        if (!differ(run, before, after) && lateMillis > 0 && (run.moved || ends) && state.through() && !state.watched && !after.values.isEmpty()) run.quiet.put(label, acted);
+        if (!differ(run, before, after) && lateMillis > 0 && state.through() && !state.watched && !after.values.isEmpty()) run.quiet.put(label, acted);
         Set<String> refusal = judged.verdict() != ScenarioResult.Verdict.OK ? Set.of() : state.calls.stream()
                 .filter(call -> call.decision.is(Answer.Meaning.REFUSED) && (!state.through() || run.workedBefore(state, call))).map(Call::key).collect(java.util.stream.Collectors.toSet());
         run.count(state);
@@ -1526,7 +1525,7 @@ public final class ScenarioRunner {
             return all.contains(true) ? Boolean.TRUE : all.contains(false) ? Boolean.FALSE : null;
         }
         BigDecimal limit(Scenario.Rule rule, String text, Map<String, String> context) { return ScenarioRunner.number(text, dotsOf(rule, context)); }
-        /** Cases that were accepted and moved nothing although others did, and when (nanoTime), while their change may still come. */
+        /** Cases that were accepted and moved nothing, and when (nanoTime), while their change may still come. */
         final Map<String, Long> quiet = new LinkedHashMap<>();
         /** Those of them that were OK. */
         final Map<String, List<ScenarioResult>> quietRows = new HashMap<>();
