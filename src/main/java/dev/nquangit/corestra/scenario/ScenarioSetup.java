@@ -1,5 +1,7 @@
 package dev.nquangit.corestra.scenario;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,9 +19,11 @@ import java.util.Map;
  * @param before       project function that puts things back before every case (no parameters); blank = none
  * @param maxDeciding  how often the step that decides (the last one that changes something) may be sent in one run; 0 = as often as planned
  * @param mustRefuse   changes the user says the server must refuse ({@link #refusalKey}): accepting one breaks a rule
+ * @param allowed      findings the user looked at and accepts as right for this app
  */
 public record ScenarioSetup(Map<String, Passed> functions, Map<String, String> inputs, String me, String other,
-                            List<String> skippedCells, int maxRequests, int waitMillis, String before, List<String> mustRefuse, int maxDeciding) {
+                            List<String> skippedCells, int maxRequests, int waitMillis, String before, List<String> mustRefuse, int maxDeciding,
+                            @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Allowed> allowed) {
     public static final int DEFAULT_MAX_REQUESTS = 500;
 
     public ScenarioSetup {
@@ -32,10 +36,11 @@ public record ScenarioSetup(Map<String, Passed> functions, Map<String, String> i
         before = before == null ? "" : before;
         mustRefuse = mustRefuse == null ? List.of() : List.copyOf(mustRefuse);
         maxDeciding = Math.clamp(maxDeciding, 0, 20_000);
+        allowed = allowed == null ? List.of() : List.copyOf(allowed);
     }
 
     public ScenarioSetup(Map<String, Passed> functions, Map<String, String> inputs, String me, String other, List<String> skippedCells, int maxRequests, int waitMillis, String before) {
-        this(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, List.of(), 0);
+        this(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, List.of(), 0, List.of());
     }
 
     /** The entry of {@link #mustRefuse} for a case: its change of a step, or the case itself where no step is changed. */
@@ -48,12 +53,13 @@ public record ScenarioSetup(Map<String, Passed> functions, Map<String, String> i
     }
 
     public static ScenarioSetup empty() { return new ScenarioSetup(null, null, "", "", null, 0, 0, ""); }
-    public ScenarioSetup withFunctions(Map<String, Passed> value) { return new ScenarioSetup(value, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse, maxDeciding); }
-    public ScenarioSetup withInputs(Map<String, String> value) { return new ScenarioSetup(functions, value, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse, maxDeciding); }
-    public ScenarioSetup withPeople(String me, String other) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse, maxDeciding); }
-    public ScenarioSetup withSkippedCells(List<String> value) { return new ScenarioSetup(functions, inputs, me, other, value, maxRequests, waitMillis, before, mustRefuse, maxDeciding); }
-    public ScenarioSetup withBefore(String functionId) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, functionId, mustRefuse, maxDeciding); }
-    public ScenarioSetup withMustRefuse(List<String> value) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, value, maxDeciding); }
-    public ScenarioSetup withMaxDeciding(int value) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse, value); }
-    public ScenarioSetup withLimits(int maxRequests, int waitMillis) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse, maxDeciding); }
+    public ScenarioSetup withFunctions(Map<String, Passed> value) { return new ScenarioSetup(value, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse, maxDeciding, allowed); }
+    public ScenarioSetup withInputs(Map<String, String> value) { return new ScenarioSetup(functions, value, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse, maxDeciding, allowed); }
+    public ScenarioSetup withPeople(String me, String other) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse, maxDeciding, allowed); }
+    public ScenarioSetup withSkippedCells(List<String> value) { return new ScenarioSetup(functions, inputs, me, other, value, maxRequests, waitMillis, before, mustRefuse, maxDeciding, allowed); }
+    public ScenarioSetup withBefore(String functionId) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, functionId, mustRefuse, maxDeciding, allowed); }
+    public ScenarioSetup withMustRefuse(List<String> value) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, value, maxDeciding, allowed); }
+    public ScenarioSetup withMaxDeciding(int value) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse, value, allowed); }
+    public ScenarioSetup withLimits(int maxRequests, int waitMillis) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse, maxDeciding, allowed); }
+    public ScenarioSetup withAllowed(List<Allowed> value) { return new ScenarioSetup(functions, inputs, me, other, skippedCells, maxRequests, waitMillis, before, mustRefuse, maxDeciding, value); }
 }

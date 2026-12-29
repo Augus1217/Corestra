@@ -11,10 +11,12 @@ import burp.api.montoya.scanner.audit.issues.AuditIssueConfidence;
 import burp.api.montoya.scanner.audit.issues.AuditIssueSeverity;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.execution.OrganizerLog;
+import dev.nquangit.corestra.scenario.Allowed;
 import dev.nquangit.corestra.scenario.ScenarioReport;
 import dev.nquangit.corestra.scenario.ScenarioResult;
 import dev.nquangit.corestra.scenario.ScenarioRun;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
+import dev.nquangit.corestra.scenario.ScenarioSetup;
 import dev.nquangit.corestra.ui.component.BurpIssueForm;
 import dev.nquangit.corestra.ui.component.EmptyHint;
 import dev.nquangit.corestra.ui.component.MenuGroup;
@@ -36,7 +38,6 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
-import javax.swing.ListSelectionModel;
 import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -47,7 +48,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Consumer;
+import java.util.Set;
 
 /** Live scenario results list and the selected case's evidence. */
 final class ResultsView extends JPanel {
@@ -59,12 +60,16 @@ final class ResultsView extends JPanel {
     private final List<ScenarioResult> all = new ArrayList<>();
     private final ResultModel model = new ResultModel();
     final JTable table = EmptyHint.table(model, () -> this.summary == null && this.all.isEmpty() ? "Running. Each case appears here once it is judged." : "No matching results.");
-    private enum Show { ALL, FINDINGS, CHANGED }
+    final RowActions actions = RowActions.on(table);
+    private enum Show { ALL, FINDINGS, CHANGED, ALLOWED }
     private final SegmentedControl<Show> filter = new SegmentedControl<Show>()
             .addSegment(Show.ALL, "All", "Every case")
             .addSegment(Show.FINDINGS, "Findings", "Every case that is not OK")
-            .addSegment(Show.CHANGED, "Changed", "Cases whose result is not the one they had before this run");
+            .addSegment(Show.CHANGED, "Changed", "Cases whose result is not the one they had before this run, or not what you allowed")
+            .addSegment(Show.ALLOWED, "Allowed", "Cases that are OK because you allow what they found");
+    private final JLabel chosen = new JLabel();
     private final JLabel when = new JLabel();
+    private String ran = "";
     private Map<String, ScenarioResult.Verdict> before = Map.of();
     private final JLabel detailTitle = new JLabel("Result");
     private final StatusPill detailPill = new StatusPill("", UiPalette.Tone.MUTED);
@@ -72,7 +77,9 @@ final class ResultsView extends JPanel {
     private final ValuesModel valuesModel = new ValuesModel();
     private final JTable values = new JTable(valuesModel);
     final SentView sent;
+    /** The case shown, and every case chosen in the table. */
     private Integer selectedNumber;
+    private Set<Integer> selectedNumbers = Set.of();
     private boolean userPicked;
     private boolean refreshing;
     private ScenarioRunner.Summary summary;
@@ -85,30 +92,61 @@ final class ResultsView extends JPanel {
     private final WrappedText warnings = new WrappedText("", 700);
     private final JLabel plannedTitle = new JLabel();
     private final DefaultListModel<String> planned = new DefaultListModel<>();
-    private final Consumer<String> again;
     private final MontoyaApi api;
     private final javax.swing.JButton save = StyledButton.ghost("Save report…");
 
-    /** Whether the user said the server must refuse this case, and the switch for it. */
-    interface MustRefuse { boolean is(ScenarioResult row); void toggle(ScenarioResult row); }
-    private final MustRefuse mustRefuse;
+    /** The test these results belong to. Rows are passed as the run gave them. */
+    interface Host {
+        /** With what the user says about single cases. */
+        ScenarioSetup setup();
+        /** Runs the cases with these labels once more. */
+        void again(List<String> labels);
+        void mustRefuse(List<ScenarioResult> rows, boolean on);
+        /** Asks why, then takes what these cases found as right. */
+        void allow(List<ScenarioResult> rows);
+        void noLongerAllowed(List<ScenarioResult> rows);
+        /** Writes the rows on screen to a file. */
+        void saveReport();
+        void openInManual(ScenarioResult row);
+    }
+    private final Host host;
 
-    /** @param again runs the case with this label once more; @param saveReport writes the rows on screen to a file */
-    ResultsView(MontoyaApi api, Consumer<String> again, Runnable saveReport, MustRefuse mustRefuse) {
+    ResultsView(MontoyaApi api, Host host) {
         super(new BorderLayout());
-        this.mustRefuse = mustRefuse;
+        this.host = host;
         this.api = api;
         save.setToolTipText("Every case, and the requests of all but the OK ones, as a Markdown file. The Burp project keeps the last run of each scenario, with requests for findings only.");
-        save.addActionListener(event -> saveReport.run());
-        this.again = again;
+        save.addActionListener(event -> host.saveReport());
         sent = new SentView(api, () -> selected() == null ? scenarioName : selected().label());
+        sent.compareWith(one -> dev.nquangit.corestra.scenario.NormalRun.of(detail, one, all));
         card.add(empty(), EMPTY);
         card.add(results(), RESULTS);
         add(card, BorderLayout.CENTER);
         cards.show(card, EMPTY);
     }
 
+    /** As the run gave them. */
     List<ScenarioResult> rows() { return List.copyOf(all); }
+
+    /** As the user judges them: what is allowed is OK. */
+    List<ScenarioResult> judged() { return all.stream().map(this::judged).toList(); }
+    private ScenarioResult judged(ScenarioResult row) { return Allowed.judged(row, host.setup().allowed()); }
+
+    /** What the user says about single cases has changed. */
+    void judgeAgain() {
+        showAllowed();
+        refreshRows(false);
+        showDetail();
+    }
+
+    /** The number of allowed findings stays in sight whatever the filter shows. */
+    private void showAllowed() {
+        long allowed = judged().stream().filter(Allowed::is).count();
+        when.setText(ran + (allowed == 0 ? "" : (ran.isEmpty() ? "" : " · ") + allowed + " allowed"));
+        filter.setSegmentEnabled(Show.ALLOWED, allowed > 0);
+        filter.setSegmentEnabled(Show.CHANGED, summary != null && changed() > 0);
+        if (allowed == 0 && filter.getSelected() == Show.ALLOWED) filter.setSelected(Show.ALL);
+    }
 
     /** @param before what was known of each case before this run, by label */
     void begin(String scenarioName, String about, Map<String, ScenarioResult.Verdict> before) {
@@ -122,12 +160,13 @@ final class ResultsView extends JPanel {
     void clear() {
         all.clear();
         selectedNumber = null;
+        selectedNumbers = Set.of();
         userPicked = false;
         summary = null;
         before = Map.of();
-        when.setText("");
+        ran = "";
         filter.setSelected(Show.ALL);
-        filter.setSegmentEnabled(Show.CHANGED, false);
+        showAllowed();
         save.setEnabled(false);
         warn(List.of());
         refreshRows(false);
@@ -144,7 +183,9 @@ final class ResultsView extends JPanel {
             if (at < 0) all.add(row); else { all.set(at, row); again |= Objects.equals(selectedNumber, row.number()); }
         }
         Integer previous = selectedNumber;
-        selectedNumber = ResultOrder.selection(all, selectedNumber, userPicked);
+        selectedNumber = ResultOrder.selection(judged(), selectedNumber, userPicked);
+        if (!Objects.equals(previous, selectedNumber)) selectedNumbers = Set.of();
+        showAllowed();
         refreshRows(false);
         if (again || !Objects.equals(previous, selectedNumber)) showDetail();
     }
@@ -169,7 +210,8 @@ final class ResultsView extends JPanel {
     Map<String, ScenarioResult.Verdict> before() { return before; }
 
     /** Cases whose result is not the one known before this run. */
-    long changed() { return all.stream().filter(row -> was(row) != null).count(); }
+    long changed() { return all.stream().filter(this::isChanged).count(); }
+    private boolean isChanged(ScenarioResult row) { return was(row) != null || Allowed.differs(row, host.setup().allowed()); }
 
     /** The earlier verdict of the case when it was another one, else null; a row this run did not reach has nothing to compare. */
     private ScenarioResult.Verdict was(ScenarioResult row) {
@@ -180,8 +222,8 @@ final class ResultsView extends JPanel {
 
     void finish(ScenarioRunner.Summary summary, long at) {
         this.summary = summary;
-        when.setText("Run " + java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault())));
-        filter.setSegmentEnabled(Show.CHANGED, changed() > 0);
+        ran = "Run " + java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()));
+        showAllowed();
         save.setEnabled(!all.isEmpty());
         List<String> lines = new ArrayList<>(summary.warnings());
         if (summary.end() == ScenarioRunner.End.DONE && !summary.note().isBlank()) lines.addFirst(summary.note());
@@ -193,6 +235,7 @@ final class ResultsView extends JPanel {
 
     void selectResult(int number) {
         selectedNumber = number;
+        selectedNumbers = Set.of();
         userPicked = true;
         filter.setSelected(Show.ALL);
         refreshRows(true);
@@ -241,8 +284,7 @@ final class ResultsView extends JPanel {
     }
 
     void runAgain() {
-        ScenarioResult row = selected();
-        if (row != null) again.accept(label(row));
+        if (!selection().isEmpty()) host.again(selection().stream().map(ResultsView::label).distinct().toList());
     }
 
     /** Most requests put into one Burp issue, the deciding ones first; the detail lists all of them. */
@@ -294,25 +336,26 @@ final class ResultsView extends JPanel {
                 .filter(one -> !one.request().isBlank() && !one.origin().isBlank()).limit(ISSUE_REQUESTS).toList();
     }
 
-    /** Copies the requests of the selected case that were answered and kept; off this thread, Burp stores each one. */
+    /** Copies the requests of the selected cases that were answered and kept; off this thread, Burp stores each one. */
     private void addToOrganizer() {
-        ScenarioResult row = selected();
-        if (row == null) return;
-        String title = "[Corestra Scenarios] " + scenarioName + " · #" + row.number() + " " + row.label() + " · " + row.verdict().words;
-        List<ScenarioResult.Sent> kept = row.sent().stream().filter(one -> !one.request().isBlank() && !one.response().isBlank() && !one.origin().isBlank()).toList();
-        if (kept.isEmpty()) { Toast.warn(table, "This case has no answered request to add"); return; }
+        List<ScenarioResult> rows = selection().stream().map(this::judged).toList();
+        record Copy(ScenarioResult row, ScenarioResult.Sent one) { }
+        List<Copy> kept = rows.stream().flatMap(row -> row.sent().stream().filter(one -> !one.request().isBlank() && !one.response().isBlank() && !one.origin().isBlank()).map(one -> new Copy(row, one))).toList();
+        if (kept.isEmpty()) { Toast.warn(table, (rows.size() == 1 ? "This case has" : "These cases have") + " no answered request to add"); return; }
+        int sentInAll = rows.stream().mapToInt(row -> row.sent().size()).sum();
         new javax.swing.SwingWorker<Integer, Void>() {
             @Override protected Integer doInBackground() {
                 int copied = 0;
-                for (ScenarioResult.Sent one : kept) if (OrganizerLog.copy(HttpRequest.httpRequest(HttpService.httpService(one.origin()), one.request()),
-                        HttpResponse.httpResponse(one.response()), title + "\n" + one.step() + " as " + one.whom() + (row.reasons().isEmpty() ? "" : "\n" + String.join("\n", row.reasons())))) copied++;
+                for (Copy each : kept) if (OrganizerLog.copy(HttpRequest.httpRequest(HttpService.httpService(each.one.origin()), each.one.request()), HttpResponse.httpResponse(each.one.response()),
+                        "[Corestra Scenarios] " + scenarioName + " · #" + each.row.number() + " " + each.row.label() + " · " + ScenarioReport.words(each.row) + "\n" + each.one.step() + " as " + each.one.whom()
+                                + (each.row.reasons().isEmpty() ? "" : "\n" + String.join("\n", each.row.reasons())))) copied++;
                 return copied;
             }
             @Override protected void done() {
                 try {
-                    int copied = get(), left = row.sent().size() - copied;
+                    int copied = get(), left = sentInAll - copied;
                     if (copied == 0) Toast.warn(table, "Burp Organizer is not available");
-                    else Toast.success(table, "Added " + copied + " of " + row.sent().size() + " to Organizer (Inbox)" + (left > 0 ? "; the others had no answer or were not kept" : ""));
+                    else Toast.success(table, "Added " + copied + " of " + sentInAll + (sentInAll == 1 ? " request" : " requests") + (rows.size() == 1 ? "" : " of " + rows.size() + " cases") + " to Organizer (Inbox)" + (left > 0 ? "; the others had no answer or were not kept" : ""));
                 } catch (Exception failed) {
                     String why = String.valueOf(failed.getCause() == null ? failed.getMessage() : failed.getCause().getMessage());
                     Toast.error(table, "Could not add to Organizer: " + why);
@@ -327,40 +370,49 @@ final class ResultsView extends JPanel {
     private JComponent results() {
         filter.setSelected(Show.ALL);
         filter.setSegmentEnabled(Show.CHANGED, false);
+        filter.setSegmentEnabled(Show.ALLOWED, false);
         when.setForeground(UiPalette.muted());
         filter.addChangeListener(ignored -> {
             refreshRows(false);
         });
         JPanel filters = new JPanel(new WrapLayout());
         filters.add(filter);
+        chosen.setVisible(false);
+        filters.add(chosen);
         filters.add(when);
         filters.add(save);
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setAutoCreateRowSorter(false);
         table.getColumnModel().getColumn(1).setPreferredWidth(180);
         table.getColumnModel().getColumn(3).setPreferredWidth(300);
         sizeTable();
         table.addPropertyChangeListener("font", event -> sizeTable());
-        table.getColumnModel().getColumn(2).setCellRenderer(StatusPill.renderer(value -> tone((ScenarioResult.Verdict) value),
-                value -> verdict((ScenarioResult.Verdict) value)));
+        table.getColumnModel().getColumn(2).setCellRenderer(StatusPill.renderer(value -> tone(((ScenarioResult) value).verdict()),
+                value -> ScenarioReport.words((ScenarioResult) value)));
         table.getSelectionModel().addListSelectionListener(event -> {
             if (event.getValueIsAdjusting() || refreshing) return;
+            Integer previous = selectedNumber;
             ScenarioResult selected = selected();
             if (selected != null) {
                 selectedNumber = selected.number();
                 userPicked = true;
             }
-            showDetail();
+            selectedNumbers = selection().stream().map(ScenarioResult::number).collect(java.util.stream.Collectors.toSet());
+            countChosen();
+            if (!Objects.equals(previous, selectedNumber) || selected == null) showDetail(); // more rows leave the request being read alone
         });
-        RowActions.on(table)
-                .item("Run this case again", this::runAgain).group(MenuGroup.RUN)
-                .item("This must be refused", () -> mustRefuse.toggle(selected())).group(MenuGroup.EDIT)
-                .shownAs(() -> selected() != null && mustRefuse.is(selected()) ? "Accepting this is allowed" : "This must be refused")
-                .hiddenWhen(() -> selected() == null || label(selected()).endsWith(ScenarioRunner.NORMAL))
-                .item("Send to Repeater", sent::sendToRepeater).group(MenuGroup.RUN)
+        actions.item("Run this case again", this::runAgain).group(MenuGroup.RUN).shownAs(() -> selection().size() == 1 ? "Run this case again" : "Run " + selection().size() + " selected cases again")
+                .item("This must be refused", () -> host.mustRefuse(changes(), !mustRefuse())).group(MenuGroup.EDIT)
+                .shownAs(() -> mustRefuse() ? several(changes(), "This need", "These %d need") + " not be refused" : several(changes(), "This", "These %d") + " must be refused")
+                .hiddenWhen(() -> changes().isEmpty())
+                .item("Allowed here…", () -> host.allow(notAllowed())).group(MenuGroup.EDIT)
+                .shownAs(() -> several(notAllowed(), "Allowed here…", "Allow %d findings here…")).hiddenWhen(() -> notAllowed().isEmpty())
+                .blockedBy(() -> notAllowed().stream().allMatch(Allowed::possible) ? null : several(notAllowed().stream().filter(row -> !Allowed.possible(row)).toList(), "run this case again first", "run %d of them again first"))
+                .item("No longer allowed", () -> host.noLongerAllowed(allowed())).group(MenuGroup.EDIT)
+                .shownAs(() -> several(allowed(), "No longer allowed", "%d no longer allowed")).hiddenWhen(() -> allowed().isEmpty())
+                .item("Open in Manual Testing…", () -> host.openInManual(raw(selected()))).group(MenuGroup.RUN).blockedBy(this::onlyOne).hiddenWhen(() -> selected() == null)
+                .item("Send to Repeater", sent::sendToRepeater).group(MenuGroup.RUN).blockedBy(this::onlyOne)
                 .item("Add to Organizer", this::addToOrganizer).group(MenuGroup.RUN)
-                .item("Create Burp issue…", this::createIssue).group(MenuGroup.RUN).hiddenWhen(() -> selected() == null
-                        || selected().verdict() != ScenarioResult.Verdict.PROVEN && selected().verdict() != ScenarioResult.Verdict.CHECK)
+                .item("Create Burp issue…", this::createIssue).group(MenuGroup.RUN).blockedBy(this::onlyOne).hiddenWhen(() -> selected() == null || !finding(judged(selected())))
                 .copy("Copy summary", row -> summary(model.row(row)))
                 .copyValue("Copy as report (Markdown)", row -> model.row(row) == null ? "" : ScenarioReport.result(model.row(row)))
                 .install();
@@ -434,40 +486,63 @@ final class ResultsView extends JPanel {
         int digit = metrics.charWidth('0');
         number.setMaxWidth(digit * 6 + 14);
         number.setPreferredWidth(digit * 4 + 14);
-        StatusPill longest = new StatusPill(verdict(ScenarioResult.Verdict.PROVEN), UiPalette.Tone.BAD);
-        longest.setFont(table.getFont());
-        int pill = longest.getPreferredSize().width + 16; // never cut
+        int pill = 0; // never cut
+        for (String words : List.of(verdict(ScenarioResult.Verdict.PROVEN), verdict(ScenarioResult.Verdict.OK) + " · allowed")) {
+            StatusPill longest = new StatusPill(words, UiPalette.Tone.BAD);
+            longest.setFont(table.getFont());
+            pill = Math.max(pill, longest.getPreferredSize().width + 16);
+        }
         result.setMaxWidth(pill + 40);
         result.setMinWidth(pill);
         result.setPreferredWidth(pill);
     }
 
+    /** Selects the cases chosen before, the one shown last. */
     private void selectNumber(Integer number, boolean scroll) {
-        if (number == null) {
-            table.clearSelection();
-            return;
-        }
+        table.clearSelection();
+        int shown = -1;
         for (int row = 0; row < model.getRowCount(); row++) {
-            if (model.row(row).number() == number) {
-                table.getSelectionModel().setSelectionInterval(row, row);
-                if (scroll) table.scrollRectToVisible(table.getCellRect(row, 0, true));
-                return;
-            }
+            int its = model.row(row).number();
+            if (number != null && its == number) shown = row; else if (selectedNumbers.contains(its)) table.addRowSelectionInterval(row, row);
         }
+        if (shown >= 0) table.addRowSelectionInterval(shown, shown);
+        if (shown >= 0 && scroll) table.scrollRectToVisible(table.getCellRect(shown, 0, true));
+        countChosen();
     }
 
+    /** The case shown: the one chosen last. */
     private ScenarioResult selected() {
-        int row = table.getSelectedRow();
-        return row < 0 || row >= model.getRowCount() ? null : model.row(row);
+        int lead = table.getSelectionModel().getLeadSelectionIndex(), row = table.isRowSelected(lead) ? lead : table.getSelectedRow();
+        return row < 0 || row >= model.getRowCount() ? null : raw(model.row(row));
     }
+
+    /** Every chosen case, as the run gave it. */
+    private List<ScenarioResult> selection() { return java.util.Arrays.stream(table.getSelectedRows()).mapToObj(model::row).filter(Objects::nonNull).map(this::raw).toList(); }
+    private ScenarioResult raw(ScenarioResult shown) { return model.raw.getOrDefault(shown.number(), shown); }
+
+    /** Those of them that change something: what the normal run does is what the others are compared with. */
+    private List<ScenarioResult> changes() { return selection().stream().filter(row -> !label(row).endsWith(ScenarioRunner.NORMAL)).toList(); }
+    private boolean mustRefuse() { return !changes().isEmpty() && changes().stream().allMatch(row -> host.setup().mustRefuse().contains(Allowed.key(row))); }
+    private List<ScenarioResult> notAllowed() { return selection().stream().filter(row -> finding(row) && Allowed.of(row, host.setup().allowed()).isEmpty()).toList(); }
+    private List<ScenarioResult> allowed() { return selection().stream().filter(row -> host.setup().allowed().stream().anyMatch(each -> each.key().equals(Allowed.key(row)))).toList(); }
+    private static boolean finding(ScenarioResult row) { return row.verdict() == ScenarioResult.Verdict.PROVEN || row.verdict() == ScenarioResult.Verdict.CHECK; }
+    private String onlyOne() { return table.getSelectedRowCount() > 1 ? "one case at a time" : null; }
+    private static String several(List<ScenarioResult> rows, String one, String many) { return rows.size() == 1 ? one : String.format(many, rows.size()); }
+    private void countChosen() { int rows = table.getSelectedRowCount(); chosen.setText(rows > 1 ? rows + " selected" : ""); chosen.setVisible(rows > 1); }
+
+    /** The case below the list, as the run gave it. */
+    private ScenarioResult detail;
 
     private void showDetail() {
         ScenarioResult row = selected();
         if (row == null && selectedNumber != null) row = all.stream().filter(result -> result.number() == selectedNumber).findFirst().orElse(null);
+        ScenarioResult.Verdict was = row == null ? null : was(row);
+        detail = row == null ? null : raw(row);
+        if (row != null) row = judged(row);
         detailTitle.setText(row == null ? "Result" : row.label());
-        detailPill.setText(row == null ? "" : verdict(row.verdict()));
+        detailPill.setText(row == null ? "" : ScenarioReport.words(row));
         detailPill.setTone(row == null ? UiPalette.Tone.MUTED : tone(row.verdict()));
-        reasons.setText(row == null ? "" : (was(row) == null ? "" : "Before this run: " + verdict(was(row)) + "\n") + (row.reasons().isEmpty() ? "Nothing broke a check." : String.join("\n", row.reasons())));
+        reasons.setText(row == null ? "" : (was == null ? "" : "Before this run: " + verdict(was) + "\n") + (row.reasons().isEmpty() ? "Nothing broke a check." : String.join("\n", row.reasons())));
         reasons.setCaretPosition(0);
         valuesModel.set(row == null ? List.of() : row.values());
         sent.show(row == null ? List.of() : row.sent(), row == null ? 0 : row.focus());
@@ -475,7 +550,7 @@ final class ResultsView extends JPanel {
 
     private static String summary(ScenarioResult result) {
         if (result == null) return "";
-        return "#" + result.number() + " " + result.label() + " — " + verdict(result.verdict())
+        return "#" + result.number() + " " + result.label() + " — " + ScenarioReport.words(result)
                 + (result.reasons().isEmpty() ? "" : "\n" + String.join("\n", result.reasons()));
     }
 
@@ -497,24 +572,27 @@ final class ResultsView extends JPanel {
 
     private final class ResultModel extends AbstractTableModel {
         private List<ScenarioResult> shown = List.of();
+        /** By number, as the run gave them. */
+        private Map<Integer, ScenarioResult> raw = Map.of();
         void refresh() {
             Show show = filter.getSelected();
-            shown = ResultOrder.ordered(all.stream().filter(row -> show == Show.FINDINGS ? row.verdict() != ScenarioResult.Verdict.OK
-                    : show != Show.CHANGED || was(row) != null).toList());
+            raw = all.stream().collect(java.util.stream.Collectors.toMap(ScenarioResult::number, row -> row, (one, other) -> one));
+            shown = ResultOrder.ordered(all.stream().filter(row -> show != Show.CHANGED || isChanged(row)).map(ResultsView.this::judged)
+                    .filter(row -> show == Show.FINDINGS ? row.verdict() != ScenarioResult.Verdict.OK : show != Show.ALLOWED || Allowed.is(row)).toList());
             fireTableDataChanged();
         }
         ScenarioResult row(int row) { return row < 0 || row >= shown.size() ? null : shown.get(row); }
         @Override public int getRowCount() { return shown.size(); }
         @Override public int getColumnCount() { return 4; }
         @Override public String getColumnName(int column) { return new String[]{"#", "Case", "Result", "What happened"}[column]; }
-        @Override public Class<?> getColumnClass(int column) { return column == 2 ? ScenarioResult.Verdict.class : Object.class; }
+        @Override public Class<?> getColumnClass(int column) { return column == 2 ? ScenarioResult.class : Object.class; }
         @Override public Object getValueAt(int row, int column) {
-            ScenarioResult result = shown.get(row);
+            ScenarioResult result = shown.get(row); ScenarioResult.Verdict was = column == 3 ? was(raw(result)) : null;
             return switch (column) {
                 case 0 -> result.number();
                 case 1 -> result.label();
-                case 2 -> result.verdict();
-                default -> (ScenarioRun.earlier(result) ? "Earlier run. " : "") + (was(result) == null ? "" : "Was " + verdict(was(result)) + ". ") + (result.reasons().isEmpty() ? "Nothing broke a check" : result.verdict() == ScenarioResult.Verdict.OK ? String.join("; ", result.reasons()) : result.reasons().getFirst());
+                case 2 -> result;
+                default -> (ScenarioRun.earlier(result) ? "Earlier run. " : "") + (was == null ? "" : "Was " + verdict(was) + ". ") + (result.reasons().isEmpty() ? "Nothing broke a check" : result.verdict() == ScenarioResult.Verdict.OK ? String.join("; ", result.reasons()) : result.reasons().getFirst());
             };
         }
     }

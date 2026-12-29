@@ -558,6 +558,11 @@ public final class CorestraBootstrap {
         flowisePanel.setTestAction(testFlow, scenariosPanel::testsOfFlow);
         manualPanel.setTestAction(testFlow, scenariosPanel::testsOfFlow);
         scenariosPanel.setOpenFlowise(() -> rootPanel.showTab("Flowise"));
+        scenariosPanel.setOpenManual((flows, people, notes) -> {
+            manualPanel.assertIdle();
+            rootPanel.showTab("Manual Testing");
+            manualPanel.openCase(flows, people, notes);
+        });
 
         // Watch: before/after state probes around Repeater requests, configured in its own tab.
         WatchRepository watchRepository = new WatchRepository(api.persistence());

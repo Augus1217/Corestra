@@ -48,6 +48,7 @@ public final class RowActions {
     }
     private final java.util.Map<Integer, java.util.function.Supplier<String>> shownLabels = new java.util.HashMap<>();
     private final java.util.Map<Integer, java.util.function.BooleanSupplier> hidden = new java.util.HashMap<>();
+    private final java.util.Map<Integer, java.util.function.Supplier<String>> blocked = new java.util.HashMap<>();
 
     /** Text to put on the clipboard for one row, and the feedback shown after copying it. */
     public record Copied(String text, String feedback) {
@@ -129,6 +130,12 @@ public final class RowActions {
     /** Leaves the item added last out of the menu while {@code when} is true (checked when the menu opens). */
     public RowActions hiddenWhen(java.util.function.BooleanSupplier when) {
         hidden.put(items.size() - 1, java.util.Objects.requireNonNull(when, "when"));
+        return this;
+    }
+
+    /** Greys out the item added last while {@code reason} gives one (checked when the menu opens); the label says it. */
+    public RowActions blockedBy(java.util.function.Supplier<String> reason) {
+        blocked.put(items.size() - 1, java.util.Objects.requireNonNull(reason, "reason"));
         return this;
     }
 
@@ -356,6 +363,8 @@ public final class RowActions {
             if (hidden.containsKey(index) && hidden.get(index).getAsBoolean()) continue;
             var shown = shownLabels.get(index);
             JMenuItem menuItem = new JMenuItem(shown == null ? item.label() : ChooserPopup.clip(shown.get(), 80));
+            String why = blocked.containsKey(index) ? blocked.get(index).get() : null;
+            if (why != null) { menuItem.setText(menuItem.getText() + " (" + why + ")"); menuItem.setEnabled(false); }
             if (item.accelerator() != null) menuItem.setAccelerator(item.accelerator()); // display only; the binding lives on the target
             menuItem.addActionListener(event -> item.action().run());
             entries.add(new MenuGroup.Entry(item.group(), menuItem));
