@@ -184,6 +184,14 @@ class QuickListActionTest {
         assertEquals(List.of("Alice (USER)", "Bob (USER)", "Runtime values"), labels(none.rows()));
     }
 
+    @Test void inACorestraScreenTheLaneOrRunDecides() {
+        var live = place("Alice", "EXTENSIONS", new JTextArea("x"));
+        var listing = list.listing(new QuickListAction.Place(live.anchor(), live.editor(), live.requests(), live.tool(), live.target(), true));
+        assertEquals("The lane or run decides who sends this: everyone", listing.title());
+        assertTrue(listing.subtitle().endsWith("not in Access Testing"), listing.subtitle());
+        assertFalse(labels(listing.rows()).contains("Become another user"));
+    }
+
     @Test void codesFollowTheClock() {
         var rows = list.listing(place("Alice", "PROXY", null)).rows();
         assertNotEquals(row(rows, "otp · code now").detail(), row(QuickListAction.at(rows, NOW + 40_000), "otp · code now").detail());

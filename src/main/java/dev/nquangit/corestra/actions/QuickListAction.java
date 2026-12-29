@@ -159,7 +159,8 @@ public final class QuickListAction {
 
         String title = title(place, person);
         String about = !person.problem().isEmpty() ? person.problem()
-                : (request == null ? "" : FlowSender.describe(place.requests().getFirst()) + " · ") + "Type to search everything, for example pas, or bob pas";
+                : (request == null ? "" : FlowSender.describe(place.requests().getFirst()) + " · ") + (place.own() && request != null
+                ? "{{profile.…}} is filled in Flowise and Manual Testing, not in Access Testing" : "Type to search everything, for example pas, or bob pas");
         return new Listing(title, about, List.copyOf(rows));
     }
 
