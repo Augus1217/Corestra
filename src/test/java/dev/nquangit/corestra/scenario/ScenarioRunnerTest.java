@@ -91,7 +91,7 @@ class ScenarioRunnerTest {
         runner.settleMillis = 0;
         ScenarioSetup setup = new ScenarioSetup(Map.of("action", new ScenarioSetup.Passed("action", Map.of()), "balance", new ScenarioSetup.Passed("balance", Map.of())),
                 Map.of(), "", "", List.of(), maxRequests, 0, "");
-        return runner.run(scenario, setup, only, results::add, ignored -> { });
+        return runner.run(scenario, setup, only == null ? null : List.of(only.split("\\|")), results::add, ignored -> { });
     }
 
     /** Repeats "action" for n = 1, 2, 3; the balance may not change when it was accepted. */
@@ -205,6 +205,16 @@ class ScenarioRunnerTest {
         assertEquals(ScenarioRunner.End.FAILED, summary.end());
         assertEquals(10, results.size());
         assertTrue(summary.note().contains("went nowhere, so nothing more was sent. The last one: connection refused"), summary.note());
+    }
+
+    @Test void someCasesRunInTheOrderOfThePlanAndAMissingOneIsSaid() {
+        List<ScenarioResult> results = new ArrayList<>();
+        Scenario many = counted(Scenario.When.ALWAYS);
+        many = many.withRun(List.of(Scenario.Block.vary("n", "1..5", many.run().getFirst().blocks())));
+        var summary = runWith(many, 100, answering(n -> 200, () -> "5"), results, "n = 4|n = 2|n = 9");
+        assertEquals(ScenarioRunner.End.DONE, summary.end());
+        assertEquals(List.of("n = 2", "n = 4"), results.stream().map(ScenarioResult::label).toList());
+        assertTrue(summary.warnings().contains("This scenario no longer has the case n = 9"), summary.toString());
     }
 
     @Test void oneCaseCanRunAlone() {

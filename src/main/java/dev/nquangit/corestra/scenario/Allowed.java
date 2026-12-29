@@ -28,6 +28,9 @@ public record Allowed(String key, List<String> what, String seen, String reason)
     /** Whether there is a finding, and enough is known of it to tell it from another one. */
     public static boolean possible(ScenarioResult row) { return finding(row) && !row.findings().isEmpty(); }
 
+    /** Whether a row that {@link #judged} gave is OK only because the user allows what it found. */
+    public static boolean is(ScenarioResult judged) { return judged.verdict() == ScenarioResult.Verdict.OK && !judged.reasons().isEmpty() && judged.reasons().getFirst().startsWith(BY_YOU); }
+
     public static String key(ScenarioResult row) { return ScenarioSetup.refusalKey(row.cell(), ScenarioRun.label(row)); }
 
     /** The entry that allows what this case found, if any. */

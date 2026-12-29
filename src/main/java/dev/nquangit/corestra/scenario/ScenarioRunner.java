@@ -67,8 +67,8 @@ public final class ScenarioRunner {
         return run(scenario, setup, null, results, progress);
     }
 
-    /** @param only label of the one case to run (after the normal run, when the scenario has one); null = all */
-    public Summary run(Scenario scenario, ScenarioSetup setup, String only, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
+    /** @param only labels of the cases to run, in the order of the plan (after the normal run, when the scenario has one); null = all */
+    public Summary run(Scenario scenario, ScenarioSetup setup, Collection<String> only, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
         Objects.requireNonNull(results); Objects.requireNonNull(progress);
         ScenarioRunner once = new ScenarioRunner(planner.frozen(), caller, answers, names);
         once.settleMillis = settleMillis; once.lateMillis = lateMillis;
@@ -80,11 +80,12 @@ public final class ScenarioRunner {
         return new Summary(done.end(), done.cases(), done.requests(), done.note(), java.util.stream.Stream.concat(java.util.stream.Stream.of(unchecked), done.warnings().stream()).toList());
     }
 
-    private Summary runFrozen(Scenario whole, ScenarioSetup setup, String wanting, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
+    private Summary runFrozen(Scenario whole, ScenarioSetup setup, Collection<String> wanting, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
         var estimate = planner.estimate(whole, setup);
         if (!estimate.problems().isEmpty()) return new Summary(End.FAILED, 0, 0, estimate.problems().getFirst());
         Scenario scenario = ScenarioPlanner.used(whole, setup);
-        String only = wanting != null && wanting.startsWith(AT_END) ? wanting.substring(AT_END.length()) : wanting;
+        Set<String> only = wanting == null ? null : wanting.stream().map(label -> label.startsWith(AT_END) ? label.substring(AT_END.length()) : label).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        Set<String> gone = new LinkedHashSet<>(only == null ? Set.of() : only);
         RunState run = new RunState(scenario, setup, results, progress, names);
         for (Scenario.Block block : ScenarioPlanner.flatten(scenario.run())) if (block.function() != null) {
             FlowStep decider = planner.decider(block.function(), setup);
@@ -96,15 +97,18 @@ public final class ScenarioRunner {
             List<Vary> varies = varies(scenario.run());
             Iterable<Map<String, String>> combinations = combinations(varies, ScenarioPlanner.inputValues(scenario, setup));
             Iterable<Variant> variants = variants(scenario, setup);
-            boolean mutates = ScenarioPlanner.mutation(scenario) != null, found = only == null, worked = false;
+            boolean mutates = ScenarioPlanner.mutation(scenario) != null, worked = false;
             String failed = null;
             Map<Set<String>, Runnable> good = new LinkedHashMap<>(); // without a changed flow: what the cases that were accepted and OK had called, and the last such case
             for (Map<String, String> values : combinations) {
                 if (mutates) { // what the unchanged flow does with these very values is what the changes are compared with
                     String label = caseLabel(values, varies, UNCHANGED);
                     boolean wanted = false;
-                    if (only != null) { for (Variant variant : variants) wanted |= only.equals(caseLabel(values, varies, variant)); if (!wanted && !only.equals(label)) continue; }
-                    found = true;
+                    if (only != null) {
+                        for (Variant variant : variants) { String one = caseLabel(values, varies, variant); wanted |= only.contains(one); gone.remove(one); }
+                        if (!wanted && !only.contains(label)) continue;
+                    }
+                    gone.remove(label);
                     CaseOutcome normal = executeCase(run, values, UNCHANGED, label, true);
                     run.emit(normal.result);
                     if (normal.unchangedFailure != null) {
@@ -118,8 +122,8 @@ public final class ScenarioRunner {
                 }
                 for (Variant variant : variants) {
                     String label = caseLabel(values, varies, variant);
-                    if (only != null && !only.equals(label)) continue;
-                    found = true;
+                    if (only != null && !only.contains(label)) continue;
+                    gone.remove(label);
                     if (run.cases >= ScenarioPlanner.MAX_CASES) return run.end(End.FAILED, "A scenario may contain at most 5000 cases");
                     try {
                         CaseOutcome outcome = executeCase(run, values, variant, label, false);
@@ -139,7 +143,9 @@ public final class ScenarioRunner {
                 if (mutates) confirm(run, values, UNCHANGED, caseLabel(values, varies, UNCHANGED), null);
             }
             if (!mutates) for (Set<String> called : good.keySet().stream().sorted(Comparator.comparing(Set::size)).toList().reversed()) good.get(called).run(); // the most calls first: one run may answer for all
-            if (!found) return run.end(End.FAILED, "This scenario no longer has the case " + only);
+            String lost = gone.isEmpty() ? "" : "This scenario no longer has the case" + (gone.size() == 1 ? " " : "s ") + String.join(", ", gone);
+            if (only != null && gone.size() == only.size()) return run.end(End.FAILED, lost);
+            if (!lost.isEmpty()) run.warnings.add(lost);
             if (mutates && !worked) return run.end(End.FAILED, failed);
             if (failed != null) run.warnings.add("With some values the unchanged flow did not work, so no change was tried with them. " + failed);
             watchLateChanges(run);

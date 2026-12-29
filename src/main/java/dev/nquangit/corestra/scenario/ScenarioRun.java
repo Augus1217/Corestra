@@ -81,6 +81,9 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
 
     private static boolean partial(ScenarioResult row) { return !row.reasons().isEmpty() && row.reasons().getFirst().contains(ScenarioRunner.MIDDLE); }
 
+    /** The run as the user judges it, for showing and counting; what is stored and compared later stays as the run gave it. */
+    public ScenarioRun judgedBy(List<Allowed> allowed) { return allowed.isEmpty() ? this : new ScenarioRun(at, summary, rows.stream().map(row -> Allowed.judged(row, allowed)).toList(), before, used); }
+
     /** One row per case, for counting: a case run again by hand counts with its newest verdict, not twice. */
     public List<ScenarioResult> judged() {
         Map<String, ScenarioResult> again = new LinkedHashMap<>();

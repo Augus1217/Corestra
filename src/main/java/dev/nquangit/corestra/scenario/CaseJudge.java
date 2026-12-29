@@ -553,7 +553,7 @@ final class CaseJudge {
             case REPEAT, AGAIN_LATER -> firstNotAccepted(call) || call.copy() == null || !effective(run, call.copy()).is(ACCEPTED) ? null : step.name() + " was accepted twice";
         };
         if (text == null) return;
-        if (mustBeRefused()) { if (call.at() == null) proofs.add(text + ". You said this must be refused"); else proved(call, text + ". You said this must be refused"); return; }
+        if (mustBeRefused()) { about(text, () -> { if (call.at() == null) proofs.add(text + ". You said this must be refused"); else proved(call, text + ". You said this must be refused"); }); return; }
         boolean harmless = switch (mutation.change()) {
             case SKIP -> !ScenarioPlanner.changesState(step) && mutation.lost().isEmpty(); // a server that takes the request without its value never looks at it
             case SWAP -> !mutation.bothChange();
@@ -561,7 +561,7 @@ final class CaseJudge {
             default -> false;
         };
         if (harmless) held.add(text + (mutation.change() == Scenario.Change.SKIP ? "; that step only reads" : mutation.change() == Scenario.Change.SWAP ? "; one of the two steps only reads" : ""));
-        else checks.add(text + ". If the server should have refused that, choose “This must be refused”");
+        else about(text, () -> checks.add(text + ". If the server should have refused that, choose “This must be refused”"));
     }
 
     /**

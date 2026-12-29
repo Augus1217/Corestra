@@ -2,6 +2,7 @@ package dev.nquangit.corestra.ui.scenario;
 
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.FlowDefinition;
+import dev.nquangit.corestra.scenario.Allowed;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
@@ -133,7 +134,7 @@ final class TestsPage extends JPanel {
     private final RowActions actions;
     private final UndoSlot removed = new UndoSlot();
     private final StyledButton create = StyledButton.neutral("+ New test");
-    private final ResultsView results;
+    final ResultsView results;
     private final MutationMatrix matrix = new MutationMatrix(this::toggleCell, this::openResult);
     private final ScenarioCanvas plan;
     final FunctionsView functionsView;
@@ -169,7 +170,10 @@ final class TestsPage extends JPanel {
     /** Writes to the project that are queued or under way. */
     private final AtomicInteger writes = new AtomicInteger();
     private boolean running;
-    private String runningOnly;
+    /** The cases that are run again; null = a whole run. */
+    private List<String> runningOnly;
+    /** The last number before their rows. */
+    private int rowsBefore;
     /** The test of the running or last run, and what was known of it before. */
     private ScenarioTest tested;
     private ScenarioRun earlier;
@@ -190,9 +194,13 @@ final class TestsPage extends JPanel {
         setupSave.setRepeats(false);
         drain.setRepeats(true);
         drain.start();
-        results = new ResultsView(api, this::runAgain, this::saveReport, new ResultsView.MustRefuse() {
-            @Override public boolean is(ScenarioResult row) { return setup.mustRefuse().contains(refusalKey(row)); }
-            @Override public void toggle(ScenarioResult row) { toggleMustRefuse(row); }
+        results = new ResultsView(api, new ResultsView.Host() {
+            @Override public ScenarioSetup setup() { return setup; }
+            @Override public void again(List<String> labels) { runAgain(labels); }
+            @Override public void mustRefuse(List<ScenarioResult> rows, boolean on) { TestsPage.this.mustRefuse(rows, on); }
+            @Override public void allow(List<ScenarioResult> rows) { TestsPage.this.allow(rows); }
+            @Override public void noLongerAllowed(List<ScenarioResult> rows) { TestsPage.this.noLongerAllowed(rows); }
+            @Override public void saveReport() { TestsPage.this.saveReport(); }
         });
         plan = new ScenarioCanvas(() -> scenario, selected -> { if (selected != null) readOnly(); }, null);
         functionsView = new FunctionsView(project, runner, flows, people, this::usedBy, () -> running, this::changeFunctions, api);
@@ -376,7 +384,7 @@ final class TestsPage extends JPanel {
                 : who + " · " + last.summary().cases() + (last.summary().cases() == 1 ? " case · " : " cases · ") + when(last.at()) + (changedSinceRun(each.test()) ? " · scenario changed since" : settingsChangedSinceRun(each.test()) ? " · settings changed since" : "");
         GroupedList.Outcome pill = now ? new GroupedList.Outcome("Running", UiPalette.Tone.INFO)
                 : needs && last == null ? null // the whole line is for what is missing
-                : last == null ? new GroupedList.Outcome("Not run", UiPalette.Tone.MUTED) : outcome(last);
+                : last == null ? new GroupedList.Outcome("Not run", UiPalette.Tone.MUTED) : outcome(judged(each.test()));
         return new TestList.Row(each.test(), each.scenario(), each.flowId(), each.flow(), name, detail, needs && !now, pill);
     }
 
@@ -662,16 +670,62 @@ final class TestsPage extends JPanel {
         functionsView.sent.meaning = sent -> dev.nquangit.corestra.ui.retry.AnswerRuleDialog.ask(functionsView, rules, sent.request(), sent.status(), sent.response());
     }
 
-    private static String refusalKey(ScenarioResult row) { return ScenarioSetup.refusalKey(row.cell(), ScenarioRun.label(row)); }
-
-    private void toggleMustRefuse(ScenarioResult row) {
-        if (running) { Toast.warn(this, "Wait for this test, or stop it first"); return; }
+    private void mustRefuse(List<ScenarioResult> rows, boolean on) {
+        if (running) { Toast.warn(this, WAIT); return; }
+        Set<String> keys = rows.stream().map(Allowed::key).collect(Collectors.toCollection(java.util.LinkedHashSet::new));
         List<String> next = new ArrayList<>(setup.mustRefuse());
-        boolean on = !next.remove(refusalKey(row));
-        if (on) next.add(refusalKey(row));
-        changeSetup(setup.withMustRefuse(next));
-        Toast.show(this, UiPalette.Tone.INFO, on ? "From now on accepting this breaks a rule" : "Accepting this no longer breaks a rule", "Run this case again", results::runAgain);
+        next.removeAll(keys);
+        if (on) next.addAll(keys);
+        int allowed = setup.allowed().size();
+        ScenarioSetup changed = setup.withMustRefuse(next);
+        if (on) changed = changed.withAllowed(setup.allowed().stream().filter(each -> !keys.contains(each.key())).toList());
+        changeSetup(changed);
+        judgeAgain();
+        Toast.show(this, UiPalette.Tone.INFO, (on ? "From now on accepting this breaks a rule" : "Accepting this no longer breaks a rule") + (setup.allowed().size() < allowed ? ". It is not allowed any more" : ""),
+                rows.size() == 1 ? "Run this case again" : "Run them again", results::runAgain);
     }
+    private static final String WAIT = "Wait for this test, or stop it first";
+
+    /** Takes what these cases found as right for this app, from now on and in the results on screen. */
+    private void allow(List<ScenarioResult> rows) {
+        if (running) { Toast.warn(this, WAIT); return; }
+        String reason = AllowForm.ask(this, rows);
+        if (reason != null && !running) allow(rows, reason);
+    }
+
+    void allow(List<ScenarioResult> rows, String reason) {
+        Set<String> keys = rows.stream().map(Allowed::key).collect(Collectors.toSet());
+        List<Allowed> next = new ArrayList<>(setup.allowed());
+        for (ScenarioResult row : rows) if (Allowed.of(row, next).isEmpty()) next.add(Allowed.of(row, reason)); // other values of the same change may have found the same
+        judgeWith(setup.withAllowed(next).withMustRefuse(setup.mustRefuse().stream().filter(key -> !keys.contains(key)).toList()),
+                rows.size() == 1 ? "Allowed in this test. Another finding of this case is still reported" : "Allowed in this test: " + rows.size() + " findings. Other findings of these cases are still reported");
+    }
+
+    private void noLongerAllowed(List<ScenarioResult> rows) {
+        if (running) { Toast.warn(this, WAIT); return; }
+        List<Allowed> next = new ArrayList<>(setup.allowed());
+        for (ScenarioResult row : rows) Allowed.of(row, next).ifPresentOrElse(next::remove, () -> next.removeIf(each -> each.key().equals(Allowed.key(row))));
+        judgeWith(setup.withAllowed(next), "No longer allowed in this test");
+    }
+
+    private void judgeWith(ScenarioSetup next, String said) {
+        ScenarioSetup old = setup; String id = test.id();
+        changeSetup(next);
+        judgeAgain();
+        Toast.show(this, UiPalette.Tone.INFO, said, "Undo", () -> {
+            if (running || test == null || !test.id().equals(id)) { Toast.warn(this, "Open that test again to change what is allowed"); return; }
+            changeSetup(setup.withAllowed(old.allowed()).withMustRefuse(old.mustRefuse()));
+            judgeAgain();
+        });
+    }
+
+    private void judgeAgain() {
+        results.judgeAgain();
+        matrix.results(results.judged());
+        refreshRows();
+    }
+
+    private ScenarioRun judged(ScenarioTest each) { return kept.get(each.id()).judgedBy((test != null && test.id().equals(each.id()) ? setup : each.setup()).allowed()); }
 
 
     /** Sessions, flows, functions, or the whole project (import, clean-up) changed outside this page. */
@@ -1028,7 +1082,7 @@ final class TestsPage extends JPanel {
         List<ScenarioPlanner.Cell> cells;
         try { cells = changed == null ? List.of() : planner.cells(changed.mutate(), setup); } catch (RuntimeException failure) { cells = List.of(); ioError("Could not list the steps of the flow", failure); }
         matrix.show(cells, changed == null ? List.of() : changed.changes());
-        matrix.results(results.rows());
+        matrix.results(results.judged());
     }
 
     private void refreshTitle() {
@@ -1349,7 +1403,7 @@ final class TestsPage extends JPanel {
     private String usedNow = "";
 
     /** The estimate on screen may be older than a value committed by this very click. */
-    private void testNow(String only) {
+    private void testNow(List<String> only) {
         if (functionsView.trying()) { Toast.warn(this, "A function is being tried; wait for it or stop it"); return; }
         if (test == null || deleting.contains(test.id())) { Toast.warn(this, "This test is being deleted"); return; }
         estimate = estimateNow();
@@ -1357,14 +1411,19 @@ final class TestsPage extends JPanel {
         if (estimate.problems().isEmpty()) startRun(only); else Toast.warn(this, estimate.problems().getFirst());
     }
 
-    /** One case once more, with the scenario and setup as they are now; the rows already there stay. */
-    private void runAgain(String label) {
-        if (running) Toast.warn(this, "Wait for this test, or stop it first"); else flushThen(() -> testNow(label));
+    /** These cases once more, with the scenario and setup as they are now; the rows already there stay. */
+    private void runAgain(List<String> labels) {
+        if (running) Toast.warn(this, WAIT); else flushThen(() -> testNow(labels));
     }
 
-    private void startRun(String only) {
+    /** The cases that are run again, in words. */
+    private static String named(List<String> labels) {
+        return "“" + String.join("”, “", labels.subList(0, Math.min(3, labels.size()))) + "”" + (labels.size() > 3 ? " and " + (labels.size() - 3) + " more" : "");
+    }
+
+    private void startRun(List<String> only) {
         if (running || test == null) return;
-        int offset = only == null ? 0 : results.rows().stream().mapToInt(ScenarioResult::number).max().orElse(0);
+        int offset = rowsBefore = only == null ? 0 : results.rows().stream().mapToInt(ScenarioResult::number).max().orElse(0);
         long id = runGeneration.incrementAndGet();
         Scenario snapshot = scenario;
         ScenarioSetup setupSnapshot = setup;
@@ -1395,8 +1454,7 @@ final class TestsPage extends JPanel {
             ScenarioRunner.Summary summary;
             try {
                 summary = runner.run(snapshot, setupSnapshot, only,
-                        result -> runEvents.add(new RunEvent.Result(id, only == null ? result : new ScenarioResult(offset + result.number(), ScenarioRun.AGAIN + result.label(),
-                                result.cell(), result.verdict(), result.reasons(), result.values(), result.sent(), result.focus()))),
+                        result -> runEvents.add(new RunEvent.Result(id, only == null ? result : result.named(offset + result.number(), ScenarioRun.AGAIN + result.label()))),
                         value -> runEvents.add(new RunEvent.Progress(id, value)));
             } catch (Throwable failure) { // whatever it was, the page must not stay on "Running"
                 summary = new ScenarioRunner.Summary(Thread.currentThread().isInterrupted() ? ScenarioRunner.End.STOPPED
@@ -1406,7 +1464,7 @@ final class TestsPage extends JPanel {
         }, "corestra-scenario-run");
         runThread.setDaemon(true);
         runThread.start();
-        CorestraLog.info(CorestraLog.Area.SCENARIOS, title.getText(), only == null ? "Scenario run started" : "Case run again: " + only, "");
+        CorestraLog.info(CorestraLog.Area.SCENARIOS, title.getText(), only == null ? "Scenario run started" : "Run again: " + String.join(", ", only), "");
     }
 
     private void stopRun() {
@@ -1431,7 +1489,7 @@ final class TestsPage extends JPanel {
         }
         if (!added.isEmpty()) {
             results.add(added);
-            matrix.results(results.rows());
+            matrix.results(results.judged());
         }
         if (ended != null) endRun(ended);
         else if (running) updateStatus();
@@ -1447,17 +1505,16 @@ final class TestsPage extends JPanel {
         if (runningOnly != null && results.summary() != null) { // the rows are still those of the whole run, so is what is said about them
             ScenarioRunner.Summary whole = results.summary();
             Set<String> doubts = new java.util.LinkedHashSet<>(whole.warnings());
-            if (summary.end() == ScenarioRunner.End.FAILED) doubts.add("Running “" + runningOnly + "” again did not finish: " + summary.note());
+            if (summary.end() == ScenarioRunner.End.FAILED) doubts.add("Running " + named(runningOnly) + " again did not finish: " + summary.note());
             doubts.addAll(summary.warnings());
             ScenarioRun others = kept.get(tested.id());
-            String apart = "“" + runningOnly + "” was run again with other settings than the other cases";
+            String apart = named(runningOnly) + (runningOnly.size() == 1 ? " was" : " were") + " run again with other settings than the other cases";
             doubts.remove(apart);
             if (others != null && !others.used().isEmpty() && !others.used().equals(usedNow)) doubts.add(apart);
             summary = new ScenarioRunner.Summary(whole.end(), whole.cases(), whole.requests(), whole.note(), List.copyOf(doubts));
         }
         long now = System.currentTimeMillis();
-        List<ScenarioResult> judged = new ScenarioRun(now, summary, results.rows(), Map.of()).judged();
-        long proven = count(judged, ScenarioResult.Verdict.PROVEN), check = count(judged, ScenarioResult.Verdict.CHECK), unanswered = count(judged, ScenarioResult.Verdict.NO_ANSWER);
+        List<ScenarioResult> judged = new ScenarioRun(now, summary, results.judged(), Map.of()).judged();
         ScenarioRun ended = ended(summary, now);
         earlier = null;
         results.finish(ended.summary(), now);
@@ -1470,14 +1527,18 @@ final class TestsPage extends JPanel {
             case FAILED -> "Failed";
         };
         String done = prefix + " · " + summary.cases() + (summary.cases() == 1 ? " case · " : " cases · ") + count(summary.requests()) + " · "
-                + proven + " broken, " + check + " to check" + (unanswered > 0 ? ", " + unanswered + " without a verdict" : "")
+                + counts(judged)
                 + (summary.partly() ? ". Some rules were not checked" : "") + (results.changed() > 0 ? " · " + results.changed() + " not as before" : "");
-        if (runningOnly != null) done = (ofThisRun.end() == ScenarioRunner.End.DONE ? "Ran again" : "Ran again, not finished") + " · " + runningOnly + " · " + count(ofThisRun.requests())
-                + (results.rows().isEmpty() ? "" : " · " + ResultsView.verdict(results.rows().getLast().verdict()));
-        if (runningOnly != null && !results.rows().isEmpty()) results.selectResult(results.rows().getLast().number());
+        if (runningOnly != null) {
+            List<ScenarioResult> again = results.judged().stream().filter(row -> row.number() > rowsBefore && runningOnly.contains(ScenarioRun.label(row))).toList();
+            boolean one = runningOnly.size() == 1;
+            done = (ofThisRun.end() == ScenarioRunner.End.DONE ? "Ran again" : "Ran again, not finished") + " · " + (one ? runningOnly.getFirst() : again.size() + " of " + runningOnly.size() + " cases") + " · " + count(ofThisRun.requests())
+                    + (again.isEmpty() ? "" : " · " + (one ? ScenarioReport.words(again.getLast()) : counts(again)));
+            if (!results.rows().isEmpty()) results.selectResult(ResultOrder.ordered(again).stream().findFirst().orElse(results.rows().getLast()).number()); // the worst of them
+        }
         libraryChanged(); // it may have been edited meanwhile
         status.setText(done);
-        UiPalette.Tone tone = outcome(ended).tone();
+        UiPalette.Tone tone = outcome(ended.judgedBy(setup.allowed())).tone();
         status.setIcon(new ScenariosPanel.ToneDot(tone == UiPalette.Tone.MUTED ? UiPalette.Tone.WARN : tone));
         status.setToolTipText(Tooltips.text(done));
         CorestraLog.info(CorestraLog.Area.SCENARIOS, title.getText(), "Scenario run " + prefix.toLowerCase(), String.join("\n", java.util.stream.Stream.concat(java.util.stream.Stream.of(summary.note()), summary.warnings().stream()).filter(line -> !line.isBlank()).toList()));
@@ -1502,11 +1563,16 @@ final class TestsPage extends JPanel {
         return new ScenarioRun(now, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), said), whole.rows(), run.before(), run.used());
     }
 
+    private static String counts(List<ScenarioResult> judged) {
+        long unanswered = count(judged, ScenarioResult.Verdict.NO_ANSWER), allowed = judged.stream().filter(Allowed::is).count();
+        return count(judged, ScenarioResult.Verdict.PROVEN) + " broken, " + count(judged, ScenarioResult.Verdict.CHECK) + " to check" + (unanswered > 0 ? ", " + unanswered + " without a verdict" : "") + (allowed > 0 ? ", " + allowed + " allowed" : "");
+    }
+
     private static long count(List<ScenarioResult> rows, ScenarioResult.Verdict verdict) { return rows.stream().filter(row -> row.verdict() == verdict).count(); }
 
     private static final GroupedList.Outcome PARTLY = new GroupedList.Outcome("Partly checked", UiPalette.Tone.MUTED);
 
-    /** What the list says about a run. */
+    /** What the list says about a run, given as the user judges it. */
     static GroupedList.Outcome outcome(ScenarioRun run) {
         List<ScenarioResult> judged = run.judged();
         long proven = count(judged, ScenarioResult.Verdict.PROVEN), check = count(judged, ScenarioResult.Verdict.CHECK);
@@ -1515,7 +1581,7 @@ final class TestsPage extends JPanel {
                 : count(judged, ScenarioResult.Verdict.NO_ANSWER) > 0 ? new GroupedList.Outcome("No verdict", UiPalette.Tone.WARN)
                 : run.summary().doubtful() ? new GroupedList.Outcome("In doubt", UiPalette.Tone.WARN)
                 : run.summary().end() != ScenarioRunner.End.DONE ? new GroupedList.Outcome("Stopped", UiPalette.Tone.MUTED)
-                : run.summary().partly() ? PARTLY : new GroupedList.Outcome("OK", UiPalette.Tone.OK);
+                : run.summary().partly() ? PARTLY : new GroupedList.Outcome(judged.stream().anyMatch(Allowed::is) ? "OK, " + judged.stream().filter(Allowed::is).count() + " allowed" : "OK", UiPalette.Tone.OK);
     }
 
     private void keep(String id, ScenarioRun run) { kept.put(id, run); trimKept(id); }
@@ -1581,9 +1647,9 @@ final class TestsPage extends JPanel {
         Batch done = batch;
         batch = null;
         done.waiting.forEach(left -> done.skipped.add(left.name()));
-        List<String> lines = done.tested.stream().map(each -> each.title() + ": " + outcome(kept.get(each.test().id())).text()).toList();
+        List<String> lines = done.tested.stream().map(each -> each.title() + ": " + outcome(judged(each.test())).text()).toList();
         long found = done.tested.stream().filter(each -> found(each) > 0).count();
-        List<GroupedList.Outcome> others = done.tested.stream().filter(each -> found(each) == 0).map(each -> outcome(kept.get(each.test().id()))).toList();
+        List<GroupedList.Outcome> others = done.tested.stream().filter(each -> found(each) == 0).map(each -> outcome(judged(each.test()))).toList();
         long partly = others.stream().filter(PARTLY::equals).count(), unclear = others.stream().filter(its -> its.tone() != UiPalette.Tone.OK).count() - partly;
         String text = (done.stopped ? "Stopped after " : "Ran ") + done.tested.size() + (done.tested.size() == 1 ? " test: " : " tests: ") + found + " with findings"
                 + (unclear == 0 ? "" : ", " + unclear + " without a clear answer") + (partly == 0 ? "" : ", " + partly + " only partly checked")
@@ -1595,7 +1661,7 @@ final class TestsPage extends JPanel {
 
     /** 2 = a rule broken, 1 = something to check, 0 = neither. */
     private int found(TestList.Row each) {
-        List<ScenarioResult> found = kept.get(each.test().id()).rows();
+        List<ScenarioResult> found = judged(each.test()).rows();
         return count(found, ScenarioResult.Verdict.PROVEN) > 0 ? 2 : count(found, ScenarioResult.Verdict.CHECK) > 0 ? 1 : 0;
     }
 
@@ -1615,7 +1681,7 @@ final class TestsPage extends JPanel {
         Path file = ScenariosPanel.askFile(this, ScenariosPanel.fileName(title.getText()) + "-results.md", "Save report");
         if (file == null) return;
         String name = title.getText(), about = scenario.about();
-        List<ScenarioResult> rows = results.rows();
+        List<ScenarioResult> rows = results.judged();
         ScenarioRunner.Summary summary = results.summary();
         background.execute(() -> {
             try {

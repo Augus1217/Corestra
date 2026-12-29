@@ -3,7 +3,6 @@ package dev.nquangit.corestra.ui.scenario;
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
-import dev.nquangit.corestra.scenario.ScenarioResult;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.JButton;
@@ -22,15 +21,12 @@ class ScenarioSizesTest {
     @Test
     void theResultsBarWrapsAndTheNumberColumnFollowsTheFont() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            ResultsView view = new ResultsView(null, label -> { }, () -> { }, new ResultsView.MustRefuse() {
-                @Override public boolean is(ScenarioResult row) { return false; }
-                @Override public void toggle(ScenarioResult row) { }
-            });
+            ResultsView view = new ResultsView(null, new ResultsViewTest.Host());
             JTable table = ScenariosPanelTest.find(view, JTable.class, any -> "#".equals(any.getColumnName(0)));
             table.setFont(table.getFont().deriveFont(40f));
             int four = table.getFontMetrics(table.getFont()).stringWidth("9999");
             assertTrue(table.getColumnModel().getColumn(0).getPreferredWidth() > four, "1,000 cases and more");
-            assertTrue(table.getColumnModel().getColumn(2).getMinWidth() > table.getFontMetrics(table.getFont()).stringWidth("Rule broken"));
+            assertTrue(table.getColumnModel().getColumn(2).getMinWidth() > table.getFontMetrics(table.getFont()).stringWidth("OK · allowed"));
             assertTrue(table.getRowHeight() > table.getFontMetrics(table.getFont()).getHeight());
 
             JButton save = ScenariosPanelTest.find(view, JButton.class, button -> "Save report…".equals(button.getText()));

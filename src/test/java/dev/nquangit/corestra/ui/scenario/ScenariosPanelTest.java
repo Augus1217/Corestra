@@ -216,6 +216,40 @@ class ScenariosPanelTest {
         panel.close();
     }
 
+    /** Marks of single cases are kept with the test and judge the rows on screen at once; several cases run again in one run. */
+    @Test
+    void findingsAreAllowedAndSeveralCasesRunAgain() throws Exception {
+        Scenario three = calling("one", "One").withRun(List.of(Scenario.Block.vary("n", "1, 2, 3", List.of(Scenario.Block.call("act", Scenario.Who.OTHER, Map.of())))));
+        new ScenarioFolder(folder).save(null, three, false);
+        var step = new dev.nquangit.corestra.flow.FlowStep("s1", "Act", true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "example.test", 443, "/", List.of(), ""),
+                List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("f", "Act", "", true, List.of(step), null, null, null);
+        MemoryProject project = new MemoryProject();
+        project.put("one", readyToRun());
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.of(new ProjectFunction("fn", "Act", "f", Map.of(), Map.of())), id -> Optional.of(flow));
+        FlowCaller caller = (sent, profile, variables) -> new FlowCaller.Called(List.of(new dev.nquangit.corestra.flow.execution.StepExecutionRecord("s1", "POST / HTTP/1.1\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n", 200, true, "", 1, 1, Map.of(),
+                dev.nquangit.corestra.flow.execution.ExecutionFailureType.NONE)), Map.of(), "");
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> ref.set(new ScenariosPanel(project, planner, new ScenarioRunner(planner, caller),
+                new ScenarioFlows(() -> List.of(flow), List::of, List::of), () -> List.of(new ScenariosPanel.Person("bob", "Bob")), () -> folder, ignored -> { }, null)));
+        ScenariosPanel panel = ref.get();
+        until(() -> panel.libraryLoaded() && panel.testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(panel.testsPage.rows()));
+        until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
+        java.util.function.Supplier<String> says = () -> panel.testsPage.rows().getFirst().pill().text();
+        until(() -> "3 to check".equals(says.get()));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.allow(panel.testsPage.results.rows(), "Bob is staff"));
+        until(() -> "OK, 3 allowed".equals(says.get()) && project.setup("one").allowed().size() == 3);
+        assertEquals(dev.nquangit.corestra.scenario.ScenarioResult.Verdict.CHECK, project.runs.get("one").rows().getFirst().verdict(), "stored as the run gave it");
+
+        SwingUtilities.invokeAndWait(() -> { panel.testsPage.results.table.setRowSelectionInterval(0, 1); panel.testsPage.results.runAgain(); });
+        until(() -> project.runs.get("one").rows().size() == 5 && !panel.testsPage.running());
+        assertEquals(List.of("Again: n = 1", "Again: n = 2"), project.runs.get("one").rows().subList(3, 5).stream().map(dev.nquangit.corestra.scenario.ScenarioResult::label).toList());
+        until(() -> "OK, 3 allowed".equals(says.get()));
+        SwingUtilities.invokeAndWait(() -> assertNotNull(find(panel.testsPage, javax.swing.JLabel.class, label -> label.getText() != null && label.getText().startsWith("Ran again · 2 of 2 cases · 2 requests · 0 broken, 0 to check, 2 allowed"))));
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
     /** What an earlier run found is never lost to a run that was stopped, or to Corestra being closed during one. */
     @Test
     void anUnfinishedRunKeepsTheEarlierRowsAndIsStoredWhenThePanelCloses() throws Exception {
