@@ -348,7 +348,7 @@ public final class ChooserPopup {
             List<Row> visible = shown.apply(level, search.getText());
             model.clear();
             model.addAll(visible); // one event: row by row, each one moved the selection and measured every row again
-            int first = best(visible, everywhere ? search.getText() : "");
+            int first = best(visible, search.getText());
             for (int i = 0; i < model.size() && first < 0; i++) if (model.get(i).header() == null) first = i;
             if (first >= 0) { list.setSelectedIndex(first); list.ensureIndexIsVisible(first == 1 ? 0 : first); } // with its header
             crumb.setText(path.isEmpty() ? "" : "‹ " + String.join(" / ", path));

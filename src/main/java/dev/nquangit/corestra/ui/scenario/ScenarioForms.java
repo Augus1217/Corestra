@@ -340,7 +340,9 @@ final class ScenarioForms {
             means.setVisible(!means.getText().isEmpty());
         };
         Pending entry = pending(name, typed -> {
-            if (typed.isBlank() || dev.nquangit.corestra.scenario.ScenarioPlanner.nameProblem(scenario.get(), block(path), typed.strip()).isEmpty()) actions.nameCall(path, typed.strip());
+            String problem = typed.isBlank() ? "" : dev.nquangit.corestra.scenario.ScenarioPlanner.nameProblem(scenario.get(), block(path), typed.strip());
+            if (problem.isEmpty()) actions.nameCall(path, typed.strip());
+            else dev.nquangit.corestra.ui.component.Toast.warn(name, problem + ", so it was not saved"); // the card may be gone by now
             say.accept(typed);
         });
         entry.pauses = false;

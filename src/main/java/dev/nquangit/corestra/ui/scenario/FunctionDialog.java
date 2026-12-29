@@ -293,7 +293,7 @@ final class FunctionDialog {
                     javax.swing.SwingUtilities.invokeLater(() -> {
                         if (isCancelled()) return;
                         reading = false;
-                        show(read, narrowed);
+                        FormDialogs.keepUnchanged(shown, () -> show(read, narrowed));
                         if (broken != null) fail(broken);
                     });
                     return FunctionSlots.captured(selected, part); // may take seconds
@@ -381,8 +381,11 @@ final class FunctionDialog {
                 parameter.setName("leftOut " + value.variable());
                 parameter.addActionListener(event -> {
                     Row row = given(value);
-                    if (parameter.isSelected()) params.add(offered(value));
-                    else if (row != null && row.required) row.fit(List.of());
+                    if (parameter.isSelected()) {
+                        Row open = params.stream().filter(each -> each.choice() == null && each.name.equals(value.variable())).findFirst().orElse(null);
+                        if (open == null) params.add(offered(value));
+                        else { open.picked = ProjectFunction.Slot.variable(value.variable()); open.gone = open.cleared = false; }
+                    } else if (row != null && row.required) row.cleared = true;
                     else params.remove(row);
                     rebuildRows();
                     for (Component each : leftOut.getComponents()) if (parameter.getName().equals(each.getName())) each.requestFocusInWindow(); // it was built again
@@ -503,6 +506,8 @@ final class FunctionDialog {
             ProjectFunction.Slot picked;
             /** Its place is not among the chosen steps, so nothing is chosen until the user does; no other place of the same name instead. */
             boolean gone;
+            /** The user took its place away. */
+            boolean cleared;
             /** Its place when it last had one. */
             String place;
             /** Added for a value of a step that is left out. */
@@ -535,20 +540,21 @@ final class FunctionDialog {
                 nameLabel.setPreferredSize(new Dimension(Math.min(widest, metrics.charWidth('n') * 32) + 2, nameLabel.getPreferredSize().height));
                 combo = new JComboBox<>(new DefaultComboBoxModel<>(options.toArray(FunctionSlots.Choice[]::new)));
                 combo.setRenderer(new ChoiceRenderer());
+                options.stream().max(java.util.Comparator.comparingInt(choice -> choice.label().length() + choice.preview().length())).ifPresent(combo::setPrototypeDisplayValue); // else it measures every option
                 FunctionSlots.Choice best = stored == null ? FunctionSlots.best(options, name)
                         : options.stream().filter(choice -> choice.slot().equals(stored)).findFirst().orElse(null);
                 FunctionSlots.Choice kept = picked == null ? null : options.stream().filter(choice -> choice.slot().equals(picked)).findFirst().orElse(null);
                 if (kept != null) best = kept;
-                if (gone) best = null;
+                if (gone || cleared) best = null;
                 combo.setSelectedItem(best);
-                preview = new WrappedText(best != null ? best.preview() : !options.isEmpty() ? gone || stored != null ? "Not connected: its place is in a step that is off, deleted or left out" : "Not connected"
+                preview = new WrappedText(best != null ? best.preview() : !options.isEmpty() ? !cleared && (gone || stored != null) ? "Not connected: its place is in a step that is off, deleted or left out" : "Not connected"
                         : owner == returns ? "Nothing to choose from: the flow has no saved response and extracts no variable. Run it once, or add an extract rule."
                         : "Nothing to choose from: the flow has no field or variable to fill in.", 200);
                 preview.setForeground(best == null ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
                 combo.addActionListener(event -> {
                     FunctionSlots.Choice choice = choice();
                     picked = choice == null ? null : choice.slot();
-                    gone = false;
+                    gone = cleared = false;
                     preview.setText(choice == null ? "Not connected" : choice.preview());
                     preview.setForeground(choice == null ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
                     showNeeds();

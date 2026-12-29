@@ -61,6 +61,27 @@ class FormDialogsCloseTest {
     }
 
     @Test
+    void aFormStartsInItsFirstFieldNotOnOk() throws Exception {
+        CompletableFuture<Boolean> result = show(form);
+        JDialog dialog = dialog(1);
+        for (long until = System.nanoTime() + 5_000_000_000L; dialog.getFocusOwner() != name && System.nanoTime() < until; ) Thread.sleep(20);
+        Component focus = dialog.getFocusOwner();
+        x(dialog);
+        assertSame(name, focus);
+        assertFalse(result.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void whatIsReadAfterTheFormOpenedIsNoEdit() {
+        form.putClientProperty("corestra.form.openedWith", FormDialogs.inputs(form));
+        FormDialogs.keepUnchanged(form, () -> name.setText("read"));
+        assertFalse(FormDialogs.changed(form));
+        name.setText("typed");
+        FormDialogs.keepUnchanged(form, () -> kind.setSelectedIndex(1));
+        assertTrue(FormDialogs.changed(form));
+    }
+
+    @Test
     void everyKindOfEditIsAskedAbout() throws Exception {
         List<Runnable> edits = List.of(() -> name.setText("new"), flag::doClick, () -> kind.setSelectedIndex(1),
                 () -> ((JSpinner.DefaultEditor) count.getEditor()).getTextField().setText("12"),

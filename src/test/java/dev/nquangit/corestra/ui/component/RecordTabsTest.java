@@ -40,6 +40,19 @@ class RecordTabsTest {
     }
 
     @Test
+    void tabsWiderThanTheStripLeaveRoomForTheScrollBar() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            RecordTabs tabs = tabs(new ArrayList<>());
+            int height = tabs.getPreferredSize().height;
+            for (int width : new int[]{2000, 60}) {
+                tabs.setSize(width, height);
+                tabs.doLayout();
+                assertEquals(width == 60, tabs.getPreferredSize().height > height, "width " + width);
+            }
+        });
+    }
+
+    @Test
     void userActionsGoToCallbacksAndSelectionStaysWithTheOwner() throws Exception {
         List<String> events = new ArrayList<>();
         SwingUtilities.invokeAndWait(() -> {

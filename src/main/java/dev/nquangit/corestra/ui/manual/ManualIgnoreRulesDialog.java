@@ -63,6 +63,7 @@ public final class ManualIgnoreRulesDialog {
         try {
             Rule added = rule.get().validated();
             List<Rule> next = new ArrayList<>(read.get());
+            if (next.contains(added)) { Toast.show(anchor, "Already ignored in " + where + ": " + added.pattern()); return; }
             next.add(added);
             write.accept(next);
             undo.offer(anchor, "Ignored in " + where + ": " + added.pattern(), () -> {
@@ -73,15 +74,19 @@ public final class ManualIgnoreRulesDialog {
         } catch (RuntimeException failed) { Toast.error(anchor, "Not ignored: " + failed.getMessage()); }
     }
 
-    /** Lists what the ignore rules left out of a comparison; nothing can be changed here. */
-    public static void showLeftOut(Component parent, String title, ResponseDiff.Result diff, String left, String right) {
+    /**
+     * Lists what the ignore rules left out of a comparison; nothing can be changed here.
+     *
+     * @param notListed why nothing may be found although something was left out; null = no such reason
+     */
+    public static void showLeftOut(Component parent, String title, ResponseDiff.Result diff, String left, String right, String notListed) {
         DefaultTableModel model = new DefaultTableModel(new Object[]{"Field", left, right, "Ignored by"}, 0) {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
         if (diff.bodyBy() != null) model.addRow(new Object[]{"Body", diff.refSize() + " bytes", diff.otherSize() + " bytes", by(diff.bodyBy())});
         for (ResponseDiff.Field field : diff.fields()) if (field.ignored() && field.change() != ResponseDiff.Change.SAME)
             model.addRow(new Object[]{field.path(), field.ref() == null ? "—" : field.ref(), field.other() == null ? "—" : field.other(), by(field.by())});
-        JTable table = EmptyHint.table(model, "No field is ignored any more: the rules changed.");
+        JTable table = EmptyHint.table(model, notListed != null ? notListed : diff.truncated() ? "Only the first " + ResponseDiff.MAX_FIELDS + " fields can be listed, and none of them is ignored." : "No field is ignored any more: the rules changed.");
         fullTextInTooltip(table);
         RowActions.on(table).copy("Copy field", row -> String.valueOf(model.getValueAt(row, 0)))
                 .copyValue("Copy value of " + right, row -> String.valueOf(model.getValueAt(row, 2))).install();

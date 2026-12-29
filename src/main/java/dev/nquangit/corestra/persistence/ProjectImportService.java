@@ -507,6 +507,9 @@ public final class ProjectImportService {
         return out;
     }
 
+    private static final Set<String> IGNORE_LISTS = Set.of(dev.nquangit.corestra.access.evaluate.OwnerDiff.STORAGE_KEY,
+            dev.nquangit.corestra.http.diff.IgnoredEverywhere.STORAGE_KEY, dev.nquangit.corestra.manual.ManualIgnoreRules.STORAGE_KEY);
+
     /**
      * Merge of the extra documents: each document's list merges item by item (by id, else by equal content), so a
      * local retest baseline or ignore rule is never dropped because the file has the same document.
@@ -517,6 +520,10 @@ public final class ProjectImportService {
         file.properties().forEach(entry -> {
             JsonNode mine = out.get(entry.getKey());
             JsonNode theirs = entry.getValue();
+            if (IGNORE_LISTS.contains(entry.getKey()) ? !dev.nquangit.corestra.http.diff.DiffIgnoreRules.readable(theirs) : mine != null && mine.getNodeType() != theirs.getNodeType()) {
+                counter.notes.add("Warning: " + entry.getKey() + " in the file cannot be read by this version, so it is not imported. Yours stays as it is.");
+                return;
+            }
             if (mine != null && mine.isArray() && theirs.isArray()) {
                 Map<String, JsonNode> items = new LinkedHashMap<>();
                 mine.forEach(item -> items.put(itemKey(item), item));

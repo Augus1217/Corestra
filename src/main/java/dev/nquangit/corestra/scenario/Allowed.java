@@ -3,6 +3,7 @@ package dev.nquangit.corestra.scenario;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -32,6 +33,8 @@ public record Allowed(String key, List<String> what, String seen, String reason)
     public static boolean is(ScenarioResult judged) { return judged.verdict() == ScenarioResult.Verdict.OK && !judged.reasons().isEmpty() && judged.reasons().getFirst().startsWith(BY_YOU); }
 
     public static String key(ScenarioResult row) { return ScenarioSetup.refusalKey(row.cell(), ScenarioRun.label(row)); }
+
+    public static Map<String, List<Allowed>> byKey(List<Allowed> all) { return all.stream().collect(Collectors.groupingBy(Allowed::key)); }
 
     /** The entry that allows what this case found, if any. */
     public static Optional<Allowed> of(ScenarioResult row, List<Allowed> all) {

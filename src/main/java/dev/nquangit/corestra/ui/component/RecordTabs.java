@@ -67,7 +67,16 @@ public final class RecordTabs extends JPanel {
         row.setOpaque(false);
         row.setBorder(BorderFactory.createEmptyBorder(RecordStrip.TOP, 8, 0, 8));
         JScrollPane scroll = new JScrollPane(row, ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER,
-                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED) {
+            @Override public java.awt.Dimension getPreferredSize() { // room for the bar, or it covers the lower edge of the tabs
+                java.awt.Dimension size = super.getPreferredSize();
+                if (getWidth() > 0 && row.getPreferredSize().width > getWidth()) size.height += getHorizontalScrollBar().getPreferredSize().height;
+                return size;
+            }
+        };
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent event) { scroll.revalidate(); }
+        });
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.setOpaque(false);
         scroll.getViewport().setOpaque(false); // the tray of this panel shows through

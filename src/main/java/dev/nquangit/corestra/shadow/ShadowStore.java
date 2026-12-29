@@ -243,6 +243,9 @@ public final class ShadowStore {
         return raw.length - bodyStart > BODY_CAP ? Arrays.copyOf(raw, bodyStart + BODY_CAP) : raw;
     }
 
+    /** Whether only the beginning of a kept body is there. */
+    public static boolean cut(byte[] kept) { return bodyLength(kept) >= BODY_CAP; }
+
     static int status(byte[] response) {
         if (response == null) return 0;
         String head = new String(response, 0, Math.min(response.length, 64), StandardCharsets.ISO_8859_1);

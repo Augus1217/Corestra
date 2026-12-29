@@ -200,6 +200,7 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
             totpHotkey.close();
             totpHotkey = null;
         }
+        if (quickAlone != null) quickAlone.stop();
         if (quickHotkey != null) {
             quickHotkey.close();
             quickHotkey = null;

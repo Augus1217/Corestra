@@ -85,6 +85,9 @@ class IgnoredEverywhereTest {
             assertTrue(after.stream().filter(f -> f.path().equals(field.path())).allMatch(ResponseDiff.Field::ignored), field.path() + " by " + rule);
         }
         assertEquals("$.items[*].ts", DiffIgnoreRules.forPath("$.items[id=7].ts").pattern());
+        assertEquals("$.a[*]['items[0]']", DiffIgnoreRules.forPath("$.a[3]['items[0]']").pattern(), "brackets of a key are no element");
+        assertEquals("$['[id=3]'].x", DiffIgnoreRules.forPath("$['[id=3]'].x").pattern());
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> new Rule(Where.BODY_REGEX, "(a", false).validated()).getMessage().contains("“(a” is no valid regex"));
         assertThrows(IllegalArgumentException.class, () -> DiffIgnoreRules.forPath("$"));
     }
 

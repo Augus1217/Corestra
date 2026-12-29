@@ -684,7 +684,7 @@ final class TestsPage extends JPanel {
         changeSetup(changed);
         judgeAgain();
         Toast.show(this, UiPalette.Tone.INFO, (on ? "From now on accepting this breaks a rule" : "Accepting this no longer breaks a rule") + (setup.allowed().size() < allowed ? ". It is not allowed any more" : ""),
-                rows.size() == 1 ? "Run this case again" : "Run them again", results::runAgain);
+                rows.size() == 1 ? "Run this case again" : "Run them again", () -> runAgain(rows.stream().map(ScenarioRun::label).distinct().toList()));
     }
     private static final String WAIT = "Wait for this test, or stop it first";
 
@@ -700,14 +700,14 @@ final class TestsPage extends JPanel {
         List<Allowed> next = new ArrayList<>(setup.allowed());
         for (ScenarioResult row : rows) if (Allowed.of(row, next).isEmpty()) next.add(Allowed.of(row, reason)); // other values of the same change may have found the same
         judgeWith(setup.withAllowed(next).withMustRefuse(setup.mustRefuse().stream().filter(key -> !keys.contains(key)).toList()),
-                rows.size() == 1 ? "Allowed in this test. Another finding of this case is still reported" : "Allowed in this test: " + rows.size() + " findings. Other findings of these cases are still reported");
+                rows.size() == 1 ? "Allowed in this test: “" + ChooserPopup.clip(ScenarioRun.label(rows.getFirst()), 60) + "”. Another finding of this case is still reported" : "Allowed in this test: " + rows.size() + " findings. Other findings of these cases are still reported");
     }
 
     private void noLongerAllowed(List<ScenarioResult> rows) {
         if (running) { Toast.warn(this, WAIT); return; }
         List<Allowed> next = new ArrayList<>(setup.allowed());
         for (ScenarioResult row : rows) Allowed.of(row, next).ifPresentOrElse(next::remove, () -> next.removeIf(each -> each.key().equals(Allowed.key(row))));
-        judgeWith(setup.withAllowed(next), "No longer allowed in this test");
+        judgeWith(setup.withAllowed(next), "No longer allowed in this test: " + (rows.size() == 1 ? "“" + ChooserPopup.clip(ScenarioRun.label(rows.getFirst()), 60) + "”" : rows.size() + " cases"));
     }
 
     /** Makes a new manual flow of a case, with the scenario and settings as they are now. */
@@ -735,9 +735,16 @@ final class TestsPage extends JPanel {
         judgeAgain();
         Toast.show(this, UiPalette.Tone.INFO, said, "Undo", () -> {
             if (running || test == null || !test.id().equals(id)) { Toast.warn(this, "Open that test again to change what is allowed"); return; }
-            changeSetup(setup.withAllowed(old.allowed()).withMustRefuse(old.mustRefuse()));
+            changeSetup(setup.withAllowed(undone(old.allowed(), next.allowed(), setup.allowed())).withMustRefuse(undone(old.mustRefuse(), next.mustRefuse(), setup.mustRefuse()))); // what was said since stays
             judgeAgain();
         });
+    }
+
+    /** {@code now} without the step from {@code before} to {@code after}. */
+    static <T> List<T> undone(List<T> before, List<T> after, List<T> now) {
+        Set<T> added = new java.util.HashSet<>(after), back = new java.util.LinkedHashSet<>(before);
+        before.forEach(added::remove); after.forEach(back::remove); now.forEach(back::remove);
+        return java.util.stream.Stream.concat(now.stream().filter(each -> !added.contains(each)), back.stream()).toList();
     }
 
     private void judgeAgain() {
@@ -873,7 +880,7 @@ final class TestsPage extends JPanel {
                 used + (used == 1 ? " function" : " functions"), ChooserPopup.clip(values, 2 * longest), setup.before().isBlank() ? "" : ChooserPopup.clip(String.valueOf(before.getSelectedItem()), longest) + " runs before each case", limits).filter(part -> !part.isBlank()).toList();
     }
 
-    private String flowOf(ScenarioSetup.Passed passed) { return project.function(passed.functionId()).flatMap(function -> flows.resolve(function.flowId())).map(flows::label).orElse("deleted"); }
+    private String flowOf(ScenarioSetup.Passed passed) { return project.function(passed.functionId()).flatMap(function -> flows.resolve(function.flowId()).map(flow -> flows.label(flow) + function.part(flow))).orElse("deleted"); }
 
     private List<JTextField> limitFields() { return List.of(maxRequests, maxDeciding, waitMillis); }
 
@@ -940,12 +947,12 @@ final class TestsPage extends JPanel {
         FlowDefinition flow = bound == null ? null : byId.get(bound.flowId());
         JPanel content = ScenariosPanel.wrap();
         boolean gone = bound == null && passed != null && passed.functionId() != null && !passed.functionId().isBlank();
-        JButton button = StyledButton.neutral(gone ? "Deleted function  ▾" : bound != null ? ChooserPopup.clip(flow == null ? bound.name() + " (flow deleted)" : chosen(fn, passed, bound, flow), 90) + "  ▾"
+        JButton button = StyledButton.neutral(gone ? "Deleted function  ▾" : bound != null ? ChooserPopup.clip(flow == null ? bound.name() + " (flow deleted)" : chosen(fn, passed, bound, flow, 48), 90) + "  ▾"
                 : fn.optional() ? "Not used  ▾" : (fn.params().isEmpty() && fn.returns().isEmpty() ? "Choose a flow…" : "Choose a flow and its values…") + "  ▾");
         List<String> open = flow == null ? List.of() : java.util.stream.Stream.concat(fn.params().stream().filter(name -> !bound.params().containsKey(passed.name(name))),
                 fn.returns().stream().filter(name -> !bound.returns().containsKey(passed.name(name)))).toList();
         if (!open.isEmpty() || flow == null && !(bound == null && fn.optional() && !gone)) button.setIcon(new ScenariosPanel.ToneDot(UiPalette.Tone.WARN));
-        button.setToolTipText(Tooltips.text(String.join("\n", java.util.stream.Stream.of(fn.signature(), fn.about(), flow == null ? "" : places(fn, passed, bound, flow)).filter(line -> !line.isBlank()).toList())));
+        button.setToolTipText(Tooltips.text(String.join("\n", java.util.stream.Stream.of(fn.signature(), fn.about(), flow == null ? "" : flows.label(flow) + bound.part(flow), flow == null ? "" : places(fn, passed, bound, flow)).filter(line -> !line.isBlank()).toList())));
         button.addActionListener(event -> chooseFunction(button, fn, bound));
         content.add(button);
         setupControls.add(button);
@@ -968,7 +975,7 @@ final class TestsPage extends JPanel {
         FlowFit.Known known = bound == null ? fit.suggestions(fn).stream().findFirst().orElse(null) : null;
         if (known != null) {
             FlowDefinition its = byId.get(known.function().flowId());
-            JButton take = StyledButton.neutral("Use " + ChooserPopup.clip(chosen(fn, known.passed(), known.function(), its), 60));
+            JButton take = StyledButton.neutral("Use " + ChooserPopup.clip(chosen(fn, known.passed(), known.function(), its, 30), 60));
             take.addActionListener(event -> choose(fn, known.function(), known.passed()));
             content.add(take);
             setupControls.add(take);
@@ -979,9 +986,9 @@ final class TestsPage extends JPanel {
         return ScenariosPanel.row(ChooserPopup.clip(fn.name(), 24), content);
     }
 
-    /** "available of Bank accounts", or "Bank transfer · amount". */
-    private String chosen(Scenario.Fn fn, ScenarioSetup.Passed passed, ProjectFunction function, FlowDefinition flow) {
-        String name = flows.label(flow) + function.part(flow);
+    /** "available of Bank accounts", or "Bank transfer · amount"; a flow name longer than {@code longest} is cut, so the part of the flow stays in sight. */
+    private String chosen(Scenario.Fn fn, ScenarioSetup.Passed passed, ProjectFunction function, FlowDefinition flow, int longest) {
+        String name = ChooserPopup.clip(flows.label(flow), longest) + function.part(flow);
         String reads = String.join(", ", fn.returns().stream().map(result -> function.returns().get(passed.name(result))).filter(Objects::nonNull).map(slot -> last(slot.selector())).toList());
         String takes = String.join(", ", fn.params().stream().map(param -> function.params().get(passed.name(param))).filter(Objects::nonNull).map(slot -> last(slot.selector())
                 + (slot.isVariable() || flow.steps().size() < 2 ? "" : " in " + stepName(slot, flow))).toList());
@@ -1139,7 +1146,7 @@ final class TestsPage extends JPanel {
         List<ProjectFunction> functions = project.functions();
         List<FlowDefinition> all = safeFlows();
         List<ChooserPopup.Option> options = new ArrayList<>();
-        for (FlowFit.Known known : fit().suggestions(required)) if (known.tests() > 0) options.add(new ChooserPopup.Option(chosen(required, known.passed(), known.function(), flows.resolve(known.function().flowId()).orElseThrow()),
+        for (FlowFit.Known known : fit().suggestions(required)) if (known.tests() > 0) options.add(new ChooserPopup.Option(chosen(required, known.passed(), known.function(), flows.resolve(known.function().flowId()).orElseThrow(), 200),
                 known.tests() == 1 ? "in 1 test" : "in " + known.tests() + " tests", false, false, () -> choose(required, known.function(), known.passed())).inGroup("As in other tests"));
         List<String> labels = UniqueLabels.of(all.stream().map(flows::label).toList());
         for (int i = 0; i < all.size(); i++) {

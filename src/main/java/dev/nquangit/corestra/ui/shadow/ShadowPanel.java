@@ -286,12 +286,13 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         ShadowStore.Row row = selected();
         if (row == null || detailActor.getSelectedIndex() < 0) return;
         ShadowStore.Result result = new ArrayList<>(row.results().values()).get(detailActor.getSelectedIndex());
+        boolean cut = ShadowStore.cut(row.original().response()) || ShadowStore.cut(result.message().response());
         new SwingWorker<ResponseDiff.Result, Void>() {
             @Override protected ResponseDiff.Result doInBackground() {
                 return ResponseDiff.diff(RawHttpMessage.parse(row.original().response()), RawHttpMessage.parse(result.message().response()), engine.rules());
             }
             @Override protected void done() {
-                try { ManualIgnoreRulesDialog.showLeftOut(ShadowPanel.this, "Shadow · Ignored fields", get(), "Original", result.actorName()); }
+                try { ManualIgnoreRulesDialog.showLeftOut(ShadowPanel.this, "Shadow · Ignored fields", get(), "Original", result.actorName(), cut ? "The answers were compared whole when they arrived. Only the first " + ShadowStore.BODY_CAP / 1024 + " KB of each were kept, so their fields cannot be listed." : null); }
                 catch (Exception failed) { Toast.error(ShadowPanel.this, "The answers could not be compared: " + failed.getMessage()); }
             }
         }.execute();

@@ -83,6 +83,25 @@ class FunctionDialogPartTest {
         assertEquals("Nothing gives cartId a value: tick it, or set a default in the Flow settings.", onEdt(editor.problem::getText));
     }
 
+    @Test void aValueTheScenarioAsksForCanBeTakenAwayAndGivenBack() throws Exception {
+        ProjectFunction part = new ProjectFunction("p", "Pay", "f", Map.of("cartId", ProjectFunction.Slot.variable("cartId")), Map.of()).withSteps("coupon", "pay");
+        for (ProjectFunction function : Arrays.asList(part, null)) {
+            FunctionDialog.Editor editor = onEdt(() -> new FunctionDialog.Editor(function, new dev.nquangit.corestra.scenario.Scenario.Fn("pay", List.of("cartId"), List.of(), ""), List.of(SHOP), new ScenarioFlows(() -> List.of(SHOP), List::of, List::of)));
+            settle(editor);
+            if (function == null) choose(editor, 1, 2);
+            assertTrue(onEdt(() -> tick(editor).isSelected()));
+            onEdt(() -> { tick(editor).doClick(); return null; });
+            assertFalse(onEdt(() -> tick(editor).isSelected()));
+            assertEquals("Connect parameter “cartId”.", onEdt(editor::problem));
+            assertEquals("Not connected", onEdt(() -> editor.params.getFirst().preview.getText()));
+            onEdt(() -> { tick(editor).doClick(); return null; });
+            assertTrue(onEdt(() -> tick(editor).isSelected()));
+            assertEquals(1, editor.params.size());
+            assertNull(onEdt(editor::problem));
+            assertEquals(ProjectFunction.Slot.variable("cartId"), onEdt(() -> editor.value().params().get("cartId")));
+        }
+    }
+
     @Test void choicesThatDoNotFitAreNamedAndTheOthersStay() throws Exception {
         ProjectFunction.Slot coupon = new ProjectFunction.Slot("coupon", "JSON", "couponAmount"), pay = new ProjectFunction.Slot("pay", "JSON", "payAmount");
         FunctionDialog.Editor probe = open(null);

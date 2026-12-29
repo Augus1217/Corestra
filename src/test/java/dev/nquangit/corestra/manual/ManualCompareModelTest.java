@@ -278,7 +278,7 @@ class ManualCompareModelTest {
         var rule = new ManualIgnoreRules.Rule(ManualIgnoreRules.Where.HEADER, "X-Trace", false);
         ManualIgnoreRules.save(stored, List.of(ManualIgnoreRules.BUILT_IN.getFirst(), rule));
         assertEquals(List.of(rule), ManualIgnoreRules.load(stored), "built-ins are never stored");
-        assertThrows(java.util.regex.PatternSyntaxException.class, () -> ManualIgnoreRules.save(stored,
+        assertThrows(IllegalArgumentException.class, () -> ManualIgnoreRules.save(stored,
                 List.of(new ManualIgnoreRules.Rule(ManualIgnoreRules.Where.BODY_REGEX, "(", false))));
         assertEquals(List.of(rule), ManualIgnoreRules.load(stored), "a rejected save keeps the stored rules");
         assertTrue(new ManualIgnoreRules(ManualIgnoreRules.load(stored)).headerRule("x-trace") >= 0);

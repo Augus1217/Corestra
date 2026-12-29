@@ -116,7 +116,7 @@ public final class JsonPathSelector {
         }
         try {
             LastBody last = lastBody.get();
-            if (last == null || last.body != body) lastBody = new WeakReference<>(last = new LastBody(body, MAPPER.readTree(body)));
+            if (last == null || last.body != body) lastBody = new WeakReference<>(last = new LastBody(body, parsed(body)));
             List<String> known = last.values.get(path);
             if (known != null) return known;
             List<String> values = select(last.root, path).stream().map(JsonPathSelector::comparableText).toList();
@@ -125,6 +125,11 @@ public final class JsonPathSelector {
         } catch (Exception notJson) {
             return List.of();
         }
+    }
+
+    /** Null when it is no JSON, which is remembered too. */
+    private static JsonNode parsed(String body) {
+        try { return MAPPER.readTree(body); } catch (Exception notJson) { return null; }
     }
 
     /** The body read last: every profile and trigger asks about the same request. Two threads at once only parse again. */

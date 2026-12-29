@@ -193,6 +193,28 @@ class ChooserPopupTest {
     }
 
     @Test
+    void typingANameStartsOnThatRowNotOnOneWhoseDetailHasTheNumber() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        JFrame[] frame = new JFrame[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                frame[0] = new JFrame();
+                frame[0].setSize(900, 700);
+                frame[0].setVisible(true);
+                assertTrue(ChooserPopup.show(frame[0].getRootPane(), "Flow", "", List.of(new ChooserPopup.Option("Order 0", "1 step", false, false, () -> { }), new ChooserPopup.Option("Order 1", "2 steps", false, false, () -> { }))));
+                JPopupMenu popup = (JPopupMenu) MenuSelectionManager.defaultManager().getSelectedPath()[0];
+                find(popup, JTextField.class).setText("order 1");
+                assertEquals("Order 1", ((ChooserPopup.Row) find(popup, JList.class).getSelectedValue()).option().label());
+            });
+        } finally {
+            SwingUtilities.invokeAndWait(() -> {
+                MenuSelectionManager.defaultManager().clearSelectedPath();
+                if (frame[0] != null) frame[0].dispose();
+            });
+        }
+    }
+
+    @Test
     void aLongDetailNeverCutsTheName() throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         JFrame[] frame = new JFrame[1];

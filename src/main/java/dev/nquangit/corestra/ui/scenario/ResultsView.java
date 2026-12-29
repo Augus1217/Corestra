@@ -130,7 +130,17 @@ final class ResultsView extends JPanel {
 
     /** As the user judges them: what is allowed is OK. */
     List<ScenarioResult> judged() { return all.stream().map(this::judged).toList(); }
-    private ScenarioResult judged(ScenarioResult row) { return Allowed.judged(row, host.setup().allowed()); }
+    private ScenarioResult judged(ScenarioResult row) { return Allowed.judged(row, allowedFor(row)); }
+
+    private List<Allowed> indexed = List.of();
+    private Map<String, List<Allowed>> allowedByKey = Map.of();
+    /** What the user allowed for this case: thousands of rows ask on every change. */
+    private List<Allowed> allowedFor(ScenarioResult row) {
+        List<Allowed> now = host.setup().allowed();
+        if (now.isEmpty()) return now;
+        if (now != indexed) { indexed = now; allowedByKey = Allowed.byKey(now); }
+        return allowedByKey.getOrDefault(Allowed.key(row), List.of());
+    }
 
     /** What the user says about single cases has changed. */
     void judgeAgain() {
@@ -211,7 +221,7 @@ final class ResultsView extends JPanel {
 
     /** Cases whose result is not the one known before this run. */
     long changed() { return all.stream().filter(this::isChanged).count(); }
-    private boolean isChanged(ScenarioResult row) { return was(row) != null || Allowed.differs(row, host.setup().allowed()); }
+    private boolean isChanged(ScenarioResult row) { return was(row) != null || Allowed.differs(row, allowedFor(row)); }
 
     /** The earlier verdict of the case when it was another one, else null; a row this run did not reach has nothing to compare. */
     private ScenarioResult.Verdict was(ScenarioResult row) {
@@ -523,8 +533,8 @@ final class ResultsView extends JPanel {
     /** Those of them that change something: what the normal run does is what the others are compared with. */
     private List<ScenarioResult> changes() { return selection().stream().filter(row -> !label(row).endsWith(ScenarioRunner.NORMAL)).toList(); }
     private boolean mustRefuse() { return !changes().isEmpty() && changes().stream().allMatch(row -> host.setup().mustRefuse().contains(Allowed.key(row))); }
-    private List<ScenarioResult> notAllowed() { return selection().stream().filter(row -> finding(row) && Allowed.of(row, host.setup().allowed()).isEmpty()).toList(); }
-    private List<ScenarioResult> allowed() { return selection().stream().filter(row -> host.setup().allowed().stream().anyMatch(each -> each.key().equals(Allowed.key(row)))).toList(); }
+    private List<ScenarioResult> notAllowed() { return selection().stream().filter(row -> finding(row) && Allowed.of(row, allowedFor(row)).isEmpty()).toList(); }
+    private List<ScenarioResult> allowed() { return selection().stream().filter(row -> !allowedFor(row).isEmpty()).toList(); }
     private static boolean finding(ScenarioResult row) { return row.verdict() == ScenarioResult.Verdict.PROVEN || row.verdict() == ScenarioResult.Verdict.CHECK; }
     private String onlyOne() { return table.getSelectedRowCount() > 1 ? "one case at a time" : null; }
     private static String several(List<ScenarioResult> rows, String one, String many) { return rows.size() == 1 ? one : String.format(many, rows.size()); }

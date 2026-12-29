@@ -55,7 +55,10 @@ public class DiffIgnoreRules {
         /** Throws IllegalArgumentException for an empty pattern or an invalid regex. */
         public Rule validated() {
             if (pattern.isEmpty()) throw new IllegalArgumentException("Pattern is required");
-            if (where == Where.JSON_KEY || where == Where.BODY_REGEX) Pattern.compile(pattern);
+            if (where == Where.JSON_KEY || where == Where.BODY_REGEX) {
+                try { Pattern.compile(pattern); }
+                catch (java.util.regex.PatternSyntaxException invalid) { throw new IllegalArgumentException("“" + pattern + "” is no valid regex: " + invalid.getDescription()); } // the rule may be another one than the user is adding
+            }
             if (where == Where.JSON_PATH && !pattern.startsWith("$")) throw new IllegalArgumentException("A JSON path starts with $, e.g. $.meta.serverTime");
             if (where == Where.JSON_PATH) JsonPathSelector.validate(pattern).ifPresent(error -> { throw new IllegalArgumentException(error); });
             return this;
@@ -107,13 +110,16 @@ public class DiffIgnoreRules {
     /** The shared rules without the built-ins, for a view that otherwise shows every change (Watch). */
     public static DiffIgnoreRules onlyEverywhere(List<Rule> everywhereRules) { return new DiffIgnoreRules(List.of(), List.of(), everywhereRules); }
 
+    /** An element of a list, or a quoted key, whose own brackets are no element. */
+    private static final Pattern ELEMENT = Pattern.compile("\\['(?:[^'\\\\]|\\\\.)*']|\\[(?:\\d+|[^'\\]][^\\]]*=[^\\]]*)]");
+
     /**
      * The rule for a field of a {@link ResponseDiff}: the same field in every element of a list ({@code [3]} and
      * {@code [id=7]} become {@code [*]}). Throws IllegalArgumentException when no rule can name it.
      */
     public static Rule forPath(String path) {
         if (path.equals("$")) throw new IllegalArgumentException("This is the whole body, not a field");
-        return new Rule(Where.JSON_PATH, path.replaceAll("\\[(?:\\d+|[^'\\]][^\\]]*=[^\\]]*)]", "[*]"), false).validated();
+        return new Rule(Where.JSON_PATH, ELEMENT.matcher(path).replaceAll(part -> part.group().startsWith("['") ? java.util.regex.Matcher.quoteReplacement(part.group()) : "[*]"), false).validated();
     }
 
     /** Every rule, built-ins first; hit-count arrays use these indices. */
@@ -217,6 +223,12 @@ public class DiffIgnoreRules {
             dev.nquangit.corestra.persistence.Quarantine.move(data, what, key, key + ".quarantine", raw, malformed);
             return List.of();
         }
+    }
+
+    /** Whether a stored document is a list of rules this version knows. */
+    public static boolean readable(JsonNode document) {
+        try { RawHttpMessage.JSON.convertValue(document, new TypeReference<List<Rule>>() { }); return true; }
+        catch (IllegalArgumentException unknown) { return false; }
     }
 
     /** Validates and saves user rules (built-ins are dropped); an empty list removes the key. */

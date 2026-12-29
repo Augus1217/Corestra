@@ -93,6 +93,12 @@ class ResultsViewTest {
         });
     }
 
+    @Test void undoTakesBackOnlyItsOwnStep() {
+        assertEquals(List.of("a", "c"), TestsPage.undone(List.of("a"), List.of("a", "b"), List.of("a", "b", "c")));
+        assertEquals(List.of("c", "a"), TestsPage.undone(List.of("a"), List.of(), List.of("c")));
+        assertEquals(List.of("a"), TestsPage.undone(List.of("a"), List.of("a", "b"), List.of("a")), "already gone");
+    }
+
     @Test void severalCasesAreActedOnTogether() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             Host host = new Host(); ResultsView view = view(host);
@@ -120,6 +126,23 @@ class ResultsViewTest {
             choose(view, 1);
             assertFalse(menu(view).contains("This must be refused"));
         });
+    }
+
+    @Test void aLongAnswerIsNotCalledTheSameWhenOnlyItsBeginningWasCompared() throws Exception {
+        String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n", fields = java.util.stream.IntStream.range(0, 2500).mapToObj(i -> "\"f" + i + "\":1").collect(java.util.stream.Collectors.joining(","));
+        java.util.function.Function<String, ScenarioResult.Sent> sent = role -> new ScenarioResult.Sent("1 Pay", "me", 200, "GET / HTTP/1.1\r\n\r\n", head + "{" + fields + ",\"role\":\"" + role + "\"}", "", false, "https://a.test", "", 1, 1, "", "pay");
+        ResultsView[] view = new ResultsView[1];
+        SwingUtilities.invokeAndWait(() -> {
+            view[0] = new ResultsView(null, new Host());
+            view[0].begin("Pay", "", Map.of());
+            view[0].add(List.of(new ScenarioResult(1, "Normal run", "", OK, List.of("ok"), List.of(), List.of(sent.apply("user")), 0), new ScenarioResult(2, "Skip A", "SKIP:a", CHECK, List.of("x"), List.of(), List.of(sent.apply("admin")), 0)));
+            choose(view[0], 2);
+            javax.swing.JTabbedPane tabs = ScenariosPanelTest.find(view[0], javax.swing.JTabbedPane.class, any -> any.indexOfTab("Vs normal run") >= 0);
+            tabs.setSelectedIndex(tabs.indexOfTab("Vs normal run"));
+        });
+        NormalDiffView diff = ScenariosPanelTest.find(view[0], NormalDiffView.class, any -> true);
+        ScenariosPanelTest.until(() -> !diff.caption.getText().equals("Comparing…"));
+        assertEquals("Case 1, “Normal run”, step 1 Pay: no difference in what was compared. Only the first 2000 fields were compared, not the rest", diff.caption.getText());
     }
 
     @Test void anAnswerIsComparedWithTheOneOfTheNormalRun() throws Exception {
