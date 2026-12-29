@@ -227,8 +227,11 @@ public final class ShadowStore {
         Marker byStatus = a / 100 == b / 100 ? Marker.SAME_STATUS : Marker.DIFFERENT;
         try {
             boolean same = a == b && ManualLaneMatrix.normalize(original, rules).bodyKey().equals(ManualLaneMatrix.normalize(replay, rules).bodyKey());
-            return new Compared(same ? Marker.SAME : byStatus,
-                    ResponseDiff.diff(RawHttpMessage.parse(original), RawHttpMessage.parse(replay), rules).leftOut(false).toString());
+            ResponseDiff.Result diff = ResponseDiff.diff(RawHttpMessage.parse(original), RawHttpMessage.parse(replay), rules);
+            String ignored = diff.leftOut(false).toString();
+            // Only the first fields are listed: the bytes differ and the rest may hold ignored ones, so "=" must not look like proof.
+            if (same && ignored.isEmpty() && diff.truncated() && !diff.bodiesIdentical()) ignored = "fields after the first " + ResponseDiff.MAX_FIELDS + " not listed";
+            return new Compared(same ? Marker.SAME : byStatus, ignored);
         } catch (RuntimeException unreadable) { // compare by status only
             return new Compared(byStatus, "");
         }

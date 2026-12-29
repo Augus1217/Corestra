@@ -35,6 +35,15 @@ class ShadowStoreTest {
     }
 
     @Test
+    void anIgnoredFieldBehindTheListedOnesStillMarksTheAnswer() {
+        String many = "{\"a\":[" + "1,".repeat(2_100) + "1],\"updatedAt\":";
+        byte[] mine = ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + many + "1}").getBytes(StandardCharsets.UTF_8);
+        byte[] theirs = ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + many + "2}").getBytes(StandardCharsets.UTF_8);
+        assertEquals(new ShadowStore.Compared(ShadowStore.Marker.SAME, "fields after the first 2000 not listed"), ShadowStore.compared(mine, theirs, ManualIgnoreRules.builtIn()));
+        assertEquals("", ShadowStore.compared(mine, mine, ManualIgnoreRules.builtIn()).ignored());
+    }
+
+    @Test
     void sameOnlyAfterIgnoreRulesIsMarkedAndComparedAgainWhenTheyChange() {
         ShadowStore store = new ShadowStore();
         byte[] original = response(200, "{\"id\":1,\"t\":1}"), answer = response(200, "{\"id\":1,\"t\":2}");

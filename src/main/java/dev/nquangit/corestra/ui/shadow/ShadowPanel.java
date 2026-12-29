@@ -26,6 +26,7 @@ import dev.nquangit.corestra.http.diff.RawHttpMessage;
 import dev.nquangit.corestra.http.diff.ResponseDiff;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.WrapLayout;
+import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.manual.ManualIgnoreRulesDialog;
 import dev.nquangit.corestra.ui.component.WrappedText;
 
@@ -213,10 +214,12 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
 
         detailActor.addActionListener(e -> showActorDetail());
         JPanel actorSide = new JPanel(new BorderLayout());
-        JPanel actorBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
-        actorBar.add(new JLabel("As"));
-        actorBar.add(detailActor);
-        actorBar.add(detailNote);
+        JPanel actorPick = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        actorPick.add(new JLabel("As"));
+        actorPick.add(detailActor);
+        JPanel actorBar = new JPanel(new BorderLayout()); // a long note is cut with "…" (tooltip), it never drops out of sight
+        actorBar.add(actorPick, BorderLayout.WEST);
+        actorBar.add(detailNote, BorderLayout.CENTER);
         detailIgnored.setName("shadowIgnored");
         detailIgnored.setToolTipText("List the fields that differ but do not count");
         detailIgnored.setVisible(false);
@@ -417,6 +420,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         detailReason.setVisible(reason != null);
         detailNote.setText(result == null ? " " : result.meaning() + (message != null && message.cut() ? " · body cut at 256 KB" : "")
                 + (result.answer().isEmpty() ? "" : " · " + result.answer()));
+        detailNote.setToolTipText(result == null ? null : Tooltips.text(detailNote.getText()));
         detailIgnored.setText(result == null ? "" : result.ignored());
         detailIgnored.setVisible(result != null && !result.ignored().isEmpty());
     }

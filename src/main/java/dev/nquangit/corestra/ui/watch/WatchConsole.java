@@ -461,10 +461,13 @@ final class WatchConsole extends JPanel implements AutoCloseable {
         tools.add(diffAccount);
         tools.add(diffMode);
         tools.add(watchPath);
-        tools.add(leftOut);
         tools.add(toComparer);
         JPanel header = new JPanel(new BorderLayout(0, 4)); // a long title above the buttons, never under them
-        header.add(diffTitle, BorderLayout.NORTH);
+        JPanel title = new JPanel(new BorderLayout(4, 0)); // beside the title: another line of tools would take the table's room
+        title.add(diffTitle, BorderLayout.CENTER);
+        title.add(leftOut, BorderLayout.EAST);
+        diffTitle.addPropertyChangeListener("text", e -> diffTitle.setToolTipText(Tooltips.text(diffTitle.getText())));
+        header.add(title, BorderLayout.NORTH);
         header.add(tools, BorderLayout.CENTER);
         JPanel panel = new JPanel(new BorderLayout(0, 4));
         panel.add(header, BorderLayout.NORTH);

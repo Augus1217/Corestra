@@ -670,7 +670,8 @@ final class CaseJudge {
         RawHttpMessage a = RawHttpMessage.parse(mine.getBytes(StandardCharsets.UTF_8)), b = RawHttpMessage.parse(cut(theirs).getBytes(StandardCharsets.UTF_8));
         ResponseDiff.Result diff = ResponseDiff.diff(a, b, rules);
         String leftOut = diff.leftOut(false).toString(), ignored = names(diff.fields().stream().filter(field -> field.ignored() && field.change() != ResponseDiff.Change.SAME));
-        return compared(diff) + (leftOut.isEmpty() ? "" : "; " + leftOut + (ignored.isEmpty() ? "" : ": " + ignored));
+        return compared(diff) + (leftOut.isEmpty() ? "" : "; " + leftOut + (ignored.isEmpty() ? "" : ": " + ignored))
+                + (diff.truncated() && !diff.bodiesIdentical() ? "; only the first " + ResponseDiff.MAX_FIELDS + " fields were compared" : "");
     }
 
     private static String compared(ResponseDiff.Result diff) {

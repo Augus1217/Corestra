@@ -270,8 +270,7 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
         leftOut.setName("manualCompareLeftOut");
         leftOut.setVisible(false);
         leftOut.setToolTipText("Show the fields that differ but do not count");
-        leftOut.addActionListener(e -> fieldFilter.setSelectedItem("Ignored"));
-        bodyBar.add(leftOut);
+        leftOut.addActionListener(e -> { fieldFilter.setSelectedItem("Ignored"); pairTabs.setSelectedIndex(0); });
         body.add(bodyBar, BorderLayout.NORTH);
         fieldTable.setDefaultRenderer(Object.class, new IgnoredRenderer(row -> fieldModel.rows.get(row).ignored()));
         headerTable.setDefaultRenderer(Object.class, new IgnoredRenderer(row -> headerModel.rows.get(row).ignored()));
@@ -510,6 +509,7 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
         if (eb.earlier()) pills.add(Map.entry(name(d.right()) + ": earlier run, " + clock(eb), UiPalette.Tone.WARN));
         f.forEach(text -> pills.add(Map.entry(text, UiPalette.Tone.MUTED)));
         setPills(facts, null, pills);
+        facts.add(leftOut); // among the other counts
         setPills(identity, "Request identity", d.identity().isEmpty()
                 ? List.of(Map.entry("no Authorization, session cookie or token parameter in either request", UiPalette.Tone.MUTED))
                 : d.identity().stream().map(fact -> Map.entry(fact.toString(), fact.state() == ManualRequestIdentity.State.IDENTICAL
