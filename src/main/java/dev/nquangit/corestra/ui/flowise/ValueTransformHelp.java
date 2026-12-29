@@ -51,6 +51,7 @@ final class ValueTransformHelp {
             hmacBase64:ALG:KEY                HMAC → standard padded Base64; KEY may contain ':'
             pkceS256                          SHA-256(ASCII verifier) → unpadded Base64URL
             jwtHeader / jwtPayload            Decode JWT JSON without signature verification
+            jsonPath:PATH                     First value at a path of JSON text, e.g. data.id or $..id
             jwtClaim:PATH                     Payload claim via dot/array path, e.g. roles[0]
             group:NAME                        Run a project transform group (Groups menu)
             htmlDecode / htmlEncode           HTML entities (&amp; &#39; &#x27;) ↔ text; encodes & < > " '

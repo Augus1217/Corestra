@@ -91,6 +91,7 @@ Tên operation không phân biệt hoa/thường. Các đối số là văn bả
 | `pkceS256` | PKCE: code_verifier → code_challenge (Base64URL của SHA-256, không padding) | `dBjftJeZ…jXk` → `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM` |
 | `base64UrlEncode`, `base64UrlDecode` | Base64URL (không padding khi encode; decode nhận cả có/không padding) | `?>` → `Pz4` |
 | `jwtHeader`, `jwtPayload` | Giải mã phần header / payload của JWT thành JSON, **không** kiểm tra chữ ký | `eyJhbGciOi…` → `{"sub":"alice",…}` |
+| `jsonPath:PATH` | Lấy giá trị đầu tiên ở một path trong text JSON | `jsonPath:data.id`, `jsonPath:$..id` |
 | `jwtClaim:PATH` | Đọc một claim trong payload; object/array trả JSON | `jwtClaim:sub`, `jwtClaim:realm_access.roles[0]` |
 | `qrDecode`, `qrDecode:all` | Đọc QR code từ ảnh (raw bytes PNG/JPEG/GIF/BMP, `data:image/...;base64,...` hoặc Base64 thường) → đúng text trong QR (UTF-8), bất kể nội dung (otpauth, QR thanh toán, URL…). Nhiều QR: lấy cái đầu; `:all` trả mọi QR, mỗi dòng một cái. Không có QR → lỗi `no QR code found`. Raw bytes là text Base64 cũng được nhận. Giới hạn ảnh 10 MB và 4096×2048 pixel (đủ cho ảnh chụp màn hình 4K) | field `{"qr":"data:image/png;base64,iVBOR…"}` → `otpauth://totp/ACME:alice?secret=…`; `base64Decode` → `qrDecode` cũng được |
 | `group:NAME` | Chạy transform group `NAME` của project (mục 6) | `group:jwt-payload` |

@@ -1,0 +1,100 @@
+# Gọi hàm trước và sau một request (Repeater)
+
+Một request thử trong Repeater thường cần chuẩn bị trước (tạo đơn mới) và dọn dẹp sau (hoàn tiền, huỷ đơn). Thay vì tự
+chạy từng bước, ghi vào request header gọi **hàm** của project. Hàm là một flow Flowise hoặc Manual Testing đã được đặt tên ở
+**Scenarios > Functions** (xem [Scenarios](SCENARIOS.md)).
+
+```
+POST /pay HTTP/2
+Host: shop.test
+X-Corestra-Before: k7f2 order = create_order {"amount": 5}
+X-Corestra-After: k7f2 undo = refund {"order": "{{order.id}}", "payment": "{{response.json.data.paymentId}}"}
+
+{"order": "{{order.id}}"}
+```
+
+Response trong Repeater có thêm một header, body giữ nguyên:
+
+```
+X-Corestra-Result: {"order.id": "1042", "undo": "done", "undo.status": "refunded"}
+```
+
+Mỗi lần nhấn **Send**, các hàm chạy lại từ đầu và gửi request thật tới target.
+
+## Thêm một lời gọi
+
+Trong ô request của Repeater: chuột phải → **Extensions > Corestra** →
+
+- **Call a function before sending…**: chạy trước khi request được gửi;
+- **Call a function after the response…**: chạy khi đã có response.
+
+Chọn hàm, đặt tên cho lời gọi, điền tham số rồi nhấn **Write the header**. Danh sách **Values you can use** cho biết các giá trị
+dùng được kèm giá trị hiện có: nhấp một dòng để chèn vào chỗ con trỏ. Gửi request một lần trước thì danh sách có luôn các trường của response.
+
+Request đã có lời gọi thì ô **Call** cho chọn lời gọi cũ để sửa; đặt con trỏ ở dòng header nào thì form mở đúng lời gọi đó. Header cũng gõ tay được.
+
+## Cú pháp
+
+`X-Corestra-Before: <khoá> <tên> = <hàm> {tham số dạng JSON}`
+
+| Phần | Ý nghĩa |
+| --- | --- |
+| Khoá | Mã của project, do menu ghi. Nhờ nó, một request nhận từ người khác hoặc từ trang web không tự gọi được hàm của bạn |
+| Tên | Chữ cái đầu, sau đó chữ, số, `_`; mỗi lời gọi một tên. Không dùng: `request`, `response`, `auth`, `credentials`, `session`, `runtime`, `profile`, `totp`, `pkce`, `data`, `csrf` |
+| Hàm | Đúng tên trong **Functions**. Tên có dấu được ghi dạng `\u1ea1` vì header chỉ nhận ASCII; gõ tay thì dạng nào cũng đọc được |
+| Tham số | Bỏ được khi hàm không có tham số. Phải đủ mọi tham số; muốn để trống thì ghi `""` |
+
+Nhiều lời gọi = nhiều header, chạy **từ trên xuống dưới**.
+
+## Lấy giá trị
+
+| Viết | Là gì | Dùng ở đâu |
+| --- | --- | --- |
+| `{{order.id}}` | Kết quả `id` của lời gọi `order` | Request (đường dẫn, header, body), các lời gọi sau nó |
+| `{{request.json.amount}}` | Trường trong body JSON của request | Tham số của mọi lời gọi |
+| `{{request.header.X-Trace}}` | Header của request | Tham số của mọi lời gọi |
+| `{{response.json.data.id}}` | Trường trong body JSON của response | Tham số của lời gọi After |
+| `{{response.header.Location}}`, `{{response.cookie.sid}}` | Header, cookie của response | Tham số của lời gọi After |
+| `{{response.status}}`, `{{response.body}}` | Mã trạng thái, cả body | Tham số của lời gọi After |
+
+Lọc thêm bằng [transform](TRANSFORMS.md): `{{response.body | jsonPath:$..id}}`, `{{order.id | urlEncode}}`. Trong body JSON:
+
+- `"id": "{{order.id | number}}"` gửi ra số, không có dấu nháy;
+- `"note": "{{order.note | jsonEscape}}"` giữ body hợp lệ khi giá trị có dấu nháy hoặc xuống dòng.
+
+`{{credentials.*}}`, `{{auth.*}}`, `{{session.*}}` trong **request** vẫn do Session Handler điền. Trong tham số thì không dùng được: hàm tự gửi session của nó.
+
+## Thứ tự
+
+1. Các lời gọi **Before**, từ trên xuống.
+2. Kết quả được điền vào request.
+3. Session Handler đặt session (nên chữ ký SigV4, TOTP tính trên nội dung cuối cùng).
+4. Request được gửi.
+5. Các lời gọi **After**, từ trên xuống, kể cả khi response là 4xx/5xx.
+6. Repeater hiện response.
+
+Hàm chạy bằng **đúng người của request**: theo `X-Corestra-User`, màu PwnFox hoặc phạm vi của Session profile. Không ai khớp, hoặc
+live session đang tắt, thì gửi như trong flow (*as captured*); Log ghi rõ.
+
+## Khi có gì sai
+
+Mọi lời gọi được kiểm tra **trước khi gửi bất cứ thứ gì**: sai tên hàm, thiếu tham số, gõ nhầm `{{...}}` ở cả phần After đều dừng ngay, chưa hàm nào chạy.
+
+| Tình huống | Kết quả |
+| --- | --- |
+| Lời gọi Before lỗi, bị từ chối, không đọc được kết quả, quá 60 giây | Request **không được gửi**. Repeater hiện 503 của Corestra: hàm nào, bước nào, vì sao, và những lời gọi đã chạy xong |
+| Lời gọi After thiếu giá trị | `"undo": "not run: …"`, các lời gọi khác vẫn chạy, response thật vẫn hiện |
+| Lời gọi After lỗi | `"undo": "failed: …"` |
+| Request bị Corestra chặn (session chưa sẵn sàng…) | Lời gọi After không chạy |
+| Header của project khác | 503. Mở lại lời gọi bằng menu và ghi lại |
+| Gửi từ Intruder, Proxy, Scanner… | 503: chỉ Repeater gọi được hàm. Header mang khoá của project khác thì chỉ bị gỡ bỏ, kèm cảnh báo trong Log |
+
+Các header này không bao giờ tới target. Mỗi lời gọi có một dòng trong view **Log** (khu vực Scenarios): ai, tham số, kết quả, các request đã gửi.
+
+## Giới hạn
+
+- **Global Retry** không gửi lại request có lời gọi hàm, để hàm không chạy hai lần. Đăng nhập lại rồi gửi lại do hết session thì vẫn có, với đúng giá trị đã điền; hàm không chạy lại.
+- Request do hàm gửi không gọi thêm hàm khác.
+- Một lời gọi chạy quá 60 giây bị dừng; request nó đã gửi vẫn có thể đã được target xử lý.
+- Một request bị dừng giữa chừng có thể đã tạo dữ liệu ở target: phần **Already done** của 503 cho biết.
+- Kết quả dài hơn 1.000 ký tự bị cắt trong `X-Corestra-Result` (có ghi rõ); giá trị điền vào request thì đủ.

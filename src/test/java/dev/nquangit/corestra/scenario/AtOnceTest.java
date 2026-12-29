@@ -41,6 +41,7 @@ class AtOnceTest {
         run(burst, 3, i -> got.add(send("/" + i)));
         assertEquals(1, batches.size());
         assertEquals(3, batches.peek().size());
+        assertTrue(batches.peek().stream().allMatch(request -> request.headers().isEmpty()), "Corestra's own headers stay here");
         assertEquals(java.util.Set.of("for /0", "for /1", "for /2"), java.util.Set.copyOf(got));
         assertTrue(alone.isEmpty());
         assertEquals("", burst.separately());
@@ -90,7 +91,7 @@ class AtOnceTest {
     }
 
     private String send(String path) {
-        HttpRequest request = ManualTestMessages.request(ManualTestMessages.service("api.test", 443, true), "POST", path, List.of(), "");
+        HttpRequest request = ManualTestMessages.request(ManualTestMessages.service("api.test", 443, true), "POST", path, List.of(ManualTestMessages.header("X-Corestra-Before", "k a = b")), "");
         HttpResponse response = client.send(request);
         return response.bodyToString();
     }

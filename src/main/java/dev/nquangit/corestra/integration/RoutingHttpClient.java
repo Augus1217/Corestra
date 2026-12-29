@@ -3,6 +3,7 @@ package dev.nquangit.corestra.integration;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.http.message.responses.HttpResponse;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
+import dev.nquangit.corestra.integration.calls.CallHeaders;
 import dev.nquangit.corestra.persistence.HttpSendMode;
 import dev.nquangit.corestra.persistence.ProjectSettings;
 
@@ -47,8 +48,8 @@ public final class RoutingHttpClient implements HttpClient {
     /** Sends using the request override when present, otherwise current Project settings. */
     @Override
     public HttpResponse send(HttpRequest request, HttpSendMode sendModeOverride) {
-        // Corestra's actor marker only selects a session; it must never reach the target.
-        request = CorestraSessionHttpHandler.stripActorHeader(request);
+        // Corestra's actor marker only selects a session, a function call only means something in Repeater: neither reaches the target.
+        request = CallHeaders.strip(CorestraSessionHttpHandler.stripActorHeader(request));
         HttpSendMode mode = sendModeOverride != null ? sendModeOverride
                 : Objects.requireNonNullElse(settingsSupplier.get(), ProjectSettings.defaults()).sendMode();
         if (CorestraLog.isEnabled(CorestraLog.Level.DEBUG)) {

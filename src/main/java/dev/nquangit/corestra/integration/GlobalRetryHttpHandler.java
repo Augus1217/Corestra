@@ -22,6 +22,7 @@ import dev.nquangit.corestra.http.retry.RetryProfile;
 import dev.nquangit.corestra.http.retry.RetryRequestContext;
 import dev.nquangit.corestra.http.retry.RetryRule;
 import dev.nquangit.corestra.http.retry.RetryWaiter;
+import dev.nquangit.corestra.integration.calls.CallHeaders;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -140,6 +141,10 @@ public final class GlobalRetryHttpHandler implements HttpHandler, AutoCloseable 
                             CorestraLog.details("tool", context.toolType(), "request", text,
                                     "cooldown", seconds(remaining) + " remaining"));
                 }
+            }
+            if (context.toolType().equals("REPEATER") && CallHeaders.has(request)) { // a resend would come after the calls before it
+                CorestraLog.info(CorestraLog.Area.GLOBAL_RETRY, profile.get().name(), "Will not be resent: the request calls functions", text);
+                return RequestToBeSentAction.continueWith(request);
             }
             admit(request.messageId(), new Admitted(profile.get(), hostKey, context, headerLines(request.headers()), text));
         } catch (RuntimeException failure) {

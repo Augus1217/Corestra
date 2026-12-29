@@ -27,7 +27,7 @@ Burp under **Extensions → Installed → Add** (type Java). Built against Monto
 
 - [Usage guide](USAGE.md): every screen and option.
 - [Wiki](https://github.com/nquangit/Corestra/wiki) ([Getting started](https://github.com/nquangit/Corestra/wiki/Getting-Started), [FAQ](https://github.com/nquangit/Corestra/wiki/FAQ)), in English and Vietnamese.
-- [guides/](guides/): feature guides in Vietnamese (Access Testing, Session Handler, Manual Testing, [Scenarios](guides/SCENARIOS.md), Global Retry, …).
+- [guides/](guides/): feature guides in Vietnamese (Access Testing, Session Handler, Manual Testing, [Scenarios](guides/SCENARIOS.md), [Calling functions from Repeater](guides/CALL_FUNCTIONS.md), Global Retry, …).
 
 ## Build
 

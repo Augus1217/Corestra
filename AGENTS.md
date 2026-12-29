@@ -256,6 +256,7 @@ Templates, Flow Targets, Evaluation Profiles, Matrix and Results tabs.
 - Shadow replay (`shadow`, `ui.shadow`): Autorize-style replay of live traffic as chosen Auth Profiles; handler registered last; see CLAUDE.md and `guides/SHADOW_REPLAY.md`.
 - Scenarios (`scenario`, `ui.scenario`) and answer rules (`http.answer`, `ui.retry.AnswerRulesPage`): see CLAUDE.md and `guides/SCENARIOS.md`.
   Not the `scenario` of Access Testing (setup variables, `ScenarioPolicy`). A case is OK only on evidence; anything doubtful is Check or No verdict with a reason.
+- Function calls around a Repeater request (`integration.calls`, `integration.FunctionCallHandlers`, `ui.scenario.CallDialog`): see CLAUDE.md and `guides/CALL_FUNCTIONS.md`.
 - GraphQL (`http.graphql`, shared parser; never throws) and WebSocket as actors (`websocket`, `ui.websocket`, reuses `ShadowPreparer`): see CLAUDE.md and `guides/GRAPHQL_WEBSOCKET.md`. A GraphQL session-scope criterion parses the body of every live request it checks; keep it next to a HOST/PATH condition.
 - UI kit, drawers, view rail (`ui.component.ViewRail`: Watch, Global Retry, Log, Sessions (`ui.session.SessionQuickPanel`: live-session pause switch `ProjectSettings.liveSessions`, per-profile enable/bind/auth/open) and per-tab views such as Flowise Target/If/Then/Trigger and Manual If/Then/Compare),
   palette, CollapsibleTabs, `EmptyStateCard` and Watch console: see the root UI paragraph and UI conventions in `CLAUDE.md`.

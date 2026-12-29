@@ -106,10 +106,11 @@ class ShadowPreparerTest {
         String body = "access_token=ALICE&x=1";
         ShadowRequest original = ShadowRequest.parse(true, "app.test", 443, ("POST /api HTTP/1.1\r\nHost: app.test\r\n"
                 + "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: " + body.length() + "\r\n"
-                + "X-PwnFox-Color: green\r\n\r\n" + body).getBytes(StandardCharsets.ISO_8859_1));
+                + "X-PwnFox-Color: green\r\nX-Corestra-After: k undo = refund\r\n\r\n" + body).getBytes(StandardCharsets.ISO_8859_1));
         ShadowRequest prepared = preparer(id -> { throw new AssertionError("no login"); }).prepare("anon", original);
         assertEquals("x=1", prepared.body());
         assertEquals("3", prepared.header("Content-Length"));
+        assertNull(prepared.header("X-Corestra-After"));
         assertNull(prepared.header("X-PwnFox-Color"), "a PwnFox colour must not reach the replay or an actor socket");
     }
 
