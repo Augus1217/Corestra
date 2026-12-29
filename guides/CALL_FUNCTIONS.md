@@ -82,7 +82,7 @@ live session đang tắt, thì gửi như trong flow (*as captured*); Log ghi r�
 (ví dụ Session profile chọn theo đường dẫn), request bị dừng và Corestra nhắc thêm `X-Corestra-User`.
 
 Một lời gọi được tính là **thành công** khi bước quyết định của hàm được chấp nhận: bước chọn ở **Step that decides**, nếu không chọn thì mọi bước
-làm thay đổi dữ liệu (POST, PUT, PATCH, DELETE…). Một request GET phía sau trả 200 không che được bước chính đã bị từ chối. Kết quả hiểu theo [quy tắc trả lời](SCENARIOS.md) của project.
+làm thay đổi dữ liệu (POST, PUT, PATCH, DELETE…). Flow kiểu “tìm giỏ hàng, chưa có thì tạo” dừng sớm vẫn là thành công khi đã đọc đủ kết quả. Một request GET phía sau trả 200 không che được bước chính đã bị từ chối. Kết quả hiểu theo [quy tắc trả lời](SCENARIOS.md) của project.
 
 ## Khi có gì sai
 
