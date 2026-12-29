@@ -107,6 +107,31 @@ class ScenarioFormsTest {
     }
 
     @Test
+    void aCallKeepsItsNameAndAWrongOneIsNotSaved() throws Exception {
+        Scenario.Fn order = new Scenario.Fn("order", List.of(), List.of("id"), ""), pay = new Scenario.Fn("pay", List.of("id"), List.of(), "");
+        AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withFunctions(List.of(order, pay)).withRun(List.of(
+                Scenario.Block.call("order", null, java.util.Map.of()), Scenario.Block.call("pay", null, java.util.Map.of("id", "{{order.id}}")))));
+        SwingUtilities.invokeAndWait(() -> {
+            JComponent form = forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(0)));
+            JTextField name = ScenariosPanelTest.find(form, JTextField.class, field -> "field:Name".equals(field.getName()));
+            javax.swing.JTextArea means = ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> !area.isVisible() && area.getText().isEmpty());
+            name.setText("pay");
+            name.postActionEvent();
+            assertNull(scenario.get().run().getFirst().name());
+            assertTrue(means.isVisible() && means.getText().contains("already the name of a function, so it is not saved"), means.getText());
+            name.setText("a");
+            assertNull(scenario.get().run().getFirst().name(), "not while it is typed");
+            name.postActionEvent();
+            assertEquals("a", scenario.get().run().getFirst().name());
+            assertEquals("{{a.id}}", scenario.get().run().getLast().with().get("id"));
+            assertTrue(means.getText().contains("{{a.id}}. It does not change {{order.id}}"), means.getText());
+            JComboBox<?> function = ScenariosPanelTest.find(form, JComboBox.class, box -> "order".equals(box.getSelectedItem()));
+            function.setSelectedItem("pay");
+            assertEquals("a", scenario.get().run().getFirst().name(), "another function keeps the name");
+        });
+    }
+
+    @Test
     void readySetsAreValuesTheScenarioCanRead() throws Exception {
         for (String set : List.of(ScenarioForms.BROKEN_NUMBERS, ScenarioForms.BROKEN_IDS, ScenarioForms.BROKEN_DATES, ScenarioForms.OTHER_TYPES))
             assertTrue(dev.nquangit.corestra.scenario.ScenarioPlanner.valuesHint(set).matches("\\d+ values"), set);
@@ -188,6 +213,7 @@ class ScenarioFormsTest {
                 scenario.set(scenario.get().withRun(run));
             }
             @Override public void rule(int index, Scenario.Rule next, String field, boolean typing) { scenario.set(scenario.get().withRules(List.of(next))); }
+            @Override public void nameCall(List<Integer> path, String name) { scenario.set(ScenarioRefactor.call(scenario.get(), path, name)); }
             @Override public void renameFunction(String oldName, String newName, Scenario.Fn replacement) { }
             @Override public void removeFunction(String name) { }
         });

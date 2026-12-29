@@ -1886,9 +1886,9 @@ class ScenarioVerdictTest {
     @Test void aNameMeansOneThingOnly() {
         assertEquals(List.of(), problems(orders(pay().withName("a"), mix("{{a.id}}", "1").withAllow("0"))));
         for (String taken : List.of("pay", "mix", "normal", "session")) assertTrue(problems(orders(pay().withName(taken), mix("1", "1").withAllow("0"))).stream().anyMatch(line -> line.startsWith("The call name " + taken + " is ")), taken);
-        assertTrue(problems(orders(pay().withName("a"), pay().withName("a"), mix("1", "1").withAllow("0"))).contains("Duplicate call name a"));
-        assertTrue(problems(orders(pay().withName("a b"), mix("1", "1").withAllow("0"))).contains("Invalid call name"));
-        assertTrue(problems(orders(Scenario.Block.vary("a", "1, 2", List.of(pay().withName("a"), mix("1", "1").withAllow("0"))))).stream().anyMatch(line -> line.contains("a value to try already")));
+        assertTrue(problems(orders(pay().withName("a"), pay().withName("a"), mix("1", "1").withAllow("0"))).contains("The call name a is already the name of another call"));
+        assertTrue(problems(orders(pay().withName("a b"), mix("1", "1").withAllow("0"))).contains("The call name “a b” needs letters, digits, - or _ only, and no digit first"));
+        assertTrue(problems(orders(Scenario.Block.vary("a", "1, 2", List.of(pay().withName("a"), mix("1", "1").withAllow("0"))))).stream().anyMatch(line -> line.contains("already the name of a value to try")));
         assertTrue(problems(orders(Scenario.Block.repeat("2", List.of(pay(), mix("1", "1").withAllow("0"))).withName("a"))).contains("Only a call can have a name"));
         assertEquals(List.of("{{pay.id}} has no value: every call of it has a name, so write {{a.id}} or {{b.id}}"), problems(orders(pay().withName("a"), pay().withName("b"), mix("{{pay.id}}", "1").withAllow("0"))));
         assertEquals(List.of("{{b.id}} has no value"), problems(orders(pay().withName("a"), mix("{{b.id}}", "1").withAllow("0"))));

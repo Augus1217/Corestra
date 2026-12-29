@@ -353,6 +353,11 @@ final class LibraryPage extends JPanel {
             @Override public void block(List<Integer> path, Scenario.Block next, String field, boolean typing) {
                 edit(scenario.withRun(BlockTree.replace(scenario.run(), path, next)), "block." + path + "." + field, typing);
             }
+            @Override public void nameCall(List<Integer> path, String name) {
+                Scenario next = ScenarioRefactor.call(scenario, path, name);
+                // Its own values change too when it reads what it gave in the round before: then the open form is old.
+                edit(next, "block." + path + ".name", BlockTree.get(next.run(), path).with().equals(BlockTree.get(scenario.run(), path).with()));
+            }
             @Override public void rule(int index, Scenario.Rule next, String field, boolean typing) {
                 List<Scenario.Rule> rules = new ArrayList<>(scenario.rules());
                 rules.set(index, next);

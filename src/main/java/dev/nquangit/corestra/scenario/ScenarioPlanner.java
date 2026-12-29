@@ -77,8 +77,7 @@ public final class ScenarioPlanner {
                 .map(Scenario.Block::vary).toList(), "Try values", out);
         List<Scenario.Block> named = flatten(scenario.run()).stream().filter(block -> block.name() != null).toList();
         if (named.stream().anyMatch(block -> block.kind() != Scenario.Block.Kind.CALL)) out.add("Only a call can have a name");
-        names(named.stream().map(Scenario.Block::name).toList(), "call", out);
-        for (Scenario.Block block : named) if (!taken(scenario, block.name()).isEmpty()) out.add("The call name " + block.name() + " is " + taken(scenario, block.name()) + "; choose another");
+        named.forEach(block -> { String problem = nameProblem(scenario, block, block.name()); if (!problem.isEmpty()) out.add(problem); });
         Set<String> supplied = new LinkedHashSet<>();
         scenario.inputs().forEach(input -> supplied.add(input.name()));
         Set<String> declaredResults = new LinkedHashSet<>();
@@ -107,10 +106,12 @@ public final class ScenarioPlanner {
         return distinct(out);
     }
 
-    /** What already goes by this name, or blank: {@code {{a}}} and {@code {{a.id}}} must never mean two things. */
-    private static String taken(Scenario scenario, String name) {
-        return scenario.function(name) != null ? "a function already" : scenario.inputs().stream().anyMatch(input -> input.name().equals(name)) ? "an input already"
-                : varies(scenario).contains(name) ? "a value to try already" : RESERVED.contains(name) ? "a word Corestra uses itself" : "";
+    /** Why {@code call} cannot have this name, or blank: {@code {{a}}} and {@code {{a.id}}} must never mean two things. */
+    public static String nameProblem(Scenario scenario, Scenario.Block call, String name) {
+        if (!NAME.matcher(name).matches()) return "The call name “" + name + "” needs letters, digits, - or _ only, and no digit first";
+        String taken = scenario.function(name) != null ? "a function" : scenario.inputs().stream().anyMatch(input -> input.name().equals(name)) ? "an input" : varies(scenario).contains(name) ? "a value to try"
+                : flatten(scenario.run()).stream().anyMatch(block -> block != call && name.equals(block.name())) ? "another call" : "";
+        return !taken.isEmpty() ? "The call name " + name + " is already the name of " + taken : RESERVED.contains(name) ? "The call name " + name + " is a word Corestra uses itself" : "";
     }
     private static Set<String> varies(Scenario scenario) { return flatten(scenario.run()).stream().map(Scenario.Block::vary).filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet()); }
     /** {@code {{auth.token}}} and the like are values of a session everywhere else in Corestra. */
