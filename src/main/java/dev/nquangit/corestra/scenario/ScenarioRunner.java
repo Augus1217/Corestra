@@ -906,10 +906,39 @@ public final class ScenarioRunner {
             fn.params().forEach(param -> filled.put(param, args.getOrDefault(param, "")));
             CallResult called = callFunction(state, fn, function, new ScenarioSetup.Passed(function.id(), Map.of()), filled, Scenario.Who.ME, null, true);
             String unread = fn.returns().stream().filter(result -> !called.outputs.containsKey(result)).findFirst().map(result -> result + " could not be read").orElse("");
-            return new Tried(called.outputs, state.sent, called.problem.isBlank() ? unread : called.problem);
+            return new Tried(called.outputs, state.sent, tryProblem(state, flow, function, called.problem.isBlank() ? unread : called.problem));
         } catch (Stopped stopped) { Thread.currentThread().interrupt(); return new Tried(Map.of(), state.sent, "Stopped"); }
         catch (RequestLimit limit) { return new Tried(Map.of(), state.sent, "Request limit reached"); }
         catch (RuntimeException failed) { return new Tried(Map.of(), state.sent, shortMessage(failed)); }
+    }
+
+    /**
+     * Why a function did not do its work, or "": {@code problem} with the refusal before it that may be its cause, else the
+     * step that counts was not accepted: the one chosen as “Step that decides”, or any that changes something.
+     */
+    private static String tryProblem(CaseState state, FlowDefinition flow, ProjectFunction function, String problem) {
+        Map<String, StepSent> last = new LinkedHashMap<>(); // a step sent again after a sign-in counts as it ended
+        state.answered.forEach(sent -> last.put(CaseJudge.base(sent.record.stepId()), sent));
+        List<FlowStep> steps = flow.steps().stream().filter(FlowStep::enabled).toList();
+        FlowStep decides = steps.stream().filter(step -> step.id().equals(function.decides())).findFirst().orElse(null);
+        List<FlowStep> count = decides != null ? List.of(decides) : ScenarioPlanner.decider(steps) == null ? List.of(steps.getLast()) : steps.stream().filter(ScenarioPlanner::changesState).toList();
+        for (FlowStep step : problem.isBlank() ? count : steps) {
+            StepSent sent = last.get(step.id());
+            String said = sent == null || !problem.isBlank() && sent.record.responseStatusCode() <= 0 ? "" : notAccepted(state.run, sent);
+            if (!said.isEmpty()) return problem.isBlank() ? said : problem + ". Before that, " + said;
+        }
+        return problem;
+    }
+    private static String notAccepted(RunState run, StepSent sent) {
+        Answer answer = sent.answer; int status = sent.record.responseStatusCode();
+        return switch (answer.meaning()) {
+            case ACCEPTED -> "";
+            case REFUSED -> sent.label + " was refused with " + answer.shown();
+            case SESSION_LOST -> sent.label + " answered " + answer.shown() + ": the session has ended" + (run.renewalFailed.containsKey(Scenario.Who.ME) ? ", and signing in again did not help: " + run.renewalFailed.get(Scenario.Who.ME) : "");
+            case UNCLEAR -> status < 400 && !answer.ruled() ? "" : sent.label + " answered " + answer.shown() + ", which does not say that it was accepted";
+            case NO_ANSWER -> sent.label + " got no answer";
+            case NOT_SENT -> sent.label + " was not sent";
+        };
     }
 
     private CallResult callFunction(CaseState state, String functionName, Map<String, String> args, Scenario.Who who, Mutation mutation, boolean blocks) {

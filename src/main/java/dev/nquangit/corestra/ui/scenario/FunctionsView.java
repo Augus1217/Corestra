@@ -245,8 +245,7 @@ final class FunctionsView extends JPanel {
             return;
         }
         String values = tried.outputs().entrySet().stream().map(e -> e.getKey() + " = " + ScenarioRunner.readAs(e.getValue())).collect(Collectors.joining("\n"));
-        int status = tried.sent().isEmpty() ? 0 : tried.sent().getLast().status();
-        String problem = !tried.problem().isBlank() ? tried.problem() : status >= 400 ? "The server refused it: the last request was answered " + status : "";
+        String problem = tried.problem();
         boolean worked = problem.isBlank();
         outcome.setForeground(worked ? UiPalette.Tone.OK.foreground() : UiPalette.Tone.BAD.foreground());
         outcome.setText(worked ? values.isEmpty() ? "Worked. This function returns nothing." : values : problem + (values.isEmpty() ? "" : "\n" + values));

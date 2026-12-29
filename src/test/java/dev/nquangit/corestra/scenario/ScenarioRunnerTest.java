@@ -329,6 +329,31 @@ class ScenarioRunnerTest {
         assertEquals(List.of("first", "first", "first", "first", "second"), calls);
     }
 
+    @Test void aTriedFunctionIsJudgedByTheStepsThatCount() {
+        for (String[] each : new String[][]{ // statuses of POST, POST, GET; decides; what it says ("" = it worked)
+                {"200", "200", "404", "", ""}, {"403", "200", "200", "", "1 Quote was refused with 403"}, {"200", "409", "200", "", "2 Create was refused with 409"},
+                {"403", "200", "200", "create", ""}, {"200", "500", "200", "", "2 Create answered 500, which does not say"}, {"302", "200", "200", "", ""}, {"401", "401", "401", "", "1 Quote answered 401: the session has ended"}}) {
+            FlowDefinition flow = quoteFlow();
+            List<FlowStep> steps = flow.steps();
+            FlowCaller caller = (called, profile, variables) -> {
+                List<StepExecutionRecord> records = new ArrayList<>();
+                for (int i = 0; i < 3; i++) { int status = Integer.parseInt(each[i]); records.add(record(steps.get(i), status, status < 400, ExecutionFailureType.NONE)); }
+                return new FlowCaller.Called(records, variables, "");
+            };
+            ProjectFunction function = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of(), each[3]);
+            String problem = runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(flow)), caller).tryFunction(function, Map.of(), "").problem();
+            assertTrue(each[4].isEmpty() ? problem.isEmpty() : problem.startsWith(each[4]), String.join(" ", each) + " → " + problem);
+        }
+    }
+
+    @Test void aFunctionThatStopsNamesTheRefusalBeforeIt() {
+        FlowDefinition flow = quoteFlow();
+        FlowCaller caller = (called, profile, variables) -> new FlowCaller.Called(List.of(record(flow.steps().get(0), 422, false, ExecutionFailureType.NONE), record(flow.steps().get(1), 0, false, ExecutionFailureType.INPUT_ERROR)), variables, "Step 'Create' could not be sent: it needs quoteId");
+        ProjectFunction function = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of());
+        assertEquals("Step 'Create' could not be sent: it needs quoteId. Before that, 1 Quote was refused with 422",
+                runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(flow)), caller).tryFunction(function, Map.of(), "").problem());
+    }
+
     @Test void tryFunctionUsesTheProjectNamesAndReturnsProblems() {
         FlowDefinition flow = flow("lookup", "Lookup");
         ProjectFunction function = new ProjectFunction("lookup", "Lookup", flow.id(),
@@ -698,6 +723,10 @@ class ScenarioRunnerTest {
         var request = new StoredRequestTemplate("POST", "https", "example.test", 443, "/" + id, List.of(), "");
         var step = new FlowStep(id + "-step", name, true, "", request, List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
         return new FlowDefinition(id + "-flow", id, "", true, List.of(step), null, null, null);
+    }
+
+    private static FlowDefinition quoteFlow() {
+        return new FlowDefinition("order-flow", "order", "", true, List.of(step("quote", "Quote", "POST", ""), step("create", "Create", "POST", ""), step("look", "Look", "GET", "")), null, null, null);
     }
 
     private static FlowDefinition checkoutFlow() {

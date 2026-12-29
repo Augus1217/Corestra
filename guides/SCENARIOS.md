@@ -141,6 +141,7 @@ Server trả `500` cho một giá trị đang thử thì case là **Check** (ser
 - request bị từ chối nhưng đi ra mà không có cookie session, hoặc mang token CSRF mà người này chưa từng nhận;
 - gửi cùng lúc, chỉ một request được nhận, còn lại bị từ chối vì token CSRF dùng một lần đã được dùng: server chặn token, chưa chắc đã chặn việc làm hai lần (409 vẫn được coi là từ chối thật);
 - một request riêng lẻ bị từ chối khi nó mang lại token CSRF đã gửi một lần: có thể server chỉ nhận token đúng một lần. Điều này không áp dụng khi trang vẫn hiện lại token đó, hoặc khi server đã nhận lại nó ở một request thay đổi dữ liệu;
+- gửi cùng lúc khi session hết hạn mà chỉ đăng nhập lại được một trong hai người: các request không được gửi lại, lý do ghi rõ ai không đăng nhập được;
 - gửi cùng lúc mà tất cả đều bị từ chối: chưa thấy được có thể lọt hơn một request hay không (trừ khi chính scenario yêu cầu phải bị từ chối);
 - số có dấu chấm không rõ nghĩa (mục 7).
 

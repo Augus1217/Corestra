@@ -92,6 +92,25 @@ class CallDialogTest {
         assertTrue(form.problem.getText().contains("known only after"), form.problem.getText());
     }
 
+    @Test void theArgumentsStayWhenAnotherFunctionIsPicked() {
+        CallDialog.Form form = form(false, request(ORDER + UNDO.replace("= refund", "= pay_back")), null, "k7f2 undo = pay_back {\"order\": \"{{order.id}}\", \"payment\": {\"id\": \"{{response.json.id}}\"}}");
+        assertNull(form.function.getSelectedItem());
+        form.function.setSelectedItem(FUNCTIONS.get(1)); // the function has got another name
+        assertEquals("{{order.id}}", form.fields.get("order").getText());
+        assertTrue(form.value().contains("\"payment\": {\"id\""), form.value());
+        form.fields.get("payment").setText("p-1");
+        form.function.setSelectedItem(FUNCTIONS.get(0));
+        form.function.setSelectedItem(FUNCTIONS.get(1));
+        assertTrue(form.value().contains("\"payment\": \"p-1\""), form.value());
+    }
+
+    @Test void onlyValuesThatCanBeReadAreOffered() {
+        HttpResponse odd = ManualTestMessages.response("HTTP/1.1 200 OK\r\nX-Corestra-Result: {}\r\nSet-Cookie: a|b=1\r\n\r\n{\"x|y\": 1, \"{z}\": 2, \"ok\": 3}");
+        List<String> offered = values(form(false, request(ORDER), odd, ""));
+        assertTrue(offered.stream().anyMatch(value -> value.contains("{{response.json.ok}}")), offered.toString());
+        assertTrue(offered.stream().noneMatch(value -> value.contains("Corestra-Result") || value.contains("|") || value.contains("{z}")), offered.toString());
+    }
+
     @Test void aCallOfADeletedFunctionIsNotTurnedIntoAnotherOne() {
         HttpRequest request = request("X-Corestra-Before: k7f2 a = gone {\"x\": 1}\r\n");
         CallDialog.Form form = form(true, request, null, CallDialog.lines(request).getFirst().value());

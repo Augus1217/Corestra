@@ -27,6 +27,8 @@ public final class CallValues {
     private final Map<String, Map<String, String>> results = new HashMap<>();
     private final Set<String> failed = new HashSet<>();
     private Message request, response;
+    /** The request holds the results of the calls already. */
+    private boolean filled;
 
     private record Message(String who, int status, List<String> headers, String body) { }
 
@@ -35,8 +37,8 @@ public final class CallValues {
     /** {@code call} did not work, so nothing can be read from it. */
     public void failed(String call) { failed.add(call); }
 
-    /** @param body as Burp hands it over, one char per byte */
-    public void request(List<String> headers, String body) { request = new Message("request", 0, List.copyOf(headers), body); }
+    /** Once as written, and again with the results in it. @param body as Burp hands it over, one char per byte */
+    public void request(List<String> headers, String body) { filled = request != null; request = new Message("request", 0, List.copyOf(headers), body); }
 
     public void response(int status, List<String> headers, String body) { response = new Message("response", status, List.copyOf(headers), body); }
 
@@ -61,7 +63,7 @@ public final class CallValues {
         }
         if (node instanceof ObjectNode object) {
             ObjectNode out = JSON.createObjectNode();
-            object.properties().forEach(field -> out.set(field.getKey(), filled(field.getValue())));
+            object.properties().forEach(field -> out.set(argument(field.getKey()), filled(field.getValue())));
             return out;
         }
         return node;
@@ -79,19 +81,23 @@ public final class CallValues {
      * <p>shortcut: a result that is a binary file is written as text; keep its bytes when a function returns files.</p>
      */
     public String request(String text, Boolean path) {
-        return CallPlaceholders.replace(text, found -> {
-            if (found.kind(names()) != CallPlaceholders.Kind.CALL) return null;
+        String[] last = {""};
+        String filled = CallPlaceholders.replace(text, found -> {
+            CallPlaceholders.Kind kind = found.kind(names());
+            if (kind != CallPlaceholders.Kind.CALL) return kind == CallPlaceholders.Kind.LITERAL ? CallPlaceholders.LITERAL : null;
             String value = value(found, false);
-            // The Session Handler reads the request next: what a server answered must never make it put a password in.
-            String opens = CallPlaceholders.firstOfSession(value);
-            if (opens != null) throw new IllegalArgumentException(found.shown() + " holds " + opens + ", which would be filled with a value of the session");
+            last[0] = found.shown();
             if (path == null || found.encoded()) return WireText.of(value);
             if (path && value.chars().anyMatch(c -> c <= 0x20 || c == 0x7F))
-                throw new IllegalArgumentException(found.shown() + " holds a space or a line break, which cannot stand in a URL. Write {{" + found.key() + " | urlEncode}}");
+                throw new IllegalArgumentException(found.shown() + " holds a space or a line break, which cannot stand in a URL. Write %7B%7B" + found.key() + "%7D%7D, which is filled in percent-encoded");
             if (value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf(0) >= 0)
                 throw new IllegalArgumentException(found.shown() + " holds a line break, which cannot stand in a header");
             return WireText.of(value);
         });
+        // The Session Handler reads the request next: what a server answered, alone or with the text around it, must never make it put a password in.
+        String opens = CallPlaceholders.newOfSession(text, filled);
+        if (opens != null) throw new IllegalArgumentException("With " + last[0] + " filled in, the request holds " + opens + ", which would be filled with a value of the session");
+        return filled;
     }
 
     private Set<String> names() {
@@ -101,8 +107,10 @@ public final class CallValues {
     }
 
     private String value(CallPlaceholders.Found found, boolean argument) {
-        String value = switch (found.kind(names())) {
-            case TEXT -> null;
+        CallPlaceholders.Kind kind = found.kind(names());
+        if (kind == CallPlaceholders.Kind.LITERAL) return CallPlaceholders.LITERAL;
+        String value = switch (kind) {
+            case TEXT, LITERAL -> null;
             case REQUEST -> part(request, found);
             case RESPONSE -> part(response, found);
             case CALL -> {
@@ -121,7 +129,7 @@ public final class CallValues {
     private String part(Message message, CallPlaceholders.Found found) {
         if (message == null) throw new IllegalArgumentException(found.shown() + " is not known yet");
         String rest = found.rest(), what = rest.substring(rest.indexOf('.') + 1), who = "the " + message.who();
-        String value = null, missing = who + " has no " + what, label = what;
+        String value = null, missing = who + " has no value at " + what, label = what;
         if (rest.equals("status")) return String.valueOf(message.status());
         if (rest.equals("body")) return message.body();
         if (rest.startsWith("json.")) {
@@ -142,16 +150,20 @@ public final class CallValues {
             }
         }
         if (value == null) throw new IllegalArgumentException(missing);
-        if (message == request) openPlaceholder(label, value);
-        return value;
+        return message == request ? settled(label, value) : value;
     }
 
     /** The request as written may itself hold a placeholder there; its text must not go on as if it were the value. */
-    private void openPlaceholder(String label, String value) {
-        CallPlaceholders.replace(value, inner -> {
-            if (inner.kind(names()) != CallPlaceholders.Kind.TEXT)
-                throw new IllegalArgumentException(label + " of the request is " + inner.shown() + ", not a value yet");
-            return null;
+    private String settled(String label, String value) {
+        return CallPlaceholders.replace(value, inner -> switch (inner.kind(names())) {
+            case TEXT -> null;
+            case LITERAL -> CallPlaceholders.LITERAL;
+            case UNKNOWN -> { if (filled) yield null; throw notYet(label, inner); } // the user wrote it as text
+            default -> throw notYet(label, inner);
         });
+    }
+
+    private static IllegalArgumentException notYet(String label, CallPlaceholders.Found inner) {
+        return new IllegalArgumentException(label + " of the request is " + inner.shown() + ", not a value yet");
     }
 }

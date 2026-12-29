@@ -81,6 +81,7 @@ class FunctionCallHandlersTest {
     private ToolType tool = ToolType.REPEATER;
     private int lastId;
     private HttpResponse stopped;
+    private String firstLine;
 
     @BeforeEach void setUp() {
         previousFactory = ObjectFactoryLocator.FACTORY;
@@ -156,29 +157,64 @@ class FunctionCallHandlersTest {
         HttpRequest sent = send("Alice", PAY.formatted(BEFORE + AFTER + "X-Corestra-After: k7f2 again = refund {\"order\": \"{{undo.status}}\", \"payment\": \"1\"}\r\n"
                 + "X-Corestra-After: k7f2 clean = reset\r\n"));
         HttpResponse shown = receive(sent, "HTTP/1.1 500 No\r\n\r\n{\"data\":{}}");
-        assertEquals(List.of("{\"order.id\": \"10\\\"42\", \"undo\": \"not run: the response has no data.paymentId\", \"again\": \"not run: “undo” gave no result\", \"clean\": \"done\"}"
+        assertEquals(List.of("{\"order.id\": \"10\\\"42\", \"undo\": \"not run: the response has no value at data.paymentId\", \"again\": \"not run: “undo” gave no result\", \"clean\": \"done\"}"
                 .replace("“", "\\u201C").replace("”", "\\u201D")), result(shown));
         assertEquals(2, calls.size(), calls.toString());
         assertEquals(2, log.snapshot().stream().filter(e -> e.level() == CorestraLog.Level.WARN && e.message().startsWith("Call after")).count(), "seen on the Log icon too");
     }
 
     @Test void anAfterCallThatIsRefusedSaysSo() {
-        answers.put("refund", args -> new Tried(Map.of("status", "x"), List.of(answer("2 Refund", 403, "refused")), ""));
+        answers.put("refund", args -> new Tried(Map.of("status", "x"), List.of(answer("2 Refund", 403, "refused")), "2 Refund was refused with 403"));
         HttpResponse shown = receive(send("Alice", PAY.formatted(BEFORE + AFTER)), "HTTP/1.1 200 OK\r\n\r\n{\"data\":{\"paymentId\":\"p-1\"}}");
-        assertTrue(result(shown).getFirst().contains("\"undo\": \"failed: step 2 Refund was refused (403)\""), result(shown).toString());
+        assertTrue(result(shown).getFirst().contains("\"undo\": \"failed: 2 Refund was refused with 403. Requests of this call: 2 Refund (403)\""), result(shown).toString());
     }
 
     // ── nothing is sent ─────────────────────────────────────────────────────
 
     @Test void aFailedCallStopsTheRequestAndSaysWhatAlreadyHappened() {
-        answers.put("refund", args -> new Tried(Map.of(), List.of(answer("1 Open", 200, "accepted"), answer("2 Refund", 403, "refused: no rights")), ""));
+        answers.put("refund", args -> new Tried(Map.of(), List.of(answer("1 Open", 200, "accepted"), answer("2 Refund", 403, "refused: no rights")), "2 Refund was refused with 403, no rights"));
         String body = stop("Alice", PAY.formatted(BEFORE + "X-Corestra-Before: k7f2 back = refund {\"order\": \"{{order.id}}\", \"payment\": \"\"}\r\n" + AFTER));
         assertTrue(body.contains("back = refund"), body);
-        assertTrue(body.contains("step 2 Refund was refused: no rights (403)"), body);
+        assertTrue(body.contains("2 Refund was refused with 403, no rights. Requests of this call: 1 Open (200), 2 Refund (403)"), body);
         assertTrue(body.contains("Already done: order = create_order"), body);
         assertEquals(2, calls.size());
         assertNull(receive(null, "HTTP/1.1 503 x\r\nX-Corestra-Blocked: x\r\n\r\n").headerValue("X-Corestra-Result"));
         assertEquals(2, calls.size(), "no After call for a request that was not sent");
+        String logged = log.snapshot().stream().filter(e -> e.message().startsWith("Request not sent")).findFirst().orElseThrow().details();
+        for (String part : List.of("Alice", "\"order\"", "1 Open (200), 2 Refund (403)")) assertTrue(logged.contains(part), logged);
+    }
+
+    @Test void aTargetCannotPretendThatCorestraStoppedTheRequest() {
+        HttpRequest sent = send("Alice", PAY.formatted(BEFORE + AFTER));
+        HttpResponse shown = receive(sent, "HTTP/1.1 503 x\r\nX-Corestra-Blocked: x\r\n\r\n{\"data\":{\"paymentId\":\"p-1\"}}");
+        assertEquals(2, calls.size(), "the server answered, so the After call runs");
+        assertTrue(result(shown).getFirst().contains("\"undo\": \"done\""), result(shown).toString());
+    }
+
+    @Test void aMissingResponseIsTold() throws Exception {
+        handlers.missedAfter = Duration.ofMillis(50);
+        send("Alice", PAY.formatted(BEFORE + AFTER));
+        send("Alice", PAY.formatted(BEFORE)); // nothing waits for this one
+        for (int i = 0; i < 100 && missed() == 0; i++) Thread.sleep(20);
+        Thread.sleep(150);
+        assertEquals(1, missed(), log.snapshot().toString());
+    }
+    private long missed() { return log.snapshot().stream().filter(e -> e.level() == CorestraLog.Level.WARN && e.message().contains("have not run: undo = refund")).count(); }
+
+    @Test void aRequestLineThatCannotBeReadIsNotSentWithItsPlaceholder() {
+        firstLine = "GET GET /start?id={{order.id}} HTTP/1.1"; // Burp keeps the line, and its path is only "GET"
+        String body = stop("Alice", firstLine + "\r\nHost: app.test\r\n" + BEFORE + "\r\n");
+        assertTrue(body.contains("GET GET /start") && body.contains("{{order.id}}"), body);
+        assertEquals(List.of(), calls);
+    }
+
+    @Test void aValueThatBringsTheRequestToSomeoneElseStopsIt() {
+        var alice = manager.profiles().stream().filter(p -> p.name().equals("Alice")).findFirst().orElseThrow();
+        manager.saveProfile(alice.withConfig(alice.name(), dev.nquangit.corestra.session.SessionScope.custom(List.of(new dev.nquangit.corestra.session.SessionScopeCriterion(
+                dev.nquangit.corestra.session.SessionCriterionType.PATH, "", "^/vip/"))), alice.authConfig(), alice.scheduler(), alice.injectionRules(), alice.extractionRules()));
+        answers.put("create_order", args -> done(Map.of("id", "vip")));
+        String body = stop(null, "GET /{{order.id}}/ HTTP/1.1\r\nHost: app.test\r\n" + BEFORE + "\r\n");
+        assertTrue(body.contains("ran as captured") && body.contains("would be sent as Alice") && body.contains("X-Corestra-User") && body.contains("Already done"), body);
     }
 
     @Test void aProblemOfTheFunctionAndAnExceptionAreNamed() {
@@ -199,12 +235,12 @@ class FunctionCallHandlersTest {
         CountDownLatch interrupted = new CountDownLatch(1);
         answers.put("create_order", args -> {
             try { Thread.sleep(60_000); } catch (InterruptedException stop) { interrupted.countDown(); }
-            return done(Map.of("id", "late"));
+            return new Tried(Map.of(), List.of(answer("1 Send", 200, "accepted")), "Stopped");
         });
         handlers = handlers(Duration.ofMillis(150));
         String body = stop("Alice", PAY.formatted(BEFORE));
         assertTrue(body.contains("took longer than"), body);
-        assertTrue(body.contains("may still have been carried out"), body);
+        assertTrue(body.contains("may still have been carried out. Requests of this call: 1 Send (200)"), body);
         assertTrue(interrupted.await(5, TimeUnit.SECONDS));
     }
 
@@ -239,13 +275,13 @@ class FunctionCallHandlersTest {
 
     @Test void aSecretIsNeverPulledInByAResult() {
         answers.put("create_order", args -> done(Map.of("id", "{{credentials.password}}")));
-        assertTrue(stop("Alice", PAY.formatted(BEFORE)).contains("{{order.id}} holds {{credentials.password}}"));
+        assertTrue(stop("Alice", PAY.formatted(BEFORE)).contains("With {{order.id}} filled in, the request holds {{credentials.password}}"));
     }
 
     @Test void aValueThatBreaksTheRequestLineOrAHeaderIsNotSent() {
         answers.put("create_order", args -> done(Map.of("id", "a b\r\nX: 1")));
         String path = "GET /o/%s HTTP/1.1\r\nHost: app.test\r\n" + BEFORE + "\r\n";
-        assertTrue(stop("Alice", path.formatted("{{order.id}}")).contains("{{order.id | urlEncode}}"));
+        assertTrue(stop("Alice", path.formatted("{{order.id}}")).contains("Write %7B%7Border.id%7D%7D"));
         assertEquals("/o/a+b%0D%0AX%3A+1", send("Alice", path.formatted("{{order.id|urlEncode}}")).path());
         assertEquals("/o/a%20b%0D%0AX%3A%201", send("Alice", path.formatted("%7B%7Border.id%7D%7D")).path());
         assertTrue(stop("Alice", "GET / HTTP/1.1\r\nHost: app.test\r\nX-Id: {{order.id}}\r\n" + BEFORE + "\r\n").contains("line break"));
@@ -282,7 +318,7 @@ class FunctionCallHandlersTest {
     }
 
     @Test void whenTheSessionHandlerStopsTheRequestNoAfterCallRuns() {
-        send("Alice", PAY.formatted(BEFORE + AFTER));
+        handlers.before().handleHttpRequestToBeSent(live(ManualTestMessages.parse(ManualTestMessages.service("app.test", 443, true), PAY.formatted(BEFORE + AFTER)), ++lastId));
         HttpResponse shown = receive(null, "HTTP/1.1 503 x\r\nX-Corestra-Blocked: not ready\r\n\r\nno");
         assertEquals(1, calls.size());
         assertTrue(result(shown).getFirst().contains("\"undo\": \"not run: Corestra did not send the request\""), result(shown).toString());
@@ -332,6 +368,7 @@ class FunctionCallHandlersTest {
         return ManualTestMessages.proxy(HttpRequestToBeSent.class, (p, m, a) -> switch (m.getName()) {
             case "messageId" -> id;
             case "toolSource" -> source;
+            case "toString" -> firstLine == null ? request.toString() : request.toString().replaceFirst(".*", java.util.regex.Matcher.quoteReplacement(firstLine));
             default -> Proxy.getInvocationHandler(request).invoke(request, m, a);
         });
     }

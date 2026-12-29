@@ -57,7 +57,11 @@ Nhiều lời gọi = nhiều header, chạy **từ trên xuống dưới**.
 | `{{response.header.Location}}`, `{{response.cookie.sid}}` | Header, cookie của response | Tham số của lời gọi After |
 | `{{response.status}}`, `{{response.body}}` | Mã trạng thái, cả body | Tham số của lời gọi After |
 
-Lọc thêm bằng [transform](TRANSFORMS.md): `{{response.body | jsonPath:$..id}}`, `{{order.id | urlEncode}}`. Trong body JSON:
+Trong đường dẫn và form, viết dạng mã hoá `%7B%7Border.id%7D%7D`: giá trị được điền ở dạng percent-encoding (dấu cách thành `%20`).
+
+Muốn gửi nguyên văn một chuỗi trông giống lời gọi, ví dụ payload SSTI `{{config.items}}`, thêm `\` phía trước: `\{{config.items}}`. Target nhận chuỗi không có dấu `\`. Chuỗi như `{{7*7}}` không cần làm vậy.
+
+Lọc thêm bằng [transform](TRANSFORMS.md): `{{response.body | jsonPath:$..id}}`, `{{order.id | trim}}`. Trong body JSON:
 
 - `"id": "{{order.id | number}}"` gửi ra số, không có dấu nháy;
 - `"note": "{{order.note | jsonEscape}}"` giữ body hợp lệ khi giá trị có dấu nháy hoặc xuống dòng.
@@ -74,7 +78,11 @@ Lọc thêm bằng [transform](TRANSFORMS.md): `{{response.body | jsonPath:$..id
 6. Repeater hiện response.
 
 Hàm chạy bằng **đúng người của request**: theo `X-Corestra-User`, màu PwnFox hoặc phạm vi của Session profile. Không ai khớp, hoặc
-live session đang tắt, thì gửi như trong flow (*as captured*); Log ghi rõ.
+live session đang tắt, thì gửi như trong flow (*as captured*); Log ghi rõ. Nếu giá trị vừa điền làm request thuộc về người khác
+(ví dụ Session profile chọn theo đường dẫn), request bị dừng và Corestra nhắc thêm `X-Corestra-User`.
+
+Một lời gọi được tính là **thành công** khi bước quyết định của hàm được chấp nhận: bước chọn ở **Step that decides**, nếu không chọn thì mọi bước
+làm thay đổi dữ liệu (POST, PUT, PATCH, DELETE…). Một request GET phía sau trả 200 không che được bước chính đã bị từ chối. Kết quả hiểu theo [quy tắc trả lời](SCENARIOS.md) của project.
 
 ## Khi có gì sai
 
@@ -82,10 +90,12 @@ Mọi lời gọi được kiểm tra **trước khi gửi bất cứ thứ gì*
 
 | Tình huống | Kết quả |
 | --- | --- |
-| Lời gọi Before lỗi, bị từ chối, không đọc được kết quả, quá 60 giây | Request **không được gửi**. Repeater hiện 503 của Corestra: hàm nào, bước nào, vì sao, và những lời gọi đã chạy xong |
+| Lời gọi Before lỗi, bị từ chối, không đọc được kết quả, quá 60 giây | Request **không được gửi**. Repeater hiện 503 của Corestra: hàm nào, bước nào bị từ chối, vì sao, các request hàm đã gửi, và những lời gọi đã chạy xong |
+| Giá trị trả về ghép thành `{{credentials.*}}`, `{{auth.*}}`… | Request **không được gửi**: target không thể khiến Corestra điền mật khẩu hay token vào |
 | Lời gọi After thiếu giá trị | `"undo": "not run: …"`, các lời gọi khác vẫn chạy, response thật vẫn hiện |
 | Lời gọi After lỗi | `"undo": "failed: …"` |
 | Request bị Corestra chặn (session chưa sẵn sàng…) | Lời gọi After không chạy |
+| Không có response (mất kết nối, bấm Cancel) | Lời gọi After không chạy. Sau 150 giây Log có cảnh báo kèm tên các lời gọi đó, để bạn tự dọn dẹp |
 | Header của project khác | 503. Mở lại lời gọi bằng menu và ghi lại |
 | Gửi từ Intruder, Proxy, Scanner… | 503: chỉ Repeater gọi được hàm. Header mang khoá của project khác thì chỉ bị gỡ bỏ, kèm cảnh báo trong Log |
 
@@ -93,6 +103,7 @@ Các header này không bao giờ tới target. Mỗi lời gọi có một dòn
 
 ## Giới hạn
 
+- Nút **Cancel** của Repeater không dừng được hàm đang chạy: Burp không báo việc đó cho extension. Hàm tự dừng khi xong hoặc sau 60 giây.
 - **Global Retry** không gửi lại request có lời gọi hàm, để hàm không chạy hai lần. Đăng nhập lại rồi gửi lại do hết session thì vẫn có, với đúng giá trị đã điền; hàm không chạy lại.
 - Request do hàm gửi không gọi thêm hàm khác.
 - Một lời gọi chạy quá 60 giây bị dừng; request nó đã gửi vẫn có thể đã được target xử lý.

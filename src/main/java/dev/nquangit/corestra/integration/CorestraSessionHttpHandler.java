@@ -211,9 +211,9 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
     public record Person(String profileId, String name, String why, String problem) { }
 
     /** Whom {@link #handleHttpRequestToBeSent} will send {@code request} as, for work that must happen before it as the same person. */
-    public Person personOf(HttpRequestToBeSent request) {
+    public Person personOf(HttpRequest request, String toolTypeName) {
         if (closed || livePaused.getAsBoolean()) return captured("live session handling is paused (Sessions view)");
-        SessionManager.PwnFoxChoice pwnFox = sessionManager.pwnFox(requestContext(request));
+        SessionManager.PwnFoxChoice pwnFox = sessionManager.pwnFox(requestContext(request, toolTypeName));
         SessionTrafficContext context = pwnFox.context();
         SessionSelectionConfig choice = sessionSelector == null ? null : sessionSelector.configuration();
         if (choice != null && choice.matches(context)) return new Person("", "", "", "“Send with session” asks for the session of this request, so the function calls"

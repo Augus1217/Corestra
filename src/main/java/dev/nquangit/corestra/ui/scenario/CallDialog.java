@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.TextNode;
 import dev.nquangit.corestra.http.WireText;
 import dev.nquangit.corestra.http.extract.ContentDecoding;
 import dev.nquangit.corestra.integration.calls.CallHeaders;
+import dev.nquangit.corestra.integration.calls.CallPlaceholders;
 import dev.nquangit.corestra.integration.calls.CallPlan;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.ui.component.FilterField;
@@ -155,6 +156,8 @@ public final class CallDialog {
         /** Arguments as they were read, with the text shown for them: an untouched object stays an object. */
         private final Map<String, JsonNode> read = new LinkedHashMap<>();
         private final Map<String, String> readAs = new LinkedHashMap<>();
+        /** Every argument text of the picked call, also of parameters the picked function does not have. */
+        private final Map<String, String> typed = new LinkedHashMap<>();
         private List<Value> all = List.of();
         private JTextField target;
         private String suggested = "";
@@ -224,7 +227,7 @@ public final class CallDialog {
             add(bottom, BorderLayout.SOUTH);
 
             which.addActionListener(event -> load());
-            function.addActionListener(event -> { if (!loading) { read.clear(); readAs.clear(); rebuild(); } });
+            function.addActionListener(event -> { if (!loading) rebuild(); });
             name.getDocument().addDocumentListener(onChange());
             for (int i = 1; i < which.getItemCount(); i++) if (((Line) which.getItemAt(i)).value().equals(atCaret)) which.setSelectedIndex(i);
             load();
@@ -235,6 +238,8 @@ public final class CallDialog {
             loading = true;
             read.clear();
             readAs.clear();
+            typed.clear();
+            fields.clear();
             tried = false;
             CallHeaders.Call call = which.getSelectedItem() instanceof Line line ? line.call() : null;
             if (call == null) function.setSelectedIndex(0);
@@ -242,6 +247,7 @@ public final class CallDialog {
                 function.setSelectedItem(functions.stream().filter(one -> one.name().equals(call.function())).findFirst().orElse(null));
                 read.putAll(call.args());
                 readAs.putAll(call.texts());
+                typed.putAll(readAs);
             }
             suggested = call == null ? "" : null;
             name.setText(call == null ? "" : call.name());
@@ -251,10 +257,9 @@ public final class CallDialog {
 
         private ProjectFunction picked() { return (ProjectFunction) function.getSelectedItem(); }
 
-        /** One field per parameter of the picked function; texts of parameters it shares with the one before stay. */
+        /** One field per parameter of the picked function; a text stays for every function that has its parameter. */
         private void rebuild() {
-            Map<String, String> typed = new LinkedHashMap<>(readAs);
-            if (readAs.isEmpty()) fields.forEach((param, field) -> typed.put(param, field.getText()));
+            fields.forEach((param, field) -> typed.put(param, field.getText()));
             if (suggested != null && name.getText().equals(suggested)) name.setText(suggested = suggestion());
             fields.clear();
             GridBagLayout grid = (GridBagLayout) head.getLayout();
@@ -263,7 +268,7 @@ public final class CallDialog {
             int row = firstParam;
             if (picked() != null) for (String param : picked().params().keySet()) {
                 JTextField field = new JTextField(typed.getOrDefault(param, ""), 34);
-                if (read.containsKey(param)) readAs.put(param, field.getText()); // as the field shows it
+                if (read.containsKey(param) && typed.get(param).equals(readAs.get(param))) readAs.put(param, field.getText()); // as the field shows it
                 field.getDocument().addDocumentListener(onChange());
                 field.addFocusListener(new FocusAdapter() { @Override public void focusGained(FocusEvent event) { target = field; } });
                 JLabel label = new JLabel(param);
@@ -415,7 +420,7 @@ public final class CallDialog {
         }
         body(values, "request", request.headers(), request.bodyToString());
         headers(values, "request", request.headers());
-        return values.stream().distinct().toList();
+        return values.stream().distinct().filter(value -> CallPlaceholders.shown(value.placeholder()).equals(List.of(value.placeholder())) && value.placeholder().indexOf('|') < 0).toList();
     }
 
     private static void body(List<Value> values, String of, List<HttpHeader> headers, String body) {
@@ -426,7 +431,7 @@ public final class CallDialog {
     }
 
     private static void headers(List<Value> values, String of, List<HttpHeader> headers) {
-        headers.stream().filter(header -> !CallHeaders.isCall(header.name()) && !header.name().startsWith(":") && !header.name().equalsIgnoreCase("Set-Cookie")
+        headers.stream().filter(header -> !CallHeaders.isCall(header.name()) && !header.name().equalsIgnoreCase(CallHeaders.RESULT) && !header.name().startsWith(":") && !header.name().equalsIgnoreCase("Set-Cookie")
                         && !header.value().contains("{{"))
                 .forEach(header -> values.add(new Value("{{" + of + ".header." + header.name() + "}}", cut(header.value()))));
     }

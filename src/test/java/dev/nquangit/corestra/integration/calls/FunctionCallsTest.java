@@ -122,10 +122,10 @@ class FunctionCallsTest {
 
     @Test void aMissingValueSaysWhatIsMissing() {
         CallValues values = values();
-        assertEquals("the response has no data.other", missing(values, "{{response.json.data.other}}"));
+        assertEquals("the response has no value at data.other", missing(values, "{{response.json.data.other}}"));
         assertEquals("the response has no header X-Id", missing(values, "{{response.header.X-Id}}"));
         assertEquals("the response sets no cookie “tok”", missing(values, "{{response.cookie.tok}}"));
-        assertEquals("the request has no a.b", missing(values, "{{request.json.a.b}}"));
+        assertEquals("the request has no value at a.b", missing(values, "{{request.json.a.b}}"));
         assertTrue(missing(values, "{{request.json.order}}").startsWith("order of the request is {{order.id}}, not a value yet"), missing(values, "{{request.json.order}}"));
         values.response(200, List.of(), "<html>");
         assertEquals("the response is not JSON, so it has no data.id", missing(values, "{{response.json.data.id}}"));
@@ -141,6 +141,37 @@ class FunctionCallsTest {
         assertEquals("s=a%20b%2F%E1%BA%BF&t=%7B%7Bauth.token%7D%7D", values.request("s=%7B%7Border.state%7D%7D&t=%7B%7Bauth.token%7D%7D", null));
         String wire = values.request("{{order.state}}", null);
         assertEquals("a b/ế", new String(wire.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), java.nio.charset.StandardCharsets.UTF_8), "one char per byte, as Burp sends it");
+    }
+
+    @Test void aServerCannotBuildAPlaceholderOfTheSessionOutOfPieces() {
+        CallValues values = values();
+        values.results("order", Map.of("id", "{{auth", "state", ".token}}"));
+        for (String text : List.of("{{order.id}}{{order.state}}", "%7B%7Border.id%7D%7D%7B%7Border.state%7D%7D", "{{auth.token}} {{order.id}}{{order.state}}")) {
+            String why = assertThrows(IllegalArgumentException.class, () -> values.request(text, null), text).getMessage();
+            assertTrue(why.contains("{{auth.token}}"), why);
+        }
+        values.results("order", Map.of("id", "auth.token", "state", "%7B%7Bauth%2Etoken%7D%7D"));
+        for (String text : List.of("{{{{order.id}}}}", "{{order.state}}"))
+            assertThrows(IllegalArgumentException.class, () -> values.request(text, null), text);
+        assertEquals("{{auth.token}}=auth.token", values.request("{{auth.token}}={{order.id}}", null), "the user's own one stays");
+    }
+
+    @Test void aBackslashSendsATextThatLooksLikeACall() {
+        CallValues values = values();
+        values.results("order", Map.of("id", "42"));
+        assertEquals("{{config.items}} 42 \\{{7*7}} \\{{a.b('x')}} \\42", values.request("\\{{config.items}} {{order.id}} \\{{7*7}} \\{{a.b('x')}} \\{{order.id}}", null));
+        assertEquals("%7B%7Bconfig.items%7D%7D", values.request("\\%7B%7Bconfig.items%7D%7D", true));
+        assertEquals("{{config.items}}", values.argument("\\{{config.items}}"));
+        values.request(List.of(), "{\"x\": \"{{config.items}}\"}");
+        assertEquals("{{config.items}}", values.argument("{{request.json.x}}"), "as it was sent");
+        assertEquals(List.of(), problems("\\{{config.items}}", before("order = create_order {\"amount\": \"\\\\{{config.items}}\"}")));
+        assertProblem("there is no call named “config”. The calls are: order. To send this text itself, write \\{{config.items}}", "{{config.items}}", before("order = create_order {\"amount\": 1}"));
+    }
+
+    @Test void aNameInsideAnObjectIsFilledToo() {
+        CallValues values = values();
+        values.results("order", Map.of("id", "42"));
+        assertEquals("{\"k42\":1}", values.arguments(after("undo = refund {\"order\": {\"k{{order.id}}\": 1}, \"payment\": 1}")).get("order"));
     }
 
     @Test void theResultHeaderIsOneAsciiLine() throws Exception {

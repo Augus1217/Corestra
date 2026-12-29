@@ -3,31 +3,39 @@ package dev.nquangit.corestra.integration.calls;
 import dev.nquangit.corestra.http.transform.JsonCast;
 import dev.nquangit.corestra.http.transform.PlaceholderPipe;
 import dev.nquangit.corestra.http.transform.ValueTransformService;
-import dev.nquangit.corestra.session.RequestTemplateRenderer;
 
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Finds {@code {{key | transform}}} in a text, also percent-encoded as a URL or a form holds it, in one pass. */
-final class CallPlaceholders {
+public final class CallPlaceholders {
     static final ValueTransformService TRANSFORMS = new ValueTransformService();
     /** Possessive: a long run never backtracks. */
     private static final Pattern ANY = Pattern.compile("\\{\\{([^{}|]++(?:\\|[^{}]*+)?)}}|(?i:%7B%7B)((?:[A-Za-z0-9_.*+:|$~-]|%(?!7[BbDd])[0-9A-Fa-f]{2})++)(?i:%7D%7D)");
     private static final Pattern DOTTED = Pattern.compile("[A-Za-z][A-Za-z0-9_]*+(?:\\.[A-Za-z0-9_-]++)++");
 
+    /** Answer of a value function: leave the text as it is, without the backslash before it. */
+    static final String LITERAL = "\0literal";
+
     private CallPlaceholders() { }
 
-    /** What a key belongs to; TEXT = not ours to judge, such as <code>{{7*7}}</code>. */
-    enum Kind { REQUEST, RESPONSE, CALL, SESSION, UNKNOWN, TEXT }
+    /** What a key belongs to; TEXT = not ours to judge, such as <code>{{7*7}}</code>; LITERAL = the user says it is text. */
+    enum Kind { REQUEST, RESPONSE, CALL, SESSION, UNKNOWN, TEXT, LITERAL }
 
-    /** @param malformed why its transforms cannot be read, or null */
-    record Found(String shown, String key, List<String> transforms, String malformed, boolean encoded) {
+    /**
+     * @param written   as it stands in the text
+     * @param malformed why its transforms cannot be read, or null
+     * @param escaped   a backslash stands before it: <code>\{{config.items}}</code> is that text, not a value of ours
+     */
+    record Found(String shown, String written, String key, List<String> transforms, String malformed, boolean encoded, boolean escaped) {
         String head() { return key.substring(0, Math.max(0, key.indexOf('.'))); }
         String rest() { return key.substring(key.indexOf('.') + 1); }
 
@@ -37,7 +45,7 @@ final class CallPlaceholders {
             return switch (head()) {
                 case "request" -> Kind.REQUEST;
                 case "response" -> Kind.RESPONSE;
-                default -> CallHeaders.RESERVED.contains(head()) ? Kind.SESSION : DOTTED.matcher(key).matches() ? Kind.UNKNOWN : Kind.TEXT;
+                default -> CallHeaders.RESERVED.contains(head()) ? Kind.SESSION : !DOTTED.matcher(key).matches() ? Kind.TEXT : escaped ? Kind.LITERAL : Kind.UNKNOWN;
             };
         }
 
@@ -56,11 +64,12 @@ final class CallPlaceholders {
         while (matcher.find()) {
             boolean encoded = matcher.group(1) == null;
             String inner = encoded ? URLDecoder.decode(matcher.group(2), StandardCharsets.UTF_8) : matcher.group(1);
-            Found found = found(inner, encoded);
+            int start = matcher.start(), end = matcher.end();
+            Found found = found(inner, matcher.group(), encoded, start > 0 && text.charAt(start - 1) == '\\');
             String replacement = value.apply(found);
             if (replacement == null) continue;
-            int start = matcher.start(), end = matcher.end();
-            if (encoded) replacement = URLEncoder.encode(dev.nquangit.corestra.http.WireText.readable(replacement), StandardCharsets.UTF_8).replace("+", "%20");
+            if (replacement.equals(LITERAL)) { start--; replacement = found.written(); }
+            else if (encoded) replacement = URLEncoder.encode(dev.nquangit.corestra.http.WireText.readable(replacement), StandardCharsets.UTF_8).replace("+", "%20");
             else if (JsonCast.of(found.transforms()).isPresent() && JsonCast.quoted(text, start, end)) { start--; end++; } // "{{id | number}}" → 42
             out.append(text, last, start).append(replacement);
             last = end;
@@ -68,26 +77,37 @@ final class CallPlaceholders {
         return last == 0 ? text : out.append(text, last, text.length()).toString();
     }
 
-    /** The first placeholder in {@code value} the Session Handler would fill, or null. */
-    static String firstOfSession(String value) {
-        String text = value.replaceAll("(?i)%7B", "{").replaceAll("(?i)%7D", "}");
-        if (!RequestTemplateRenderer.opensPlaceholder(text)) return null;
-        String[] first = {"{{…}}"};
-        boolean[] found = {false};
-        replace(text, one -> {
-            if (!found[0] && one.kind(Set.of()) == Kind.SESSION) { first[0] = one.shown(); found[0] = true; }
-            return null;
-        });
-        return first[0];
+    /** Every placeholder in {@code text}. */
+    public static List<String> shown(String text) { return all(text, one -> true); }
+
+    /** Every placeholder in {@code text} that {@code wanted} takes, as {@code {{…}}}. */
+    static List<String> all(String text, Predicate<Found> wanted) {
+        List<String> all = new ArrayList<>();
+        replace(text, one -> { if (wanted.test(one)) all.add(one.shown()); return null; });
+        return all;
     }
 
-    private static Found found(String inner, boolean encoded) {
+    /** The first placeholder the Session Handler would fill in {@code after} that was not in {@code before}, or null. */
+    static String newOfSession(String before, String after) {
+        List<String> had = ofSession(before);
+        return ofSession(after).stream().filter(one -> !had.remove(one)).findFirst().orElse(null);
+    }
+
+    /** Read as it stands and with only the braces decoded: a URL may hold either form. */
+    private static List<String> ofSession(String text) {
+        List<String> all = all(text, one -> one.kind(Set.of()) == Kind.SESSION);
+        String braces = text.replaceAll("(?i)%7B", "{").replaceAll("(?i)%7D", "}");
+        if (!braces.equals(text)) all.addAll(all(braces, one -> one.kind(Set.of()) == Kind.SESSION));
+        return all;
+    }
+
+    private static Found found(String inner, String written, boolean encoded, boolean escaped) {
         String shown = "{{" + inner.strip() + "}}";
         try {
             PlaceholderPipe.Expression expression = PlaceholderPipe.parse(inner);
-            return new Found(shown, expression.key(), expression.transforms(), null, encoded);
+            return new Found(shown, written, expression.key(), expression.transforms(), null, encoded, escaped);
         } catch (IllegalArgumentException malformed) {
-            return new Found(shown, PlaceholderPipe.keyOf(inner.split("\\|", 2)[0]), List.of(), malformed.getMessage(), encoded);
+            return new Found(shown, written, PlaceholderPipe.keyOf(inner.split("\\|", 2)[0]), List.of(), malformed.getMessage(), encoded, escaped);
         }
     }
 }
