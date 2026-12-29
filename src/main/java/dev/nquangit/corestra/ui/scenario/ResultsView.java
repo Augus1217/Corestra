@@ -117,6 +117,7 @@ final class ResultsView extends JPanel {
         save.setToolTipText("Every case, and the requests of all but the OK ones, as a Markdown file. The Burp project keeps the last run of each scenario, with requests for findings only.");
         save.addActionListener(event -> host.saveReport());
         sent = new SentView(api, () -> selected() == null ? scenarioName : selected().label());
+        sent.compareWith(one -> dev.nquangit.corestra.scenario.NormalRun.of(detail, one, all));
         card.add(empty(), EMPTY);
         card.add(results(), RESULTS);
         add(card, BorderLayout.CENTER);
@@ -527,10 +528,14 @@ final class ResultsView extends JPanel {
     private static String several(List<ScenarioResult> rows, String one, String many) { return rows.size() == 1 ? one : String.format(many, rows.size()); }
     private void countChosen() { int rows = table.getSelectedRowCount(); chosen.setText(rows > 1 ? rows + " selected" : ""); chosen.setVisible(rows > 1); }
 
+    /** The case below the list, as the run gave it. */
+    private ScenarioResult detail;
+
     private void showDetail() {
         ScenarioResult row = selected();
         if (row == null && selectedNumber != null) row = all.stream().filter(result -> result.number() == selectedNumber).findFirst().orElse(null);
         ScenarioResult.Verdict was = row == null ? null : was(row);
+        detail = row == null ? null : raw(row);
         if (row != null) row = judged(row);
         detailTitle.setText(row == null ? "Result" : row.label());
         detailPill.setText(row == null ? "" : ScenarioReport.words(row));

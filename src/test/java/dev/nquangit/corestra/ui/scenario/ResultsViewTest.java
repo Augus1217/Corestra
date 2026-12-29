@@ -120,4 +120,30 @@ class ResultsViewTest {
             assertFalse(menu(view).contains("This must be refused"));
         });
     }
+
+    @Test void anAnswerIsComparedWithTheOneOfTheNormalRun() throws Exception {
+        java.util.function.BiFunction<String, String, ScenarioResult.Sent> sent = (body, date) -> new ScenarioResult.Sent("1 Pay", "me", 200, "GET / HTTP/1.1\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + body.replace("}", ",\"createdAt\":\"" + date + "\"}"), "", false, "https://a.test", "", 1, 1, "", "pay");
+        ResultsView[] view = new ResultsView[1];
+        SwingUtilities.invokeAndWait(() -> {
+            view[0] = new ResultsView(null, new Host());
+            view[0].begin("Pay", "", Map.of());
+            view[0].add(List.of(new ScenarioResult(1, "Normal run", "", OK, List.of("ok"), List.of(), List.of(sent.apply("{\"total\":10,\"id\":1}", "a")), 0),
+                    new ScenarioResult(2, "Skip A", "SKIP:a", CHECK, List.of("x"), List.of(), List.of(sent.apply("{\"total\":0,\"id\":1}", "b")), 0)));
+            choose(view[0], 2);
+            javax.swing.JTabbedPane tabs = ScenariosPanelTest.find(view[0], javax.swing.JTabbedPane.class, any -> any.indexOfTab("Vs normal run") >= 0);
+            tabs.setSelectedIndex(tabs.indexOfTab("Vs normal run"));
+        });
+        NormalDiffView diff = ScenariosPanelTest.find(view[0], NormalDiffView.class, any -> true);
+        ScenariosPanelTest.until(() -> !diff.caption.getText().equals("Comparing…"));
+        assertEquals("Case 1, “Normal run”, step 1 Pay: 1 difference. 1 more ignored, by the ignore rules of Manual Testing › Compare", diff.caption.getText());
+        SwingUtilities.invokeAndWait(() -> {
+            javax.swing.JTable table = ScenariosPanelTest.find(diff, javax.swing.JTable.class, any -> true);
+            assertEquals("Normal run", table.getColumnName(2));
+            assertEquals("10", table.getValueAt(0, 2)); assertEquals("0", table.getValueAt(0, 3));
+            choose(view[0], 1);
+            assertTrue(diff.caption.getText().startsWith("This is the normal run itself"));
+            assertFalse(table.isShowing() || ScenariosPanelTest.find(diff, dev.nquangit.corestra.ui.component.ResponseDiffTable.class, any -> true).isVisible());
+        });
+    }
 }

@@ -351,7 +351,7 @@ class FunctionCallHandlersTest {
     private static Tried done(Map<String, String> outputs) { return new Tried(outputs, List.of(answer("1 Send", 200, "accepted")), ""); }
 
     private static ScenarioResult.Sent answer(String step, int status, String answer) {
-        return new ScenarioResult.Sent(step, "me", status, "", "", "", false, "", answer, 0, 5, "Alice");
+        return new ScenarioResult.Sent(step, "me", status, "", "", "", false, "", answer, 0, 5, "Alice", "");
     }
 
     private static List<String> result(HttpResponse response) {

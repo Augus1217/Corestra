@@ -48,6 +48,8 @@ final class SentView {
     /** Asks what the answer of a request means; null = not offered. */
     Consumer<ScenarioResult.Sent> meaning;
 
+    private NormalDiffView normal;
+
     /** @param caption name of the Repeater tab a request is sent to */
     SentView(MontoyaApi api, Supplier<String> caption) {
         this.api = api;
@@ -68,6 +70,16 @@ final class SentView {
                 .hiddenWhen(() -> meaning == null || list.getSelectedValue() == null || list.getSelectedValue().status() <= 0).install();
     }
 
+    /** Adds a page that compares the answer with the one in the normal run. */
+    void compareWith(java.util.function.Function<ScenarioResult.Sent, dev.nquangit.corestra.scenario.NormalRun> found) {
+        normal = new NormalDiffView(api, found);
+        tabs.addTab("Vs normal run", normal);
+        tabs.addChangeListener(event -> compare());
+    }
+
+    /** Only while it is looked at. */
+    private void compare() { if (normal != null && tabs.getSelectedComponent() == normal) normal.show(list.getSelectedValue()); }
+
     void show(List<ScenarioResult.Sent> sent, int focus) {
         model.clear();
         model.addAll(sent);
@@ -82,6 +94,7 @@ final class SentView {
         response.show(sent == null ? "" : sent.response());
         empty.setText(sent == null ? "" : whyEmpty(sent));
         empty.setVisible(!empty.getText().isEmpty());
+        compare();
         messages.revalidate();
     }
 

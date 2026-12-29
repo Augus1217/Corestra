@@ -46,14 +46,16 @@ public record ScenarioResult(int number, String label, String cell, Verdict verd
      * @param millis how long the answer took
      * @param person the name of that session then; blank = not known
      * @param answer how the answer was understood, e.g. "refused: 200, E409 Duplicate request"; blank when there was none
+     * @param stepId the step of the flow, the same in every case; blank = not known (runs of older versions)
      */
-    public record Sent(String step, String who, int status, String request, String response, String problem, boolean dropped, String origin, String answer, long at, long millis, String person) {
-        public Sent { answer = answer == null ? "" : answer; person = person == null ? "" : person; } // runs stored before answers were read
+    public record Sent(String step, String who, int status, String request, String response, String problem, boolean dropped, String origin, String answer, long at, long millis, String person,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) String stepId) {
+        public Sent { answer = answer == null ? "" : answer; person = person == null ? "" : person; stepId = stepId == null ? "" : stepId; } // runs stored before answers were read
         public Sent(String step, String who, int status, String request, String response, String problem, boolean dropped, String origin) {
-            this(step, who, status, request, response, problem, dropped, origin, "", 0, 0, "");
+            this(step, who, status, request, response, problem, dropped, origin, "", 0, 0, "", "");
         }
         /** The same request without its texts. */
-        Sent bare() { return new Sent(step, who, status, "", "", problem, true, origin, answer, at, millis, person); }
+        Sent bare() { return new Sent(step, who, status, "", "", problem, true, origin, answer, at, millis, person, stepId); }
         /** "me (Alice)": who a reader of the report has to look for. */
         public String whom() { return person.isBlank() ? who : who + " (" + person + ")"; }
     }
