@@ -83,6 +83,46 @@ class ProjectExtrasExportTest {
         assertEquals("2 new · 2 unchanged", plan.results().get(ProjectSection.EXTRAS).summary());
     }
 
+    @Test void scenarioFunctionsMergeOneByOneAndFollowACopiedFlow() throws Exception {
+        String key = dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY;
+        ObjectMapper m = new ObjectMapper();
+        var local = new ProjectDocument(1, ProjectMetadata.createNew(), ProjectSettings.defaults(), List.of(flow("f", "mine")),
+                dev.nquangit.corestra.access.workspace.AccessWorkspace.empty(), List.of(), null, Map.of(), List.of())
+                .withExtras(Map.of(key, "{\"functions\":[{\"id\":\"a\",\"name\":\"mine\",\"flowId\":\"f\"}],\"setups\":{\"s1\":{\"me\":\"x\"}},\"tests\":[{\"id\":\"t1\",\"scenarioId\":\"s\"}]}"));
+        var other = new ProjectDocument(1, ProjectMetadata.createNew(), ProjectSettings.defaults(), List.of(flow("f", "theirs")),
+                dev.nquangit.corestra.access.workspace.AccessWorkspace.empty(), List.of(), null, Map.of(), List.of())
+                .withExtras(Map.of(key, "{\"functions\":[{\"id\":\"b\",\"name\":\"theirs\",\"flowId\":\"f\"}],\"setups\":{\"s2\":{\"me\":\"y\"}},\"tests\":[{\"id\":\"t2\",\"scenarioId\":\"s\"}]}"));
+        var file = serializer.readProject(serializer.serializeProject(other));
+
+        var merged = new ProjectImportService(serializer, () -> 1L, () -> "copy").plan(file, local, Map.of(
+                ProjectSection.FLOWS, ProjectImportService.Mode.MERGE, ProjectSection.EXTRAS, ProjectImportService.Mode.MERGE)).merged();
+
+        var stored = m.readTree(merged.extras().get(key));
+        assertEquals(List.of("a", "b"), stored.get("functions").findValuesAsText("id"));
+        assertEquals(List.of("f", "copy"), stored.get("functions").findValuesAsText("flowId"), "the imported function calls the imported flow");
+        assertEquals(List.of("t1", "s1", "t2", "s2"), stored.get("tests").findValuesAsText("id"), "setups of an older version are tests by now");
+        assertEquals("x", stored.at("/tests/1/setup/me").asText());
+        assertEquals("y", stored.at("/tests/3/setup/me").asText());
+    }
+
+    /** The project was opened with this version and saved since; the file is from the one before. */
+    @Test void aFileFromBeforeTestsExistedMeetsTheTestsItBecame() throws Exception {
+        String key = dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY;
+        String old = "{\"functions\":[],\"setups\":{\"s1\":{\"me\":\"x\"},\"never\":{}}}";
+        String now = new ObjectMapper().writeValueAsString(dev.nquangit.corestra.scenario.StoredScenarioProject.withTests(new ObjectMapper().readTree(old)));
+        for (boolean fileIsOld : List.of(true, false)) {
+            var plan = new ProjectImportService(serializer).plan(serializer.readProject(serializer.serializeProject(doc(Map.of(key, fileIsOld ? old : now), ProjectSettings.defaults()))), doc(Map.of(key, fileIsOld ? now : old), ProjectSettings.defaults()), Map.of(ProjectSection.EXTRAS, ProjectImportService.Mode.MERGE));
+            var tests = new ObjectMapper().readTree(plan.merged().extras().get(key)).get("tests");
+            assertEquals(List.of("s1"), tests.findValuesAsText("id"));
+            assertEquals("x", tests.at("/0/setup/me").asText());
+            assertEquals("2 unchanged", plan.results().get(ProjectSection.EXTRAS).summary());
+        }
+    }
+
+    private static dev.nquangit.corestra.flow.FlowDefinition flow(String id, String name) {
+        return new dev.nquangit.corestra.flow.FlowDefinition(id, name, "", true, List.of(), null, null, null);
+    }
+
     @Test void undoRefusesAndKeepsTheSnapshotWhenASavedSectionCannotBeRead() {
         Map<String, String> holder = new java.util.HashMap<>();
         ProjectImportService.UndoStore undo = new ProjectImportService.UndoStore() {

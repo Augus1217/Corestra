@@ -1,6 +1,8 @@
 package dev.nquangit.corestra.shadow;
 
 import dev.nquangit.corestra.diagnostics.CorestraLog;
+import dev.nquangit.corestra.http.answer.Answer;
+import dev.nquangit.corestra.http.answer.AnswerRules;
 import dev.nquangit.corestra.http.csrf.ActorCsrf;
 
 import java.time.Clock;
@@ -72,6 +74,7 @@ public final class ShadowEngine implements AutoCloseable {
     private final AtomicLong dropped = new AtomicLong();
     private final Map<String, Long> nextSendAt = new HashMap<>();
     private final Object pauseLock = new Object();
+    private volatile Supplier<AnswerRules> answers = () -> AnswerRules.NONE;
     private volatile boolean paused;
     private volatile boolean closed;
 
@@ -178,14 +181,26 @@ public final class ShadowEngine implements AutoCloseable {
         ShadowStore.Marker marker = ShadowStore.compare(originalResponse, response, config.get().comparison());
         int status = ShadowStore.status(response);
         String stale = fitted.csrf().stale(), doubt = fitted.csrf().doubt();
-        boolean refused = marker == ShadowStore.Marker.DIFFERENT && status >= 300 && ActorCsrf.mayRefuseToken(status);
+        Answer answer = answer(prepared.raw(), response);
+        boolean refused = ActorCsrf.mayRefuseToken(status) && (answer == null ? marker == ShadowStore.Marker.DIFFERENT && status >= 300
+                : marker != ShadowStore.Marker.SAME && answer.is(Answer.Meaning.REFUSED)); // a rule may say "refused" of a 200
         String csrf = !refused || stale.isEmpty() && doubt.isEmpty() ? null : "HTTP " + status + " may be the CSRF check, not access control: "
                 + (stale.isEmpty() ? doubt : stale);
         String login = preparer.loginRedirect(fitted.csrf(), response);
         if (!login.isEmpty()) csrf = "answered with a redirect to the login page " + login + ": this user's session may be over, which says nothing about access control";
         return new ShadowStore.Result(pending.actorId(), pending.actorName(), marker,
-                ShadowStore.Message.of(prepared.raw(), response), null, csrf, refused && !stale.isEmpty());
+                ShadowStore.Message.of(prepared.raw(), response), null, csrf, refused && !stale.isEmpty(), answer == null ? "" : answer.words());
     }
+
+    /** What the answer rule for this request says, null when none covers it. */
+    private Answer answer(byte[] request, byte[] response) {
+        var answer = answers.get().read(new String(request, java.nio.charset.StandardCharsets.UTF_8), ShadowStore.status(response),
+                new String(response, java.nio.charset.StandardCharsets.UTF_8));
+        return answer.ruled() ? answer : null;
+    }
+
+    /** What the answers of each host mean; shown beside the marker, never a verdict. */
+    public void setAnswerRules(Supplier<AnswerRules> rules) { answers = Objects.requireNonNull(rules); }
 
     private static ShadowStore.Result failed(ShadowStore.Result pending, ShadowRequest prepared, String reason) {
         return new ShadowStore.Result(pending.actorId(), pending.actorName(), ShadowStore.Marker.FAILED,

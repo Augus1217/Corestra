@@ -762,6 +762,7 @@ public final class RaceRunner implements AutoCloseable {
             EvaluationProfile profile = evaluationProfile(target.testCase(), target.workspace()).orElse(null);
             EvaluationResult evaluation = CsrfRefusal.checked(evaluator.evaluate(
                     target.testCase().expected(),
+                    prepared.rawRequest(),
                     statusCode,
                     rawResponse,
                     profile), target.testCase().expected(), statusCode, rawResponse, profile, prepared.csrf());
@@ -784,7 +785,8 @@ public final class RaceRunner implements AutoCloseable {
                     workerStarted,
                     releasedAt,
                     finishedAt,
-                    resultWarnings);
+                    resultWarnings)
+                    .withAnswer(evaluator.answer(prepared.rawRequest(), statusCode, rawResponse).orElse(null));
         } catch (RuntimeException exception) {
             long finishedAt = Math.max(clock.millis(), workerStarted);
             String reason = "Race worker request failed: " + exception.getMessage();

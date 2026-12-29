@@ -109,11 +109,29 @@ public final class SessionCsrf implements ActorCsrf {
         return applied;
     }
 
+    private static final String AS_WRITTEN = "sent as written: ";
+    private static final java.util.regex.Pattern NOT_REPLACED = java.util.regex.Pattern.compile("(?im)^" + KEEP_HEADER + ":(?:.*\\| | )" + AS_WRITTEN + "([^|\r\n]*)");
+
+    /** The CSRF fields that {@link #shown} says were sent with a token this session never received, read back from a response; blank = none. */
+    public static String notReplaced(String rawResponse) {
+        var found = NOT_REPLACED.matcher(java.util.Objects.requireNonNullElse(rawResponse, "").split("\r?\n\r?\n", 2)[0]);
+        return found.find() ? found.group(1).strip() : "";
+    }
+
+    private static final java.util.regex.Pattern SENT_BEFORE = java.util.regex.Pattern.compile("([^\\s,;|]+) (?:from \\S+ \\(|kept: )already sent once");
+
+    /** The CSRF fields that {@link #shown} says were sent with a token this session had sent before, read back from a response; blank = none. */
+    public static String sentBefore(String rawResponse) {
+        return java.util.Objects.requireNonNullElse(rawResponse, "").split("\r?\n\r?\n", 2)[0].lines()
+                .filter(line -> line.regionMatches(true, 0, KEEP_HEADER + ":", 0, KEEP_HEADER.length() + 1))
+                .flatMap(line -> SENT_BEFORE.matcher(line).results()).map(found -> found.group(1)).distinct().sorted().collect(java.util.stream.Collectors.joining(", "));
+    }
+
     /** {@code applied} as the value of the {@link #KEEP_HEADER} shown on the response, where the request is shown as typed; blank = nothing to say. */
     public static String shown(CsrfTokens.Applied applied) {
         return Stream.of(applied.replaced().isEmpty() ? "" : "replaced " + String.join(", ", applied.replaced())
                                 + "; add the request header " + KEEP_HEADER + ": keep to send your own value",
-                        applied.missing().isEmpty() ? "" : "sent as written: " + String.join("; ", applied.missing()),
+                        applied.missing().isEmpty() ? "" : AS_WRITTEN + String.join("; ", applied.missing()),
                         String.join("; ", applied.kept()))
                 .filter(part -> !part.isEmpty()).collect(Collectors.joining(" | ")).replaceAll("[^ -~]", "?");
     }

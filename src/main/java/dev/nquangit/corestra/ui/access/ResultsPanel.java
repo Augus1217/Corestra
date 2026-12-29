@@ -187,6 +187,7 @@ final class ResultsPanel extends JPanel implements AccessTabPanel {
         ResultBurpActions burp = new ResultBurpActions(controller, api, this);
         RowActions.on(table).edit("Finding draft…", this::showFindingDraft)
                 .item("Send to Repeater as…", () -> burp.sendToRepeater(shownResultId())).hiddenWhen(() -> api == null)
+                .item("What does this answer mean?…", this::teachAnswer).hiddenWhen(() -> controller.answerRules() == null)
                 .item("Add to Organizer", () -> burp.addToOrganizer(shownResultId())).hiddenWhen(() -> api == null)
                 .item("Create Burp issue…", () -> burp.createIssue(shownResultId()))
                 .hiddenWhen(() -> api == null || table.getSelectedRow() < 0
@@ -575,6 +576,14 @@ final class ResultsPanel extends JPanel implements AccessTabPanel {
     /** The run whose evidence is shown: the one picked in Run, else the selected row's latest. */
     private String shownResultId() {
         return run.getSelectedItem() instanceof RunChoice choice ? choice.id() : selectedResultId();
+    }
+
+    private void teachAnswer() {
+        AccessEvidence shown = controller.evidenceByResultId(shownResultId()).filter(evidence -> !evidence.responseRaw().isBlank()).orElse(null);
+        if (shown == null) { dev.nquangit.corestra.ui.component.Toast.info(this, "This result has no response to read"); return; }
+        int status = dev.nquangit.corestra.http.diff.RawHttpMessage.parse(shown.responseRaw().getBytes(java.nio.charset.StandardCharsets.UTF_8)).status();
+        if (dev.nquangit.corestra.ui.retry.AnswerRuleDialog.ask(this, controller.answerRules(), shown.renderedRequestRaw(), status, shown.responseRaw()))
+            dev.nquangit.corestra.ui.component.Toast.info(this, "Answers are read this way from now on. The results on screen were judged before: run the rows again");
     }
 
     private void userFilter() {

@@ -139,12 +139,23 @@ final class AuthProvidersPanel extends JPanel implements AccessTabPanel {
         archivedToggle.setHorizontalAlignment(javax.swing.SwingConstants.LEADING);
         archivedToggle.addActionListener(event -> {
             archivedCards.setVisible(!archivedCards.isVisible());
+            prefWriter.accept(ARCHIVED_PREF, archivedCards.isVisible() ? "open" : "folded");
             updateArchivedSection();
         });
         archivedSection.add(archivedToggle, BorderLayout.NORTH);
         archivedSection.add(archivedCards, BorderLayout.CENTER);
         add(archivedSection, BorderLayout.SOUTH);
         refresh();
+    }
+
+    /** User preference: whether "Archived" is open (absent = folded). */
+    static final String ARCHIVED_PREF = "corestra.authProviders.archived";
+    private java.util.function.BiConsumer<String, String> prefWriter = (key, value) -> { };
+
+    void usePreferences(java.util.function.Function<String, String> reader, java.util.function.BiConsumer<String, String> writer) {
+        prefWriter = writer;
+        archivedCards.setVisible("open".equals(reader.apply(ARCHIVED_PREF)));
+        updateArchivedSection();
     }
 
     private JList<AuthProvider> cardList(DefaultListModel<AuthProvider> model) {

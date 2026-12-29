@@ -268,6 +268,12 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
         return sidebar;
     }
 
+    /** Adds a page for data of this project that is kept elsewhere. */
+    public void addProjectPage(String name, String description, JComponent page, boolean fill) {
+        sidebar.addPage(PROJECT_GROUP, name, description, page, fill);
+        sidebar.moveLast("Danger Zone");
+    }
+
     /** Adds a page for settings stored in Burp preferences (all projects), not in project data. */
     public void addExtensionPage(String name, String description, JComponent page, boolean fill) {
         sidebar.addPage(EXTENSION_GROUP, name, description, page, fill);
@@ -460,8 +466,10 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
         return section;
     }
 
-    private static final String CLEAN_HINT = "Permanently deletes Corestra flows, Authentication and Access Testing data/evidence,"
-            + " Session Handler profiles/state, watches, metadata and settings from this Burp project.";
+    private static final String CLEANED = "Flowise and Manual Testing flows (with actors, marks and ignore rules), Authentication and Access Testing"
+            + " configuration/results/evidence, Session Handler profiles/state, scenario setups, functions and last runs, answer rules, watches,"
+            + " project metadata and settings";
+    static final String CLEAN_HINT = "Permanently deletes from this Burp project: " + CLEANED + ". Scenario files in their folder on disk stay.";
     private StyledButton cleanButton;
 
     private JComponent buildDangerZone() {
@@ -752,19 +760,22 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
     }
 
     private void confirmAndClean(ProjectDataMaintenanceService.StorageUsage usage) {
-        String message = "Permanently delete all Corestra data from this Burp project?\n\n"
-                + "Current serialized data: "
-                + ProjectDataMaintenanceService.formatBytes(usage.serializedStringBytes())
-                + " in " + usage.entryCount() + " entries.\n\n"
-                + "This removes flows, Authentication and Access Testing configuration/results/evidence, Session Handler profiles/state, "
-                + "project metadata, settings, and recovery quarantine data.\n"
-                + "Export anything you need before continuing.";
-        if (!MessageDialogs.confirm(this, message, "Clean Corestra Project Data", "Delete all Corestra data", "Keep")) {
+        if (!MessageDialogs.confirm(this, cleanQuestion(usage), "Clean Corestra Project Data", "Delete all Corestra data", "Keep")) {
             setBusy(null);
             refreshProjectDataUsage();
             return;
         }
         cleanProjectData();
+    }
+
+    static String cleanQuestion(ProjectDataMaintenanceService.StorageUsage usage) {
+        return "Permanently delete all Corestra data from this Burp project?\n\n"
+                + "Current serialized data: "
+                + ProjectDataMaintenanceService.formatBytes(usage.serializedStringBytes())
+                + " in " + usage.entryCount() + " entries.\n\n"
+                + "This removes " + CLEANED + ", recovered (quarantined) data and Undo of the last import.\n"
+                + "Scenario files in their folder on disk are not touched.\n\n"
+                + "Export anything you need before continuing. The last runs of scenarios are not part of an export.";
     }
 
     /** Idle checks, sessions (off the EDT: they wait for running logins), flows, then the stored documents. */

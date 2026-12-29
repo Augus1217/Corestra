@@ -133,9 +133,7 @@ public final class OverlayHost extends JLayeredPane {
         updateVisibility();
         relayout();
         if (focusInside) {
-            Component target = previousFocus;
-            if (target != null && target.isShowing() && target.isFocusable()) target.requestFocusInWindow();
-            else content.requestFocusInWindow();
+            focusContent(previousFocus);
         }
     }
 
@@ -391,7 +389,8 @@ public final class OverlayHost extends JLayeredPane {
     // ── Drawer lifecycle (called by Drawer) ─────────────────────────────────
 
     boolean show(Drawer.Live live, Component anchor) {
-        Component focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        Component focus = ChooserPopup.pickedFrom != null ? ChooserPopup.pickedFrom
+                : KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
         Component owner = ownerOf(anchor);
         Drawer.Live current = state.current();
         if (current != null && !setAside(current)) return false;
@@ -453,8 +452,18 @@ public final class OverlayHost extends JLayeredPane {
     private void restoreFocus() {
         Component target = previousFocus;
         previousFocus = null;
-        if (target != null && target.isShowing() && target.isFocusable()) target.requestFocusInWindow();
-        else content.requestFocusInWindow();
+        focusContent(target);
+    }
+
+    /** Back to {@code target}; when it is gone, to the first stop of the tab on screen: left alone, the focus lands in Burp's own menu. */
+    private void focusContent(Component target) {
+        if (target == null || !target.isShowing() || !target.isFocusable()) {
+            java.awt.Container root = getFocusCycleRootAncestor();
+            Component shown = tabs == null ? content : tabs.getSelectedComponent();
+            target = root != null && root.getFocusTraversalPolicy() != null && shown instanceof java.awt.Container container
+                    ? root.getFocusTraversalPolicy().getFirstComponent(container) : null;
+        }
+        (target == null ? content : target).requestFocusInWindow();
     }
 
     /** The root tab that contains {@code anchor}; the current owner for anchors inside the drawer. */

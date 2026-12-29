@@ -85,7 +85,9 @@ class RecordChangedElsewhereTest {
                     JOptionPane pane = find(dialog, JOptionPane.class, ignored -> true);
                     if (pane == null) continue;
                     asked.add(String.valueOf(pane.getMessage()));
-                    pane.setValue(answers.isEmpty() ? JOptionPane.CLOSED_OPTION : answers.poll());
+                    Object answer = answers.poll();
+                    pane.setValue(java.util.Arrays.stream(pane.getOptions()).filter(option -> option instanceof javax.swing.AbstractButton button
+                            && button.getText().equals(answer)).findFirst().orElse(JOptionPane.CLOSED_OPTION));
                 }
             });
             dialogs.start();

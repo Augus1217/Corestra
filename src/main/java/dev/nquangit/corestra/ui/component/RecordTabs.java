@@ -11,7 +11,6 @@ import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.ToolTipManager;
 import javax.swing.UIManager;
-import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -32,7 +31,7 @@ import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 
 /**
- * One-row strip of record tabs (Flowise flow-tab look): a status dot and the name per record, a "+" tab at the end,
+ * One-row strip of record tabs (the {@link RecordStrip} look of the flow tabs): a status dot and the name per record, a "+" tab at the end,
  * horizontal scroll when the tabs do not fit. Index based and stateless about the records: every user action goes to a
  * callback, and the owner answers with {@link #setTabs} / {@link #setSelectedIndex} (so it can refuse a change).
  * Double-click renames inline, drag reorders, right-click offers Rename, Duplicate, Move left/right, Delete, Clear all.
@@ -43,7 +42,7 @@ public final class RecordTabs extends JPanel {
     }
 
     private final String noun;
-    private final JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 3));
+    private final JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
     private final List<JPanel> tabComponents = new ArrayList<>();
     private List<Tab> tabs = List.of();
     private int selected = -1;
@@ -63,13 +62,18 @@ public final class RecordTabs extends JPanel {
         super(new BorderLayout());
         this.noun = Objects.requireNonNull(noun, "noun");
         row.setOpaque(false);
+        row.setBorder(BorderFactory.createEmptyBorder(RecordStrip.TOP, 8, 0, 8));
         JScrollPane scroll = new JScrollPane(row, ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER,
                 ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false); // the tray of this panel shows through
         scroll.getHorizontalScrollBar().setUnitIncrement(24);
         add(scroll, BorderLayout.CENTER);
         rebuild();
     }
+
+    @Override public Color getBackground() { return RecordStrip.tray(); }
 
     public RecordTabs onSelect(IntConsumer action) { onSelect = Objects.requireNonNull(action); return this; }
     public RecordTabs onAdd(Runnable action) { onAdd = Objects.requireNonNull(action); return this; }
@@ -175,27 +179,20 @@ public final class RecordTabs extends JPanel {
     }
 
     private JPanel tabComponent(int index, Tab tab) {
-        JLabel name = new JLabel(tab.name(), tab.tone() == null ? null : new Dot(tab.tone()), JLabel.LEADING);
+        JLabel name = new JLabel(tab.name(), tab.tone() == null ? null : new Dot(tab.tone()), JLabel.LEADING) {
+            @Override public Color getForeground() { return RecordStrip.text(index == selected); }
+        };
         name.setName("recordTabName");
         name.setIconTextGap(5);
         Font base = UIManager.getFont("Label.font");
         if (base != null) name.setFont(base);
         JPanel panel = new JPanel(new BorderLayout()) {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                boolean active = index == selected;
-                Color accent = UiPalette.accent();
-                g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), active ? 40 : 14));
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
-                g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), active ? 210 : 90));
-                g2.setStroke(new BasicStroke(active ? 1.5f : 1f));
-                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
-                g2.dispose();
+                RecordStrip.paintCard((Graphics2D) g, getWidth(), getHeight(), index == selected, false, null);
             }
         };
         panel.setOpaque(false);
-        panel.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
+        panel.setBorder(BorderFactory.createEmptyBorder(RecordStrip.PAD, 10, RecordStrip.PAD, 11));
         panel.add(name, BorderLayout.CENTER);
         if (tab.tooltip() != null) {
             name.setToolTipText(Tooltips.text(tab.tooltip()));

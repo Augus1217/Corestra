@@ -29,6 +29,7 @@ public final class HelpPages {
         topics.put("Flowise flows and steps", "Flowise-Flows-and-Steps");
         topics.put("Extract and inject rules", "Flowise-Extract-and-Inject");
         topics.put("Manual Testing", "Manual-Testing");
+        topics.put("Scenarios and answer rules", "Scenarios");
         topics.put("Authentication", "Authentication");
         topics.put("Session Handler", "Session-Handler");
         topics.put("Access Testing", "Access-Testing-Overview");

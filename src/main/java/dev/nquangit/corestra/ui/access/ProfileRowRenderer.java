@@ -62,7 +62,7 @@ public final class ProfileRowRenderer extends JComponent implements ListCellRend
     public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected,
                                                    boolean cellHasFocus) {
         this.value = value;
-        selected = isSelected && value instanceof AuthProfile;
+        selected = isSelected;
         cards = Boolean.TRUE.equals(list.getClientProperty(CARDS));
         moreRoom = !cards && RowMore.covers(list, index) ? RowMore.ROOM : 0;
         zebra = !cards && value instanceof AuthProfile && positionInGroup(list, index) % 2 == 1;
@@ -127,7 +127,7 @@ public final class ProfileRowRenderer extends JComponent implements ListCellRend
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            g.setColor(selected && !cards ? UiPalette.selectionBackground() : background);
+            g.setColor(selected && !cards && !(value instanceof ProfileRows.Header) ? UiPalette.selectionBackground() : background);
             g.fillRect(0, 0, getWidth(), getHeight());
             if (zebra && !selected) {
                 g.setColor(UiTheme.pick(new Color(0, 0, 0, 11), new Color(255, 255, 255, 9)));
@@ -153,7 +153,7 @@ public final class ProfileRowRenderer extends JComponent implements ListCellRend
         int pad = Math.max(5, fh / 2);
         int band = Math.round(fh * 1.75f);
         int top = getHeight() - band;
-        g.setColor(UiPalette.panel());
+        g.setColor(selected ? UiPalette.selectionBackground() : UiPalette.panel());
         g.fillRect(0, top, getWidth(), band);
         g.setColor(UiPalette.line());
         g.drawLine(0, top, getWidth(), top);

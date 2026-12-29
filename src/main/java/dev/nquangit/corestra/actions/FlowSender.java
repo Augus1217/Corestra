@@ -248,11 +248,10 @@ public final class FlowSender {
             String flowName = flowName(target, id);
             Toast.show(anchor, "Corestra: added " + stepIds.size() + (stepIds.size() == 1 ? " request" : " requests")
                     + " to " + kind.toLowerCase() + " " + flowName);
-            if (stepIds.size() >= 2) {
-                // Manual Testing shows applied inject rules as {{placeholders}} in the editor, so edits stay visible.
-                FlowRuleAnalysisAction.autoApply(null, target, id, stepIds, toManual
-                        ? new ManualFlowImporter()::inlineChangedInjectRules : (before, after) -> after, order.note());
-            }
+            // Manual Testing shows applied inject rules as {{placeholders}} in the editor, so edits stay visible.
+            java.util.function.BinaryOperator<FlowDefinition> finish = toManual ? new ManualFlowImporter()::inlineChangedInjectRules : (before, after) -> after;
+            if (stepIds.size() >= 2) FlowRuleAnalysisAction.autoApply(null, target, id, stepIds, finish, order.note());
+            else FlowRuleAnalysisAction.askOneTime(null, target, id, finish, false);
         } catch (RuntimeException exception) {
             MessageDialogs.showMessageDialog(anchor, exception.getMessage(), "Corestra", JOptionPane.ERROR_MESSAGE);
         }

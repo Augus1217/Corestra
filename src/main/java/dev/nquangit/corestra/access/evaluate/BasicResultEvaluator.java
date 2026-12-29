@@ -1,5 +1,7 @@
 package dev.nquangit.corestra.access.evaluate;
 
+import dev.nquangit.corestra.http.answer.Answer;
+import dev.nquangit.corestra.http.answer.AnswerRules;
 import dev.nquangit.corestra.http.json.JsonPathSelector;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.nquangit.corestra.access.matrix.ExpectedResult;
@@ -19,6 +21,14 @@ import java.util.regex.PatternSyntaxException;
  * Minimal ALLOW/DENY response evaluator for manual single access tests.
  */
 public final class BasicResultEvaluator {
+    private final java.util.function.Supplier<AnswerRules> answers;
+
+    /** Judges by evaluation profile and status only. */
+    public BasicResultEvaluator() { this(() -> AnswerRules.NONE); }
+
+    /** @param answers what the answers of each host mean; read for every response, after the evaluation profile and before the status */
+    public BasicResultEvaluator(java.util.function.Supplier<AnswerRules> answers) { this.answers = Objects.requireNonNull(answers, "answers"); }
+
     private static final String NOT_JSON = "Response body is not JSON (even without an XSSI or JSONP wrapper)";
 
     /**
@@ -60,8 +70,23 @@ public final class BasicResultEvaluator {
             int statusCode,
             String rawResponse,
             EvaluationProfile profile) {
+        return evaluate(expected, "", statusCode, rawResponse, profile);
+    }
+
+    /** What the answer rule covering {@code rawRequest} says; empty when no rule covers it. */
+    public Optional<Answer> answer(String rawRequest, int statusCode, String rawResponse) {
+        return Optional.of(answers.get().read(rawRequest, statusCode, rawResponse)).filter(answer -> answer.ruled());
+    }
+
+    /** As above; {@code rawRequest} (its Host and path) chooses the answer rule used when the profile does not decide. */
+    public EvaluationResult evaluate(
+            ExpectedResult expected,
+            String rawRequest,
+            int statusCode,
+            String rawResponse,
+            EvaluationProfile profile) {
         if (profile == null || !profile.enabled()) {
-            return evaluate(expected, statusCode);
+            return byRule(expected, rawRequest, statusCode, rawResponse).orElseGet(() -> evaluate(expected, statusCode));
         }
         ExpectedResult normalizedExpected = Objects.requireNonNullElse(expected, ExpectedResult.REVIEW);
         ResponseView snapshot = ResponseView.of(statusCode, rawResponse);
@@ -106,8 +131,26 @@ public final class BasicResultEvaluator {
         if (unreadable) {
             return new EvaluationResult(Verdict.REVIEW, NOT_JSON + "; JSON indicators could not be checked", warnings);
         }
-        EvaluationResult fallback = evaluate(normalizedExpected, statusCode);
+        EvaluationResult fallback = byRule(normalizedExpected, rawRequest, statusCode, rawResponse)
+                .orElseGet(() -> evaluate(normalizedExpected, statusCode));
         return new EvaluationResult(fallback.verdict(), fallback.reason(), warnings(warnings, fallback.warnings()));
+    }
+
+    /** ALLOW and DENY rows only. A 401 keeps its status verdict: whether that session ended is checked by the runner. */
+    private Optional<EvaluationResult> byRule(ExpectedResult expected, String rawRequest, int statusCode, String rawResponse) {
+        if (expected != ExpectedResult.ALLOW && expected != ExpectedResult.DENY) return Optional.empty();
+        Answer answer = answer(rawRequest, statusCode, rawResponse).orElse(null);
+        if (answer == null) return Optional.empty();
+        String said = answer.shown() + " (" + answer.why() + ")";
+        boolean allow = expected == ExpectedResult.ALLOW;
+        return switch (answer.meaning()) {
+            case ACCEPTED -> Optional.of(allow ? new EvaluationResult(Verdict.OK, "Allowed as expected: " + said, List.of())
+                    : new EvaluationResult(Verdict.SUSPICIOUS, "Expected deny but it was accepted: " + said, List.of()));
+            case REFUSED -> Optional.of(allow ? new EvaluationResult(Verdict.SUSPICIOUS, "Expected allow but it was refused: " + said, List.of())
+                    : new EvaluationResult(Verdict.OK, "Denied as expected: " + said, List.of()));
+            case UNCLEAR -> isAllowed(statusCode) ? Optional.of(new EvaluationResult(Verdict.REVIEW, "Unclear answer: " + said, List.of())) : Optional.empty();
+            case SESSION_LOST, NO_ANSWER, NOT_SENT -> Optional.empty();
+        };
     }
 
     /** Whether a deny indicator found something in the answer itself: a status, or a text that is not there, also fits other refusals. */

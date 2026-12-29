@@ -308,6 +308,7 @@ final class LaneBar extends JPanel {
             setToolTipText(Tooltips.text(tip)); name.setToolTipText(Tooltips.text(tip)); sessionLabel.setToolTipText(Tooltips.text(tip));
             getAccessibleContext().setAccessibleName("Actor " + lane.name());
             close.setName("laneRemove");
+            close.setFocusable(false); // Tab must not stop on every ×; Delete on the chip removes too
             close.setOpaque(false); close.setContentAreaFilled(false); close.setBorderPainted(false); close.setFocusPainted(false);
             close.setMargin(new Insets(0, 0, 0, 0)); close.setBorder(BorderFactory.createEmptyBorder()); close.setRolloverEnabled(true);
             close.setHorizontalAlignment(SwingConstants.CENTER); close.setAlignmentY(CENTER_ALIGNMENT);

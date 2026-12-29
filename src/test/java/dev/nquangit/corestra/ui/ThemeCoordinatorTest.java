@@ -14,6 +14,7 @@ import javax.swing.ListCellRenderer;
 import javax.swing.UIDefaults;
 import javax.swing.UIManager;
 import java.awt.Font;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -48,6 +49,29 @@ class ThemeCoordinatorTest {
     }
 
     @Test
+    void mutedAndStatusTextFollowsAChangeOfTheme() {
+        Object before = UIManager.get("Panel.background");
+        try {
+            UIManager.put("Panel.background", new java.awt.Color(0x26282B));
+            javax.swing.JLabel hint = new javax.swing.JLabel("hint"), own = new javax.swing.JLabel("own");
+            hint.setForeground(dev.nquangit.corestra.ui.component.UiPalette.muted());
+            own.setForeground(java.awt.Color.MAGENTA);
+            JPanel root = new JPanel();
+            root.add(hint);
+            root.add(own);
+            ThemeCoordinator.keepCorestraUi(root);
+
+            UIManager.put("Panel.background", java.awt.Color.WHITE);
+            for (javax.swing.JLabel label : new javax.swing.JLabel[]{hint, own}) label.setUI(new javax.swing.plaf.basic.BasicLabelUI()); // FlatLaf hands out new ones on a change of theme
+
+            assertEquals(new java.awt.Color(0x5F5F5F), hint.getForeground());
+            assertEquals(java.awt.Color.MAGENTA, own.getForeground());
+        } finally {
+            UIManager.put("Panel.background", before);
+        }
+    }
+
+    @Test
     void burpThemingKeepsWhatCorestraSet() {
         JList<String> custom = new JList<>();
         ListCellRenderer<Object> own = new DefaultListCellRenderer();
@@ -69,6 +93,11 @@ class ThemeCoordinatorTest {
         root.add(table);
         root.add(log);
         root.add(defaultArea);
+        javax.swing.JTabbedPane tabs = new javax.swing.JTabbedPane();
+        tabs.putClientProperty(dev.nquangit.corestra.ui.component.RecordStrip.STYLED, Boolean.TRUE);
+        root.add(tabs);
+        var segments = new dev.nquangit.corestra.ui.component.SegmentedControl<String>().addSegment("a", "A", null).addSegment("b", "B", null);
+        root.add(segments);
 
         ThemeCoordinator.keepCorestraUi(root);
         ThemeCoordinator.keepCorestraUi(root); // guards install once
@@ -80,9 +109,61 @@ class ThemeCoordinatorTest {
         assertInstanceOf(FakeBurpTheme.Renderer.class, plain.getCellRenderer()); // default renderer: Burp's look wins
         assertSame(ownCombo, combo.getRenderer());
         assertTrue(combo.isFocusable(), "Tab and the arrow keys need a focusable combo");
+        assertTrue(tabs.isFocusable(), "and a focusable record strip");
+        for (java.awt.Component segment : segments.getComponents()) assertTrue(segment.isFocusable(), "and focusable segments");
         assertEquals(28, table.getRowHeight());
         assertSame(mono, log.getFont());
         assertEquals(Font.DIALOG, defaultArea.getFont().getFamily());
+    }
+
+    @Test
+    void tabReachesButtonsAndSwitchesButAClickLeavesTheFocusWhereTheUserTypes() {
+        JPanel root = new JPanel();
+        List<javax.swing.AbstractButton> own = List.of(new javax.swing.JButton("Run"), new javax.swing.JToggleButton("GET"), new javax.swing.JCheckBox("Keep"),
+                new javax.swing.JRadioButton("One"), new dev.nquangit.corestra.ui.component.SwitchBox("Enabled"));
+        own.forEach(root::add);
+        javax.swing.JButton close = new javax.swing.JButton("x");
+        close.setFocusable(false);
+        root.add(close);
+        FakeBurpTheme.Part editor = new FakeBurpTheme.Part();
+        javax.swing.JButton burps = new javax.swing.JButton("Burp's own");
+        editor.add(burps);
+        root.add(editor);
+        ThemeCoordinator.keepCorestraUi(root);
+
+        FakeBurpTheme.apply(root);
+        FakeBurpTheme.apply(root); // every change of theme
+
+        for (var button : own) {
+            assertTrue(button.isFocusable(), button.getText());
+            assertFalse(button.isRequestFocusEnabled(), button.getText() + " must not take the caret on a click");
+        }
+        assertFalse(close.isFocusable(), "unfocusable by Corestra's choice stays so");
+        assertFalse(burps.isFocusable(), "Burp's own editor buttons stay as Burp wants them");
+        assertTrue(burps.isRequestFocusEnabled());
+    }
+
+    @Test
+    void tabLeavesATableUnlessACellIsBeingEdited() {
+        int[] left = new int[2];
+        JTable table = new JTable(2, 2) {
+            @Override public void transferFocus() { left[0]++; }
+            @Override public void transferFocusBackward() { left[1]++; }
+        };
+        ThemeCoordinator.keepCorestraUi(table);
+        table.changeSelection(0, 0, false, false);
+        press(table, "TAB");
+        press(table, "shift TAB");
+        assertEquals(List.of(1, 1, 0), List.of(left[0], left[1], table.getSelectedColumn()));
+
+        table.editCellAt(0, 0);
+        press(table, "TAB");
+        assertEquals(List.of(1, 1), List.of(left[0], table.getSelectedColumn()), "editing: on to the next cell");
+    }
+
+    private static void press(JTable table, String key) {
+        Object name = table.getInputMap(JTable.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(javax.swing.KeyStroke.getKeyStroke(key));
+        table.getActionMap().get(name).actionPerformed(new java.awt.event.ActionEvent(table, 0, String.valueOf(name)));
     }
 
     @Test

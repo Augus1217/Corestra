@@ -304,11 +304,12 @@ public final class CorestraBootstrap {
                 accessStoreFactory,
                 new ManualAuthApplier(raceTemplateRenderer),
                 requestAdapter);
+        var answerRules = new dev.nquangit.corestra.http.answer.AnswerRules.Store(api.persistence().extensionData());
         SingleAccessTestRunner accessRunner = new SingleAccessTestRunner(
                 accessRequestTemplateRenderer,
                 accessStoreFactory,
                 throttledAccessHttpClient,
-                new BasicResultEvaluator(),
+                new BasicResultEvaluator(answerRules::rules),
                 redactionService,
                 new ManualAuthApplier(accessTemplateRenderer),
                 requestAdapter,
@@ -324,7 +325,7 @@ public final class CorestraBootstrap {
                 raceRequestPreparer,
                 requestAdapter,
                 throttledRaceHttpClient,
-                new BasicResultEvaluator(),
+                new BasicResultEvaluator(answerRules::rules),
                 redactionService,
                 new dev.nquangit.corestra.access.id.UuidAccessIdGenerator(),
                 accessRunner,
@@ -335,8 +336,9 @@ public final class CorestraBootstrap {
                         dev.nquangit.corestra.access.race.RaceRunConfig.MAX_CONCURRENCY));
         registry.registerCloseable(raceRunner);
         // Same-host races go out as one parallel batch (single packet on HTTP/2), marked as Corestra traffic.
-        raceRunner.useBatchSender(new dev.nquangit.corestra.access.race.MontoyaRaceBatchSender(
-                api::http, trafficOrigin, () -> settingsRepo.load().sendMode()));
+        var batchSender = new dev.nquangit.corestra.access.race.MontoyaRaceBatchSender(
+                api::http, trafficOrigin, () -> settingsRepo.load().sendMode());
+        raceRunner.useBatchSender(batchSender);
         raceRunner.useThrottle(() -> hostThrottle.limits().maxConcurrent());
         AccessUiController accessUiController = new AccessUiController(
                 accessRepository,
@@ -348,6 +350,7 @@ public final class CorestraBootstrap {
                 flowRepository::loadAll,
                 raceRunner,
                 controller::updateFlow);
+        accessUiController.setAnswerRules(answerRules);
         accessUiController.setRequestPreparer(raceRequestPreparer); // Send to Repeater as …: render only, no TOTP wait
         accessUiController.setThrottle(hostThrottle::status, () -> settingsRepo.load().throttle());
         accessUiController.setFlowAdder(controller::addFlows); // Auth Provider templates add their flows to Flowise
@@ -460,6 +463,7 @@ public final class CorestraBootstrap {
             manualSaves.flush();
             accessSaves.flush();
         });
+        AtomicReference<dev.nquangit.corestra.ui.scenario.ScenariosPanel> scenarios = new AtomicReference<>(); // made below, before anything can be cleaned or imported
         ProjectPanel projectPanel = new ProjectPanel(controller, metadataRepo, projectSerializer,
                 settingsRepo, accessRepository, sessionProfileRepository, () -> {
                     accessUiController.ensureAnonymousProfiles(); // an imported provider may come without its own
@@ -468,19 +472,25 @@ public final class CorestraBootstrap {
                     authenticationPanel.refreshUi();
                     sessionHandlerPanel.refreshProfiles();
                     globalRetryPanel.reloadIfChanged();
+                    scenarios.get().projectChanged();
                 }, projectData, () -> {
                     if (accessUiController.isPlanRunning()) {
                         throw new IllegalStateException("Stop the active Access Testing plan before cleaning project data");
                     }
                     manualPanel.assertIdle();
+                    scenarios.get().assertIdle();
                     sessionHandlerPanel.requireSaved();
                 }, sessionSchedulerService);
-        projectPanel.configureCleanup(sessionManager::clearAllProfiles, manualPanel::clearWorkspace);
+        projectPanel.configureCleanup(sessionManager::clearAllProfiles, () -> {
+            manualPanel.clearWorkspace();
+            scenarios.get().clearProject();
+        });
         projectPanel.configureManualWorkspace(manualController, () -> {
             if (accessUiController.isPlanRunning()) {
                 throw new IllegalStateException("Stop the active Access Testing plan before importing project data");
             }
             manualPanel.assertIdle();
+            scenarios.get().assertIdle();
             sessionHandlerPanel.requireSaved();
         }, manualPanel::resetRuntimeExcept);
         registry.registerCloseable(projectPanel);
@@ -497,6 +507,51 @@ public final class CorestraBootstrap {
             rootPanel.showTab("Access Testing");
         });
         rootPanel.installManualTesting(manualPanel, api);
+
+        // Scenarios: Flowise and Manual Testing flows used as functions. Own engine and transport, so runs never touch Manual Testing's state.
+        var scenarioTransport = new dev.nquangit.corestra.manual.ManualSessionHttpClient(
+                dev.nquangit.corestra.scenario.EngineFlowCaller.together(
+                        new dev.nquangit.corestra.integration.ThrottledHttpClient(routingHttpClient, hostThrottle, true),
+                        calls -> {
+                            int most = hostThrottle.limits().maxConcurrent();
+                            return most > 0 && most < calls ? "the project's request throttle allows " + most + " at a time per host"
+                                    : batchSender.unavailableReason().orElse("");
+                        }, batchSender::sendAll), sessionManager,
+                new SessionSelectionService(sessionManager, () -> settingsRepo.load().sessionSelection(), prompts), injectionService);
+        var scenarioFlows = new dev.nquangit.corestra.scenario.ScenarioFlows(controller::flows, manualController::flows,
+                () -> settingsRepo.load().manualFlowGroups());
+        FlowEngine scenarioEngine = new FlowEngine(extractionService, injectionService, scenarioTransport, scenarioFlows::resolve, new ThreadSleeper());
+        scenarioEngine.setProfileVariables(true);
+        scenarioEngine.setLogArea(CorestraLog.Area.SCENARIOS);
+        var scenarioProject = new dev.nquangit.corestra.scenario.StoredScenarioProject(api.persistence());
+        var scenarioPlanner = new dev.nquangit.corestra.scenario.ScenarioPlanner(scenarioProject::function, scenarioFlows::resolve, scenarioFlows::manual);
+        String scenarioFolderPref = "corestra.scenarios.folder";
+        var scenariosPanel = new dev.nquangit.corestra.ui.scenario.ScenariosPanel(scenarioProject, scenarioPlanner,
+                new dev.nquangit.corestra.scenario.ScenarioRunner(scenarioPlanner,
+                        new dev.nquangit.corestra.scenario.EngineFlowCaller(scenarioEngine, scenarioTransport, scenarioFlows::manual, sessionManager::signInAgain),
+                        (profileId, record) -> sessionManager.answer(profileId, answerRules.rules(), record.renderedRequest(), record.responseStatusCode(), record.receivedResponse()),
+                        profileId -> sessionManager.profiles().stream().filter(profile -> profile.id().equals(profileId)).map(dev.nquangit.corestra.session.SessionProfile::displayName).findFirst().orElse("")),
+                scenarioFlows,
+                () -> sessionManager.profilesAnonymousLast().stream()
+                        .map(profile -> new dev.nquangit.corestra.ui.scenario.ScenariosPanel.Person(profile.id(), profile.displayName())).toList(),
+                () -> {
+                    String folder = api.persistence().preferences().getString(scenarioFolderPref);
+                    return folder == null || folder.isBlank()
+                            ? java.nio.file.Path.of(System.getProperty("user.home"), "Corestra", "scenarios") : java.nio.file.Path.of(folder);
+                },
+                folder -> api.persistence().preferences().setString(scenarioFolderPref, folder.toString()), api);
+        scenarios.set(scenariosPanel);
+        scenariosPanel.setAnswerRules(answerRules);
+        flowisePanel.setAnswerRules(answerRules);
+        manualPanel.setAnswerRules(answerRules);
+        projectPanel.addProjectPage(dev.nquangit.corestra.ui.retry.AnswerRulesPage.NAME, "What the answers of a server mean: accepted or refused. Used by Scenarios, Access Testing, Shadow replay and the run status of a flow",
+                new dev.nquangit.corestra.ui.retry.AnswerRulesPage(answerRules), true);
+        registry.registerCloseable(scenariosPanel);
+        rootPanel.installScenarios(scenariosPanel, api);
+        java.util.function.Consumer<FlowDefinition> testFlow = flow -> scenariosPanel.testFlow(flow, () -> rootPanel.showTab("Scenarios"));
+        flowisePanel.setTestAction(testFlow, scenariosPanel::testsOfFlow);
+        manualPanel.setTestAction(testFlow, scenariosPanel::testsOfFlow);
+        scenariosPanel.setOpenFlowise(() -> rootPanel.showTab("Flowise"));
 
         // Watch: before/after state probes around Repeater requests, configured in its own tab.
         WatchRepository watchRepository = new WatchRepository(api.persistence());
@@ -788,6 +843,7 @@ public final class CorestraBootstrap {
                         new ActorIsolatedHttpClient(new MontoyaHttpClient(api, trafficOrigin))),
                 shadowStore, id -> accessRepository.authProfile(id).map(dev.nquangit.corestra.auth.AuthProfile::name).orElse(null),
                 Clock.systemUTC(), Thread::sleep);
+        shadowEngine.setAnswerRules(answerRules::rules);
         registry.registerCloseable(shadowEngine);
         api.http().registerHttpHandler(new dev.nquangit.corestra.shadow.ShadowHttpHandler(shadowConfig,
                 url -> api.scope().isInScope(url), trafficOrigin, shadowEngine,

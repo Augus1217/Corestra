@@ -30,6 +30,57 @@ class BasicResultEvaluatorTest {
         assertEquals(Verdict.ERROR, evaluator.evaluate(ExpectedResult.DENY, 500).verdict());
     }
 
+    /** Order: evaluation profile, then the host's answer rule, then the status. */
+    @Test
+    void anAnswerRuleDecidesWhenTheProfileDoesNot() {
+        BasicResultEvaluator ruled = new BasicResultEvaluator(BasicResultEvaluatorTest::bankRules);
+        String request = "GET /a HTTP/1.1\r\nHost: bank.test\r\n\r\n", other = "GET /a HTTP/1.1\r\nHost: shop.test\r\n\r\n";
+        String refused = raw(200, "{\"code\":\"E401\"}"), accepted = raw(200, "{\"code\":\"00\"}"), odd = raw(200, "{\"code\":\"77\"}");
+
+        EvaluationResult denied = ruled.evaluate(ExpectedResult.DENY, request, 200, refused, null);
+        assertEquals(Verdict.OK, denied.verdict(), "an anonymous 200 with E401 is a refusal");
+        assertTrue(denied.reason().contains("E401 (answer rule for bank.test)"), denied.reason());
+        assertEquals(Verdict.SUSPICIOUS, ruled.evaluate(ExpectedResult.DENY, request, 200, accepted, null).verdict());
+        assertEquals(Verdict.SUSPICIOUS, ruled.evaluate(ExpectedResult.ALLOW, request, 200, refused, null).verdict());
+        assertEquals(Verdict.OK, ruled.evaluate(ExpectedResult.ALLOW, request, 200, accepted, null).verdict());
+        assertEquals(Verdict.REVIEW, ruled.evaluate(ExpectedResult.DENY, request, 200, odd, null).verdict());
+        assertEquals(Verdict.OK, ruled.evaluate(ExpectedResult.DENY, request, 401, raw(401, "{}"), null).verdict());
+        assertEquals(Verdict.ERROR, ruled.evaluate(ExpectedResult.DENY, request, 500, raw(500, "{}"), null).verdict());
+        assertEquals(Verdict.SUSPICIOUS, ruled.evaluate(ExpectedResult.DENY, other, 200, refused, null).verdict(), "no rule for that host");
+        EvaluationProfile wins = profile(List.of(indicator(IndicatorType.JSON_PATH_EQUALS, "code", "E401")), List.of(), List.of(), List.of());
+        assertEquals(Verdict.SUSPICIOUS, ruled.evaluate(ExpectedResult.DENY, request, 200, refused, wins).verdict());
+        assertEquals(Verdict.SUSPICIOUS, ruled.evaluate(ExpectedResult.DENY, request, 200, accepted, wins).verdict(), "not decided by the profile");
+    }
+
+    /** A rule for a whole host also calls a refused CSRF token "refused". */
+    @Test
+    void aRefusalByAnswerRuleIsNotProvenWithTheCapturedCsrfToken() {
+        String request = "POST /a HTTP/1.1\r\nHost: bank.test\r\n\r\n", refused = raw(200, "{\"code\":\"E401\"}"), accepted = raw(200, "{\"code\":\"00\"}");
+        var fine = dev.nquangit.corestra.http.csrf.ActorCsrf.Fit.of(null);
+        var stale = new dev.nquangit.corestra.http.csrf.ActorCsrf.Fit(null, List.of(), "the request still has the captured _token", "", "", null, java.util.Set.of(), 0, 0, "", "", -1);
+        BasicResultEvaluator ruled = new BasicResultEvaluator(BasicResultEvaluatorTest::bankRules);
+        for (ExpectedResult expected : List.of(ExpectedResult.DENY, ExpectedResult.ALLOW)) {
+            EvaluationResult read = ruled.evaluate(expected, request, 200, refused, null);
+            assertEquals(read, CsrfRefusal.checked(read, expected, 200, refused, null, fine));
+            EvaluationResult checked = CsrfRefusal.checked(read, expected, 200, refused, null, stale);
+            assertEquals(Verdict.REVIEW, checked.verdict());
+            assertTrue(checked.reason().contains("captured _token") && checked.reason().contains("answer rule for bank.test"), checked.reason());
+        }
+        EvaluationResult through = ruled.evaluate(ExpectedResult.DENY, request, 200, accepted, null);
+        assertEquals(Verdict.SUSPICIOUS, CsrfRefusal.checked(through, ExpectedResult.DENY, 200, accepted, null, stale).verdict(), "accepted stays accepted");
+    }
+
+    private static dev.nquangit.corestra.http.answer.AnswerRules bankRules() {
+        return new dev.nquangit.corestra.http.answer.AnswerRules(List.of(new dev.nquangit.corestra.http.answer.AnswerRules.Rule("bank.test", "", "",
+                List.of(code(dev.nquangit.corestra.flow.control.StepConditionOperator.EQUALS, "00")),
+                List.of(code(dev.nquangit.corestra.flow.control.StepConditionOperator.MATCHES_REGEX, "^E")))));
+    }
+
+    private static dev.nquangit.corestra.http.retry.RetryCondition code(dev.nquangit.corestra.flow.control.StepConditionOperator operator, String value) {
+        return new dev.nquangit.corestra.http.retry.RetryCondition(true, 1, dev.nquangit.corestra.http.retry.RetryConditionSource.RESPONSE_JSON_PATH, "code",
+                operator, value, false, false);
+    }
+
     @Test
     void nullProfileKeepsStatusOnlyBehavior() {
         EvaluationResult result = evaluator.evaluate(

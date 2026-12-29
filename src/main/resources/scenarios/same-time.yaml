@@ -1,0 +1,34 @@
+corestra: scenario
+version: 1
+id: basic.same-time
+name: Same request at once
+about: Run a flow up to its last request that changes something, then send that request many times at the same moment, to find a limit that is checked too late.
+functions:
+  - name: action
+    about: The flow whose last change may go through only once.
+  - name: balance
+    returns: [balance]
+    about: Reads what one use adds, to see what the calls really did. Without it only the answers are counted.
+    optional: true
+inputs:
+  - name: times
+    value: '10'
+    about: How many calls are released together, at most 30.
+  - name: gain
+    value: '0'
+    about: What one allowed use may add to the balance.
+run:
+  - repeat: '{{times}}'
+    together: true
+    prepare-once: true
+    do:
+      - call: action
+        allow: '1'
+rules:
+  - value:
+      - call: balance
+        get: balance
+    measure: change
+    must: at-most
+    than: '{{gain}}'
+    when: always

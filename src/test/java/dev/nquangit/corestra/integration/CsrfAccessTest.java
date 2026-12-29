@@ -671,6 +671,29 @@ class CsrfAccessTest {
         }
     }
 
+    /** The answer rule says "refused" of a 200, so its refusal may be the CSRF check too. */
+    @Test
+    void shadowAlsoDoubtsARefusalThatOnlyAnAnswerRuleSees() throws Exception {
+        ShadowStore store = new ShadowStore();
+        ShadowPreparer preparer = new ShadowPreparer(access, id -> auth.ensureAuth(id, "", Map.of(), RenderMode.STRICT), new InjectionService(),
+                new AuthInjectionRuleRenderer(), manager.csrf());
+        var code = new dev.nquangit.corestra.http.retry.RetryCondition(true, 1, dev.nquangit.corestra.http.retry.RetryConditionSource.RESPONSE_JSON_PATH, "code",
+                dev.nquangit.corestra.flow.control.StepConditionOperator.EQUALS, "E1", false, false);
+        ShadowConfig config = new ShadowConfig(true, List.of("bob"), null, null, null, null, null, null, List.of(), 0, 10, 1, 0);
+        try (ShadowEngine engine = new ShadowEngine(() -> config, preparer, request -> "HTTP/1.1 200 OK\r\n\r\n{\"code\":\"E1\"}".getBytes(StandardCharsets.ISO_8859_1), store,
+                id -> id, CLOCK, ms -> { })) {
+            ShadowRequest original = ShadowRequest.parse(true, "api.test", 443, ("POST /pay HTTP/1.1\r\nHost: api.test\r\nCookie: sid=alice\r\n"
+                    + FORM + "\r\nContent-Length: 13\r\n\r\n_token=alices").getBytes(StandardCharsets.ISO_8859_1));
+            assertNull(replay(engine, store, original).csrf(), "a 200 without a rule is no refusal");
+
+            engine.setAnswerRules(() -> new dev.nquangit.corestra.http.answer.AnswerRules(List.of(
+                    new dev.nquangit.corestra.http.answer.AnswerRules.Rule("api.test", "", "", List.of(), List.of(code)))));
+            ShadowStore.Result refused = replay(engine, store, original);
+            assertEquals("refused: E1", refused.answer());
+            assertTrue(refused.unproven() && refused.csrf().contains("captured _token"), refused.toString());
+        }
+    }
+
     private static ShadowStore.Result replay(ShadowEngine engine, ShadowStore store, ShadowRequest original) throws InterruptedException {
         int before = store.rows().size();
         engine.submit(original, "HTTP/1.1 200 OK\r\n\r\nok".getBytes(StandardCharsets.ISO_8859_1));

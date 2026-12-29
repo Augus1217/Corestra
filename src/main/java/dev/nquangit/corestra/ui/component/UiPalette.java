@@ -41,6 +41,14 @@ public final class UiPalette {
         public Color foreground() {
             return UiTheme.pick(new Color(foregroundLight), new Color(foregroundDark));
         }
+
+        /** The text colour of today's theme for one that was read under the other theme; null when it is no tone's text colour. */
+        public static Color inThisTheme(Color set) {
+            if (set == null || set instanceof javax.swing.plaf.UIResource) return null;
+            int rgb = set.getRGB() & 0xFFFFFF;
+            for (Tone tone : values()) if (rgb == tone.foregroundLight || rgb == tone.foregroundDark) return tone.foreground();
+            return null;
+        }
     }
 
     /** Burp orange as a line or glyph: where you are (tabs, open view). Fills that carry text use {@link #accentFill()}. */

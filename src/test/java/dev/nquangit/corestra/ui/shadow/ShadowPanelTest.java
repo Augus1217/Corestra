@@ -82,7 +82,7 @@ class ShadowPanelTest {
         int[] widths = new int[2];
         for (int i = 0; i < 2; i++) {
             int at = i;
-            if (at == 1) store.update(id, new ShadowStore.Result("a", "Alice", ShadowStore.Marker.DIFFERENT, alice.message(), null, reason, true));
+            if (at == 1) store.update(id, new ShadowStore.Result("a", "Alice", ShadowStore.Marker.DIFFERENT, alice.message(), null, reason, true, ""));
             SwingUtilities.invokeAndWait(() -> {
                 panel.refresh();
                 javax.swing.JTable table = component(panel, javax.swing.JTable.class, any -> true);

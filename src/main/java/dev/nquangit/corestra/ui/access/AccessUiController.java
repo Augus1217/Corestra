@@ -43,6 +43,7 @@ import dev.nquangit.corestra.access.result.AccessEvidence;
 import dev.nquangit.corestra.access.result.AccessTestResult;
 import dev.nquangit.corestra.access.retest.RetestEntry;
 import dev.nquangit.corestra.access.evaluate.OwnerDiff;
+import dev.nquangit.corestra.http.answer.AnswerRules;
 import dev.nquangit.corestra.http.diff.DiffIgnoreRules;
 import dev.nquangit.corestra.http.diff.RawHttpMessage;
 import dev.nquangit.corestra.access.scenario.ScenarioInstance;
@@ -110,6 +111,7 @@ public final class AccessUiController {
     private final Supplier<List<FlowDefinition>> flowSupplier;
     private final Consumer<FlowDefinition> flowUpdater;
     private volatile Consumer<List<FlowDefinition>> flowAdder;
+    private volatile AnswerRules.Store answerRules;
     private volatile java.util.function.Function<String, String> urlFetcher;
     private final FlowTargetHasher flowTargetHasher = new FlowTargetHasher();
     private volatile Consumer<AuthProfile> authProfileCreatedListener = ignored -> { };
@@ -2224,9 +2226,18 @@ public final class AccessUiController {
                 .map(o -> OwnerDiff.summary(
                         OwnerDiff.diff(o.responseRaw(), response, rules)))
                 .orElse("");
+        // shortcut: the rule as it is now, only for a result one judged; keep it with the result if edits between run and baseline matter
+        String rule = answerRules == null || !result.reason().contains(AnswerRules.WHY) ? "" : evidenceByResultId(result.id()).map(AccessEvidence::renderedRequestRaw)
+                .flatMap(request -> answerRules.rules().covering(AnswerRules.host(request), AnswerRules.path(request)))
+                .map(AnswerRules.Rule::fingerprint).orElse("");
         return new RetestEntry(result.testCaseId(), row == null ? "" : row.name(),
-                result.id(), result.verdict(), status, owner);
+                result.id(), result.verdict(), status, owner, rule);
     }
+
+    /** What the answers of each host mean; Results lets the user add a rule. */
+    public void setAnswerRules(AnswerRules.Store store) { answerRules = store; }
+
+    AnswerRules.Store answerRules() { return answerRules; }
 
     /**
      * Captures the newest result of each row that has one, in matrix order.

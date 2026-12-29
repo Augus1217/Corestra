@@ -59,6 +59,13 @@ public final class TargetAuthFailureDetector {
                 new java.util.ArrayList<>());
     }
 
+    /** The rules that read more than the status: an AND group stays whole, or goes when all it reads is the status. */
+    public static java.util.List<AuthFailureRule> beyondStatus(java.util.List<AuthFailureRule> rules) {
+        return rules.stream().filter(rule -> rule.type() != dev.nquangit.corestra.auth.AuthRuleType.STATUS_CODE
+                || rule.options().group() != 0 && rules.stream().anyMatch(other -> other.enabled() && other.options().group() == rule.options().group()
+                && other.options().appliesTo() != dev.nquangit.corestra.auth.AuthRuleScope.AUTH_FLOW && other.type() != dev.nquangit.corestra.auth.AuthRuleType.STATUS_CODE)).toList();
+    }
+
     /** Whether {@code step} of {@code flow} sends a user's credential; {@code credentialKeys} = their names, which a rule may read without {@code credentials.} */
     public static boolean sendsCredentials(FlowDefinition flow, FlowStep step, java.util.Set<String> credentialKeys) {
         var request = step.requestTemplate();

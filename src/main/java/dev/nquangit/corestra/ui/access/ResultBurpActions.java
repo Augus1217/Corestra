@@ -20,15 +20,11 @@ import dev.nquangit.corestra.auth.AuthProfile;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.StoredRequestTemplate;
 import dev.nquangit.corestra.flow.execution.OrganizerLog;
+import dev.nquangit.corestra.ui.component.BurpIssueForm;
 import dev.nquangit.corestra.ui.component.ChooserPopup;
-import dev.nquangit.corestra.ui.component.FormDialogs;
 import dev.nquangit.corestra.ui.component.Toast;
 
-import javax.swing.JComboBox;
 import javax.swing.JComponent;
-import javax.swing.JPanel;
-import javax.swing.JTextField;
-import java.awt.GridLayout;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -131,20 +127,9 @@ final class ResultBurpActions {
             Toast.error(owner, "The row's target no longer exists.");
             return;
         }
-        JTextField name = new JTextField(AccessBurpExport.issueName(row.get().name()), 40);
-        JComboBox<AuditIssueSeverity> severity = dev.nquangit.corestra.ui.component.EnumLabels.combo(
-                AuditIssueSeverity.HIGH, AuditIssueSeverity.MEDIUM, AuditIssueSeverity.LOW, AuditIssueSeverity.INFORMATION);
-        severity.setSelectedItem(AuditIssueSeverity.MEDIUM);
-        JComboBox<AuditIssueConfidence> confidence = dev.nquangit.corestra.ui.component.EnumLabels.combo(AuditIssueConfidence.values());
-        confidence.setSelectedItem(AuditIssueConfidence.TENTATIVE);
-        JPanel form = new JPanel(new GridLayout(0, 2, 6, 6));
-        form.add(new javax.swing.JLabel("Name"));
-        form.add(name);
-        form.add(new javax.swing.JLabel("Severity"));
-        form.add(severity);
-        form.add(new javax.swing.JLabel("Confidence"));
-        form.add(confidence);
-        if (!FormDialogs.showForm(owner, form, "Create Burp issue")) return;
+        Optional<BurpIssueForm> asked = BurpIssueForm.ask(owner, new BurpIssueForm(AccessBurpExport.issueName(row.get().name()),
+                AuditIssueSeverity.MEDIUM, AuditIssueConfidence.TENTATIVE));
+        if (asked.isEmpty()) return;
 
         StoredRequestTemplate origin = target.get();
         List<HttpRequestResponse> messages = new ArrayList<>();
@@ -156,19 +141,19 @@ final class ResultBurpActions {
                 .map(check -> check.name() + ": " + check.verdict() + " " + check.reason()).toList()).orElse(List.of());
         String detail = AccessBurpExport.issueDetail(row.get().name(), actorName(row.get()), row.get().expected(),
                 result.get(), postChecks);
-        AuditIssueSeverity chosen = (AuditIssueSeverity) severity.getSelectedItem();
+        AuditIssueSeverity chosen = asked.get().severity();
         String baseUrl = baseUrl(target.get(), evidence.map(AccessEvidence::renderedRequestRaw).orElse(""));
         try {
-            api.siteMap().add(AuditIssue.auditIssue(name.getText().strip(), detail, AccessBurpExport.remediation(),
-                    baseUrl, chosen, (AuditIssueConfidence) confidence.getSelectedItem(), null, null, chosen, messages));
+            api.siteMap().add(AuditIssue.auditIssue(asked.get().name(), detail, AccessBurpExport.remediation(),
+                    baseUrl, chosen, asked.get().confidence(), null, null, chosen, messages));
         } catch (RuntimeException refused) {
             CorestraLog.warn(CorestraLog.Area.ACCESS, row.get().name(), "Burp did not accept the issue",
                     CorestraLog.describe(refused));
             Toast.error(owner, "Burp did not accept the issue: " + refused.getMessage());
             return;
         }
-        CorestraLog.info(CorestraLog.Area.ACCESS, row.get().name(), "Created Burp issue \"" + name.getText().strip() + "\"",
-                CorestraLog.details("severity", chosen, "confidence", confidence.getSelectedItem(), "url", baseUrl));
+        CorestraLog.info(CorestraLog.Area.ACCESS, row.get().name(), "Created Burp issue \"" + asked.get().name() + "\"",
+                CorestraLog.details("severity", chosen, "confidence", asked.get().confidence(), "url", baseUrl));
         Toast.show(owner, "Burp issue created (Target > Site map, Dashboard).");
     }
 

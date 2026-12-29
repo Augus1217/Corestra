@@ -7,6 +7,10 @@ import javax.swing.UIManager;
 import javax.swing.text.View;
 import java.awt.Dimension;
 import java.awt.Insets;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 
 /** Read-only plain text guidance that wraps to the available width without interpreting markup. */
 public class WrappedText extends JTextArea {
@@ -29,6 +33,21 @@ public class WrappedText extends JTextArea {
         if (UIManager.getFont("Label.font") != null) setFont(UIManager.getFont("Label.font"));
         if (UIManager.getColor("Label.foreground") != null) setForeground(UIManager.getColor("Label.foreground"));
         setMinimumSize(new Dimension(0, 0));
+        setFocusable(false); // text to read is no Tab stop; pressed with the mouse it takes the focus, to select and copy
+        addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent event) {
+                if (isFocusable()) return;
+                setFocusable(true);
+                requestFocusInWindow();
+                addFocusListener(new FocusAdapter() {
+                    @Override public void focusLost(FocusEvent lost) {
+                        if (lost.isTemporary()) return;
+                        removeFocusListener(this);
+                        setFocusable(false);
+                    }
+                });
+            }
+        });
     }
 
     /** Measures wrapped text at its actual layout width, including explicit newlines. */

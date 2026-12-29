@@ -87,7 +87,6 @@ import dev.nquangit.corestra.integration.HttpClient;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.JPanel;
-import javax.swing.JTabbedPane;
 import javax.swing.JButton;
 import java.awt.Component;
 import java.awt.Container;
@@ -103,6 +102,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -143,8 +144,14 @@ class AccessUiControllerTest {
         AuthenticationPanel authentication = new AuthenticationPanel(controller);
         AccessTestingPanel accessTesting = new AccessTestingPanel(controller);
 
-        JTabbedPane authenticationTabs = findTabbedPane(authentication);
-        assertEquals(List.of("Auth Providers", "Auth Profiles"), tabTitles(authenticationTabs));
+        JPanel sessions = new JPanel();
+        authentication.addSessionHandler(sessions);
+        assertEquals(List.of("Auth Providers", "Auth Profiles", "Session Handler"), authentication.pageTitles());
+        assertTrue(authentication.showSubTab("Auth Profiles").isVisible());
+        assertSame(sessions, authentication.showSubTab("Session Handler"));
+        assertTrue(sessions.isVisible());
+        assertNull(authentication.showSubTab("Log"));
+        assertTrue(sessions.isVisible(), "an unknown title changes nothing");
 
         assertEquals(List.of(
                         "Data Profiles", "Templates", "Flow Targets", "Evaluation",
@@ -413,30 +420,6 @@ class AccessUiControllerTest {
         assertTrue(cleared.state().cookies().isEmpty());
         assertEquals(0L, cleared.state().expiresAtEpochMillis());
         assertEquals(cleared, repository.authProfile(original.id()).orElseThrow());
-    }
-
-    private static JTabbedPane findTabbedPane(Component component) {
-        if (component instanceof JTabbedPane tabs) {
-            return tabs;
-        }
-        if (component instanceof Container container) {
-            for (Component child : container.getComponents()) {
-                try {
-                    return findTabbedPane(child);
-                } catch (AssertionError ignored) {
-                    // Keep searching siblings.
-                }
-            }
-        }
-        throw new AssertionError("No JTabbedPane found");
-    }
-
-    private static List<String> tabTitles(JTabbedPane tabs) {
-        java.util.ArrayList<String> titles = new java.util.ArrayList<>();
-        for (int index = 0; index < tabs.getTabCount(); index++) {
-            titles.add(tabs.getTitleAt(index));
-        }
-        return List.copyOf(titles);
     }
 
     private static JButton findButton(Component component, String text) {

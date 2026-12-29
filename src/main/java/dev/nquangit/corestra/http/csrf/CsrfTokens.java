@@ -622,7 +622,7 @@ public final class CsrfTokens {
         }
         String value = token.value();
         send.used().add(value);
-        boolean sentBefore = issued.containsKey(value) && issued.get(value).sent();
+        boolean sentBefore = issued.containsKey(value) && issued.get(value).sent() && !issued.get(value).again(); // a page that still shows it says it is good
         if (value.equals(current)) {
             keepPair(send, token.cookies());
             if (sentBefore) send.kept().add(name + " kept: already sent once, and its page brought no newer one; reopen that page if it is one-time");

@@ -79,6 +79,8 @@ public final class ViewRail extends JPanel {
     /** A click on the bare icons: the user knows the icon, so names stay in until the pointer has left. */
     private boolean clickedClosed;
     private int insideTicks, outsideTicks;
+    /** The icon Space and Enter press while the rail has the keyboard focus. */
+    private Item keyItem;
     private final javax.swing.Timer hoverTimer = new javax.swing.Timer(TICK_MS, e -> hoverTick(pointerInside()));
     /** Global views by section, in order; names resolved at layout time (views install later). */
     private final List<Map.Entry<String, List<String>>> sections = new ArrayList<>();
@@ -99,6 +101,7 @@ public final class ViewRail extends JPanel {
         labelsItem.action = () -> labelsMenu().show(labelsItem, 0, 0);
         labelsItem.setName(LABELS_ITEM);
         add(labelsItem);
+        installKeys();
         addMouseListener(new MouseAdapter() { // also keeps the pointer from reaching the content under the open rail
             @Override public void mouseEntered(MouseEvent e) { pointerEntered(e); }
         });
@@ -199,7 +202,7 @@ public final class ViewRail extends JPanel {
             hoverTimer.stop();
             return;
         }
-        if (inside) {
+        if (inside || hoverOpen && isFocusOwner()) {
             outsideTicks = 0;
             if (!hoverOpen && !clickedClosed && ++insideTicks >= OPEN_TICKS) {
                 hoverOpen = true;
@@ -225,6 +228,49 @@ public final class ViewRail extends JPanel {
         super.removeNotify();
     }
 
+    /** The rail is one Tab stop: arrows, Home and End move between icons, Space or Enter is a click. */
+    private void installKeys() {
+        setFocusable(true);
+        key("UP", () -> focusItem(-1));
+        key("DOWN", () -> focusItem(1));
+        key("HOME", () -> focusItem(Integer.MIN_VALUE));
+        key("END", () -> focusItem(Integer.MAX_VALUE));
+        Runnable press = () -> { if (keyItem != null) keyItem.click(); };
+        key("SPACE", press);
+        key("ENTER", press);
+        addFocusListener(new java.awt.event.FocusListener() {
+            @Override public void focusGained(java.awt.event.FocusEvent e) {
+                if (labels == Labels.HOVER) hoverOpen = true; // whoever has no pointer needs the names
+                focusItem(0);
+                resized();
+            }
+
+            @Override public void focusLost(java.awt.event.FocusEvent e) {
+                if (labels == Labels.HOVER && !hoverTimer.isRunning()) hoverOpen = false; // else the timer sees the pointer leave
+                resized();
+            }
+        });
+    }
+
+    private void key(String key, Runnable action) {
+        getInputMap(WHEN_FOCUSED).put(javax.swing.KeyStroke.getKeyStroke(key), "corestra.rail." + key);
+        getActionMap().put("corestra.rail." + key, new javax.swing.AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { action.run(); }
+        });
+    }
+
+    /** Moves the keyboard mark by {@code by} icons from top to bottom; 0 keeps it, or puts it on the first one. */
+    private void focusItem(int by) {
+        doLayout(); // the icons of the tab on screen now
+        List<Item> shown = new ArrayList<>();
+        for (Component c : getComponents()) if (c.isVisible() && c instanceof Item item) shown.add(item);
+        shown.sort(java.util.Comparator.comparingInt(Component::getY));
+        int at = Math.max(0, shown.indexOf(keyItem));
+        keyItem = shown.get((int) Math.clamp((long) at + by, 0, shown.size() - 1));
+        getAccessibleContext().setAccessibleName(keyItem.label);
+        repaint();
+    }
+
     /** Puts the named global views in a section under {@code heading} (shown with labels), in this order. */
     public void arrange(String heading, String... names) {
         sections.add(Map.entry(heading, List.of(names)));
@@ -232,7 +278,7 @@ public final class ViewRail extends JPanel {
     }
 
     /** Painted icons (no font glyphs: Burp's fonts lack most symbols). {@link #DRAWER} = a hidden drawer. */
-    public enum Icon { COMPARE, BRANCH, EYE, PULSE, LOG, RETRY, DRAWER, TARGET, TRIGGER, SESSION, SEARCH, CHECKLIST, SHADOW, LABELS }
+    public enum Icon { COMPARE, BRANCH, EYE, PULSE, LOG, RETRY, DRAWER, TARGET, TRIGGER, SESSION, SEARCH, CHECKLIST, SHADOW, FUNCTION, LABELS }
 
     /** A search button at the very top that runs {@code open} (the command palette); its tooltip names {@code key}. */
     public void setPaletteAction(Runnable open, HotkeyAction key) {
@@ -282,10 +328,20 @@ public final class ViewRail extends JPanel {
         if (item != null) item.hotkey = action;
     }
 
-    /** Opens (or brings back) a view by name; returns it, or null when there is none. */
+    /** A view that belongs to one root tab: its unique name, the name shown, its title and that tab's title. */
+    public record TabView(String name, String label, String title, String tab) { }
+
+    /** The views of all root tabs (not the global ones), in rail order. */
+    public List<TabView> tabViews() {
+        return items.values().stream().filter(item -> item.tab != null && tabs.indexOfComponent(item.tab) >= 0)
+                .map(item -> new TabView(item.name, item.label, item.title, tabs.getTitleAt(tabs.indexOfComponent(item.tab)))).toList();
+    }
+
+    /** Opens (or brings back) a view by name, on its own root tab; returns it, or null when there is none. */
     public JComponent show(String name) {
         Item item = items.get(name);
         if (item == null) return null;
+        if (item.tab != null && tabs.indexOfComponent(item.tab) >= 0) tabs.setSelectedComponent(item.tab);
         if (!shown(item)) toggle(item);
         return item.view;
     }
@@ -717,6 +773,10 @@ public final class ViewRail extends JPanel {
                     g2.drawPolyline(new int[] {1, 3, 6}, new int[] {9, 11, 7}, 3); g2.drawLine(9, 9, 15, 9);
                     g2.drawLine(9, 15, 15, 15); g2.drawOval(2, 13, 3, 3);
                 }
+                case FUNCTION -> { // fx
+                    g2.drawPolyline(new int[] {9, 7, 6, 5, 4, 2}, new int[] {1, 1, 3, 12, 14, 14}, 6); g2.drawLine(3, 6, 9, 6);
+                    g2.drawLine(9, 8, 15, 14); g2.drawLine(15, 8, 9, 14);
+                }
                 case LABELS -> { // a sidebar with names, like Burp's own sidebar button
                     g2.drawRoundRect(1, 2, 14, 12, 3, 3); g2.drawLine(11, 2, 11, 14);
                     g2.drawLine(4, 6, 8, 6); g2.drawLine(4, 10, 8, 10);
@@ -753,6 +813,7 @@ public final class ViewRail extends JPanel {
                 g2.setColor(KitColors.railCountText());
                 g2.drawString(badge, px + (pw - fm.stringWidth(badge)) / 2, py + (ph - fm.getHeight()) / 2 + fm.getAscent());
             }
+            if (this == keyItem && ViewRail.this.isFocusOwner()) FocusRing.paint((Graphics2D) g, 0, 0, getWidth(), h, 9);
             g2.dispose();
         }
     }

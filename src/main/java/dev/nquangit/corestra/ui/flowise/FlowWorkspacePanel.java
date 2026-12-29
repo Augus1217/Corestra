@@ -139,7 +139,18 @@ public final class FlowWorkspacePanel extends JPanel {
         toolbar = new FlowToolbar(controller, accessController, mainSplit.collapseButton(),
                 editorLog.viewSwitch(), stepList::setExecutionStatuses);
         toolbar.bindKeys(this);
-        add(toolbar, BorderLayout.NORTH);
+        JPanel top = new JPanel(new BorderLayout());
+        top.add(toolbar, BorderLayout.NORTH);
+        top.add(answerQuestion, BorderLayout.CENTER);
+        add(top, BorderLayout.NORTH);
+    }
+
+    private final dev.nquangit.corestra.ui.retry.AnswerQuestion answerQuestion = new dev.nquangit.corestra.ui.retry.AnswerQuestion();
+
+    /** Lets a run say what the server refused in a 200 answer, and asks what those answers mean. */
+    void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules) {
+        answerQuestion.setStore(rules, toolbar::readAgain);
+        toolbar.setAnswerRules(rules, result -> answerQuestion.offer(() -> dev.nquangit.corestra.http.answer.AnswerGuess.samples(result.stepRecords())));
     }
 
     /** Run step and Stop also work while focus is in {@code scope} outside this panel (the flow tabs). */

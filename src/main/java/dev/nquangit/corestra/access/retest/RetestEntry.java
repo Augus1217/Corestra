@@ -7,15 +7,17 @@ import java.util.Objects;
 
 /**
  * One matrix row's outcome kept in a retest baseline: verdict, response status ({@code -1} = no response) and the
- * Vs owner summary ("" when the row has no owner response to compare with).
+ * Vs owner summary ("" when the row has no owner response to compare with). {@code answerRule} = fingerprint of the answer rule that judged it, "" when none did.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
-public record RetestEntry(String testCaseId, String rowName, String resultId, Verdict verdict, int status, String ownerSummary) {
+public record RetestEntry(String testCaseId, String rowName, String resultId, Verdict verdict, int status, String ownerSummary,
+                          String answerRule) {
     public RetestEntry {
         testCaseId = Objects.requireNonNullElse(testCaseId, "");
         rowName = Objects.requireNonNullElse(rowName, "");
         resultId = Objects.requireNonNullElse(resultId, "");
         verdict = Objects.requireNonNullElse(verdict, Verdict.NOT_RUN);
         ownerSummary = Objects.requireNonNullElse(ownerSummary, "");
+        answerRule = Objects.requireNonNullElse(answerRule, "");
     }
 }

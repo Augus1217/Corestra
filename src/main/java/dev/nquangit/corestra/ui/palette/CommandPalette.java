@@ -5,7 +5,6 @@ import dev.nquangit.corestra.ui.component.Toast;
 
 import javax.swing.AbstractButton;
 import javax.swing.JList;
-import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.ListModel;
 import java.awt.Component;
@@ -31,21 +30,6 @@ public final class CommandPalette {
                 registry::options, 0)) {
             Toast.show(anchor, "Nothing to show in the command palette");
         }
-    }
-
-    /** Selects the first tab titled {@code title} in any tabbed pane under {@code root} (breadth-first). */
-    public static Component selectTab(Component root, String title) {
-        for (Component component : breadthFirst(root)) {
-            if (component instanceof JTabbedPane tabs) {
-                for (int i = 0; i < tabs.getTabCount(); i++) {
-                    if (title.equals(tabs.getTitleAt(i))) {
-                        tabs.setSelectedIndex(i);
-                        return tabs.getComponentAt(i);
-                    }
-                }
-            }
-        }
-        return null;
     }
 
     /**

@@ -259,6 +259,7 @@ final class AddStepActions {
             List<String> stepIds = new CaptureRequestIntoFlowAction(controller).captureAll(flowId, pairs);
             Toast.success(anchor, "Added " + stepIds.size() + (stepIds.size() == 1 ? " step" : " steps"));
             if (stepIds.size() >= 2) FlowRuleAnalysisAction.autoApply(null, controller, flowId, stepIds);
+            else FlowRuleAnalysisAction.askOneTime(null, controller, flowId, (before, after) -> after, false);
         } catch (RuntimeException failure) {
             MessageDialogs.showMessageDialog(anchor, failure.getMessage(), "Add step", JOptionPane.ERROR_MESSAGE);
         }

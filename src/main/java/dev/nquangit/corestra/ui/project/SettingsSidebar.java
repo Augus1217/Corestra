@@ -73,7 +73,15 @@ public final class SettingsSidebar extends JPanel {
             if (rebuilding || event.getValueIsAdjusting()) return;
             Row row = list.getSelectedValue();
             if (row == null) return;
-            if (row.header()) { selectVisible(selected); return; } // headers are labels, not pages
+            if (row.header()) { // headers are labels, not pages: the arrow keys cross them, a click changes nothing
+                int at = list.getSelectedIndex();
+                boolean up = at > 0 && at + 1 < rows.size() && !rows.get(at + 1).header() && rows.get(at + 1).page().name().equals(selected);
+                int next = up ? at - 1 : at + 1;
+                boolean click = java.awt.EventQueue.getCurrentEvent() instanceof java.awt.event.MouseEvent;
+                if (click || at == 0 || next >= rows.size() || rows.get(next).header()) selectVisible(selected);
+                else show(rows.get(next).page().name());
+                return;
+            }
             show(row.page().name());
         });
 
@@ -86,6 +94,12 @@ public final class SettingsSidebar extends JPanel {
         add(nav, BorderLayout.WEST);
         cards.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
         add(cards, BorderLayout.CENTER);
+    }
+
+    /** Lists page {@code name} after every page added so far. */
+    void moveLast(String name) {
+        pages.put(name, pages.remove(name));
+        filter(search.getText());
     }
 
     /**

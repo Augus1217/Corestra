@@ -70,9 +70,29 @@ public final class MessageDialogs {
         return pane;
     }
 
+    /** OK (filled, Enter) and Cancel in Corestra's own buttons, which show the keyboard focus; returns OK. */
+    static StyledButton okCancel(JOptionPane pane, String okText) {
+        StyledButton ok = StyledButton.primary(okText), cancel = StyledButton.neutral("Cancel");
+        ok.addActionListener(event -> pane.setValue(JOptionPane.OK_OPTION));
+        cancel.addActionListener(event -> pane.setValue(JOptionPane.CANCEL_OPTION));
+        pane.setOptions(new Object[]{ok, cancel});
+        pane.setInitialValue(ok);
+        return ok;
+    }
+
     public static int showOptionDialog(Component parent, Object message, String title, int optionType, int messageType,
                                        Icon icon, Object[] options, Object initialValue) {
-        return JOptionPane.showOptionDialog(parent, fit(message), title, optionType, messageType, icon, options, initialValue);
+        if (options == null) return JOptionPane.showOptionDialog(parent, fit(message), title, optionType, messageType, icon, null, initialValue);
+        // Our buttons: Burp's plain ones do not show which has the keyboard focus. Enter's button is the filled one.
+        Object[] buttons = Arrays.stream(options).map(option -> !(option instanceof String text) ? option
+                : option.equals(initialValue) ? StyledButton.primary(text) : StyledButton.neutral(text)).toArray();
+        int initial = Arrays.asList(options).indexOf(initialValue);
+        JOptionPane pane = new JOptionPane(fit(message), messageType, optionType, icon, buttons, initial < 0 ? initialValue : buttons[initial]);
+        for (Object button : buttons) if (button instanceof StyledButton own) own.addActionListener(event -> pane.setValue(own));
+        JDialog dialog = pane.createDialog(parent, title);
+        dialog.setVisible(true);
+        dialog.dispose();
+        return Arrays.asList(buttons).indexOf(pane.getValue()); // -1 = CLOSED_OPTION
     }
 
     public static String showInputDialog(Component parent, Object message) {
@@ -108,6 +128,7 @@ public final class MessageDialogs {
             input = choices;
         }
         pane.setMessage(new Object[]{fit(message), input});
+        okCancel(pane, "OK");
         JDialog dialog = pane.createDialog(parent, title);
         dialog.addComponentListener(new ComponentAdapter() {
             @Override public void componentShown(ComponentEvent event) {
@@ -127,6 +148,7 @@ public final class MessageDialogs {
         if (!(message instanceof String text) || !needsWrap(text)) return message;
         WrappedText wrapped = new WrappedText(text, WIDTH);
         if (wrapped.getPreferredSize().height <= MAX_HEIGHT) return wrapped;
+        wrapped.setFocusable(true); // the arrows scroll it
         JScrollPane scroll = new JScrollPane(wrapped, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
                 ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.setBorder(BorderFactory.createEmptyBorder());

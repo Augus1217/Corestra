@@ -337,11 +337,11 @@ final class FlowToolbar extends JPanel {
                 synchronized (workerLock) { worker = Thread.currentThread(); }
                 try {
                     // Progress is UI state: apply every event on the EDT, in order.
-                    return task.call(event -> SwingUtilities.invokeLater(() -> {
+                    return readAnswers(task.call(event -> SwingUtilities.invokeLater(() -> {
                         progress.accept(event, stopRequested);
                         progressSink.accept(flowId, progress.snapshot());
                         if (running != null && !stopRequested) showStatus(flowId, runningStatus + progress.position(), null, false, null);
-                    }));
+                    })));
                 } finally {
                     synchronized (workerLock) { worker = null; }
                     Thread.interrupted(); // pooled thread: never leak a Stop into the next task
@@ -355,6 +355,7 @@ final class FlowToolbar extends JPanel {
                     controller.setLastExecutionResult(result);
                     if (stopped) showStatus(flowId, "Stopped" + progress.position(), result.failureMessage(), false, null);
                     else showResult(flowId, result);
+                    afterRun.accept(result);
                 } catch (Exception failure) {
                     Throwable cause = failure.getCause() == null ? failure : failure.getCause();
                     if (stopped) showStatus(flowId, "Stopped" + progress.position(), cause.getMessage(), false, null);
@@ -381,13 +382,47 @@ final class FlowToolbar extends JPanel {
         running.execute();
     }
 
+    private dev.nquangit.corestra.http.answer.AnswerRules.Store answerRules;
+    private final java.util.concurrent.atomic.AtomicReference<dev.nquangit.corestra.http.answer.AnswerGuess.Refused> refused = new java.util.concurrent.atomic.AtomicReference<>();
+    private java.util.function.Consumer<ExecutionResult> afterRun = result -> { };
+
+    /** @param afterRun gets every finished run on the EDT */
+    void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules, java.util.function.Consumer<ExecutionResult> afterRun) {
+        answerRules = rules;
+        this.afterRun = afterRun;
+    }
+
+    /** What the server refused in a 200 answer, by the user's own answer rules; read on the run's thread. */
+    private ExecutionResult readAnswers(ExecutionResult result) {
+        FlowDefinition ran = controller.flows().stream().filter(flow -> flow.id().equals(result.flowId())).findFirst().orElse(null);
+        refused.set(answerRules == null || ran == null ? null : dev.nquangit.corestra.http.answer.AnswerGuess.refused(answerRules.rules(), ran, result.stepRecords()).orElse(null));
+        return result;
+    }
+
+    private record Last(String flowId, ExecutionResult result, java.time.LocalTime at) { }
+    private Last last;
+
+    /** Says what the last run means by the rule the user has just chosen; sends nothing. */
+    void readAgain() {
+        Last mine = last;
+        if (mine == null || running != null) return;
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() { readAnswers(mine.result()); return null; }
+            @Override protected void done() { if (last == mine && running == null) showResult(mine.flowId(), mine.result(), mine.at()); }
+        }.execute();
+    }
+
     /** "Last run: OK · 22:03 · 3 steps · reason" or "Failed at step: message" (clickable: selects the failed step). */
-    void showResult(String flowId, ExecutionResult result) {
+    void showResult(String flowId, ExecutionResult result) { showResult(flowId, result, java.time.LocalTime.now()); }
+
+    private void showResult(String flowId, ExecutionResult result, java.time.LocalTime at) {
+        last = new Last(flowId, result, at); // also when it failed: the cause may be a refusal some steps earlier
         if (result.success()) {
             String reason = completionText(result.completionReason());
             int steps = result.stepRecords().size();
-            showStatus(flowId, "Last run: OK · " + java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-                    + " · " + steps + (steps == 1 ? " step" : " steps") + (reason.isEmpty() ? "" : " · " + reason), null, false, null);
+            var no = refused.get(); // the flow itself went on: only what it says about the run changes
+            showStatus(flowId, "Last run: " + (no == null ? "OK" : ChooserPopup.clip(no.text(), 200)) + " · " + at.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                    + " · " + steps + (steps == 1 ? " step" : " steps") + (reason.isEmpty() ? "" : " · " + reason), no == null ? null : "read by your answer rule; click to select the step", no != null, no == null ? null : no.stepId());
             return;
         }
         StepExecutionRecord failed = result.stepRecords().stream().filter(record -> !record.success()).reduce((a, b) -> b)
@@ -395,7 +430,7 @@ final class FlowToolbar extends JPanel {
         String message = java.util.Objects.requireNonNullElse(result.failureMessage(), "failed");
         FlowDefinition ran = controller.flows().stream().filter(flow -> flow.id().equals(result.flowId())).findFirst().orElse(null);
         String where = failed == null || ran == null ? "" : " at " + FlowLabels.stepLabel(ran, failed.stepId());
-        showStatus(flowId, ChooserPopup.clip("Failed" + where + ": " + message.replaceAll("\\R", " "), 300),
+        showStatus(flowId, ChooserPopup.clip("Failed" + where + ": " + message.replaceAll("\\R", " "), 300) + (refused.get() == null ? "" : " · " + ChooserPopup.clip(refused.get().text(), 200)),
                 failed == null ? "" : "click to select the step", true,
                 failed == null ? null : failed.stepId());
     }

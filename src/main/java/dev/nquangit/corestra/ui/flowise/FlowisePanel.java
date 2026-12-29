@@ -83,6 +83,14 @@ public final class FlowisePanel extends JPanel {
         flowTabsPanel.setViewRail(rail, this);
     }
 
+    /** What the answers of a server mean, for the run status and the question about it. */
+    public void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules) {
+        flowTabsPanel.setAnswerRules(rules);
+    }
+
+    /** Adds "Test this flow" to each flow tab's context menu. */
+    public void setTestAction(java.util.function.Consumer<dev.nquangit.corestra.flow.FlowDefinition> action, java.util.function.Function<String, java.util.List<String>> tests) { flowTabsPanel.setTestAction(action, tests); }
+
     /** Adds copy-to-manual to each flow tab's context menu. */
     public void setManualTestingAction(java.util.function.Consumer<dev.nquangit.corestra.flow.FlowDefinition> copy) {
         flowTabsPanel.setManualTestingAction(copy);

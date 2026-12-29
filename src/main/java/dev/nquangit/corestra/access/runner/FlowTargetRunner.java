@@ -717,6 +717,7 @@ final class FlowTargetRunner {
         EvaluationProfile profile = evaluationProfile(testCase, workspace).orElse(null);
         EvaluationResult evaluation = CsrfRefusal.checked(targetSender.sessionChecked(PostCheckAssertions.rowChecked(evaluator.evaluate(
                 testCase.expected(),
+                sent.rawRequest(),
                 sent.response().statusCode(),
                 sent.rawResponse(),
                 profile), testCase, sent.response().statusCode(), sent.rawResponse()),

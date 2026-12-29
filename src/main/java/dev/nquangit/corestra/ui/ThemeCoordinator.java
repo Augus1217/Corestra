@@ -2,6 +2,9 @@ package dev.nquangit.corestra.ui;
 
 import burp.api.montoya.MontoyaApi;
 
+import dev.nquangit.corestra.ui.component.RecordStrip;
+import javax.swing.AbstractAction;
+import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JList;
@@ -11,9 +14,11 @@ import javax.swing.ListCellRenderer;
 import javax.swing.UIDefaults;
 import javax.swing.UIManager;
 import javax.swing.plaf.UIResource;
+import javax.swing.plaf.basic.BasicArrowButton;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Font;
+import java.awt.event.ActionEvent;
 import java.awt.event.ContainerAdapter;
 import java.awt.event.ContainerEvent;
 import java.beans.PropertyChangeEvent;
@@ -72,14 +77,21 @@ public final class ThemeCoordinator {
 
     /**
      * Burp's theming (Burp 2025, {@code burp.zzzzZun_Customizer}) walks the tree now and on every theme change and,
-     * besides colours, overwrites things Corestra relies on: list/combo renderers ({@code new burp.Zvh1()}), JList and
+     * besides colours, overwrites things Corestra relies on: list/combo renderers ({@code new burp.Zvh1()}), JList, record strip, button, check box and
      * JComboBox focusability (false: Tab, arrows, Enter, Delete, Ctrl+C stop working), JTextArea fonts (monospace lost) and JTable
      * row heights. Each component below {@code root}, and any added later, gets a guard that undoes such a change when
      * Burp's own code made it and the old value was Corestra's. Everything else Burp themes is kept.
+     * Text set to a colour of {@link dev.nquangit.corestra.ui.component.UiPalette.Tone} follows a change of theme.
      */
     static void keepCorestraUi(Component root) {
         if (root instanceof JComponent component && component.getClientProperty(GUARDED) == null) {
             component.putClientProperty(GUARDED, Boolean.TRUE);
+            if (component instanceof javax.swing.JLabel || component instanceof javax.swing.text.JTextComponent || component instanceof AbstractButton) {
+                component.addPropertyChangeListener("UI", event -> {
+                    java.awt.Color now = dev.nquangit.corestra.ui.component.UiPalette.Tone.inThisTheme(component.getForeground());
+                    if (now != null) component.setForeground(now);
+                });
+            }
             if (component instanceof JList<?> list) {
                 @SuppressWarnings("unchecked") JList<Object> l = (JList<Object>) list;
                 undoBurp(l, "cellRenderer", (old, now) -> !(old instanceof UIResource),
@@ -90,8 +102,17 @@ public final class ThemeCoordinator {
                 undoBurp(c, "renderer", (old, now) -> !(old instanceof UIResource),
                         old -> c.setRenderer((ListCellRenderer<Object>) old));
                 undoBurp(c, "focusable", (old, now) -> Boolean.TRUE.equals(old), old -> c.setFocusable(true));
+            } else if (component instanceof javax.swing.JTabbedPane tabs) {
+                // Only the record strips: they mark the focused tab themselves, around any other Burp's look draws a line round the whole page.
+                undoBurp(tabs, "focusable", (old, now) -> Boolean.TRUE.equals(old) && tabs.getClientProperty(RecordStrip.STYLED) != null, old -> tabs.setFocusable(true));
+            } else if (component instanceof AbstractButton button && !(button instanceof BasicArrowButton) && !insideBurpPart(button)) {
+                // Tab reaches buttons, switches and check boxes. A click leaves the focus where the user types, except in a segmented control (arrows follow).
+                undoBurp(button, "focusable", (old, now) -> Boolean.TRUE.equals(old), old -> button.setFocusable(true));
+                if (!(button.getParent() instanceof dev.nquangit.corestra.ui.component.SegmentedControl)) button.setRequestFocusEnabled(false);
             } else if (component instanceof JTable table) {
                 dev.nquangit.corestra.ui.component.SwitchCells.install(table);
+                tabLeaves(table, "selectNextColumnCell", JTable::transferFocus);
+                tabLeaves(table, "selectPreviousColumnCell", JTable::transferFocusBackward);
                 undoBurp(table, "rowHeight", (old, now) -> old instanceof Integer o && now instanceof Integer n && o > n,
                         old -> table.setRowHeight((Integer) old));
             } else if (component instanceof JTextArea area) {
@@ -111,6 +132,22 @@ public final class ThemeCoordinator {
             }
             for (Component child : container.getComponents()) keepCorestraUi(child);
         }
+    }
+
+    /** A table is one Tab stop, the arrows move inside; Swing's Tab goes round the cells and never leaves. While a cell is edited it still goes to the next one. */
+    private static void tabLeaves(JTable table, String action, Consumer<JTable> leave) {
+        table.getActionMap().put(action, new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent event) {
+                if (table.isEditing()) table.getActionMap().getParent().get(action).actionPerformed(event);
+                else leave.accept(table);
+            }
+        });
+    }
+
+    /** Buttons of Burp's own message editors stay as Burp wants them. */
+    private static boolean insideBurpPart(Component component) {
+        for (Component c = component; c != null; c = c.getParent()) if (c.getClass().getName().startsWith("burp.")) return true;
+        return false;
     }
 
     private static void undoBurp(JComponent component, String property, BiPredicate<Object, Object> wasCorestras,

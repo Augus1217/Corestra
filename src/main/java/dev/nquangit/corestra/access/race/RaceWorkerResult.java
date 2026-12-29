@@ -2,8 +2,10 @@ package dev.nquangit.corestra.access.race;
 
 import dev.nquangit.corestra.access.matrix.RunStatus;
 import dev.nquangit.corestra.access.result.Verdict;
+import dev.nquangit.corestra.http.answer.Answer;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Objects;
 
 /**
@@ -21,6 +23,7 @@ public final class RaceWorkerResult {
     private final long releasedAtEpochMillis;
     private final long finishedAtEpochMillis;
     private final List<String> warnings;
+    private final Answer answer;
 
     /**
      * Creates a race worker result.
@@ -49,6 +52,24 @@ public final class RaceWorkerResult {
             long releasedAtEpochMillis,
             long finishedAtEpochMillis,
             List<String> warnings) {
+        this(workerIndex, iteration, runStatus, verdict, statusCode, reason, resultId, startedAtEpochMillis,
+                releasedAtEpochMillis, finishedAtEpochMillis, warnings, null);
+    }
+
+    private RaceWorkerResult(
+            int workerIndex,
+            int iteration,
+            RunStatus runStatus,
+            Verdict verdict,
+            int statusCode,
+            String reason,
+            String resultId,
+            long startedAtEpochMillis,
+            long releasedAtEpochMillis,
+            long finishedAtEpochMillis,
+            List<String> warnings,
+            Answer answer) {
+        this.answer = answer;
         this.workerIndex = workerIndex;
         this.iteration = iteration;
         this.runStatus = Objects.requireNonNullElse(runStatus, RunStatus.PENDING);
@@ -115,5 +136,21 @@ public final class RaceWorkerResult {
     /** @return non-fatal warnings */
     public List<String> warnings() {
         return warnings;
+    }
+
+    /** @return this result, read by the answer rule that covers the request (null = none does) */
+    RaceWorkerResult withAnswer(Answer read) {
+        return new RaceWorkerResult(workerIndex, iteration, runStatus, verdict, statusCode, reason, resultId,
+                startedAtEpochMillis, releasedAtEpochMillis, finishedAtEpochMillis, warnings, read);
+    }
+
+    /** @return what the answer rule for this request says; empty when none covers it */
+    public Optional<Answer> answer() {
+        return Optional.ofNullable(answer);
+    }
+
+    /** @return whether the request went through: by the answer rule when one covers it, else any 2xx */
+    public boolean accepted() {
+        return answer == null ? statusCode >= 200 && statusCode < 300 : answer.is(Answer.Meaning.ACCEPTED);
     }
 }

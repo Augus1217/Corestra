@@ -93,6 +93,14 @@ class ProjectPanelCleanupTest {
         });
     }
 
+    @Test
+    void theQuestionNamesEveryKindOfDataAndWhatStays() {
+        String question = ProjectPanel.cleanQuestion(new ProjectDataMaintenanceService.StorageUsage(2048, 7));
+        for (String what : List.of("Flowise and Manual Testing flows", "evidence", "Session Handler", "scenario setups, functions and last runs", "answer rules", "watches", "settings",
+                "quarantined", "Undo of the last import", "Scenario files in their folder on disk are not touched")) assertTrue(question.contains(what), what);
+        assertTrue(ProjectPanel.CLEAN_HINT.contains("scenario setups") && ProjectPanel.CLEAN_HINT.length() <= 400, "a tooltip is cut after 400 characters");
+    }
+
     /** Nothing stored; writes are ignored. */
     private static <T> T empty(Class<T> type) {
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {

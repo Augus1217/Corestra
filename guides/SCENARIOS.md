@@ -1,0 +1,199 @@
+# Scenarios: thử logic nghiệp vụ bằng flow có sẵn
+
+> Bản trên wiki: [VI-Scenarios](https://github.com/nquangit/Corestra/wiki/VI-Scenarios) · [English](https://github.com/nquangit/Corestra/wiki/Scenarios)
+
+Tab **Scenarios** (ngay sau Manual Testing) chạy các flow của bạn theo nhiều cách khác thường rồi kiểm tra một điều phải luôn đúng: bỏ một bước, gửi hai lần, gửi cùng lúc, dùng lại giá trị cũ, gửi dưới tên người khác, số tiền lạ. Ví dụ điều phải đúng: "số dư không được tăng", "người kia phải bị từ chối".
+
+Mỗi case gửi **request thật**, và nhiều case lặp lại thanh toán, đơn hàng hay chuyển tiền. Chỉ dùng tài khoản test, đặt giới hạn, và chỉ thử hệ thống bạn được phép test.
+
+"Scenario" trong **Access Testing** (biến `{{scenario.*}}` và Scenario Policy của setup) là thứ khác, không liên quan tới tab này: xem [Access Testing nâng cao](ACCESS_ADVANCED.md).
+
+## 1. Hai phần: Library và Tests
+
+- **Library**: kho kịch bản dùng chung cho mọi project. Một kịch bản nói thử những gì và điều gì phải luôn đúng, không chứa host, flow, tài khoản hay token.
+- **Tests**: các bài test của project đang mở. Mỗi bài test là **một kịch bản chạy trên một flow**, kèm những gì kịch bản hỏi (flow nào đọc số dư, chạy dưới tên ai, giới hạn…) và kết quả riêng của nó.
+
+Bài test không bao giờ sửa kịch bản và không tạo kịch bản mới. Một kịch bản dùng được cho nhiều flow: mỗi flow là một bài test.
+
+## 2. Tạo bài test
+
+Chuột phải tab flow trong Flowise hoặc Manual Testing → **Test this flow…**, hoặc bấm **+ New test** ở trang Tests. Corestra xét từng kịch bản trong kho với flow đó và chia thành các nhóm:
+
+| Nhóm | Nghĩa |
+| --- | --- |
+| **Ready to test** | Chạy được ngay; ghi số case và số request ước tính |
+| **Needs something from you** | Dùng được, còn thiếu điều được nêu bên cạnh, ví dụ nơi đọc số dư |
+| **Probably shows nothing here, but can be tried** | Đọc các request thì có vẻ không thử được gì, kèm lý do. Suy đoán này có thể sai (ví dụ một GET vẫn thay đổi dữ liệu), nên bạn vẫn tick được |
+| **Does not fit this flow** | Không có gì để thử, kèm lý do |
+
+Tick các kịch bản rồi bấm **Prepare tests**. **Chưa gửi gì cho tới khi bạn bấm ▶ Test**; thông báo ở dưới có **Undo**. Trong Library, nút **Use in a test…** làm việc tương tự với kịch bản đang mở.
+
+Phần điền nằm trên kế hoạch của bài test:
+
+| Dòng | Ý nghĩa |
+| --- | --- |
+| Tên function, ví dụ `transfer` | Flow đứng sau tên đó và chỗ của từng giá trị. Nếu bài test khác đã chọn cho cùng tên, nút **Use …** đưa lại lựa chọn đó. Nếu flow đã chọn mà thiếu một giá trị, nút **Choose where … is…** mở đúng chỗ cần chỉ. Nếu bước khác cũng gửi một giá trị cùng tên, dòng này nêu tên bước đó. Đổi chỗ giá trị của function mà bài test khác đang dùng thì Corestra hỏi: chỉ bài này hay tất cả |
+| **Not used** | Function không bắt buộc. Bỏ qua thì các điều phải đúng cần tới nó không được kiểm tra, và kết quả ghi rõ điều đó |
+| **Run as** | Session của bạn, và của người kia nếu kịch bản cần. **As captured** = gửi như lúc capture, không áp session |
+| **Values** | Giá trị kịch bản hỏi, ví dụ tỉ giá. Chỉ đổi cho bài test này |
+| **Reset** | Function chạy trước mỗi case để đưa mọi thứ về chỗ cũ, ví dụ làm trống giỏ hàng. Chỉ nhận function không có tham số; chạy dưới tên người thứ nhất |
+| **Limits** | Dừng sau bao nhiêu request (mặc định 500, tối đa 20.000), hoặc khi bước quyết định đã gửi đủ số lần bạn cho phép; chờ bao nhiêu ms trước khi đọc lại giá trị |
+
+**Reset** và **Limits** nằm sau **▸ More**; dòng đó luôn ghi giá trị đang dùng. Khi xem **Results**, cả phần điền gập thành một dòng **▸ Settings**, bấm để mở.
+
+**Bước quyết định** là request cuối cùng làm thay đổi dữ liệu (method khác GET/HEAD/OPTIONS), ví dụ bước thanh toán. Dòng trạng thái cho biết sẽ có bao nhiêu case, khoảng bao nhiêu request, hoặc **Not ready** kèm lý do.
+
+Danh sách bài test xếp theo flow. Dòng thứ hai nói bài test còn thiếu gì, hoặc chạy dưới tên ai và kết quả lần cuối.
+
+**Khi cài đặt thay đổi.** Đổi người chạy, giá trị, flow hoặc vị trí của giá trị thì kết quả cũ vẫn còn, kèm ghi chú *settings changed since*: chạy lại để đánh giá theo cài đặt mới. Sửa step bên trong flow thì không được báo.
+
+**Khi kịch bản thay đổi.** Bài test luôn dùng bản kịch bản mới nhất trong kho, và giữ bản đã dùng ở lần chạy cuối: kết quả cũ hiện ghi chú *The scenario changed since this run*. Nếu kịch bản không còn trong kho, bài test vẫn chạy bằng bản nó giữ; **Add to Library** đưa bản đó trở lại. Trước khi bạn xoá file một kịch bản, các bài test của nó nhận bản mới nhất.
+
+**Function.** View **Functions** trên thanh icon bên phải (khi tab Scenarios đang mở) liệt kê các flow đã được đặt tên và chỗ giá trị của chúng. **▶ Try once** chạy thử một lần, cũng gửi request thật. Xoá function không xoá flow; bài test dùng nó báo *its function was deleted* và chờ bạn chọn cái khác. Trước khi xoá một flow, Corestra nêu các bài test đang dùng flow đó.
+
+## 3. Mẫu có sẵn trong Library
+
+Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **+ New scenario** tạo kịch bản trống.
+
+| Mẫu | Tìm gì |
+| --- | --- |
+| **Break the flow** | Bước mà server tin quá mức: mỗi case đổi một request |
+| **Swap people** | Gửi từng request có chứa id, hoặc giá trị của bước trước, dưới tên người kia. Cần có user thứ hai trong Authentication |
+| **Used value again** | Mã, token hoặc id chỉ được dùng một lần mà dùng lại được, hoặc giá trị của lần chạy này đi cùng giá trị của lần khác |
+| **Same request at once** | Giới hạn được kiểm tra quá muộn: gửi request thay đổi dữ liệu cuối cùng nhiều lần cùng lúc (mặc định 10, tối đa 30) |
+| **Odd amounts** | Số tiền âm, rất nhỏ, rất lớn, `null`, dạng mũ, rỗng |
+| **Currency rounding** | Làm tròn khi đổi tiền: lặp lại nhiều lần có sinh ra tiền không |
+| **Find a loop that pays** | Thứ tự thao tác làm số dư tăng lên |
+
+## 4. Chạy
+
+- **Plan**: các bước và các điều phải đúng, lấy từ kịch bản và chỉ để xem.
+- **Steps**: bảng bước × kiểu thay đổi. Bấm một ô để bật/tắt, chỉ cho bài test này. Sau khi chạy, bấm ô để mở kết quả; bật/tắt bằng chuột phải. Bằng bàn phím: các phím mũi tên để chọn ô, **Space** để bật/tắt, **Enter** để mở kết quả.
+- **Results**: danh sách case.
+
+**▶ Test** bắt đầu, cũng nút đó thành **■ Stop**. Mỗi lúc chỉ một lần chạy. **Test several…** trong menu của danh sách chạy nhiều bài test lần lượt; **Stop** dừng tất cả.
+
+Khi chạy, Corestra:
+
+- Chạy flow nguyên bản trước khi thử các thay đổi của nó. Nếu bản nguyên không chạy được thì không so sánh gì.
+- Đọc các giá trị cần theo dõi một lần trước. Giá trị tự thay đổi thì không được dùng làm bằng chứng.
+- Áp dụng **Request throttle** của project. Nếu throttle thấp hơn số request gửi cùng lúc thì chúng không đi thành một loạt, và có cảnh báo.
+- Dừng sớm và nói lý do khi mười case liên tiếp không đi tới đâu.
+
+**Mất session giữa chừng.** Corestra đăng nhập lại một lần rồi gửi lại từ request bị mất session (không áp dụng cho **As captured**). Nếu sau request đó đã có một bước làm thay đổi dữ liệu, Corestra **không** gửi lại, trừ khi bước ấy bị từ chối hoặc chưa được gửi: gửi lại có thể thực hiện thao tác hai lần. Khi đó case là **No verdict**, Corestra chỉ đăng nhập lại cho case sau.
+
+**Server làm chậm.** Nếu một case được chấp nhận mà không làm giá trị nào thay đổi, thay đổi của nó có thể tới trễ và rơi vào case sau. Trong lúc còn nghi ngờ đó, case sau chỉ là **Check** và nêu tên case trước: chạy lại riêng nó để chắc. Trước một **Normal run** mới và sau case cuối cùng, Corestra đợi cho hết thời gian đó (dòng trạng thái ghi rõ đang đợi case nào), vì các case khác được so với nó.
+
+## 5. Tự viết scenario
+
+Ở trang Library, **Edit** mở trình sửa. Dòng **Used by** cho biết bài test nào của project sẽ theo thay đổi đó. Mọi thay đổi tự lưu, Ctrl+Z hoàn tác. Khi lưu không được, dòng đỏ **Not saved: …** nêu lý do kèm nút **Retry** cho tới khi lưu được. Function đã xoá hiện là `tên (removed)` cho tới khi bạn chọn cái khác. Từ 15 scenario trở lên, danh sách có ô lọc.
+
+| Bước | Tạo case |
+| --- | --- |
+| **Call a function** | Gọi dưới tên bạn hoặc người kia; có thể đặt **Must be refused** hoặc **At most…** lần được chấp nhận |
+| **Repeat** / **Repeat at the same time** | Gọi lần lượt (tối đa 200) hoặc cùng lúc (tối đa 30) |
+| **For each value** | Mỗi giá trị một case: danh sách, khoảng `1000..1400 step 25`, hoặc `rounding(1000, 25200, 0.01)` |
+| **Every order** | Mỗi thứ tự của các bước bên trong một case, dài tối đa 6 |
+| **Change the flow of …** | Mỗi thay đổi một case: **Skip**, **Repeat**, **Again later**, **Swap**, **Borrow** (dùng giá trị của lần chạy khác), **Other person** |
+
+**Skip** một bước cho ra giá trị thì có thêm case: các request sau được gửi không có field đó, và gửi với field rỗng.
+
+**Điều phải đúng** (**Must always hold**): giá trị không được tăng, không được giảm, không được thành một chữ nào đó, người này được bao nhiêu thì người kia mất bấy nhiêu, giống lần chạy bình thường, hoặc người kia phải bị từ chối. Có thể chỉ xét khi server chấp nhận, hoặc chỉ khi server từ chối.
+
+## 6. Đọc kết quả
+
+| Kết quả | Nghĩa |
+| --- | --- |
+| **Rule broken** | Một điều phải đúng đã sai. Có lý do và giá trị trước/sau |
+| **Check** | Server chấp nhận một việc mà chỉ bạn biết có được phép hay không. Bấm **This must be refused** thì từ lần sau, chấp nhận việc đó là **Rule broken** trong bài test này |
+| **No verdict** | Không đủ bằng chứng. Lý do nói thiếu gì. Không bao giờ được tính là OK |
+| **OK** | Server từ chối, hoặc các giá trị cho thấy không có gì sai |
+
+**No verdict** xuất hiện khi, ví dụ:
+
+- không đọc được câu trả lời hoặc giá trị;
+- request bị từ chối nhưng đi ra mà không có cookie session, hoặc mang token CSRF mà người này chưa từng nhận;
+- gửi cùng lúc, chỉ một request được nhận, còn lại bị từ chối vì token CSRF dùng một lần đã được dùng: server chặn token, chưa chắc đã chặn việc làm hai lần (409 vẫn được coi là từ chối thật);
+- một request riêng lẻ bị từ chối khi nó mang lại token CSRF đã gửi một lần: có thể server chỉ nhận token đúng một lần. Điều này không áp dụng khi trang vẫn hiện lại token đó, hoặc khi server đã nhận lại nó ở một request thay đổi dữ liệu;
+- gửi cùng lúc mà tất cả đều bị từ chối: chưa thấy được có thể lọt hơn một request hay không (trừ khi chính scenario yêu cầu phải bị từ chối);
+- số có dấu chấm không rõ nghĩa (mục 7).
+
+Trong danh sách bài test, **Partly checked** nghĩa là các case đều OK nhưng có điều phải đúng không được kiểm tra vì một function đang để **Not used**.
+
+Bộ lọc: **All | Findings | Changed** (khác lần chạy trước). **Findings** là mọi case không OK. Chuột phải một case: chạy lại, **This must be refused**, **Send to Repeater**, **Add to Organizer**, **Create Burp issue…** (bản Professional), chép báo cáo Markdown. **Save report…** ghi mọi case ra file Markdown. Corestra không tự tạo Burp issue.
+
+## 7. Cách đọc số tiền
+
+| Trong response | Được đọc là |
+| --- | --- |
+| `950.000 đ`, `950.000 VND`, `Rp950.000` | 950000 |
+| `KWD 12.500` (tiền có ba số lẻ) | 12.5 |
+| `1.234,56 €` | 1234.56 |
+| `950.00 €` | 950 |
+| `950.000 €`, `$1.250`, `1.250 BTC` | Không rõ: dấu chấm có thể tách hàng nghìn hoặc phần thập phân → **No verdict** kèm lý do. Nếu lần đọc đầu tiên đã không rõ, lần chạy dừng trước case đầu |
+| `1.200`, không có đơn vị | 1.2. Nếu giá trị đọc trước đó cho thấy dấu chấm tách hàng nghìn (`1.050.000`) thì `950.000` được đọc là 950000 |
+
+Giới hạn bạn gõ được đọc giống số tiền: khi tiền dùng dấu chấm tách hàng nghìn, `-100.000` là -100000. Khi `950.000` không có đơn vị mà giới hạn từ 1000 trở lên, kết quả là **No verdict**, vì có thể dấu chấm tách hàng nghìn. `950.000` đứng cạnh một số nguyên trần dưới 1000 (`0`, `751`) thì không rõ là kiểu nào: **No verdict**. Nếu dấu chấm đúng là phần thập phân, viết giới hạn là `-1000.0`.
+
+Khi giá trị được đọc khác với chữ trên màn hình, Corestra ghi thêm `(read as …)`. Hãy nhìn chỗ đó trước khi tin một kết quả về tiền. Nếu số không rõ, chọn một field khác trong response, ví dụ số thô trong JSON.
+
+## 8. Answer rules: server trả 200 nhưng nghĩa là từ chối
+
+Không có rule thì Corestra đọc status:
+
+| Status | Đọc là |
+| --- | --- |
+| 2xx | Chấp nhận |
+| 401, hoặc redirect về trang login | Mất session |
+| 408, 425, 429, 3xx khác, 5xx | Không rõ |
+| 4xx khác | Từ chối |
+
+Nhiều server luôn trả 200 và để kết quả trong body, ví dụ `{"code":"E409"}`. **Project › Answer rules** nói cho Corestra cách đọc: **Host** (không ghi port = mọi port), path tuỳ chọn (regex; khớp dài nhất thắng), điều kiện **Accepted when** và **Refused when**, và JSON path của câu server nói. Trong một nhóm điều kiện là AND, giữa các nhóm là OR. Response không khớp bên nào, hoặc khớp cả hai, là không rõ. Với 401, 429, 3xx và 5xx, rule chỉ có tác dụng khi nhóm điều kiện ghi rõ status.
+
+Cách nhanh hơn: chuột phải một request trong kết quả Scenarios, trong view Functions hoặc trong Results của Access Testing → **What does this answer mean?…**. Hộp thoại thử rule ngay trên response đó.
+
+**Thanh câu hỏi.** Sau một lần chạy trong Flowise, Manual Testing hoặc Scenarios, Corestra hỏi một câu dưới toolbar khi một host có ít nhất ba câu trả lời đều 200 và body JSON có field kiểu mã kết quả (`code`, `resultCode`, `success`…):
+
+- **Use it**: dùng cách đọc được gợi ý.
+- **HTTP status is enough**: chỉ nhìn status, không hỏi lại cho host đó.
+- **Leave it unclear**: hiện thay nút trên khi mới chỉ biết giá trị nào là chấp nhận.
+- **Edit…**: sửa trước khi lưu.
+
+Trả lời không gửi gì và không đổi traffic; lần chạy cuối được đọc lại. Riêng kết quả Scenarios đang hiện thì phải bấm Test lại.
+
+Rule được dùng ở:
+
+- **Scenarios**: chấp nhận hay từ chối.
+- **Access Testing**: sau Evaluation Profile và trước status; 2xx không rõ thành **Review**. Race đếm số request được chấp nhận theo rule.
+- **Flowise, Manual Testing**: dòng trạng thái nêu bước bị từ chối.
+- **Shadow replay**: thêm chữ cạnh ký hiệu, không phải verdict.
+
+Flow, If/Then và error strategy không đọc rule này.
+
+## 9. "Send a new one each time?"
+
+Nhiều app gắn vào mỗi request một id riêng (`X-Request-Id`, idempotency key, nonce…). Gửi lại id cũ thì server có thể từ chối, và bạn tưởng đó là bảo vệ thật.
+
+Khi ít nhất hai request của flow có cùng field như vậy với giá trị khác nhau, và không response nào đã lưu cho ra giá trị đó, Corestra hỏi lúc capture vào Flowise/Manual Testing, lúc thêm bước, và trong **Analyze & apply rules…**:
+
+- **New one each time**: thêm một inject rule cho mỗi request để tạo giá trị mới mỗi lần gửi (trong Manual Testing là placeholder `{{runtime.*}}`).
+- **Send as captured**: giữ nguyên. Không hỏi lại cho flow đó tới khi đóng Burp, trừ khi bạn chạy **Analyze & apply rules…**.
+
+Nếu request có thứ giống chữ ký, Corestra cảnh báo: đổi id có thể làm chữ ký sai.
+
+## 10. Lưu ở đâu, chia sẻ thế nào
+
+- Mỗi scenario là một file `.yaml` trong thư mục `Corestra/scenarios` ở home của bạn. Thư mục con là một nhóm (sâu tối đa 3 cấp).
+- **Scenario folder…** chọn thư mục khác, ví dụ một repo Git dùng chung. **Reload from disk** đọc lại. Nếu file đã đổi ở ngoài, Corestra hỏi giữ bản nào.
+- **Export file…** và **Import file…** chuyển từng scenario. File không chứa host, tài khoản hay token, nhưng có tên và giá trị bạn tự gõ vào: xem lại trước khi gửi cho người khác.
+- Bài test, function và answer rules nằm trong project Burp, đi theo project export/import (dòng **Scenario tests and functions, answer rules, compare ignore rules and retest baselines**). File scenario không nằm trong đó, nhưng mỗi bài test đã chạy hoặc vừa tạo mang theo bản kịch bản của nó, nên vẫn chạy được ở máy khác.
+- Lần chạy cuối của mỗi bài test lưu trong project, chỉ kèm request của case không OK. Nó, và lựa chọn **HTTP status is enough**, không được export.
+
+## 11. Giới hạn và những việc không làm
+
+- Tối đa 5.000 case và 20.000 request mỗi lần chạy, 30 request cùng lúc, 1.000 giá trị cho một danh sách, 256 KB cho một file scenario.
+- Gửi cùng lúc đi thành một gói chỉ với HTTP/2. Khi không gửi được thành một loạt, các request đi sát nhau từng cái một và kết quả ghi cảnh báo.
+- **Change the flow** chỉ dùng một lần trong một scenario, không cùng lúc với **At the same time** hay **Every order**.
+- Corestra không tự đoán nghiệp vụ: bạn phải nói điều gì luôn đúng. OK chỉ có nghĩa là các case đã chạy không cho thấy vi phạm.
+- Corestra không dọn dữ liệu sau khi chạy. Dùng **Reset** nếu case trước làm ảnh hưởng case sau.
+- Người khác dùng chung tài khoản có thể làm giá trị thay đổi. Chạy lại case trước khi báo cáo.

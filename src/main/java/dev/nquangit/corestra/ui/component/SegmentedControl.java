@@ -11,6 +11,7 @@ import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -186,6 +187,13 @@ public final class SegmentedControl<T> extends JPanel {
             addItemListener(event -> {
                 if (isSelected()) select(this.value);
             });
+        }
+
+        /** Burp's button font is bold; only text on a filled button is. */
+        @Override
+        public Font getFont() {
+            Font font = super.getFont();
+            return font == null || !font.isBold() ? font : font.deriveFont(font.getStyle() & ~Font.BOLD);
         }
 
         @Override

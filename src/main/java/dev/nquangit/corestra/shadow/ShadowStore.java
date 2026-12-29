@@ -69,11 +69,12 @@ public final class ShadowStore {
 
     /**
      * One actor's replay. {@code message} is null when nothing was sent; {@code error} says why. {@code csrf} = why the answer may
-     * only be a refused CSRF token, else null; {@code unproven} = the request still had the captured user's.
+     * only be a refused CSRF token, else null; {@code unproven} = the request still had the captured user's; {@code answer} = what
+     * the answer rule says, "" when none covers it.
      */
-    public record Result(String actorId, String actorName, Marker marker, Message message, String error, String csrf, boolean unproven) {
+    public record Result(String actorId, String actorName, Marker marker, Message message, String error, String csrf, boolean unproven, String answer) {
         public Result(String actorId, String actorName, Marker marker, Message message, String error) {
-            this(actorId, actorName, marker, message, error, null, false);
+            this(actorId, actorName, marker, message, error, null, false, "");
         }
     }
 

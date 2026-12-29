@@ -2111,6 +2111,44 @@ public final class SessionManager {
     }
 
     /**
+     * What an answer to a request of this profile means: a failure rule that matches says the session is lost. One that read
+     * nothing but the status does not count when the answer rule of the host decided by the status itself; for a 403, which is
+     * also the usual refusal, it leaves a doubt ({@link dev.nquangit.corestra.http.answer.Answer#mayBeLost()}). Without a session
+     * (Anonymous) a 401 is a plain refusal. Sends nothing and changes nothing.
+     */
+    public dev.nquangit.corestra.http.answer.Answer answer(String profileId, dev.nquangit.corestra.http.answer.AnswerRules rules,
+                                                           String rawRequest, int status, String rawResponse) {
+        var read = rules.read(rawRequest, status, rawResponse);
+        SessionProfile profile = profileId == null || profileId.isBlank() ? null : repository.profile(resolve(profileId)).orElse(null);
+        if (profile == null || status <= 0) return read;
+        var lost = dev.nquangit.corestra.http.answer.Answer.Meaning.SESSION_LOST;
+        if (anonymousManaged(profile)) return read.is(lost)
+                ? new dev.nquangit.corestra.http.answer.Answer(dev.nquangit.corestra.http.answer.Answer.Meaning.REFUSED, read.shown(), read.why(), read.byStatus()) : read;
+        List<dev.nquangit.corestra.auth.AuthFailureRule> failures = profile.usesLinkedAuthProfile()
+                ? linkedProvider(profile).map(AuthProvider::failureRules).orElse(List.of()) : profile.authConfig().failureRules();
+        String response = Objects.requireNonNullElse(rawResponse, "");
+        var matched = failureDetector.matchedRule(failures, status, response);
+        if (matched.isEmpty()) return read;
+        boolean byUser = !read.byStatus() && (read.is(dev.nquangit.corestra.http.answer.Answer.Meaning.ACCEPTED) || read.is(dev.nquangit.corestra.http.answer.Answer.Meaning.REFUSED))
+                && rules.covering(dev.nquangit.corestra.http.answer.AnswerRules.host(rawRequest), dev.nquangit.corestra.http.answer.AnswerRules.path(rawRequest))
+                .filter(dev.nquangit.corestra.http.answer.AnswerRules.Rule::namesStatus).isPresent();
+        boolean refused = status == 403 && read.is(dev.nquangit.corestra.http.answer.Answer.Meaning.REFUSED);
+        if (byUser || refused) {
+            var more = failureDetector.matchedRule(dev.nquangit.corestra.auth.runtime.TargetAuthFailureDetector.beyondStatus(failures), status, response);
+            if (more.isEmpty()) return byUser ? read : new dev.nquangit.corestra.http.answer.Answer(read.meaning(), read.shown(),
+                    dev.nquangit.corestra.http.answer.Answer.DOUBT + "“" + matched.get() + "”", read.byStatus());
+            matched = more;
+        }
+        return new dev.nquangit.corestra.http.answer.Answer(lost, read.shown(), "failure rule “" + matched.get() + "”", false);
+    }
+
+    /** Signs the profile (or the one it is bound to) in again; returns why that did not work, or blank. */
+    public String signInAgain(String profileId) {
+        SessionAuthenticationResult result = run(resolve(profileId), SessionAction.AUTO);
+        return result.succeeded() ? "" : result.reason().isBlank() ? "the login did not work" : result.reason();
+    }
+
+    /**
      * The live resend policy that governs a profile and who owns it.
      *
      * @param policy the policy

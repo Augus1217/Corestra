@@ -91,7 +91,7 @@ final class ProfileRows {
         if (!folded) rows.addAll(profiles);
     }
 
-    /** Selection model that walks past group headers instead of selecting them. */
+    /** Selection model that walks past open groups' headings; the heading of a folded group can be selected, it stands in for its profiles. */
     static final class SelectionModel extends DefaultListSelectionModel implements dev.nquangit.corestra.ui.component.RowMore.Headings {
         private final ListModel<?> model;
 
@@ -118,13 +118,17 @@ final class ProfileRows {
 
         private int selectable(int requested) {
             if (requested < 0 || requested >= model.getSize()) return -1;
-            if (model.getElementAt(requested) instanceof AuthProfile) return requested;
+            if (stops(requested)) return requested;
             int lead = getLeadSelectionIndex();
             int direction = lead >= 0 && requested < lead ? -1 : 1;
             for (int index = requested + direction; index >= 0 && index < model.getSize(); index += direction) {
-                if (model.getElementAt(index) instanceof AuthProfile) return index;
+                if (stops(index)) return index;
             }
             return lead;
+        }
+
+        private boolean stops(int index) {
+            return !(model.getElementAt(index) instanceof Header header) || header.collapsed();
         }
     }
 }

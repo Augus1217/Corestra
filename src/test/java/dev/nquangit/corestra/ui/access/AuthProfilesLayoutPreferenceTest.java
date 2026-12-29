@@ -66,6 +66,39 @@ class AuthProfilesLayoutPreferenceTest {
         });
     }
 
+    @Test
+    void foldingAGroupByKeyKeepsItsProfileSelectedForWhenItOpensAgain() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            InMemoryAccessRepository repository = new InMemoryAccessRepository();
+            for (String name : java.util.List.of("ann", "bob")) repository.saveAuthProfile(new dev.nquangit.corestra.auth.AuthProfile(name, name, "member",
+                    "manual", Map.of(), dev.nquangit.corestra.auth.AuthState.empty(), true));
+            AuthProfilesPanel panel = new AuthProfilesPanel(new AccessUiController(repository));
+            Map<String, String> prefs = new HashMap<>(Map.of(AuthProfilesPanel.LAYOUT_PREF, "rows"));
+            panel.usePreferences(prefs::get, prefs::put);
+            panel.show("bob");
+            javax.swing.JList<?> list = list(panel);
+            press(list, "LEFT");
+            assertEquals(java.util.List.of(), listed(panel));
+            assertTrue(list.getSelectedValue() instanceof ProfileRows.Header, "the heading stands in");
+            press(list, "RIGHT");
+            assertEquals("bob", ((dev.nquangit.corestra.auth.AuthProfile) list.getSelectedValue()).id());
+
+            press(list, "LEFT");
+            AuthProfilesPanel next = new AuthProfilesPanel(new AccessUiController(repository)); // after a restart
+            next.usePreferences(prefs::get, prefs::put);
+            javax.swing.JList<?> again = list(next);
+            again.getActionMap().get("selectNextRow").actionPerformed(new java.awt.event.ActionEvent(again, 0, ""));
+            press(again, "SPACE");
+            assertEquals(java.util.List.of("ann", "bob"), listed(next));
+            assertEquals("ann", ((dev.nquangit.corestra.auth.AuthProfile) again.getSelectedValue()).id());
+        });
+    }
+
+    private static void press(javax.swing.JComponent on, String key) {
+        Object name = on.getInputMap().get(javax.swing.KeyStroke.getKeyStroke(key));
+        on.getActionMap().get(name).actionPerformed(new java.awt.event.ActionEvent(on, 0, ""));
+    }
+
     private static java.util.List<String> listed(AuthProfilesPanel panel) {
         java.util.List<String> names = new java.util.ArrayList<>();
         javax.swing.ListModel<?> model = list(panel).getModel();

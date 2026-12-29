@@ -139,10 +139,13 @@ public final class RuleSummaryPanel extends JPanel {
         injectModel  = readOnlyModel(RULE_COLUMN);
         extractTable = buildTable(extractModel);
         injectTable  = buildTable(injectModel);
+        sharedExtract = new SharedRows(extractTable, "extract", this::refresh);
+        sharedInject = new SharedRows(injectTable, "inject", this::refresh);
         installToggle(extractTable, true);
         installToggle(injectTable, false);
 
         RowActions extractRows = RowActions.on(extractTable).add("Add extract rule", this::addExtractRule).edit(this::editSelectedExtractRule)
+                .shownAs(() -> !sharedExtract.headingSelected() ? "Edit" : sharedExtract.folded() ? "Expand" : "Collapse")
                 .copy("Copy placeholder", row -> extractRuleAt(row).map(ExtractRule::targetVariableName)
                         .filter(name -> !name.isBlank()).map(name -> "{{" + name + "}}").orElse(null))
                 .copyValue("Copy selector", row -> extractRuleAt(row).map(ExtractRule::sourceSelector).orElse(""))
@@ -158,6 +161,7 @@ public final class RuleSummaryPanel extends JPanel {
                 .add("Clear all", this::clearAllExtractRules).group(MenuGroup.DELETE).hiddenWhen(() -> !hasOwnRules(true))
                 .undo(extractUndo).install();
         RowActions injectRows = RowActions.on(injectTable).add("Add inject rule", this::addInjectRule).edit(this::editSelectedInjectRule)
+                .shownAs(() -> !sharedInject.headingSelected() ? "Edit" : sharedInject.folded() ? "Expand" : "Collapse")
                 .item("Go to the step it comes from", () -> goToOther(selectedRule(injectTable)))
                 .shownAs(() -> "Go to " + dev.nquangit.corestra.ui.component.ChooserPopup.clip(otherStep(selectedRule(injectTable)), 40))
                 .hiddenWhen(() -> otherStep(selectedRule(injectTable)) == null)
@@ -292,6 +296,16 @@ public final class RuleSummaryPanel extends JPanel {
                 int row = rowAtPoint(event.getPoint());
                 return row < 0 ? null : rowTooltip(getValueAt(row, 0));
             }
+
+            @Override protected void processMouseMotionEvent(java.awt.event.MouseEvent event) {
+                SharedRows shared = model == extractModel ? sharedExtract : sharedInject;
+                if (shared == null || !shared.mouse(event)) super.processMouseMotionEvent(event);
+            }
+
+            @Override protected void processMouseEvent(java.awt.event.MouseEvent event) {
+                SharedRows shared = model == extractModel ? sharedExtract : sharedInject;
+                if (shared == null || !shared.mouse(event)) super.processMouseEvent(event);
+            }
         };
         javax.swing.ToolTipManager.sharedInstance().registerComponent(table);
         RuleRowRenderer renderer = new RuleRowRenderer();
@@ -326,6 +340,7 @@ public final class RuleSummaryPanel extends JPanel {
     }
 
     void toggleSelected(boolean extract) {
+        if ((extract ? sharedExtract : sharedInject).toggleHeading()) return;
         toggle(extract, (extract ? extractTable : injectTable).getSelectedRows());
     }
 
@@ -407,7 +422,7 @@ public final class RuleSummaryPanel extends JPanel {
     /** Every field of the rule (multi-line), plus what its pill means. */
     private String rowTooltip(Object value) {
         if (!(value instanceof RuleRowRenderer.Row row)) return null;
-        if (row.header()) return "Rules from ⚙ Flow settings that also run for this step; edit them there";
+        if (row.header()) return "Rules from ⚙ Flow settings that also run for this step; edit them there. Click to fold";
         String text = row.rule() instanceof ExtractRule extract ? RuleRowText.tooltip(extract)
                 : row.rule() instanceof InjectRule inject ? RuleRowText.tooltip(inject) : "";
         if (row.shared() && !row.enabled()) text += "\nSkipped for this step: switch it on to apply it here";
@@ -626,16 +641,10 @@ public final class RuleSummaryPanel extends JPanel {
             step.extractRules().forEach(rule -> extractModel.addRow(new Object[]{extractRow(rule, false, false, record)}));
             if (flow != null) {
                 SharedRules shared = sharedRules(flow, step);
-                if (!shared.inject().isEmpty()) {
-                    injectModel.addRow(new Object[]{RuleRowRenderer.Row.SHARED_HEADER});
-                    shared.inject().forEach(row -> injectModel.addRow(new Object[]{
-                            RuleRowRenderer.Row.shared(row.rule(), RuleRowText.line(row.rule()), row.applies(), row.overridden())}));
-                }
-                if (!shared.extract().isEmpty()) {
-                    extractModel.addRow(new Object[]{RuleRowRenderer.Row.SHARED_HEADER});
-                    shared.extract().forEach(row -> extractModel.addRow(new Object[]{
-                            RuleRowRenderer.Row.shared(row.rule(), RuleRowText.line(row.rule()), row.applies(), row.overridden())}));
-                }
+                sharedInject.add(injectModel, shared.inject().stream().map(row ->
+                        RuleRowRenderer.Row.shared(row.rule(), RuleRowText.line(row.rule()), row.applies(), row.overridden())).toList());
+                sharedExtract.add(extractModel, shared.extract().stream().map(row ->
+                        RuleRowRenderer.Row.shared(row.rule(), RuleRowText.line(row.rule()), row.applies(), row.overridden())).toList());
             }
         }
         injectHeader.setTitle("Inject · " + (step == null ? 0 : step.injectRules().size()));
@@ -668,6 +677,8 @@ public final class RuleSummaryPanel extends JPanel {
                 .filter(edge -> edge.variable().equals(extract.targetVariableName())).map(ValueGraph.Edge::to).distinct().toList() : List.of();
     }
 
+    private SharedRows sharedExtract;
+    private SharedRows sharedInject;
     private FlowDefinition linkedFlow;
     private ValueGraph graph;
 
@@ -810,6 +821,7 @@ public final class RuleSummaryPanel extends JPanel {
         FlowStep step = controller.selectedStep();
         int row = extractTable.getSelectedRowCount() == 1 ? extractTable.getSelectedRow() : -1;
         if (step == null || row < 0) return;
+        if (sharedExtract.toggleHeading()) return;
         if (row >= step.extractRules().size()) { controller.showFlowSettings(true); return; } // a Flow settings rule
 
         ExtractRule rule = step.extractRules().get(row);
@@ -878,6 +890,7 @@ public final class RuleSummaryPanel extends JPanel {
         FlowStep step = controller.selectedStep();
         int row = injectTable.getSelectedRowCount() == 1 ? injectTable.getSelectedRow() : -1;
         if (step == null || row < 0) return;
+        if (sharedInject.toggleHeading()) return;
         if (row >= step.injectRules().size()) { controller.showFlowSettings(true); return; } // a Flow settings rule
 
         InjectRule rule = step.injectRules().get(row);

@@ -761,23 +761,30 @@ public final class Drawer {
             repaint();
         }
 
-        /** Moves focus to the first focusable component of the body (falls back to the first in the drawer). */
+        /** Moves focus to the first field, list or table of the body; else its first button, else the first stop in the drawer. */
         void focusFirst() {
             SwingUtilities.invokeLater(() -> {
                 if (!isShowing()) return;
                 FocusTraversalPolicy policy = getFocusTraversalPolicy();
                 if (policy == null) return;
                 Component first = policy.getFirstComponent(this);
-                Component c = first;
+                Component c = first, button = null;
                 for (int guard = 0; c != null && guard < 500; guard++) {
                     if (SwingUtilities.isDescendingFrom(c, bodyHolder)) {
+                        if (c instanceof javax.swing.AbstractButton) {
+                            if (button == null) button = c;
+                            c = policy.getComponentAfter(this, c);
+                            if (c == first) break;
+                            continue;
+                        }
                         c.requestFocusInWindow();
                         return;
                     }
                     c = policy.getComponentAfter(this, c);
                     if (c == first) break;
                 }
-                if (first != null) first.requestFocusInWindow();
+                Component fallback = button != null ? button : first;
+                if (fallback != null) fallback.requestFocusInWindow();
             });
         }
     }

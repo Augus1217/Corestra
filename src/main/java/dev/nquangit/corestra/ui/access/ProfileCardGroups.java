@@ -53,6 +53,8 @@ final class ProfileCardGroups extends JPanel implements Scrollable {
     /** Rebuilds headings and card lists from {@link ProfileRows} rows, keeping the selected profile if still shown. */
     void rebuild(List<Object> rows, java.util.Map<String, String> archivedNotes) {
         String selected = selected().map(AuthProfile::id).orElse("");
+        String focused = java.util.Arrays.stream(getComponents()).filter(Component::isFocusOwner).filter(HeaderStrip.class::isInstance)
+                .map(strip -> ((HeaderStrip) strip).header.key()).findFirst().orElse(null);
         removeAll();
         lists.clear();
         active = null;
@@ -78,6 +80,9 @@ final class ProfileCardGroups extends JPanel implements Scrollable {
         revalidate();
         repaint();
         if (!selected.isEmpty()) select(selected);
+        for (Component child : getComponents()) {
+            if (child instanceof HeaderStrip strip && strip.header.key().equals(focused)) strip.requestFocusInWindow();
+        }
     }
 
     /** The selected profile, if any. */
@@ -158,7 +163,7 @@ final class ProfileCardGroups extends JPanel implements Scrollable {
 
     // --- parts -------------------------------------------------------------------------------------------------
 
-    /** Group heading, painted by the row renderer; a click folds or unfolds the group. */
+    /** Group heading, painted by the row renderer; a click, Space or Enter folds or unfolds the group, ← folds, → unfolds. */
     private final class HeaderStrip extends JComponent {
         private final ProfileRows.Header header;
         private final boolean first;
@@ -168,6 +173,19 @@ final class ProfileCardGroups extends JPanel implements Scrollable {
             this.header = header;
             this.first = first;
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setFocusable(true);
+            for (String stroke : List.of("SPACE", "ENTER", "LEFT", "RIGHT")) {
+                getInputMap(WHEN_FOCUSED).put(javax.swing.KeyStroke.getKeyStroke(stroke), stroke);
+                getActionMap().put(stroke, new AbstractAction() {
+                    @Override public void actionPerformed(ActionEvent event) {
+                        if (!stroke.equals(header.collapsed() ? "LEFT" : "RIGHT")) toggleGroup.accept(header.key());
+                    }
+                });
+            }
+            addFocusListener(new java.awt.event.FocusListener() {
+                @Override public void focusGained(java.awt.event.FocusEvent event) { scrollRectToVisible(new Rectangle(getSize())); repaint(); }
+                @Override public void focusLost(java.awt.event.FocusEvent event) { repaint(); }
+            });
             addMouseListener(new MouseAdapter() {
                 @Override public void mousePressed(MouseEvent event) {
                     if (SwingUtilities.isLeftMouseButton(event)) toggleGroup.accept(header.key());
@@ -182,6 +200,7 @@ final class ProfileCardGroups extends JPanel implements Scrollable {
         @Override protected void paintComponent(Graphics g) {
             SwingUtilities.paintComponent(g, painter.header(header, first, ProfileCardGroups.this), this,
                     0, 0, getWidth(), getHeight());
+            if (isFocusOwner()) dev.nquangit.corestra.ui.component.FocusRing.paint((java.awt.Graphics2D) g, 0, 0, getWidth(), getHeight(), 6);
         }
     }
 

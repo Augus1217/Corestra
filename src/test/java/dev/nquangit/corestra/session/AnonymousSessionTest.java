@@ -78,6 +78,36 @@ class AnonymousSessionTest {
         assertEquals(LinkedSessionAuthTest.provider().name(), manager.linkedAuthProviderName("anon"));
     }
 
+    /** A 401 ends a session, but for someone without one it is a refusal; an answer rule that names the status has the last word. */
+    @Test
+    void anAnswerMeansWhatTheProfileItWasSentAsSays() {
+        SessionManager manager = setup(true);
+        access.saveAuthProvider(LinkedSessionAuthTest.provider().withFailureRules(List.of(
+                new dev.nquangit.corestra.auth.AuthFailureRule("s", "Status 200", true, dev.nquangit.corestra.auth.AuthRuleType.STATUS_CODE, "200", ""),
+                new dev.nquangit.corestra.auth.AuthFailureRule("f", "Status 403", true, dev.nquangit.corestra.auth.AuthRuleType.STATUS_CODE, "403", ""))));
+        access.saveAuthProfile(new AuthProfile("bob", "Bob", "user", "provider", Map.of(), null, true));
+        String bob = manager.createLinkedProfile("bob", "Bob", true).orElseThrow().id(), anon = anonymousSession(manager).id();
+        var none = dev.nquangit.corestra.http.answer.AnswerRules.NONE;
+        String request = "GET /a HTTP/1.1\r\nHost: h\r\n\r\n", ok = "HTTP/1.1 200 OK\r\n\r\n{}";
+        var lost = dev.nquangit.corestra.http.answer.Answer.Meaning.SESSION_LOST;
+        var refused = dev.nquangit.corestra.http.answer.Answer.Meaning.REFUSED;
+
+        assertEquals(lost, manager.answer("", none, request, 401, "HTTP/1.1 401 X\r\n\r\n").meaning());
+        assertEquals(refused, manager.answer(anon, none, request, 401, "HTTP/1.1 401 X\r\n\r\n").meaning());
+        assertEquals(lost, manager.answer(bob, none, request, 200, ok).meaning(), "the failure rule of the provider");
+        assertEquals(refused, manager.answer(bob, none, request, 403, "HTTP/1.1 403 X\r\n\r\n").meaning(), "a bare 403 is a refusal");
+        var one = new dev.nquangit.corestra.auth.AuthRuleOptions(dev.nquangit.corestra.flow.control.StepConditionOperator.CONTAINS, 1, false, true, null);
+        var group = List.of(new dev.nquangit.corestra.auth.AuthFailureRule("a", "401", true, dev.nquangit.corestra.auth.AuthRuleType.STATUS_CODE, "", "401", one),
+                new dev.nquangit.corestra.auth.AuthFailureRule("b", "says error", true, dev.nquangit.corestra.auth.AuthRuleType.BODY_CONTAINS, "", "error", one));
+        assertEquals(group, dev.nquangit.corestra.auth.runtime.TargetAuthFailureDetector.beyondStatus(group), "half a group never matches alone");
+        assertEquals(List.of(), dev.nquangit.corestra.auth.runtime.TargetAuthFailureDetector.beyondStatus(group.subList(0, 1)));
+        var status = List.of(new dev.nquangit.corestra.http.retry.RetryCondition(true, 1, dev.nquangit.corestra.http.retry.RetryConditionSource.STATUS, "",
+                dev.nquangit.corestra.flow.control.StepConditionOperator.EQUALS, "200", false, false));
+        var named = new dev.nquangit.corestra.http.answer.AnswerRules(List.of(new dev.nquangit.corestra.http.answer.AnswerRules.Rule("h", "", "", List.of(), status)));
+        assertEquals(refused, manager.answer(bob, named, request, 200, ok).meaning());
+        assertEquals(0, logins.get());
+    }
+
     @Test
     void liveRequestsLoseTheProvidersAuthWithoutAnyLogin() {
         SessionManager manager = setup(true);
