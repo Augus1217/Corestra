@@ -374,12 +374,12 @@ class FlowTabsGroupTest {
     }
 
     /** Burp's look and feel closes a popup on Alt alone: the P of the same Ctrl+Alt+P must not open the list again. */
-    @Test void theFlowListKeyClosesTheListAlsoWhenItsAltClosedItFirst() throws Exception {
+    @Test void altLeavesTheFlowListOpenSoThatItsKeyClosesIt() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
         var keyboard = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager();
         var menus = javax.swing.MenuSelectionManager.defaultManager();
         java.awt.KeyEventPostProcessor flatLaf = event -> {
-            if (event.getKeyCode() == java.awt.event.KeyEvent.VK_ALT && event.getID() == java.awt.event.KeyEvent.KEY_PRESSED) menus.clearSelectedPath();
+            if (!event.isConsumed() && event.getKeyCode() == java.awt.event.KeyEvent.VK_ALT && event.getID() == java.awt.event.KeyEvent.KEY_PRESSED) menus.clearSelectedPath();
             return false;
         };
         var frame = new javax.swing.JFrame[1];
@@ -402,12 +402,9 @@ class FlowTabsGroupTest {
                 var filter = keyboard.getFocusOwner();
                 int alt = java.awt.event.InputEvent.ALT_DOWN_MASK;
                 keyboard.dispatchEvent(new java.awt.event.KeyEvent(filter, java.awt.event.KeyEvent.KEY_PRESSED, 0, alt, java.awt.event.KeyEvent.VK_ALT, java.awt.event.KeyEvent.CHAR_UNDEFINED));
-                assertEquals(0, menus.getSelectedPath().length, "Alt closed it");
+                org.junit.jupiter.api.Assertions.assertTrue(menus.getSelectedPath().length > 0, "Alt alone does not close it");
                 press[0].actionPerformed(null);
                 assertEquals(0, menus.getSelectedPath().length, "not opened again");
-                keyboard.dispatchEvent(new java.awt.event.KeyEvent(frame[0], java.awt.event.KeyEvent.KEY_RELEASED, 0, 0, java.awt.event.KeyEvent.VK_ALT, java.awt.event.KeyEvent.CHAR_UNDEFINED));
-            });
-            SwingUtilities.invokeAndWait(() -> {
                 press[0].actionPerformed(null);
                 org.junit.jupiter.api.Assertions.assertTrue(menus.getSelectedPath().length > 0, "the next press opens it");
             });

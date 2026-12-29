@@ -160,7 +160,7 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
     /**
      * Returns the Corestra submenu when at least one request is available in the event.
      *
-     * <p>Returns an empty list when no request is available in the context menu event.</p>
+     * <p>Without a request: in an editor only what needs none, elsewhere an empty list.</p>
      *
      * @param event the context menu event from Burp
      * @return a list containing the top-level Corestra menu, or an empty list
@@ -168,13 +168,23 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
     @Override
     public List<Component> provideMenuItems(ContextMenuEvent event) {
         List<HttpRequestResponse> pairs = collectRequestResponses(event);
-        if (pairs.isEmpty()) {
+        if (pairs.isEmpty() && (event.messageEditorRequestResponse().isEmpty() || !SessionHeaderAction.editable(event))) {
             return List.of();
         }
 
         JMenu root = new JMenu("Corestra");
         Component anchor = event.inputEvent() == null ? null : event.inputEvent().getComponent();
         CorestraHotkeys keys = hotkeys.get();
+        if (pairs.isEmpty()) { // a new Repeater tab: what needs no request stays
+            JMenuItem none = new JMenuItem("The request is empty or its first line cannot be read");
+            none.setEnabled(false);
+            root.add(none);
+            if (sessionProfiles != null && templateValues != null) {
+                root.add(insertVariableMenu(event.messageEditorRequestResponse().get(), anchor, keys.insertVariable()));
+            }
+            if (authProfiles != null) root.add(totpMenu(anchor, keys.totpCodes()));
+            return List.of(root);
+        }
 
         if (accessController != null) {
             JMenuItem addToTemplates = new JMenuItem("Add to Access Templates");

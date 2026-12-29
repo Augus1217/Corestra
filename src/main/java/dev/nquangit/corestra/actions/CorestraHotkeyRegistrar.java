@@ -40,6 +40,7 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
     private final Function<SessionProfile, Map<String, String>> templateValues;
     private final Consumer<String> log;
     private final List<Registration> registrations = new ArrayList<>();
+    private static final String NO_REQUEST = "Corestra: the request is empty or its first line cannot be read";
     private GlobalHotkey totpHotkey;
     /** How long Burp has to report the request the quick list's key was pressed on; without one the list opens for none. */
     private static final int BURP_ANSWERS_MILLIS = 100;
@@ -89,7 +90,6 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
         register(null, "Corestra: quick list", hotkeys.quickList(), event -> {
             if (event.inputEvent() instanceof java.awt.event.KeyEvent key
                     && !GlobalHotkey.isHotkeyPress(key.getModifiersEx(), key.getKeyChar())) return; // typed through AltGr
-            if (ChooserPopup.closedByAlt(quickShown)) return; // Alt gave the focus back to the editor, so Burp reports the closing press too
             if (quickAlone != null) quickAlone.stop();
             openQuickList(anchor(event), event);
         });
@@ -161,7 +161,7 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
         List<HttpRequestResponse> pairs = FlowSender.collect(event.messageEditorRequestResponse(),
                 event.selectedRequestResponses());
         if (pairs.isEmpty()) {
-            Toast.show(anchor(event), "Corestra: select a request first");
+            Toast.show(anchor(event), event.messageEditorRequestResponse().isPresent() ? NO_REQUEST : "Corestra: select a request first");
             return;
         }
         sender.choose(target, pairs, anchor(event));
@@ -200,7 +200,7 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
     /** Tells that there is no request to put a header in, as in a new Repeater tab. */
     private static boolean empty(HotKeyEvent event, MessageEditorHttpRequestResponse editor) {
         if (FlowSender.readable(editor.requestResponse().request())) return false;
-        Toast.show(anchor(event), "Corestra: the request is empty, write or paste one first");
+        Toast.show(anchor(event), NO_REQUEST);
         return true;
     }
 

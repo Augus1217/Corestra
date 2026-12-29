@@ -192,6 +192,48 @@ class ChooserPopupTest {
         }
     }
 
+    private static boolean focusIn(JPopupMenu list) {
+        var owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        return list != null && owner != null && SwingUtilities.isDescendingFrom(owner, list);
+    }
+
+    /** A key pressed inside a list opens the next one on what the first was opened on: the first one's filter is gone by then. */
+    @Test
+    void aListOpenedFromInsideAnotherGetsTheKeys() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var keyboard = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        JFrame[] frame = new JFrame[1];
+        JTextField[] editor = new JTextField[1];
+        List<ChooserPopup.Option> options = List.of(new ChooserPopup.Option("password", "", false, false, () -> { }));
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                frame[0] = new JFrame();
+                frame[0].add(editor[0] = new JTextField("request"));
+                frame[0].setSize(900, 700);
+                frame[0].setVisible(true);
+                ChooserPopup.show(editor[0], "First", "", options);
+            });
+            for (int i = 0; i < 100 && !focusIn(ChooserPopup.current()); i++) Thread.sleep(20);
+            Assumptions.assumeTrue(focusIn(ChooserPopup.current()), "no window has the focus here");
+            JPopupMenu[] second = new JPopupMenu[1];
+            SwingUtilities.invokeAndWait(() -> {
+                assertEquals(editor[0], ChooserPopup.behind(keyboard.getFocusOwner()));
+                assertTrue(ChooserPopup.show(ChooserPopup.behind(keyboard.getFocusOwner()), "Second", "", options));
+                second[0] = ChooserPopup.current();
+            });
+            Thread.sleep(300);
+            SwingUtilities.invokeAndWait(() -> {
+                assertTrue(second[0].isVisible());
+                assertTrue(focusIn(second[0]), String.valueOf(keyboard.getFocusOwner()));
+            });
+        } finally {
+            SwingUtilities.invokeAndWait(() -> {
+                MenuSelectionManager.defaultManager().clearSelectedPath();
+                if (frame[0] != null) frame[0].dispose();
+            });
+        }
+    }
+
     @Test
     void typingANameStartsOnThatRowNotOnOneWhoseDetailHasTheNumber() throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
