@@ -434,8 +434,8 @@ public final class StepTriggerRule {
             }
             if (type == MatchType.GRAPHQL_OPERATION) {
                 String target = (path == null ? "" : path) + (query == null || query.isEmpty() ? "" : "?" + query);
-                return dev.nquangit.corestra.http.graphql.GraphQl.parseRequest(method, target, findHeaderValue(safeHeaders, "Content-Type"), body)
-                        .stream().anyMatch(op -> compiled == null || compiled.matcher(dev.nquangit.corestra.http.Regexes.bounded(op.label())).find());
+                return dev.nquangit.corestra.http.graphql.GraphQl.labels(method, target, findHeaderValue(safeHeaders, "Content-Type"), body)
+                        .stream().anyMatch(label -> compiled == null || compiled.matcher(dev.nquangit.corestra.http.Regexes.bounded(label)).find());
             }
             String target = switch (type) {
                 case METHOD       -> method;

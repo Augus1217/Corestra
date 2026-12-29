@@ -110,8 +110,8 @@ public final class SessionScopeCriterion {
                     .anyMatch(value -> pattern.isBlank() || found(value));
         }
         if (type == SessionCriterionType.GRAPHQL_OPERATION) {
-            return dev.nquangit.corestra.http.graphql.GraphQl.parse(headerValue(context.headers(), "Content-Type"), context.body())
-                    .stream().anyMatch(op -> pattern.isBlank() || found(op.label()));
+            return dev.nquangit.corestra.http.graphql.GraphQl.labels(context.method(), "", headerValue(context.headers(), "Content-Type"), context.body())
+                    .stream().anyMatch(label -> pattern.isBlank() || found(label));
         }
         String value = switch (type) {
             case METHOD -> context.method();

@@ -68,4 +68,15 @@ class JsonPathSelectorTest {
         assertEquals(1, elements.get(0).index());
         assertEquals(root.get("items"), elements.get(0).parent());
     }
+
+    @Test void aRememberedBodyNeverAnswersForAnotherOne() {
+        String first = "{\"user\":\"alice\",\"id\":1}", second = "{\"user\":\"bob\",\"id\":2}";
+        for (int round = 0; round < 3; round++) {
+            assertEquals(List.of("alice"), JsonPathSelector.bodyValues(first, "user"));
+            assertEquals(List.of("1"), JsonPathSelector.bodyValues(first, "$..id"));
+            assertEquals(List.of("bob"), JsonPathSelector.bodyValues(second, "user"));
+            assertEquals(List.of(), JsonPathSelector.bodyValues("not json", "user"));
+            assertEquals(List.of("2"), JsonPathSelector.bodyValues(second, "$..id"));
+        }
+    }
 }
