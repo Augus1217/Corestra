@@ -194,6 +194,7 @@ public final class CorestraBootstrap {
         accessFlowEngine.addExecutionListener(failedRuns(errorLog, CorestraLog.Area.AUTH, flowLookup));
 
         ServiceRegistry registry = new ServiceRegistry(api, flowRepository, flowEngine);
+        registry.registerCloseable(JacksonBuffers::release); // first registered = last closed: the saves below still write JSON
         registry.registerCloseable(() -> CorestraLog.install(null));
         // Large documents: memory at once, the project file at most 1 s later. Registered early = closed late, so unload
         // writes what is pending after everything that might still save.
