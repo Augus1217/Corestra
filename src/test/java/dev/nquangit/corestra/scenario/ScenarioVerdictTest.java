@@ -1476,6 +1476,17 @@ class ScenarioVerdictTest {
         Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2, 3", call("pay"))), money(Scenario.Compare.AT_LEAST, "-10"));
         var summary = run(scenario, setup(scenario), slowBooks(3, 300, n -> n == 1 ? 10 : 0));
         assertTrue(summary.warnings().stream().anyMatch(line -> line.contains("balance.money changed on its own after the last case had been judged: 990 → 980")), summary.toString());
+        is(NO_ANSWER, "n = 3", "moved after this case had been judged");
+    }
+
+    /** Nothing had moved yet, so nothing but the wait at the end can show it. */
+    @Test void aLateChangeIsNoOkForWhereAValueEnds() {
+        flow("pay", step("Submit", "POST")); late = 500;
+        Scenario.Rule change = money(Scenario.Compare.AT_LEAST, "0");
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2, 3", call("pay"))), new Scenario.Rule(change.value(), Scenario.Who.ME, null, Scenario.Measure.END, Scenario.Compare.AT_LEAST, "0", Scenario.When.ALWAYS, null));
+        var summary = run(scenario, setup(scenario), slowBooks(3, 300, n -> 0));
+        is(OK, "n = 1", "has not changed in any accepted case so far"); is(NO_ANSWER, "n = 3", "moved after this case had been judged");
+        assertTrue(summary.warnings().stream().anyMatch(line -> line.contains("changed on its own")), summary.toString());
     }
 
     // --- a sign-in in the middle of a case

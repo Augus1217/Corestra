@@ -375,6 +375,11 @@ class ScenarioRunnerTest {
         ProjectFunction function = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of(), "create");
         String problem = runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(flow)), caller).tryFunction(function, Map.of(), "").problem();
         assertTrue(problem.contains("The session of me was lost"), problem);
+        // also when an earlier step was accepted
+        FlowCaller later = (called, profile, variables) -> new FlowCaller.Called(List.of(record(flow.steps().get(0), 200, true, ExecutionFailureType.NONE), record(flow.steps().get(2), 401, false, ExecutionFailureType.NONE), record(flow.steps().get(1), 302, true, ExecutionFailureType.NONE)), variables, "");
+        ProjectFunction every = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of(), "");
+        problem = runner(new ScenarioPlanner(id -> Optional.of(every), id -> Optional.of(flow)), later).tryFunction(every, Map.of(), "").problem();
+        assertTrue(problem.contains("The session of me was lost"), problem);
     }
 
     @Test void aFunctionThatStopsNamesTheRefusalBeforeIt() {

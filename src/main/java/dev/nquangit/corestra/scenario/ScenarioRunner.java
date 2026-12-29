@@ -297,6 +297,7 @@ public final class ScenarioRunner {
             steady = false; run.restless.add(entry.getKey());
             run.warnings.add(entry.getKey().function + "." + entry.getKey().result + " changed on its own " + when + ": " + display(entry.getValue()) + " → " + display(now) + ". " + advice);
         }
+        if (!steady) run.doubtQuiet();
         if (again.success) run.after = again;
         return steady;
     }
@@ -388,7 +389,10 @@ public final class ScenarioRunner {
         Readings before = untouched && run.quiet.isEmpty() ? run.after : readValues(state, true);
         if (!run.quiet.isEmpty() && before.success) {
             boolean came = untouched && differ(run, run.after, before);
-            if (came) run.warnings.add("The values moved after " + run.quiet() + " had been judged, so that row may be wrong. The server may work with a delay: raise the wait under Limits and test again");
+            if (came) {
+                run.warnings.add("The values moved after " + run.quiet() + " had been judged, so that row may be wrong. The server may work with a delay: raise the wait under Limits and test again");
+                run.doubtQuiet();
+            }
             run.quiet.values().removeIf(since -> System.nanoTime() - since >= lateMillis * 1_000_000);
         }
         executeBlocks(run.scenario.run(), state);
@@ -413,14 +417,17 @@ public final class ScenarioRunner {
             }
         }
         if (normal) { run.normalBefore = before; run.normalAfter = after; run.normalContext = state.context; }
-        if (!differ(run, before, after) && lateMillis > 0 && run.moved && state.through() && !state.watched && !after.values.isEmpty()) run.quiet.put(label, acted);
+        boolean ends = run.scenario.rules().stream().anyMatch(rule -> rule.refuse() == null && !rule.changes() && !rule.must().text()); // OK even when nothing has moved yet
+        if (!differ(run, before, after) && lateMillis > 0 && (run.moved || ends) && state.through() && !state.watched && !after.values.isEmpty()) run.quiet.put(label, acted);
         Set<String> refusal = judged.verdict() != ScenarioResult.Verdict.OK ? Set.of() : state.calls.stream()
                 .filter(call -> call.decision.is(Answer.Meaning.REFUSED) && (!state.through() || run.workedBefore(state, call))).map(Call::key).collect(java.util.stream.Collectors.toSet());
         run.count(state);
         // A 500 to a value is a finding, but while nothing of the server has worked in this run it may as well be broken.
         boolean blind = !state.through() && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && before.values.isEmpty() && judged.verdict() == ScenarioResult.Verdict.CHECK);
         var sent = run.memory.keep(state.sent, judged.verdict() != ScenarioResult.Verdict.OK);
-        return new CaseOutcome(new ScenarioResult(run.cases + 1, label, variant.cell, judged.verdict(), judged.reasons(), judged.values(), sent, Math.max(0, state.focus)),
+        ScenarioResult result = new ScenarioResult(run.cases + 1, label, variant.cell, judged.verdict(), judged.reasons(), judged.values(), sent, Math.max(0, state.focus));
+        if (run.quiet.containsKey(label) && result.verdict() == ScenarioResult.Verdict.OK) run.quietRows.put(label, result);
+        return new CaseOutcome(result,
                 judged.measures(), judged.unchangedFailure(), blind, normal ? normalSteps(state) : Map.of(), whole(state) && judged.unchangedFailure() == null,
                 refusal, state.calls.stream().map(Call::key).collect(java.util.stream.Collectors.toSet()),
                 state.blockSent.stream().filter(each -> each.answer.is(Answer.Meaning.REFUSED)).findFirst().map(each -> each.answer.shown() + " on " + each.label).orElse(null));
@@ -939,7 +946,7 @@ public final class ScenarioRunner {
             if (!said.isEmpty()) return problem.isBlank() ? said : problem + ". Before that, " + said;
         }
         // An unclear answer (a redirect) is no success when something went wrong before it, such as a lost session.
-        boolean accepted = count.stream().map(step -> last.get(step.id())).anyMatch(sent -> sent != null && sent.answer.is(Answer.Meaning.ACCEPTED));
+        boolean accepted = count.stream().map(step -> last.get(step.id())).filter(java.util.Objects::nonNull).allMatch(sent -> sent.answer.is(Answer.Meaning.ACCEPTED));
         return problem.isBlank() && !accepted && !state.problems.isEmpty() ? state.problems.getFirst() : problem;
     }
     private static String notAccepted(RunState run, StepSent sent) {
@@ -1522,6 +1529,16 @@ public final class ScenarioRunner {
         BigDecimal limit(Scenario.Rule rule, String text, Map<String, String> context) { return ScenarioRunner.number(text, dotsOf(rule, context)); }
         /** Cases that were accepted and moved nothing although others did, and when (nanoTime), while their change may still come. */
         final Map<String, Long> quiet = new LinkedHashMap<>();
+        /** Those of them that were OK. */
+        final Map<String, ScenarioResult> quietRows = new HashMap<>();
+        /** The values moved later: any of these cases may have done it, so their OK is taken back. */
+        void doubtQuiet() {
+            quiet.keySet().stream().map(quietRows::remove).filter(java.util.Objects::nonNull).forEach(row -> {
+                unconfirmed.remove(row);
+                List<String> reasons = new ArrayList<>(row.reasons()); reasons.addFirst("The values moved after this case had been judged, so it may have done that. Raise the wait under Limits and test again");
+                results.accept(with(row, ScenarioResult.Verdict.NO_ANSWER, reasons));
+            });
+        }
         String quiet() {
             List<String> all = List.copyOf(quiet.keySet()), last = all.subList(Math.max(0, all.size() - 3), all.size());
             return "“" + String.join("” or “", last) + "”" + (all.size() > 3 ? " or one of " + (all.size() - 3) + " before them" : "");
