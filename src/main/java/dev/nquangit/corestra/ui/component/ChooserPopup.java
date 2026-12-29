@@ -514,7 +514,7 @@ public final class ChooserPopup {
     /** {@code focused}, or what the chooser on screen was opened on when {@code focused} is inside it: it is gone once another one opens. */
     public static Component behind(Component focused) {
         return open != null && focused != null && SwingUtilities.isDescendingFrom(focused, open)
-                ? openedFrom != null ? openedFrom : open.getInvoker() : focused;
+                ? openedFrom != null && openedFrom.isShowing() ? openedFrom : open.getInvoker() : focused;
     }
 
     /** Keeps what is typed from now on for the filter of the chooser about to open. Call when its key is pressed. */
