@@ -15,6 +15,7 @@ import dev.nquangit.corestra.ui.component.ChooserPopup;
 import dev.nquangit.corestra.ui.component.EmptyHint;
 import dev.nquangit.corestra.ui.component.FilterField;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
+import dev.nquangit.corestra.ui.component.ProportionalSplitPane;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.SegmentedControl;
 import dev.nquangit.corestra.ui.component.StatusPill;
@@ -233,8 +234,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         originalBar.setPreferredSize(new Dimension(originalBarSize.width, actorBar.getPreferredSize().height));
         originalSide.add(originalBar, BorderLayout.NORTH);
         originalSide.add(tabs(originalRequest, originalResponse), BorderLayout.CENTER);
-        JSplitPane sideBySide = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, originalSide, actorSide);
-        sideBySide.setResizeWeight(0.5);
+        JSplitPane sideBySide = new ProportionalSplitPane(JSplitPane.HORIZONTAL_SPLIT, originalSide, actorSide, 0.5);
         detailReason.setBorder(BorderFactory.createEmptyBorder(4, 6, 2, 6));
         detailReason.setVisible(false);
         JPanel detail = new JPanel(new BorderLayout());
@@ -243,9 +243,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         above.add(detailIgnored, BorderLayout.EAST);
         detail.add(above, BorderLayout.NORTH);
         detail.add(sideBySide, BorderLayout.CENTER);
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, top, detail);
-        split.setResizeWeight(0.45);
-        return split;
+        return new ProportionalSplitPane(JSplitPane.VERTICAL_SPLIT, top, detail, 0.45).secondAtLeast(220);
     }
 
     private static JTabbedPane tabs(MessageView request, MessageView response) {

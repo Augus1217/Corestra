@@ -9,10 +9,13 @@ import com.jayway.jsonpath.Option;
 import com.jayway.jsonpath.spi.json.JacksonJsonNodeJsonProvider;
 import com.jayway.jsonpath.spi.mapper.JacksonMappingProvider;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -112,9 +115,29 @@ public final class JsonPathSelector {
             return List.of();
         }
         try {
-            return select(MAPPER.readTree(body), path).stream().map(JsonPathSelector::comparableText).toList();
+            LastBody last = lastBody.get();
+            if (last == null || last.body != body) lastBody = new WeakReference<>(last = new LastBody(body, MAPPER.readTree(body)));
+            List<String> known = last.values.get(path);
+            if (known != null) return known;
+            List<String> values = select(last.root, path).stream().map(JsonPathSelector::comparableText).toList();
+            last.values.put(path, values);
+            return values;
         } catch (Exception notJson) {
             return List.of();
+        }
+    }
+
+    /** The body read last: every profile and trigger asks about the same request. Two threads at once only parse again. */
+    private static volatile WeakReference<LastBody> lastBody = new WeakReference<>(null);
+
+    private static final class LastBody {
+        final String body; // told apart by identity: comparing 500 KB costs too, and a new request is a new String
+        final JsonNode root;
+        final Map<String, List<String>> values = new ConcurrentHashMap<>();
+
+        LastBody(String body, JsonNode root) {
+            this.body = body;
+            this.root = root;
         }
     }
 

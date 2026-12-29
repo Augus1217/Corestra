@@ -194,6 +194,7 @@ public final class CorestraBootstrap {
         accessFlowEngine.addExecutionListener(failedRuns(errorLog, CorestraLog.Area.AUTH, flowLookup));
 
         ServiceRegistry registry = new ServiceRegistry(api, flowRepository, flowEngine);
+        registry.registerCloseable(JacksonBuffers::release); // first registered = last closed: the saves below still write JSON
         registry.registerCloseable(() -> CorestraLog.install(null));
         // Large documents: memory at once, the project file at most 1 s later. Registered early = closed late, so unload
         // writes what is pending after everything that might still save.
@@ -621,10 +622,10 @@ public final class CorestraBootstrap {
         dev.nquangit.corestra.ui.palette.PaletteCommands.install(commandPalette, rootPanel, controller, manualController,
                 manualPanel, sessionManager, accessUiController, projectPanel);
         commandPalette.register(() -> List.of(new dev.nquangit.corestra.ui.palette.CommandRegistry.Command(
-                dev.nquangit.corestra.ui.palette.CommandRegistry.ACTIONS, "Test a template as other actors…",
+                dev.nquangit.corestra.ui.palette.CommandRegistry.RUN, "Test a template as other actors…",
                 accessUiController.templates().isEmpty() ? "No Access templates yet" : "Access Testing", null,
                 accessUiController.templates().stream().map(template -> new dev.nquangit.corestra.ui.palette.CommandRegistry.Command(
-                        dev.nquangit.corestra.ui.palette.CommandRegistry.ACTIONS, template.name(), "Access template",
+                        dev.nquangit.corestra.ui.palette.CommandRegistry.RUN, template.name(), "Access template",
                         () -> actorTests.testTemplate(template.id(), rootPanel))).toList())));
         rootPanel.installCommandPalette(commandPalette);
         dev.nquangit.corestra.ui.onboarding.Onboarding.install(rootPanel, commandPalette, controller, accessUiController,

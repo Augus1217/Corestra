@@ -28,8 +28,6 @@ import java.util.stream.Collectors;
 public final class Onboarding {
     /** Rail view name. */
     public static final String VIEW = "Getting started";
-    /** Palette group of the wiki commands. */
-    static final String HELP = "Help";
 
     private Onboarding() {
     }
@@ -56,11 +54,11 @@ public final class Onboarding {
     static List<CommandRegistry.Command> commands(Component anchor, java.util.function.Consumer<String> showView,
                                                   java.util.function.BiConsumer<Component, String> openUrl) {
         List<CommandRegistry.Command> out = new ArrayList<>();
-        out.add(new CommandRegistry.Command(CommandRegistry.ACTIONS, VIEW,
+        out.add(new CommandRegistry.Command(CommandRegistry.VIEWS, VIEW,
                 "Three short recipes; each step ticks itself and jumps to where it is done", () -> showView.accept(VIEW)));
         for (Map.Entry<String, String> topic : HelpPages.TOPICS.entrySet()) {
             String url = HelpPages.url(topic.getValue());
-            out.add(new CommandRegistry.Command(HELP, "Help: " + topic.getKey(), "Wiki page · opens in your browser",
+            out.add(new CommandRegistry.Command(CommandRegistry.HELP, "Help: " + topic.getKey(), "Wiki page · opens in your browser",
                     () -> openUrl.accept(anchor, url)));
         }
         return out;

@@ -21,6 +21,8 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.RenderingHints;
+import java.awt.event.FocusEvent;
+import java.awt.event.FocusListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -34,7 +36,8 @@ import java.util.function.Predicate;
  * One-row strip of record tabs (the {@link RecordStrip} look of the flow tabs): a status dot and the name per record, a "+" tab at the end,
  * horizontal scroll when the tabs do not fit. Index based and stateless about the records: every user action goes to a
  * callback, and the owner answers with {@link #setTabs} / {@link #setSelectedIndex} (so it can refuse a change).
- * Double-click renames inline, drag reorders, right-click offers Rename, Duplicate, Move left/right, Delete, Clear all.
+ * Double-click renames inline, drag reorders, right-click offers New, Rename, Duplicate, Move left/right, Delete, Clear all.
+ * One Tab stop: Left and Right open the next record, the rest is {@link RecordStrip#bindKeys}.
  */
 public final class RecordTabs extends JPanel {
     /** One tab: shown name, dot tone (null = no dot) and tooltip (null = none). */
@@ -70,6 +73,23 @@ public final class RecordTabs extends JPanel {
         scroll.getViewport().setOpaque(false); // the tray of this panel shows through
         scroll.getHorizontalScrollBar().setUnitIncrement(24);
         add(scroll, BorderLayout.CENTER);
+        RecordStrip.key(this, "LEFT", () -> step(-1));
+        RecordStrip.key(this, "RIGHT", () -> step(1));
+        RecordStrip.bindKeys(this, new RecordStrip.Keys() {
+            @Override public void openEnd(boolean last) { select(last ? tabs.size() - 1 : 0); }
+            @Override public void rename() { startRename(selected); }
+            @Override public void delete() { RecordTabs.this.delete(selected); }
+            @Override public void move(int by) { if (selected >= 0) reorder(selected, selected + by); }
+            @Override public void menu() {
+                if (selected < 0) return;
+                JPanel tab = tabComponents.get(selected);
+                RecordTabs.this.menu(selected).show(tab, 0, tab.getHeight());
+            }
+        });
+        addFocusListener(new FocusListener() {
+            @Override public void focusGained(FocusEvent e) { reveal(); row.repaint(); }
+            @Override public void focusLost(FocusEvent e) { row.repaint(); }
+        });
         rebuild();
     }
 
@@ -104,8 +124,20 @@ public final class RecordTabs extends JPanel {
 
     /** Highlights a tab without calling back; -1 = none. */
     public void setSelectedIndex(int index) {
-        selected = index >= 0 && index < tabs.size() ? index : -1;
+        int now = index >= 0 && index < tabs.size() ? index : -1;
+        if (now != selected) SwingUtilities.invokeLater(this::reveal); // after the layout of tabs just set
+        selected = now;
         row.repaint();
+    }
+
+    /** Scrolls the open tab into view. */
+    private void reveal() {
+        if (selected >= 0) row.scrollRectToVisible(tabComponents.get(selected).getBounds());
+    }
+
+    /** Opens the tab {@code by} places further, round the ends as the flow tabs do. */
+    private void step(int by) {
+        if (!tabs.isEmpty()) select(selected < 0 ? 0 : Math.floorMod(selected + by, tabs.size()));
     }
 
     public int selectedIndex() { return selected; }
@@ -142,6 +174,7 @@ public final class RecordTabs extends JPanel {
     JPopupMenu menu(int index) {
         List<MenuGroup.Entry> entries = new ArrayList<>();
         entries.add(new MenuGroup.Entry(MenuGroup.EDIT, item("Rename", () -> startRename(index))));
+        entries.add(new MenuGroup.Entry(MenuGroup.CREATE, item("New " + noun, this::create)));
         entries.add(new MenuGroup.Entry(MenuGroup.CREATE, item("Duplicate", () -> onDuplicate.accept(index))));
         JMenuItem left = item("Move left", () -> reorder(index, index - 1));
         left.setEnabled(index > 0);
@@ -157,6 +190,7 @@ public final class RecordTabs extends JPanel {
     // ── Painting ────────────────────────────────────────────────────────────
 
     private void rebuild() {
+        setFocusable(!tabs.isEmpty()); // nothing to open: the empty page has its own button
         row.removeAll();
         tabComponents.clear();
         for (int i = 0; i < tabs.size(); i++) {
@@ -188,7 +222,7 @@ public final class RecordTabs extends JPanel {
         if (base != null) name.setFont(base);
         JPanel panel = new JPanel(new BorderLayout()) {
             @Override protected void paintComponent(Graphics g) {
-                RecordStrip.paintCard((Graphics2D) g, getWidth(), getHeight(), index == selected, false, null);
+                RecordStrip.paintCard((Graphics2D) g, getWidth(), getHeight(), index == selected, index == selected && RecordTabs.this.isFocusOwner(), null);
             }
         };
         panel.setOpaque(false);
@@ -217,6 +251,7 @@ public final class RecordTabs extends JPanel {
 
             @Override public void mouseClicked(MouseEvent e) {
                 if (!SwingUtilities.isLeftMouseButton(e)) return;
+                if (e.getClickCount() == 1) requestFocusInWindow(); // the arrow keys go on from the clicked tab
                 select(index);
                 if (e.getClickCount() == 2) SwingUtilities.invokeLater(() -> startRename(index));
             }

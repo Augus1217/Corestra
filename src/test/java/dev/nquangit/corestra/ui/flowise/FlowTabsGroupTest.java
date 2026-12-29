@@ -81,6 +81,66 @@ class FlowTabsGroupTest {
         });
     }
 
+    private static void press(javax.swing.JComponent strip, String stroke) {
+        Object name = strip.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).get(javax.swing.KeyStroke.getKeyStroke(stroke));
+        strip.getActionMap().get(name).actionPerformed(new java.awt.event.ActionEvent(strip, java.awt.event.ActionEvent.ACTION_PERFORMED, stroke));
+    }
+
+    @Test void keysMoveTheOpenFlowInsideItsGroupOrPastAWholeGroup() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            for (String id : List.of("A", "B", "C", "D")) controller.addFlow(FlowisePerformanceTest.flow(id));
+            controller.setActiveFlow(flow("A"));
+            ProjectSettingsRepository settings = new ProjectSettingsRepository(FlowisePerformanceTest.persistence());
+            List<FlowGroup> groups = List.of(new FlowGroup("g", "Login", 2, false, List.of("B", "C")));
+            settings.save(settings.load().withFlowGroups(groups));
+            var tabs = tabs(); // A, [Login], B, C, D, +
+            press(tabs, "alt LEFT");
+            assertEquals(List.of("A", "B", "C", "D"), order());
+            press(tabs, "alt RIGHT");
+            assertEquals(List.of("B", "C", "A", "D"), order(), "past the whole group");
+            press(tabs, "alt RIGHT");
+            press(tabs, "alt RIGHT");
+            assertEquals(List.of("B", "C", "D", "A"), order());
+            press(tabs, "alt LEFT");
+            press(tabs, "alt LEFT");
+            assertEquals(List.of("A", "B", "C", "D"), order());
+
+            press(tabs, "END");
+            assertEquals("D", controller.activeFlow().id());
+            press(tabs, "HOME");
+            assertEquals("A", controller.activeFlow().id());
+
+            controller.setActiveFlow(flow("C"));
+            press(tabs, "alt RIGHT");
+            assertEquals(List.of("A", "B", "C", "D"), order(), "stays in its group");
+            press(tabs, "alt LEFT");
+            press(tabs, "alt LEFT");
+            assertEquals(List.of("A", "C", "B", "D"), order());
+            assertEquals(java.util.Set.of("B", "C"), java.util.Set.copyOf(settings.load().flowGroups().getFirst().flowIds()));
+            assertEquals("C", controller.activeFlow().id());
+        });
+    }
+
+    @Test void theFlowListShowsFoldedGroupsUnderTheirHeadingAndOpensAFlow() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            for (String id : List.of("A", "B", "C", "D", "E")) controller.addFlow(FlowisePerformanceTest.flow(id));
+            controller.updateFlow(with(flow("E"), "D", false, flow("E").steps()));
+            controller.setActiveFlow(flow("A"));
+            ProjectSettingsRepository settings = new ProjectSettingsRepository(FlowisePerformanceTest.persistence());
+            settings.save(settings.load().withFlowGroups(List.of(new FlowGroup("g", "Login", 2, true, List.of("B", "C")), new FlowGroup("h", "Login", 3, true, List.of("D", "E")))));
+            var tabs = tabs();
+            var rows = dev.nquangit.corestra.ui.component.ChooserPopup.rows(tabs.flowOptions(), "");
+            assertEquals(List.of("A", "= Login #1", "B", "C", "= Login #2", "D #1", "D #2", "New flow…"),
+                    rows.stream().map(row -> row.header() == null ? row.option().label() : "= " + row.header()).toList());
+            assertTrue(rows.getFirst().option().current());
+            assertTrue(rows.get(6).option().detail().startsWith("off · "));
+            assertEquals(List.of("D #1", "D #2", "New flow…"), dev.nquangit.corestra.ui.component.ChooserPopup.filter(tabs.flowOptions(), "login d").stream()
+                    .map(dev.nquangit.corestra.ui.component.ChooserPopup.Option::label).toList());
+            rows.get(3).option().onPick().run();
+            assertEquals("C", controller.activeFlow().id());
+        });
+    }
+
     @Test void aRefusedDuplicateGroupAddsNothing() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             for (String id : List.of("A", "B", "C")) controller.addFlow(FlowisePerformanceTest.flow(id));

@@ -30,6 +30,27 @@ class ProportionalSplitPaneTest {
         });
     }
 
+    @Test void partsWithAMinimumSizeDoNotSpoilTheRatioInANarrowWindowAndADoubleClickGivesTheDefaultBack() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            JPanel first = new JPanel(), second = new JPanel();
+            first.setMinimumSize(new java.awt.Dimension(80, 80));
+            second.setMinimumSize(new java.awt.Dimension(80, 80));
+            var split = new ProportionalSplitPane(JSplitPane.HORIZONTAL_SPLIT, first, second, 0.5);
+            split.setSize(1240, 400); split.doLayout();
+            split.paint(new java.awt.image.BufferedImage(1240, 400, java.awt.image.BufferedImage.TYPE_INT_RGB).getGraphics()); // Swing shares out space only after this
+            var divider = ((javax.swing.plaf.basic.BasicSplitPaneUI) split.getUI()).getDivider();
+            divider.dispatchEvent(new MouseEvent(divider, MouseEvent.MOUSE_PRESSED, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1));
+            divider.dispatchEvent(new MouseEvent(divider, MouseEvent.MOUSE_RELEASED, 0, 0, 1 + 300 - split.getDividerLocation(), 1, 1, false, MouseEvent.BUTTON1));
+            double dragged = split.ratio();
+            for (int width : new int[]{520, 100, 1240}) { split.setSize(width, 400); split.doLayout(); } // 100: no room for both
+            assertEquals((1240 - split.getDividerSize()) * dragged, split.getDividerLocation(), 2);
+            assertEquals(split.getDividerLocation(), first.getWidth(), 2);
+            divider.dispatchEvent(new MouseEvent(divider, MouseEvent.MOUSE_CLICKED, 0, 0, 1, 1, 2, false, MouseEvent.BUTTON1));
+            split.doLayout();
+            assertEquals((1240 - split.getDividerSize()) * .5, split.getDividerLocation(), 2);
+        });
+    }
+
     @Test void aSmallWindowKeepsTheSecondPartsMinimumButNotAsTheUsersRatio() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var split = new ProportionalSplitPane(JSplitPane.VERTICAL_SPLIT, new JPanel(), new JPanel(), 0.4).secondAtLeast(220);

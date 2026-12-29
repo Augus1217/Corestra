@@ -9,9 +9,11 @@ import java.awt.event.MouseEvent;
 
 /**
  * A split pane that keeps its divider at a ratio: the initial one until the user drags the divider, then theirs.
- * Resizes, theme changes ({@link #updateUI}) and content swaps put the divider back at that ratio.
+ * Resizes, theme changes ({@link #updateUI}) and content swaps put the divider back at that ratio; a double click on the
+ * divider brings the initial one back.
  */
 public final class ProportionalSplitPane extends JSplitPane {
+    private final double initial;
     private double ratio;
     private int secondAtLeast, pressedAt;
     private boolean ready, dragging;
@@ -25,11 +27,16 @@ public final class ProportionalSplitPane extends JSplitPane {
             int extent = extent();
             if (extent > 0 && getDividerLocation() != pressedAt) ratio = Math.max(0.05, Math.min(0.95, getDividerLocation() / (double) extent));
         }
+        @Override public void mouseClicked(MouseEvent event) {
+            if (event.getClickCount() != 2 || !SwingUtilities.isLeftMouseButton(event)) return;
+            ProportionalSplitPane.this.ratio = initial;
+            revalidate();
+        }
     };
 
     public ProportionalSplitPane(int orientation, Component first, Component second, double ratio) {
         super(orientation, first, second);
-        this.ratio = ratio;
+        this.ratio = initial = ratio;
         setResizeWeight(ratio);
         ready = true;
         hookDivider();
@@ -54,12 +61,14 @@ public final class ProportionalSplitPane extends JSplitPane {
     }
 
     @Override public void doLayout() {
+        super.doLayout(); // first: a new size is shared out by weight and minimum sizes, whatever the location was
         int extent = extent();
-        if (ready && !dragging && extent > 0) {
-            // A small window gives the second part its minimum first; the user's ratio is kept for when there is room.
-            int wanted = Math.min((int) Math.round(extent * ratio), Math.max(0, extent - secondAtLeast));
-            if (Math.abs(getDividerLocation() - wanted) > 2) setDividerLocation(wanted);
-        }
+        if (!ready || dragging || extent <= 0) return;
+        // A small window gives the second part its minimum first; the user's ratio is kept for when there is room.
+        int wanted = Math.min((int) Math.round(extent * ratio), Math.max(0, extent - secondAtLeast));
+        wanted = Math.max(getMinimumDividerLocation(), Math.min(getMaximumDividerLocation(), wanted)); // else asked for again on every layout
+        if (Math.abs(getDividerLocation() - wanted) <= 2) return;
+        setDividerLocation(wanted);
         super.doLayout();
     }
 

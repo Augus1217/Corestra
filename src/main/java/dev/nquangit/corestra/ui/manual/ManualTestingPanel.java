@@ -266,7 +266,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         stepLayer = new JLayer<>(steps);
         JPanel stepPane = new JPanel(new BorderLayout()); stepPane.add(stepLayer, BorderLayout.CENTER);
         JPanel left = stepPane; stepPane.setMinimumSize(new Dimension(0, 80));
-        installQuickSwitch();
+        flowTabs.bindFlowList(this);
         JPanel editors = new JPanel(new BorderLayout());
         target.setToolTipText("Actual routing destination, independent of Host. Exact scheme://host:port; no placeholders.");
         targetButton.setName("manualTarget");
@@ -849,6 +849,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
             JPopupMenu menu = addMenu();
             if (anchor != null && anchor.isShowing()) menu.show(anchor, 0, anchor.getHeight());
         }
+        @Override public void create(Component anchor) { guarded(ManualTestingPanel.this::newDraft).run(); }
         @Override public FlowDefinition duplicate(FlowDefinition flow) {
             AtomicReference<FlowDefinition> copy = new AtomicReference<>();
             guarded(() -> copy.set(duplicateDraft(flow))).run();
@@ -904,28 +905,6 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
 
     private Optional<FlowDefinition> current(FlowDefinition flow) { return controller.flows().stream().filter(f -> f.id().equals(flow.id())).findFirst(); }
 
-    /** Ctrl+Alt+P anywhere in this tab: keyboard-first flow picker. */
-    private void installQuickSwitch() {
-        getActionMap().put("manualQuickSwitch", new AbstractAction() {
-            @Override public void actionPerformed(java.awt.event.ActionEvent e) { guarded(() -> quickSwitch()).run(); }
-        });
-        dev.nquangit.corestra.ui.component.HotkeyBinder.bind(this, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, dev.nquangit.corestra.actions.HotkeyAction.MANUAL_QUICK_SWITCH, "manualQuickSwitch");
-    }
-    void quickSwitch() {
-        ChooserPopup.show(this, "Switch manual flow", "Type to filter · Enter to open", quickSwitchOptions());
-    }
-    List<ChooserPopup.Option> quickSwitchOptions() {
-        var groups = manualGroups();
-        var flows = controller.flows(); var labels = flowItems(flows, f -> FlowGroups.displayName(f, groups)); var active = controller.activeFlow();
-        List<ChooserPopup.Option> options = new ArrayList<>();
-        for (int i = 0; i < flows.size(); i++) {
-            var flow = flows.get(i);
-            options.add(new ChooserPopup.Option(labels.get(i).label(), flow.steps().size() + " request(s)",
-                    active != null && active.id().equals(flow.id()), false, () -> selectFlow(flow.id())));
-        }
-        options.add(new ChooserPopup.Option("New flow…", "", false, true, guarded(this::newDraft)));
-        return options;
-    }
     private JMenuItem menuItem(String label, Runnable action) {
         JMenuItem item = new JMenuItem(label); item.addActionListener(e -> guarded(action).run()); return item;
     }

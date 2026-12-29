@@ -24,12 +24,14 @@ import java.util.function.Consumer;
 
 /**
  * Burp-Repeater-style in-place rename: swaps a {@link JLabel} for a text field in the same slot.
- * Enter, focus loss, a click elsewhere, or removal of the field from the UI commits; Esc cancels.
+ * Enter, focus loss, a click elsewhere, or removal of the field from the UI commits; Esc cancels. Enter and Esc give the
+ * focus back to what had it before.
  * {@code onCommit} runs at most once, only with a non-blank, changed (stripped) name.
  */
 public final class InlineEditor {
     private final JLabel label;
     private JTextField field;
+    private Component before; // had the focus when the edit began
     private final Consumer<String> onCommit;
     private final AWTEventListener clickElsewhere;
     private boolean active = true;
@@ -77,6 +79,7 @@ public final class InlineEditor {
     }
 
     private void open(Container parent) {
+        if (before == null) before = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
         swap(parent, label, field);
         Toolkit.getDefaultToolkit().addAWTEventListener(clickElsewhere, AWTEvent.MOUSE_EVENT_MASK);
         field.selectAll();
@@ -125,7 +128,9 @@ public final class InlineEditor {
         active = false;
         Toolkit.getDefaultToolkit().removeAWTEventListener(clickElsewhere);
         Container parent = field.getParent();
+        boolean back = field.isFocusOwner() && before != null;
         if (parent != null) swap(parent, field, label);
+        if (back) before.requestFocusInWindow();
         return true;
     }
 

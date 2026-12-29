@@ -78,7 +78,7 @@ body/section page built under an older look and feel (client property `corestra.
 temporary rail item, one per stash of the selected tab (`OverlayHost.addDrawerListener`/`stashedTitles`/`restoreStashed`).
 Narrow forms use `ui.component.ShrinkingGridBagLayout` (keeps preferred sizes and shrinks the weighted columns; plain GridBag drops every cell to its
 minimum size once a row is too wide, which squeezed the rule editor's transforms box to a line); rule editor rows cap combo widths at 170 px. The root is wrapped in `ui.component.OverlayHost`
-(drawers) and installs the command palette (`ui.palette`, `HotkeyAction.COMMAND_PALETTE` Ctrl+Alt+K, window-wide while
+(drawers) and installs the command palette (`ui.palette`; groups in `CommandRegistry.ORDER`: Go to, Open view, Run (sends requests), Log in, Help, so a bare name never sends; `HotkeyAction.COMMAND_PALETTE` Ctrl+Alt+K, window-wide while
 Corestra is shown, opens top-centre; also the search button at the top of the rail, `ViewRail.setPaletteAction`). Access Testing is a left stepper (`ui.access.AccessSteps`), not sub-tabs.
 - **Getting started** (`ui.onboarding`, global rail view, checklist icon; palette command "Getting started"): `GettingStarted.recipes(Progress)`
   = three recipes (capture a flow; live re-login; access matrix), each step ticked from project state (`Onboarding.progress`,
@@ -144,7 +144,7 @@ Corestra is shown, opens top-centre; also the search button at the top of the ra
 
 `CorestraExtension` only sets the name and calls `CorestraBootstrap.initialize()`, which builds
 everything and registers tabs, context menus, the session-handling action and HTTP handlers.
-`ServiceRegistry` holds closeables released on unload.
+`ServiceRegistry` holds closeables released on unload. `JacksonBuffers` (tracked before the first Jackson class, released last): without it Burp's threads keep every old copy after a reload.
 
 - Transport: `SessionAwareHttpClient → RoutingHttpClient → MontoyaHttpClient | ProxyPipelineHttpClient`
   (send mode from `ProjectSettings`, overridable per step).
@@ -634,7 +634,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   or a row must be added to `shown` / `rowChanged`. The list follows the running step until the user scrolls it away.
   Tab and group menus are built when opened. Tabs are cards on a tray (`ui.component.RecordStrip`, shared with `RecordTabs`; the open card has the
   orange line on top), tab colour = a dot, group = a line along the bottom; the × (delete, asks) shows and works only on the open tab.
-  Group labels are disabled tabs, so the arrow keys cross them. Tab menu "Copy as Mermaid diagram" = `FlowMermaid.of` (sequence diagram: enabled steps, names of values, never values).
+  Group labels are disabled tabs, so the arrow keys cross them. Keys of every strip = `RecordStrip.bindKeys` (Home/End, F2, Delete, Alt+←/→, Shift+F10); all flows with group
+  headings = `FlowTabsPanel.chooseFlow` (▾ at the strip's end, `MANUAL_QUICK_SWITCH` Ctrl+Alt+P via `bindFlowList`, both workspaces). Tab menu "Copy as Mermaid diagram" = `FlowMermaid.of` (sequence diagram: enabled steps, names of values, never values).
 - Value lanes (Flowise step list only: Manual requests read `{{var}}` in their text, which the graph does not see; `ui.flowise`): `ValueGraph.of(flow)` (pure, effective inject
   rules with their transform arguments, target rules, variables of If/Then conditions; the engine's own rule: last enabled
   earlier extractor wins, then default variables; Origin STEP | DEFAULT | OUTSIDE | NOWHERE) → `ValueLinks` (selected step only; steps without a
@@ -789,6 +790,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   `EmptyHint.wrap(table, hint, actions…)` = hint + up to 3 buttons below the header; it replaces the table's own painted hint; "empty" = the model has no rows (a filter
   that hides everything is not empty); `EmptyHint.table` scrolls sideways once the columns' minimum widths do not fit.
 - Detail panes: `CollapsibleTabs` (⤢ maximize / ▾ collapse, double-click a tab, `HotkeyAction.TOGGLE_DETAILS` Ctrl+Alt+D);
+  two parts that share the room = `ProportionalSplitPane` (keeps the user's share through a narrow window, which a plain `JSplitPane` with minimum sizes loses; double click = default);
   sidebars collapse to a 28 px strip (`StableSidebarSplitPane`; `rememberWidth(key)` keeps the dragged width in the FormDialogs size store,
   Session Handler list 300 px by default).
 - New per-tab side views go on the rail (`ViewRail.addView(name, icon, title, view, tab, region)`; `setNews` = dot), not as

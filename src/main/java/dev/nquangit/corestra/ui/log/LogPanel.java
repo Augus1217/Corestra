@@ -9,6 +9,7 @@ import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.SegmentedControl;
 import dev.nquangit.corestra.ui.component.StatusPill;
 import dev.nquangit.corestra.ui.component.MenuGroup;
+import dev.nquangit.corestra.ui.component.ProportionalSplitPane;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.Toast;
@@ -187,8 +188,7 @@ public final class LogPanel extends JPanel implements AutoCloseable {
         detail.setLineWrap(true);
         detail.setWrapStyleWord(true);
         detail.setFont(new Font(Font.MONOSPACED, Font.PLAIN, detail.getFont().getSize()));
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, new JScrollPane(table), new JScrollPane(detail));
-        split.setResizeWeight(0.7);
+        JSplitPane split = new ProportionalSplitPane(JSplitPane.VERTICAL_SPLIT, new JScrollPane(table), new JScrollPane(detail), 0.7);
 
         add(toolbar, BorderLayout.NORTH);
         add(split, BorderLayout.CENTER);

@@ -15,15 +15,22 @@ import java.util.function.Supplier;
  * Bootstrap registers one provider per area; a provider that throws is skipped and logged.
  */
 public final class CommandRegistry {
-    /** Group of commands that do something. Listed first. */
-    public static final String ACTIONS = "Actions";
-    /** Group of commands that navigate. */
+    /** Records, tabs and settings pages. First: Enter on a bare name opens it and never sends. */
     public static final String GO_TO = "Go to";
+    /** Rail views and what only changes the screen. */
+    public static final String VIEWS = "Open view";
+    /** What sends requests to the target; the heading says so. */
+    public static final String RUN = "Run (sends requests)";
+    /** Logins and the other session actions. */
+    public static final String LOG_IN = "Log in";
+    /** Wiki pages. */
+    public static final String HELP = "Help";
+    private static final List<String> ORDER = List.of(GO_TO, VIEWS, RUN, LOG_IN, HELP);
 
     /**
      * One palette row.
      *
-     * @param group    section header ({@link #ACTIONS}, {@link #GO_TO}, …)
+     * @param group    section header ({@link #GO_TO}, {@link #RUN}, …)
      * @param label    main text
      * @param detail   muted text (also searched); for an unavailable command, why
      * @param run      runs on the EDT when picked; null = shown muted, not pickable
@@ -49,7 +56,7 @@ public final class CommandRegistry {
         providers.add(Objects.requireNonNull(provider, "provider"));
     }
 
-    /** Every command: {@link #ACTIONS} first, then {@link #GO_TO}, then other groups; registration order within a group. */
+    /** Every command: what opens something before what sends something; registration order within a group. */
     public List<Command> commands() {
         List<Command> all = new ArrayList<>();
         for (Supplier<List<Command>> provider : providers) {
@@ -79,6 +86,7 @@ public final class CommandRegistry {
     }
 
     private static int rank(String group) {
-        return ACTIONS.equals(group) ? 0 : GO_TO.equals(group) ? 1 : 2;
+        int rank = ORDER.indexOf(group);
+        return rank < 0 ? ORDER.size() : rank;
     }
 }

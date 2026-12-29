@@ -34,6 +34,7 @@ import dev.nquangit.corestra.ui.component.SwitchBox;
 import dev.nquangit.corestra.ui.component.UiPalette;
 import dev.nquangit.corestra.ui.component.UndoSlot;
 import dev.nquangit.corestra.ui.component.NumberField;
+import dev.nquangit.corestra.ui.component.ProportionalSplitPane;
 import dev.nquangit.corestra.ui.component.UnsavedChanges;
 import dev.nquangit.corestra.ui.component.WrapLayout;
 import dev.nquangit.corestra.ui.component.WrappedText;
@@ -405,8 +406,7 @@ public final class GlobalRetryPanel extends JPanel implements UnsavedChanges {
 
         buildRuleEditor();
         top.setMinimumSize(new Dimension(0, 110)); // two rules stay in sight on a low window, the editor scrolls
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, top, scrolled(ruleEditor));
-        split.setResizeWeight(0.35);
+        JSplitPane split = new ProportionalSplitPane(JSplitPane.VERTICAL_SPLIT, top, scrolled(ruleEditor), 0.35);
         split.setBorder(BorderFactory.createEmptyBorder());
         JPanel panel = new JPanel(new BorderLayout());
         panel.add(split, BorderLayout.CENTER);

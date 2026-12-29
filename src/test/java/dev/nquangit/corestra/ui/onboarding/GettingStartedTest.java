@@ -69,7 +69,7 @@ class GettingStartedTest {
         assertEquals(Onboarding.VIEW, commands.get(0).label());
         commands.get(0).run().run();
         assertEquals(List.of(Onboarding.VIEW), shown);
-        List<CommandRegistry.Command> help = commands.stream().filter(c -> c.group().equals(Onboarding.HELP)).toList();
+        List<CommandRegistry.Command> help = commands.stream().filter(c -> c.group().equals(CommandRegistry.HELP)).toList();
         assertEquals(HelpPages.TOPICS.size(), help.size());
         help.stream().filter(c -> c.label().equals("Help: Global Retry")).findFirst().orElseThrow().run().run();
         assertEquals("https://github.com/nquangit/Corestra/wiki/Global-Retry", opened.get());
