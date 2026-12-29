@@ -45,6 +45,29 @@ class ChooserPopupTest {
     }
 
     @Test
+    void accentsOfAVietnameseKeyboardDoNotHideRows() {
+        ChooserPopup.Option password = option("password"), order = option("Đơn hàng");
+        List<ChooserPopup.Option> all = List.of(password, order);
+
+        assertEquals(List.of(password), ChooserPopup.filter(all, "pá"));
+        assertEquals(List.of(order), ChooserPopup.filter(all, "don hang"));
+        assertEquals(List.of(order), ChooserPopup.filter(all, "đơn"));
+    }
+
+    @Test
+    void searchingEverywhereFindsOtherLevelsAndStartsOnTheRowNamedByTheWords() {
+        ChooserPopup.Option alice = ChooserPopup.Option.folder("alice", "2", List.of(option("username"), option("password")));
+        ChooserPopup.Option bob = ChooserPopup.Option.folder("bob", "2", List.of(
+                new ChooserPopup.Option("username", "pascal", false, false, () -> { }), option("password")));
+
+        assertEquals(List.of("# bob", "username", "password"), texts(ChooserPopup.everywhere(List.of(alice, bob), List.of("alice"), "bob pas")));
+        assertEquals(List.of("# bob", "username", "password", "# alice", "password"),
+                texts(ChooserPopup.everywhere(List.of(alice, bob), List.of("bob"), "pas")), "the open level comes first");
+        assertEquals(2, ChooserPopup.best(ChooserPopup.everywhere(List.of(alice, bob), List.of("alice"), "bob pas"), "bob pas"));
+        assertEquals(-1, ChooserPopup.best(List.of(), "x"));
+    }
+
+    @Test
     void groupedRowsGetAHeaderWhenTheGroupChanges() {
         ChooserPopup.Option a1 = option("a1").inGroup("A");
         ChooserPopup.Option a2 = option("a2").inGroup("A");

@@ -150,6 +150,14 @@ public final class ProfileVariableFill {
         return kind == null ? null : kind.label() + " variables are off in Proxy";
     }
 
+    /** Why {@code {{profile.*}}} with a given key stays as written in this request, or null when {@link #fill} fills it. */
+    Function<String, String> profileLeftOut(SessionTrafficContext context) {
+        if (isProxy(context)) return leftOut(context);
+        String off = config.get().allows(context.toolTypeName(), context.burpInScope(), context.host()) ? null
+                : "profile variables are not filled in this tool (Project > Variables)";
+        return key -> off;
+    }
+
     private static boolean isProxy(SessionTrafficContext context) {
         return "PROXY".equalsIgnoreCase(context.toolTypeName());
     }
