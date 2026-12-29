@@ -97,7 +97,7 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
     private final WrappedText seenHint = new WrappedText("");
     private final JComboBox<String> fieldFilter = new JComboBox<>(new String[]{"Changed", "Same", "Ignored", "All"});
     /** "3 fields ignored (2 everywhere)": lists them. */
-    private final JButton leftOut = StyledButton.ghost("");
+    private final JButton leftOut = StyledButton.neutral("");
     private final UndoSlot ignored = new UndoSlot();
     private final FieldModel fieldModel = new FieldModel();
     private final HeaderModel headerModel = new HeaderModel();
@@ -489,7 +489,7 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
         var out = diff.leftOut(false);
         leftOut.setText(out.toString());
         leftOut.setVisible(out.total() > 0 && diff.json());
-        pairTitle.setText(title + (!same ? "" : out.total() == 0 ? ": identical status and body" : ": equal only after the ignore rules (" + out + ")"));
+        pairTitle.setText(title + (!same ? "" : out.total() == 0 ? ": identical status and body" : ": equal only after the ignore rules · " + out));
         // Nothing changed: list the fields instead of an empty "Changed" page; back to Changed on the next difference.
         if (same && diff.json() && "Changed".equals(fieldFilter.getSelectedItem())) { fieldFilter.setSelectedItem("All"); allBecauseSame = true; }
         else if (!same && allBecauseSame) { if ("All".equals(fieldFilter.getSelectedItem())) fieldFilter.setSelectedItem("Changed"); allBecauseSame = false; }
@@ -501,8 +501,8 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
                 "Time " + ea.durationMillis() + " / " + eb.durationMillis() + " ms"));
         if (diff.json()) f.addAll(List.of("JSON " + diff.count(ResponseDiff.Change.CHANGED) + " changed",
                 diff.count(ResponseDiff.Change.ADDED) + " added", diff.count(ResponseDiff.Change.REMOVED) + " removed",
-                diff.fields().stream().filter(field -> field.change() == ResponseDiff.Change.SAME).count() + " same",
-                (out.total() == 0 ? "0 fields ignored" : out.toString()) + (diff.truncated() && out.total() == 0 ? " (first " + ResponseDiff.MAX_FIELDS + " fields)" : "")));
+                diff.fields().stream().filter(field -> field.change() == ResponseDiff.Change.SAME).count() + " same"
+                        + (diff.truncated() ? " (first " + ResponseDiff.MAX_FIELDS + " fields)" : "")));
         else f.add("Body not JSON or over 1 MiB: SHA-256 " + diff.refHash() + " / " + diff.otherHash()
                 + (diff.bodiesIdentical() ? " (identical bytes)" : (diff.bodyBy() == null ? "" : " (equal after a Body regex rule)") + " (different bytes); use Send pair to Comparer"));
         List<Map.Entry<String, UiPalette.Tone>> pills = new ArrayList<>();
@@ -823,7 +823,9 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
         }
     }
 
-    private static String ignoredBy(DiffIgnoreRules.Origin by) { return by == DiffIgnoreRules.Origin.EVERYWHERE ? " (ignored everywhere)" : " (ignored)"; }
+    private static String ignored(ResponseDiff.Change change, DiffIgnoreRules.Origin by) {
+        return change != ResponseDiff.Change.SAME && by == DiffIgnoreRules.Origin.EVERYWHERE ? "ignored everywhere" : change.name().toLowerCase(Locale.ROOT) + " (ignored)";
+    }
 
     private final class FieldModel extends AbstractTableModel {
         String[] columns = {"JSON path", "Reference", "Other", "Change"};
@@ -846,7 +848,7 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
             var f = rows.get(row);
             return switch (column) {
                 case 0 -> f.path(); case 1 -> f.ref(); case 2 -> f.other();
-                default -> f.ignored() ? f.change().name().toLowerCase(Locale.ROOT) + ignoredBy(f.by()) : f.change().name().toLowerCase(Locale.ROOT);
+                default -> f.ignored() ? ignored(f.change(), f.by()) : f.change().name().toLowerCase(Locale.ROOT);
             };
         }
     }
@@ -861,7 +863,7 @@ public final class ManualCompareView extends JPanel implements AutoCloseable {
             var h = rows.get(row);
             return switch (column) {
                 case 0 -> h.name(); case 1 -> h.ref(); case 2 -> h.other();
-                default -> h.ignored() ? h.change().name().toLowerCase(Locale.ROOT) + ignoredBy(h.by()) : h.change().name().toLowerCase(Locale.ROOT);
+                default -> h.ignored() ? ignored(h.change(), h.by()) : h.change().name().toLowerCase(Locale.ROOT);
             };
         }
     }

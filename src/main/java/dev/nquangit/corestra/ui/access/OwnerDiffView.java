@@ -11,6 +11,7 @@ import dev.nquangit.corestra.http.diff.ResponseDiff;
 import dev.nquangit.corestra.ui.component.EmptyHint;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.UndoSlot;
+import dev.nquangit.corestra.ui.component.WrapLayout;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.Toast;
@@ -71,7 +72,7 @@ final class OwnerDiffView extends JPanel {
     private final JButton compare = StyledButton.neutral("Compare with owner");
     private final JButton ignore = StyledButton.neutral("Ignore rules…");
     private final JButton learn = StyledButton.neutral("Learn noisy fields");
-    private final JButton leftOut = StyledButton.ghost("");
+    private final JButton leftOut = StyledButton.neutral("");
     private final UndoSlot undo = new UndoSlot();
     private boolean onlyIgnored;
     private final LineModel model = new LineModel();
@@ -103,14 +104,14 @@ final class OwnerDiffView extends JPanel {
                 .item("Edit ignore rules…", this::editRules)
                 .undo(undo)
                 .install();
-        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        bar.add(leftOut);
+        JPanel bar = new JPanel(new WrapLayout(FlowLayout.LEFT, 6, 2));
         bar.add(compare);
         bar.add(ignore);
         bar.add(learn);
+        bar.add(leftOut);
         JPanel top = new JPanel(new BorderLayout());
-        top.add(summary, BorderLayout.CENTER);
-        top.add(bar, BorderLayout.EAST);
+        top.add(summary, BorderLayout.NORTH); // above the buttons: it is long, and they would cut it
+        top.add(bar, BorderLayout.CENTER);
         top.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
         add(top, BorderLayout.NORTH);
         add(new JScrollPane(table), BorderLayout.CENTER);
@@ -357,7 +358,7 @@ final class OwnerDiffView extends JPanel {
                 case 1 -> line.name();
                 case 2 -> line.owner();
                 case 3 -> line.shown();
-                default -> !line.ignored() ? line.change() : line.change() + (line.by() == DiffIgnoreRules.Origin.EVERYWHERE ? " (ignored everywhere)" : " (ignored)");
+                default -> !line.ignored() ? line.change() : line.by() == DiffIgnoreRules.Origin.EVERYWHERE ? "ignored everywhere" : line.change() + " (ignored)";
             };
         }
     }

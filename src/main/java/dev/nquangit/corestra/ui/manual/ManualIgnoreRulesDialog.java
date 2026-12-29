@@ -82,13 +82,7 @@ public final class ManualIgnoreRulesDialog {
         for (ResponseDiff.Field field : diff.fields()) if (field.ignored() && field.change() != ResponseDiff.Change.SAME)
             model.addRow(new Object[]{field.path(), field.ref() == null ? "—" : field.ref(), field.other() == null ? "—" : field.other(), by(field.by())});
         JTable table = EmptyHint.table(model, "No field is ignored any more: the rules changed.");
-        table.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
-            @Override public Component getTableCellRendererComponent(JTable owner, Object value, boolean selected, boolean focus, int row, int column) {
-                super.getTableCellRendererComponent(owner, value, selected, focus, row, column);
-                setToolTipText(Tooltips.text(String.valueOf(value)));
-                return this;
-            }
-        });
+        fullTextInTooltip(table);
         RowActions.on(table).copy("Copy field", row -> String.valueOf(model.getValueAt(row, 0)))
                 .copyValue("Copy value of " + right, row -> String.valueOf(model.getValueAt(row, 2))).install();
         JScrollPane scroll = new JScrollPane(table);
@@ -97,7 +91,17 @@ public final class ManualIgnoreRulesDialog {
     }
 
     private static String by(Origin origin) {
-        return switch (origin) { case BUILT_IN -> "Built-in"; case HERE -> "This tool's rules"; case EVERYWHERE -> "Everywhere"; };
+        return switch (origin) { case BUILT_IN -> "Built-in"; case HERE -> "Only here"; case EVERYWHERE -> "Everywhere"; };
+    }
+
+    private static void fullTextInTooltip(JTable table) {
+        table.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
+            @Override public Component getTableCellRendererComponent(JTable owner, Object value, boolean selected, boolean focus, int row, int column) {
+                super.getTableCellRendererComponent(owner, value, selected, focus, row, column);
+                setToolTipText(owner.getFontMetrics(owner.getFont()).stringWidth(String.valueOf(value)) + 8 < owner.getColumnModel().getColumn(column).getWidth() ? null : Tooltips.text(String.valueOf(value)));
+                return this;
+            }
+        });
     }
 
     private static Integer hit(int[] hits, int rule) { return rule < hits.length ? (Integer) hits[rule] : null; }
@@ -117,6 +121,13 @@ public final class ManualIgnoreRulesDialog {
     /** Add, edit, duplicate, move, remove with Undo; rows are addressed by index: these tables have no sorter. */
     static RowActions actions(JTable table, Model model) {
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        fullTextInTooltip(table);
+        for (int column = 0; column < table.getColumnCount(); column++) { // the pattern gets the room
+            if (column == 1) { table.getColumnModel().getColumn(column).setPreferredWidth(600); continue; }
+            int width = 24 + table.getFontMetrics(table.getFont()).stringWidth(column == 0 ? "Body regex" : column == 2 && model.movable() ? "Only in " + model.tool : model.getColumnName(column));
+            table.getColumnModel().getColumn(column).setMinWidth(width);
+            table.getColumnModel().getColumn(column).setPreferredWidth(width);
+        }
         UndoSlot undo = new UndoSlot();
         Supplier<Row> selected = () -> table.getSelectedRow() < 0 ? null : model.rows.get(table.getSelectedRow());
         java.util.function.BooleanSupplier fixed = () -> selected.get() == null || selected.get().scope() == Origin.BUILT_IN;

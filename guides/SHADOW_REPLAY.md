@@ -11,7 +11,7 @@ View **Shadow** (thanh icon bên phải, icon hai người) gửi lại các req
 | Scope | **Burp's target scope** hoặc danh sách host (`*.example.com` khớp cả `example.com` và mọi subdomain) |
 | Methods | Mặc định GET, HEAD, OPTIONS. Tick POST/PUT/PATCH/DELETE sẽ hỏi lại: mỗi request của method đó bị gửi lại một lần cho **mỗi** actor và có thể tạo/sửa/xoá dữ liệu |
 | Skip extensions / content types | Bỏ qua static asset theo đuôi file và theo prefix `Content-Type` của response |
-| Compare | Ignore rule khi so body (định dạng của Manual Testing Compare; built-in luôn áp dụng: timestamp, request id, CSRF) |
+| Compare | Ignore rule khi so body (định dạng của Manual Testing Compare; built-in luôn áp dụng: timestamp, request id, CSRF), cộng danh sách chung của project (**Project > Ignored fields**). Bấm OK trong hộp rule là lưu ngay, các dòng đang có được so lại |
 | Throttle | Cùng method + path template + body chỉ gửi lại một lần trong cửa sổ (id trong path và giá trị query không tính); kích thước hàng đợi (đầy thì bỏ request mới và đếm); số request chạy cùng lúc; thời gian chờ giữa hai lần gửi tới cùng host |
 
 Nhấn **Save** (hoặc Ctrl+S). Khi còn thay đổi chưa lưu, view hiện **Not saved**; **Revert** bỏ thay đổi. Sau đó bật công tắc **Shadow replay** và duyệt ứng dụng.
@@ -37,7 +37,8 @@ Mỗi dòng là một request gốc (mới nhất ở trên): method, URL, statu
 
 | Ký hiệu | Nghĩa |
 | --- | --- |
-| `=` | Cùng status và body bằng nhau sau ignore rule |
+| `=` | Cùng status và body bằng nhau |
+| `=*` | Cùng status, body chỉ bằng nhau sau ignore rule. Nút `N fields ignored (M everywhere)` ở phần chi tiết mở danh sách field bị bỏ qua và giá trị hai bên |
 | `≈` | Cùng nhóm status (2xx, 4xx…), body khác |
 | `≠` | Khác nhóm status (`CSRF?`: có thể chỉ là token CSRF của user gốc bị từ chối) |
 | `!` | Không gửi được (lý do ở tooltip và dòng chi tiết) |

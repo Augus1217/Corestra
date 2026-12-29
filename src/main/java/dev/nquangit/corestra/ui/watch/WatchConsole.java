@@ -133,7 +133,7 @@ final class WatchConsole extends JPanel implements AutoCloseable {
     private final JTable jsonTable = new JTable(jsonModel);
     private IgnoredEverywhere everywhere = new IgnoredEverywhere(null);
     private final UndoSlot ignored = new UndoSlot();
-    private final StyledButton leftOut = StyledButton.ghost("");
+    private final StyledButton leftOut = StyledButton.neutral("");
     private boolean showIgnored;
     /** Every changed field, ignored ones included. */
     private ResponseDiff.Result jsonDiff;

@@ -188,5 +188,6 @@ account đó lỗi, các account khác vẫn có kết quả.
 lại, **Poll** 5 s / 30 s / 1 min. So sánh **vs baseline**, **vs previous** hoặc **pick 2** điểm trên
 timeline (Ctrl+click điểm thứ hai). Bảng Observed keys hiện Baseline / Now / Δ / Expect / Result;
 khung diff (JSON/Raw) liệt kê mọi path đổi, **Watch this JSON path** biến một dòng diff thành
-observation. Probe dùng lại header của request sống gần nhất mà Watch thấy. Kết quả từ Manual
+observation. Chuột phải một dòng → **Ignore everywhere** bỏ field đó khỏi mọi chỗ so sánh của project; nút
+`1 field ignored (1 everywhere)` hiện lại các field bị bỏ qua, **Raw** luôn hiện đủ. Probe dùng lại header của request sống gần nhất mà Watch thấy. Kết quả từ Manual
 Testing hiện ở đây với nguồn `Manual · <actor>`.

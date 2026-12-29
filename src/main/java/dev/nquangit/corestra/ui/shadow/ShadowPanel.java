@@ -98,7 +98,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
     private final MessageView actorResponse;
     private final JComboBox<String> detailActor = new JComboBox<>();
     private final JLabel detailNote = new JLabel(" ");
-    private final JButton detailIgnored = StyledButton.ghost("");
+    private final JButton detailIgnored = StyledButton.neutral("");
     private final WrappedText detailReason = new WrappedText("");
     private final AtomicBoolean refreshQueued = new AtomicBoolean();
     private final Timer statsTimer = new Timer(1_000, e -> refreshStats());
@@ -221,7 +221,6 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         detailIgnored.setToolTipText("List the fields that differ but do not count");
         detailIgnored.setVisible(false);
         detailIgnored.addActionListener(e -> showIgnored());
-        actorBar.add(detailIgnored);
         actorSide.add(actorBar, BorderLayout.NORTH);
         actorSide.add(tabs(actorRequest, actorResponse), BorderLayout.CENTER);
         JPanel originalSide = new JPanel(new BorderLayout());
@@ -236,7 +235,10 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         detailReason.setBorder(BorderFactory.createEmptyBorder(4, 6, 2, 6));
         detailReason.setVisible(false);
         JPanel detail = new JPanel(new BorderLayout());
-        detail.add(detailReason, BorderLayout.NORTH); // over both sides: they stay level, and a long reason moves no divider
+        JPanel above = new JPanel(new BorderLayout(6, 0)); // over both sides: they stay level, and a long reason moves no divider
+        above.add(detailReason, BorderLayout.CENTER);
+        above.add(detailIgnored, BorderLayout.EAST);
+        detail.add(above, BorderLayout.NORTH);
         detail.add(sideBySide, BorderLayout.CENTER);
         JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, top, detail);
         split.setResizeWeight(0.45);
