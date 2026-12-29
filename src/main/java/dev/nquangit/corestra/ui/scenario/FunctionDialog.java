@@ -287,10 +287,12 @@ final class FunctionDialog {
             panel.add(field, right);
         }
 
-        private final class Row {
+        final class Row {
             final String name;
             final ProjectFunction.Slot stored;
             final boolean required;
+            /** Chosen in this form and not saved yet: adding or removing another row builds all rows again. */
+            ProjectFunction.Slot picked;
             JComboBox<FunctionSlots.Choice> combo;
             WrappedText preview;
 
@@ -315,6 +317,8 @@ final class FunctionDialog {
                 combo.setRenderer(new ChoiceRenderer());
                 FunctionSlots.Choice best = stored == null ? FunctionSlots.best(options, name)
                         : options.stream().filter(choice -> choice.slot().equals(stored)).findFirst().orElse(null);
+                FunctionSlots.Choice kept = picked == null ? null : options.stream().filter(choice -> choice.slot().equals(picked)).findFirst().orElse(null);
+                if (kept != null) best = kept;
                 combo.setSelectedItem(best);
                 preview = new WrappedText(best != null ? best.preview() : !options.isEmpty() ? "Not connected"
                         : owner == returns ? "Nothing to choose from: the flow has no saved response and extracts no variable. Run it once, or add an extract rule."
@@ -322,6 +326,7 @@ final class FunctionDialog {
                 preview.setForeground(best == null ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
                 combo.addActionListener(event -> {
                     FunctionSlots.Choice choice = choice();
+                    picked = choice == null ? null : choice.slot();
                     preview.setText(choice == null ? "Not connected" : choice.preview());
                     preview.setForeground(choice == null ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
                     showNeeds();
@@ -353,7 +358,7 @@ final class FunctionDialog {
         }
     }
 
-    private record Choices(List<FunctionSlots.Choice> params, List<FunctionSlots.Choice> returns, List<String> needs) { }
+    record Choices(List<FunctionSlots.Choice> params, List<FunctionSlots.Choice> returns, List<String> needs) { }
     record StepItem(String id, String label) { @Override public String toString() { return label; } }
     private record FlowItem(FlowDefinition flow, String label) { @Override public String toString() { return label; } }
 

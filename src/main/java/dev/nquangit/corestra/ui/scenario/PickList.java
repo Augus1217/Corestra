@@ -89,6 +89,12 @@ final class PickList<T> extends JPanel {
         top.add(rows, BorderLayout.NORTH);
         JScrollPane scroll = new JScrollPane(top);
         scroll.setBorder(BorderFactory.createEmptyBorder());
+        top.addComponentListener(new java.awt.event.ComponentAdapter() { // laid out for the first time: show what is ticked already
+            @Override public void componentResized(java.awt.event.ComponentEvent event) {
+                top.removeComponentListener(this);
+                boxes.values().stream().filter(JCheckBox::isSelected).findFirst().ifPresent(box -> box.scrollRectToVisible(new java.awt.Rectangle(box.getSize())));
+            }
+        });
         scroll.setPreferredSize(new Dimension(620, Math.min(420, rows.getPreferredSize().height + 12)));
         list.add(scroll, "rows");
         list.add(GroupedList.filteredOut(filteredOut, filter), "filteredOut");

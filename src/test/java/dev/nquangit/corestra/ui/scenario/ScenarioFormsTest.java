@@ -155,6 +155,26 @@ class ScenarioFormsTest {
         });
     }
 
+    /** Adding or removing a row builds all rows again; it once put every choice that was not saved yet back, without a word. */
+    @Test
+    void aChoiceStaysWhenAnotherRowIsAddedOrRemoved() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            FlowDefinition flow = new FlowDefinition("f", "Flow", "", true, List.of(step("a", "Submit")), dev.nquangit.corestra.flow.FlowRuleSet.empty(), null, null);
+            ProjectFunction.Slot x = ProjectFunction.Slot.variable("x"), y = ProjectFunction.Slot.variable("y");
+            ProjectFunction pay = new ProjectFunction("p", "Pay", "f", new java.util.LinkedHashMap<>(java.util.Map.of("amount", x)), java.util.Map.of());
+            FunctionDialog.Editor editor = new FunctionDialog.Editor(pay, new Scenario.Fn("send", List.of("value"), List.of(), ""), List.of(flow), new ScenarioFlows(() -> List.of(flow), List::of, List::of));
+            editor.cancel();
+            var first = new dev.nquangit.corestra.scenario.FunctionSlots.Choice(x, "Variable x", "1", "x"); var second = new dev.nquangit.corestra.scenario.FunctionSlots.Choice(y, "Variable y", "2", "y");
+            editor.choices = new FunctionDialog.Choices(List.of(first, second), List.of(), List.of());
+            editor.rebuildRows();
+            editor.params.forEach(row -> row.combo.setSelectedItem(second)); // the new one, and the stored one changed
+            editor.rebuildRows();
+            assertEquals(List.of(y, y), List.copyOf(editor.params.stream().map(row -> row.choice().slot()).toList()));
+            editor.params.removeLast(); editor.rebuildRows();
+            assertEquals(java.util.Map.of("value", y), editor.params.stream().collect(java.util.stream.Collectors.toMap(row -> row.name, row -> row.choice().slot())));
+        });
+    }
+
     private static dev.nquangit.corestra.flow.FlowStep step(String id, String name) {
         return new dev.nquangit.corestra.flow.FlowStep(id, name, true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "api.test", 443, "/", List.of(), ""), List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
     }
