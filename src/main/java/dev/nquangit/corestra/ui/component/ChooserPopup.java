@@ -264,7 +264,7 @@ public final class ChooserPopup {
         list.setFixedCellHeight(rowHeight);
         int widest = Math.max(widest(flatten(current.getFirst(), null)),
                 widest(current.getFirst().stream().filter(Option::folder).toList()));
-        int width = Math.max(340, Math.min(560, widest + 40));
+        int width = Math.max(340, Math.min(MAX_WIDTH, widest + 40));
         list.setFixedCellWidth(Math.min(widest, width - 24)); // one long row must not push the details of all others out of sight
         int maxHeight = (int) (GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().height * 0.6);
 
@@ -392,6 +392,8 @@ public final class ChooserPopup {
         return true;
     }
 
+    private static final int MAX_WIDTH = 560;
+
     private static JComponent render(Row entry, boolean selected) {
         if (entry.header() != null) {
             JLabel header = new JLabel(entry.header());
@@ -417,6 +419,8 @@ public final class ChooserPopup {
                 : selected ? fg : muted());
         detail.setFont(detail.getFont().deriveFont(detail.getFont().getSize2D() - 1f));
         detail.setHorizontalAlignment(JLabel.RIGHT);
+        Dimension full = name.getPreferredSize();
+        name.setPreferredSize(new Dimension(Math.min(full.width, MAX_WIDTH - 24 - 32), full.height)); // "…" instead of a hard cut
         row.add(name, BorderLayout.WEST);
         row.add(detail, BorderLayout.CENTER); // cut before the name
         return row;
