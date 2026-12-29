@@ -154,7 +154,7 @@ final class CaseJudge {
         String at = call.label();
         switch (call.decision().meaning()) {
             case SESSION_LOST -> unknown.add(at + " answered " + call.decision().shown() + ". " + sessionGone(call.at().who()));
-            case UNCLEAR -> { String tried = tried(call); if (!tried.isEmpty()) checks.add(at + " answered " + call.decision().shown() + " with " + tried + ": the server did not handle this value. Read its answer; when every value gets it, the request itself is broken"); else unknown.add(at + " answered " + call.decision().shown() + ": " + (call.decision().ruled() ? "the " + call.decision().why() : "that status says neither accepted nor refused") + "; to teach Corestra, " + ASK_RULE); }
+            case UNCLEAR -> { if (!tried(call).isEmpty()) checks.add(notHandled(call)); else unknown.add(at + " answered " + call.decision().shown() + ": " + (call.decision().ruled() ? "the " + call.decision().why() : "that status says neither accepted nor refused") + "; to teach Corestra, " + ASK_RULE); }
             case NO_ANSWER -> { if (state.problems.isEmpty()) unknown.add(at + " got no answer"); }
             case NOT_SENT -> { if (state.problems.isEmpty()) unknown.add(at + " was not sent"); }
             default -> { }
@@ -163,10 +163,12 @@ final class CaseJudge {
 
     /** "amount = null" when the server failed on a request that carried a value this scenario tries; else blank. */
     private String tried(Call call) {
-        if (call.at() == null || call.at().record().responseStatusCode() != 500 || call.decision().ruled() || call.block() == null) return "";
-        return ScenarioRunner.varies(state.planned()).stream().map(ScenarioRunner.Vary::name).distinct().filter(name -> call.block().with().values().stream().anyMatch(text -> text.contains("{{" + name + "}}")))
+        if (!call.decision().is(UNCLEAR) || call.at() == null || call.at().record().responseStatusCode() != 500 || call.decision().ruled() || call.block() == null) return "";
+        return ScenarioRunner.varies(state.planned()).stream().map(ScenarioRunner.Vary::name).distinct().filter(name -> call.block().with().values().stream().anyMatch(text -> ScenarioPlanner.holds(text, name)))
                 .map(name -> name + " = " + ScenarioRunner.shown(state.context, name)).collect(java.util.stream.Collectors.joining(", "));
     }
+
+    private String notHandled(Call call) { return call.label() + " answered " + call.decision().shown() + " with " + tried(call) + ": the server did not handle this value. Read its answer; when every value gets it, the request itself is broken"; }
 
     private String sessionGone(Scenario.Who who) {
         String person = who == Scenario.Who.OTHER ? "the other person" : "me", failed = run.renewalFailed.get(who);
@@ -324,6 +326,7 @@ final class CaseJudge {
     private void counted(int most, List<Call> calls, String what) {
             List<Call> accepted = calls.stream().filter(call -> call.decision().is(ACCEPTED)).toList();
             if (most == 0) {
+                if (accepted.isEmpty() && calls.size() > 1 && calls.stream().allMatch(call -> call.decision().is(REFUSED))) held.add("All " + calls.size() + " calls " + what + " were refused, as they must be");
                 if (!accepted.isEmpty()) { Call shown = accepted.stream().filter(call -> doubt(state, call) == null).findFirst().orElse(accepted.getFirst()); proved(shown, acceptedAnyway(shown)); }
                 return;
             }
@@ -334,8 +337,12 @@ final class CaseJudge {
 
     private static String acceptedAnyway(Call call) { return call.label() + (call.who() == Scenario.Who.OTHER ? " as other" : "") + " was accepted (" + call.decision().shown() + "), and it must be refused"; }
 
-    private static boolean mustRefuse(CaseState state, Call call) {
-        try { return call.block() != null && call.block().allow() != null && ScenarioPlanner.whole(ScenarioPlanner.render(call.block().allow(), state.context)) == 0; }
+    /** Whether none of these calls may be accepted: said at the call, or at the burst it was part of. */
+    static boolean mustRefuse(CaseState state, Call call) {
+        return none(state, call.block()) || state.bursts.stream().anyMatch(burst -> burst.has(call) && none(state, burst.block()));
+    }
+    private static boolean none(CaseState state, Scenario.Block block) {
+        try { return block != null && block.allow() != null && ScenarioPlanner.whole(ScenarioPlanner.render(block.allow(), state.context)) == 0; }
         catch (IllegalArgumentException missing) { return false; }
     }
     private boolean refusedAsItMust(Call call) { return call.decision().is(REFUSED) && mustRefuse(state, call); }
@@ -440,7 +447,8 @@ final class CaseJudge {
         if (mine.isEmpty()) { unknown.add("Nothing was sent as me"); return; }
         Call last = mine.getLast(); int at = mine.size() - 1;
         while (at >= 0 && !(mine.get(at).name().equals(last.name()) && mine.get(at).decision().is(ACCEPTED))) at--;
-        boolean atEnd = at >= 0 && mine.size() - 1 - at < Math.max(1, last.atOnce()); // the last call, or one sent at the same time
+        Call found = at < 0 ? null : mine.get(at);
+        boolean atEnd = found != null && (found == last || state.bursts.stream().anyMatch(burst -> burst.has(last) && burst.has(found))); // the last call, or one sent at the same time
         if (state.cut && (at < 0 || atEnd)) unknown.add("The last call was not made, so nothing shows whether I would be refused there");
         if (at < 0 || state.cut && atEnd) return;
         String said = mine.get(at).label() + " answered " + mine.get(at).decision().shown();
@@ -517,16 +525,19 @@ final class CaseJudge {
     private static String functions(List<Call> calls) { return String.join(" and ", calls.stream().map(call -> call.block().call()).distinct().toList()); }
 
     private void atOnce(Scenario.Block block, List<Call> burst, String calls) {
+        if (burst.getFirst().atOnce() == 1) return; // an ordinary call: said() has it
         for (Answer.Meaning meaning : List.of(UNCLEAR, SESSION_LOST)) {
             List<Call> some = burst.stream().filter(call -> call.decision().is(meaning)).toList();
-            if (some.isEmpty()) continue;
+            burst.stream().filter(call -> meaning == UNCLEAR && !tried(call).isEmpty()).findFirst().ifPresent(call -> checks.add(notHandled(call)));
+            if (some.isEmpty() || meaning == UNCLEAR && some.stream().noneMatch(call -> tried(call).isEmpty())) continue;
             unknown.add(some.size() + " of " + burst.size() + " " + calls + " answered " + some.getFirst().decision().shown() + (meaning == UNCLEAR ? ", which says neither accepted nor refused" : ". " + sessionGone(some.getFirst().who())));
         }
         long accepted = burst.stream().filter(call -> call.decision().is(ACCEPTED)).count(), refused = burst.stream().filter(call -> call.decision().is(REFUSED)).count();
         String count = accepted + " of " + burst.size() + " " + calls + " were accepted";
         if (refused == burst.size() && block.allow() == null && !mayBeRefused(burst)) { unknown.add("All " + refused + " " + calls + " were refused, so nothing shows whether more than one could be accepted. Check that the flow still works on its own, e.g. that nothing in it is used up"); return; }
         if (block.allow() != null) return; // allowed() has counted them
-        if (accepted > 1 && proofs.isEmpty() && burst.stream().map(Call::name).distinct().count() > 1) { // different requests may all be right; a check of a value says more
+        boolean each = burst.stream().filter(call -> call.decision().is(ACCEPTED)).map(call -> call.who() + call.name()).distinct().count() == accepted;
+        if (accepted > 1 && proofs.isEmpty() && each && burst.stream().map(Call::name).distinct().count() > 1) { // different requests may all be right; a check of a value says more
             held.add(count + ": " + String.join(", ", burst.stream().filter(call -> call.decision().is(ACCEPTED)).map(call -> call.label().replaceFirst(" · at once .*", "")).distinct().toList()));
         } else if (accepted > 1 && proofs.isEmpty()) {
             String values = String.join("; ", moves());
@@ -536,8 +547,9 @@ final class CaseJudge {
 
     /** Whether the scenario itself has something to say when all of a burst is refused. */
     private boolean mayBeRefused(List<Call> burst) {
-        return run.scenario.rules().stream().anyMatch(rule -> rule.refuse() != null && rule.refuse() == burst.getFirst().who() || rule.refuse() == null && rule.when() == Scenario.When.REFUSED)
-                || burst.stream().allMatch(call -> call.block() != null && call.block().allow() != null); // allowed() has counted them
+        return run.scenario.rules().stream().anyMatch(rule -> rule.refuse() == null && rule.when() == Scenario.When.REFUSED)
+                || burst.stream().allMatch(call -> call.block() != null && call.block().allow() != null // allowed() has counted them
+                || run.scenario.rules().stream().anyMatch(rule -> rule.refuse() != null && rule.refuse() == call.who()));
     }
 
     private List<String> moves() {

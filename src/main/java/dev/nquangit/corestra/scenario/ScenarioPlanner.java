@@ -488,7 +488,7 @@ public final class ScenarioPlanner {
         for (String raw : splitValues(rendered)) {
             String item = raw.strip();
             if (QUOTED.matcher(item).matches()) { result.add(new Item(item.substring(1, item.length() - 1), true)); continue; }
-            if (item.startsWith("\"") || item.startsWith("'")) { if (item.indexOf(item.charAt(0), 1) < 0) throw new IllegalArgumentException("A quote is not closed: " + (item.length() > 30 ? item.substring(0, 30) + "…" : item)); }
+            if (item.startsWith("\"") || item.startsWith("'")) { if (item.indexOf(item.charAt(0), 1) < 0) throw new IllegalArgumentException("A quote is not closed: " + (item.length() > 30 ? item.substring(0, 30) + "…" : item) + ". If it belongs to the value, put the whole value in the other kind of quotes: " + (item.startsWith("'") ? "\"' OR 1=1--\"" : "'\"><b>'")); }
             else if (item.chars().filter(c -> "([{".indexOf(c) >= 0).count() > item.chars().filter(c -> ")]}".indexOf(c) >= 0).count()) throw new IllegalArgumentException("A bracket is not closed: " + (item.length() > 30 ? item.substring(0, 30) + "…" : item) + ". Put the value in quotes if that is meant");
             Matcher longText = LONG.matcher(item);
             if (longText.matches()) {
@@ -535,6 +535,9 @@ public final class ScenarioPlanner {
         if (result.size() > 1_000) throw new IllegalArgumentException("Try values may contain at most 1000 values");
         return List.copyOf(result);
     }
+
+    /** Whether a text holds {{name}}. */
+    static boolean holds(String text, String name) { return TEMPLATE.matcher(text).results().anyMatch(match -> match.group(1).strip().equals(name)); }
 
     static String render(String text, Map<String, String> context) {
         if (text == null) return "";
