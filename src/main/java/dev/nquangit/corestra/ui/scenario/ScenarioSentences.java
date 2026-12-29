@@ -15,9 +15,9 @@ final class ScenarioSentences {
     static Text block(Scenario.Block block) {
         return switch (block.kind()) {
             case CALL -> new Text(call(block.function(), block.with()), person(block.as()) + (block.allow() == null ? "" : block.allow().strip().equals("0") ? ", must be refused" : ", at most " + block.allow() + " accepted") + (block.endRefused() ? ", an ended session counts as refused" : ""));
-            case REPEAT -> new Text("Repeat " + block.repeat() + " times" + (block.together() ? " at the same time" : ""), childCount(block) + (block.prepareOnce() ? ", prepared once for all" : ""));
+            case REPEAT -> new Text(block.together() && block.repeat().strip().equals("1") ? "At the same time" : "Repeat " + block.repeat() + " times" + (block.together() ? " at the same time" : ""), childCount(block) + (block.prepareOnce() ? ", prepared once for all" : "") + (block.allow() == null ? "" : block.allow().strip().equals("0") ? ", all must be refused" : ", at most " + block.allow() + " accepted"));
             case ORDERS -> new Text("Try every order of these, up to " + block.orders() + " long", childCount(block));
-            case VARY -> new Text("For each " + block.vary() + " of " + block.values(), childCount(block));
+            case VARY -> new Text("For each " + block.vary() + " of " + list(block.values()), childCount(block));
             case MUTATE -> new Text("Change the flow of " + call(block.function(), block.with()) + ": " + block.changes().stream()
                     .map(ScenarioSentences::change).collect(Collectors.joining(", ")), person(block.as()) + ", one case per change of a step");
         };
@@ -33,6 +33,12 @@ final class ScenarioSentences {
         String when = rule.when() == Scenario.When.ALWAYS ? "" : ", when " + rule.when().name().toLowerCase(Locale.ROOT);
         if (rule.must().text()) return value + (rule.must() == Scenario.Compare.IS ? " ends as " : " never ends as ") + (rule.than().isBlank() ? "…" : rule.than()) + when;
         return value + " " + measure + " " + rule.must().words + " " + than + (rule.fee().isBlank() ? "" : ", fee " + rule.fee()) + when;
+    }
+
+    /** A list of many values is named by its start and its length. */
+    private static String list(String values) {
+        String line = values.replaceAll("\\s*\\R\\s*", ", "), count = dev.nquangit.corestra.scenario.ScenarioPlanner.valuesHint(values);
+        return line.length() <= 70 ? line : line.substring(0, 60).strip() + "…" + (count.matches("\\d+ values?") ? " (" + count + ")" : "");
     }
 
     private static String call(String function, Map<String, String> args) {

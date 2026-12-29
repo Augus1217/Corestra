@@ -1551,6 +1551,62 @@ class ScenarioVerdictTest {
         is(PROVEN, "Whole scenario", "1 Submit was accepted");
     }
 
+    // --- different calls at once, and values the server fails on
+
+    private Scenario twoWays(String allow, Scenario.Rule... rules) {
+        flow("pay", gives(step("Order", "POST"), "id"), needs(step("Submit", "POST"), "id")); flow("approve", step("Withdraw", "POST"));
+        return scenario(List.of(Scenario.Block.repeat("1", call("pay", "approve")).withTogether(true).withAllow(allow)), rules);
+    }
+
+    @Test void differentCallsAtOnceAreCountedTogether() {
+        Scenario scenario = twoWays("1");
+        run(scenario, setup(scenario), (step, who, values) -> take(step, values));
+        is(CHECK, "Whole scenario", "2 of 2 calls at once were accepted, at most 1 may be: 2 Submit, 1 Withdraw");
+        assertEquals("Order/alice", sent.getFirst(), "what a call needs is done before anything is released");
+        rows.clear(); boolean[] spent = {false};
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Order")) return take(step, values); if (spent[0]) return 409; spent[0] = true; return 200; });
+        is(OK, "Whole scenario", "1 of 2 calls at once was accepted, at most 1 may be");
+        rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Order") ? take(step, values) : 409);
+        is(NO_ANSWER, "Whole scenario", "All 2 calls were refused");
+    }
+
+    @Test void aValueJudgesDifferentCallsAtOnce() {
+        Scenario scenario = twoWays(null, money(Scenario.Compare.AT_LEAST, "-10"));
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Withdraw")) money[0] -= 10; return take(step, values); });
+        is(PROVEN, "Whole scenario", "changed by -20");
+        rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> take(step, values));
+        is(OK, "Whole scenario", "changed by -10"); // two different requests may both be right
+    }
+
+    @Test void everyCallAtOnceKeepsItsPersonAndASignInIsForAllOfThem() {
+        renew = who -> ""; Scenario first = twoWays("1"); Scenario scenario = first.withRun(List.of(Scenario.Block.repeat("2", List.of(call("pay").getFirst(), Scenario.Block.call("approve", Scenario.Who.OTHER, Map.of()))).withTogether(true).withAllow("1")));
+        int[] lost = {4};
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Order")) return take(step, values); synchronized (lost) { return lost[0]-- > 0 ? 401 : 200; } });
+        assertEquals(Set.of("alice", "bob"), Set.copyOf(renewed));
+        assertEquals(4, sent.stream().filter("Withdraw/bob"::equals).count());
+        assertEquals(4, sent.stream().filter("Submit/alice"::equals).count());
+        is(CHECK, "Whole scenario", "4 of 4 calls at once were accepted");
+        renewed.clear(); sent.clear(); rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Order") ? take(step, values) : who.equals("bob") ? 401 : 200);
+        assertEquals(2, sent.stream().filter("Submit/alice"::equals).count(), "what was accepted once is never sent again");
+        is(CHECK, "Whole scenario", "2 of 4 calls at once were accepted, at most 1 may be");
+    }
+
+    @Test void aServerErrorOnATriedValueIsShownNotDropped() {
+        bank();
+        Scenario.Fn pay = new Scenario.Fn("pay", List.of("id"), List.of(), "");
+        functions.put("pay", new ProjectFunction("pay", "pay", functions.get("pay").flowId(), Map.of("id", ProjectFunction.Slot.variable("n")), Map.of()));
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, null", List.of(Scenario.Block.call("pay", null, Map.of("id", "{{n}}")).withAllow("0"))))).withFunctions(List.of(pay));
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? "null".equals(values.get("n")) ? 500 : 400 : take(step, values));
+        is(OK, "n = 1", "refused with 400");
+        is(CHECK, "n = null", "answered 500 with n = null: the server did not handle this value");
+        rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 503 : take(step, values));
+        is(NO_ANSWER, "n = null", "503"); // the server is down, whatever was sent
+    }
+
     @Test void theChosenStepIsTheOneSentAtOnce() {
         flow("pay", step("Submit", "POST"), step("Track", "POST")); functions.put("pay", functions.get("pay").withDecides("Submit"));
         Scenario scenario = burst(money(Scenario.Compare.AT_LEAST, "-10"));

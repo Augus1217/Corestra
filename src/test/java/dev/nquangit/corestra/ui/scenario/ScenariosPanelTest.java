@@ -43,7 +43,7 @@ class ScenariosPanelTest {
             panel.libraryPage.openForTest(Scenario.create("s", "Smoke"));
             panel.libraryPage.addBlock(Scenario.Block.vary("value", "1, 2", List.of()), List.of(0));
             JTextField name = field(panel.libraryPage.editorForTest(), "Value name");
-            JTextField values = field(panel.libraryPage.editorForTest(), "Values");
+            javax.swing.JTextArea values = find(panel.libraryPage.editorForTest(), javax.swing.JTextArea.class, area -> area.getText().equals("1, 2"));
             name.setText("amount");
             name.postActionEvent();
             values.setText("5, 6");

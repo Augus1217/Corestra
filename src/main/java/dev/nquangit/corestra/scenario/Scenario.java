@@ -77,6 +77,7 @@ public record Scenario(String corestra, int version, String id, String name, Str
      * VARY gives {@code {{vary}}} one value per case for its blocks; ORDERS makes one case per sequence of 1 to
      * {@code orders} of its blocks, each usable more than once (looks for loops that leave a gain).
      * {@code endRefused} of a CALL: an ended session is the refusal that is tested (a logout), so nobody signs in again.
+     * {@code together} sends every call inside at the same moment; {@code allow} on it counts all of them.
      * {@code allow} of a CALL is how many of its calls may be accepted in one case: "0" = it must be refused; null = not judged.
      */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
@@ -110,7 +111,8 @@ public record Scenario(String corestra, int version, String id, String name, Str
         @JsonIgnore public String function() { return call != null ? call : mutate; }
         @JsonIgnore public boolean container() { return repeat != null || vary != null || orders != null; }
         public Block withBlocks(List<Block> blocks) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused); }
-        public Block withTogether(boolean together) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused); }
+        public Block withRepeat(String times) { return new Block(call, mutate, times, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused); }
+        public Block withTogether(boolean together) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, together ? allow : null, together && prepareOnce, endRefused); }
         public Block withPrepareOnce(boolean once) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, once, endRefused); }
         public Block withAs(Who as) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused); }
         public Block withArgs(Map<String, String> with) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused); }

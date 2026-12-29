@@ -107,6 +107,36 @@ class ScenarioFormsTest {
     }
 
     @Test
+    void readySetsAreValuesTheScenarioCanRead() throws Exception {
+        for (String set : List.of(ScenarioForms.BROKEN_NUMBERS, ScenarioForms.BROKEN_IDS, ScenarioForms.BROKEN_DATES, ScenarioForms.OTHER_TYPES))
+            assertTrue(dev.nquangit.corestra.scenario.ScenarioPlanner.valuesHint(set).matches("\\d+ values"), set);
+        AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withRun(List.of(Scenario.Block.vary("n", ScenarioForms.OTHER_TYPES, List.of()))));
+        SwingUtilities.invokeAndWait(() -> {
+            JComponent form = forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(0)));
+            javax.swing.JTextArea count = ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> area.getText().equals("10 values"));
+            javax.swing.JTextArea values = ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> area.getText().equals(ScenarioForms.OTHER_TYPES));
+            values.setText("1, \"open");
+            assertTrue(count.getText().contains("quote is not closed"));
+        });
+    }
+
+    @Test
+    void howManyCallsAtTheSameTimeMayBeAcceptedIsKept() throws Exception {
+        AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withFunctions(List.of(PAY)).withRun(List.of(
+                Scenario.Block.repeat("2", List.of(Scenario.Block.call("pay", null, Map.of()), Scenario.Block.call("pay", Scenario.Who.OTHER, Map.of()))).withTogether(true).withAllow("1"))));
+        SwingUtilities.invokeAndWait(() -> {
+            JComponent form = forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(0)));
+            JComboBox<?> times = ScenariosPanelTest.find(form, JComboBox.class, box -> "2".equals(box.getSelectedItem()));
+            times.setSelectedItem("3");
+            assertNull(ScenariosPanelTest.find(form, SwitchBox.class, box -> true));
+        });
+        assertEquals("3", scenario.get().run().getFirst().repeat());
+        assertEquals("1", scenario.get().run().getFirst().allow());
+        assertEquals("Repeat 3 times at the same time", ScenarioSentences.block(scenario.get().run().getFirst()).title());
+        assertEquals("At the same time", ScenarioSentences.block(scenario.get().run().getFirst().withRepeat("1")).title());
+    }
+
+    @Test
     void theStepThatDecidesIsSuggestedAndKept() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             FlowDefinition flow = new FlowDefinition("f", "Flow", "", true, List.of(step("a", "Submit"), step("b", "Track")), dev.nquangit.corestra.flow.FlowRuleSet.empty(), null, null);

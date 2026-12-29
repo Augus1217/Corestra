@@ -386,7 +386,8 @@ final class LibraryPage extends JPanel {
         options.add(option("New function…", "Declare one more function this scenario needs", forms::addFunction).inGroup("Call a function"));
         options.add(option("Repeat", "Run steps several times, one after another", () -> addBlock(Scenario.Block.repeat("10", List.of()), at)).inGroup("Around other steps"));
         options.add(option("Repeat at the same time", "Release one call many times at once", () -> addBlock(Scenario.Block.repeat("10", List.of()).withTogether(true), at)).inGroup("Around other steps"));
-        options.add(option("For each value", "One case per value, such as amounts just past a rounding edge", () -> addBlock(Scenario.Block.vary("value", "1, 2", List.of()), at)).inGroup("Around other steps"));
+        options.add(option("Different calls at the same time", "Release several calls together, such as two ways to spend one balance", () -> addBlock(Scenario.Block.repeat("1", List.of()).withTogether(true), at)).inGroup("Around other steps"));
+        options.add(option("For each value", "One case per value: your own list, or a ready set of broken numbers, ids and texts", () -> addBlock(Scenario.Block.vary("value", "1, 2", List.of()), at)).inGroup("Around other steps"));
         options.add(option("Every order", "One case per sequence of the steps inside, to find a loop that pays", () -> addBlock(Scenario.Block.orders("3", List.of()), at)).inGroup("Around other steps"));
         for (Scenario.Fn fn : scenario.functions())
             options.add(option("Change the flow of " + fn.name(), "Skip, repeat, swap… its steps, one case per change", () -> addBlock(Scenario.Block

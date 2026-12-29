@@ -63,6 +63,7 @@ Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **
 | **Swap people** | Gửi từng request có chứa id, hoặc giá trị của bước trước, dưới tên người kia. Cần có user thứ hai trong Authentication |
 | **Used value again** | Mã, token hoặc id chỉ được dùng một lần mà dùng lại được, hoặc giá trị của lần chạy này đi cùng giá trị của lần khác |
 | **Same request at once** | Giới hạn được kiểm tra quá muộn: gửi request thay đổi dữ liệu cuối cùng nhiều lần cùng lúc (mặc định 10, tối đa 30) |
+| **Broken values** | Gửi id hỏng, số lạ và sai kiểu JSON vào một field; server phải từ chối tất cả. Field được phép rỗng hoặc `null` thì bỏ giá trị đó khỏi danh sách |
 | **Odd amounts** | Số tiền âm, rất nhỏ, rất lớn, `null`, dạng mũ, rỗng |
 | **Currency rounding** | Làm tròn khi đổi tiền: lặp lại nhiều lần có sinh ra tiền không |
 | **Find a loop that pays** | Thứ tự thao tác làm số dư tăng lên |
@@ -98,11 +99,28 @@ Session mới không chắc giống session cũ: nó chưa đi qua các bước 
 | --- | --- |
 | **Call a function** | Gọi dưới tên bạn hoặc người kia; có thể đặt **Must be refused** hoặc **At most…** lần được chấp nhận |
 | **Repeat** / **Repeat at the same time** | Gọi lần lượt (tối đa 200) hoặc cùng lúc (tối đa 30) |
-| **For each value** | Mỗi giá trị một case: danh sách, khoảng `1000..1400 step 25`, hoặc `rounding(1000, 25200, 0.01)` |
+| **Different calls at the same time** | Nhiều lệnh *khác nhau* đi cùng lúc, ví dụ rút tiền và chuyển tiền trên cùng một số dư; mỗi lệnh có người gửi và giá trị riêng. Ghi **At most…** bao nhiêu lệnh được chấp nhận, hoặc thêm một điều phải đúng về giá trị: hai request khác nhau cùng được nhận chưa chắc đã sai |
+| **For each value** | Mỗi giá trị một case: danh sách, khoảng `1000..1400 step 25`, `rounding(1000, 25200, 0.01)`, hoặc bộ có sẵn. Xem [Bộ giá trị](#bộ-giá-trị) |
 | **Every order** | Mỗi thứ tự của các bước bên trong một case, dài tối đa 6 |
 | **Change the flow of …** | Mỗi thay đổi một case: **Skip**, **Repeat**, **Again later**, **Swap**, **Borrow** (dùng giá trị của lần chạy khác), **Other person** |
 
 Corestra không tính toán: `{{amount}} + 1` được gửi đúng như chữ đó. Dưới ô nhập có dòng nhắc, và ô cần một con số thì báo lỗi. Hãy tạo một input chứa sẵn kết quả.
+
+### Bộ giá trị
+
+Danh sách nằm ngay trong file scenario, nên đi theo scenario khi bạn chia sẻ. Ngăn cách bằng dấu phẩy hoặc xuống dòng. **Insert ▾** chèn bộ có sẵn (**Broken numbers**, **Broken ids**, **Odd texts**, **Broken dates**, **Other JSON types**) thành chữ để bạn sửa. Dòng dưới ô đếm số giá trị, hoặc nói vì sao danh sách không đọc được.
+
+| Viết | Được gửi |
+| --- | --- |
+| `null`, `true`, `[]`, `{"a": 1}` | Trong body JSON: đúng kiểu đó. Trong form, URL, header: là chữ |
+| `"null"`, `"5"` | Luôn là chữ, kể cả khi field đang chứa số |
+| `5`, `1e999` | Số nếu field đang chứa số, chữ nếu field đang chứa chữ |
+| `NaN`, `Infinity` | Chữ: JSON không có hai số này |
+| `""` | Chữ rỗng |
+| `"1,000"`, `'nói "hi"'` | Một giá trị có dấu phẩy hoặc ngoặc kép |
+| `long(5000)` | Chữ dài 5.000 ký tự |
+
+Server trả `500` cho một giá trị đang thử thì case là **Check** (server không xử lý được giá trị đó), không phải **No verdict**. `502`, `503`, `504` vẫn là không rõ. Tối đa 1.000 giá trị một danh sách; dò số lượng lớn hơn từ file là việc của Intruder.
 
 **Skip** một bước cho ra giá trị thì có thêm case: các request sau được gửi không có field đó, và gửi với field rỗng.
 

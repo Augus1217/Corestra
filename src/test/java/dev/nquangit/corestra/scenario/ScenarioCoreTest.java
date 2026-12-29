@@ -37,6 +37,16 @@ class ScenarioCoreTest {
         assertEquals(List.of(""), ScenarioPlanner.values("\"\"", Map.of()));
     }
 
+    @Test void quotesBracketsAndLinesKeepAValueWhole() {
+        assertEquals(List.of("1,000", "say \"hi\"", "O'Brien", "[1, 2]", "{\"a\": 1, \"b\": 2}", "../1", "x"), ScenarioPlanner.values("\"1,000\", 'say \"hi\"', O'Brien, [1, 2], {\"a\": 1, \"b\": 2},\n../1\nx", Map.of()));
+        assertEquals(List.of("A".repeat(300)), ScenarioPlanner.values("long(300)", Map.of()));
+        assertEquals(List.of(true, false), ScenarioPlanner.items("\"null\", null", Map.of()).stream().map(ScenarioPlanner.Item::text).toList());
+        for (String bad : List.of("\"open, 1", "a(b, 1", "long(0)", "long(9999999)")) assertThrows(IllegalArgumentException.class, () -> ScenarioPlanner.values(bad, Map.of()), bad);
+        assertEquals("2 values", ScenarioPlanner.valuesHint("1, 2"));
+        assertEquals("", ScenarioPlanner.valuesHint("1..{{most}}"));
+        assertTrue(ScenarioPlanner.valuesHint("\"open").contains("quote"));
+    }
+
     @Test void parsesHumanNumbers() {
         assertEquals(new BigDecimal("1234.56"), ScenarioRunner.number("USD 1,234.56"));
         assertEquals(new BigDecimal("1234.56"), ScenarioRunner.number("EUR 1,234.56"));
@@ -97,7 +107,13 @@ class ScenarioCoreTest {
         Scenario badTogether = new Scenario("scenario", 1, "same", "Same", "", List.of(a), List.of(),
                 List.of(Scenario.Block.repeat("31", List.of(Scenario.Block.call("a", null, Map.of()),
                         Scenario.Block.call("a", null, Map.of()))).withTogether(true)), List.of(rule));
-        assertTrue(ScenarioPlanner.problems(badTogether).contains("At the same time needs exactly one function call"));
+        assertTrue(ScenarioPlanner.problems(badTogether).contains("At the same time allows at most 30 calls"));
+        Scenario mixed = badTogether.withRun(List.of(badTogether.run().getFirst().withRepeat("1")));
+        assertEquals(List.of(), ScenarioPlanner.problems(mixed));
+        assertTrue(ScenarioPlanner.problems(mixed.withRules(List.of())).stream().anyMatch(line -> line.contains("say how many of them may be accepted")));
+        assertEquals(List.of(), ScenarioPlanner.problems(mixed.withRules(List.of()).withRun(List.of(mixed.run().getFirst().withAllow("1")))));
+        assertNull(mixed.run().getFirst().withAllow("1").withTogether(false).allow());
+        assertTrue(ScenarioPlanner.problems(mixed.withRun(List.of(Scenario.Block.repeat("1", List.of()).withTogether(true)))).stream().anyMatch(line -> line.contains("needs function calls inside")));
         assertTrue(ScenarioPlanner.problems(badTogether).contains("At the same time allows at most 30 calls"));
 
         Scenario validOrders = new Scenario("scenario", 1, "orders", "Orders", "", List.of(a, b),

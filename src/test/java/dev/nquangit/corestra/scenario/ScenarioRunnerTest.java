@@ -27,7 +27,7 @@ class ScenarioRunnerTest {
     }
 
     @Test void bundledTemplatesReadAndValidate() throws Exception {
-        for (String name : List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "currency-rounding.yaml",
+        for (String name : List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "broken-values.yaml", "currency-rounding.yaml",
                 "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml")) {
             try (InputStream in = getClass().getResourceAsStream("/scenarios/" + name)) {
                 assertNotNull(in, name);
@@ -368,6 +368,30 @@ class ScenarioRunnerTest {
         var first = results.getFirst();
         assertTrue(first.sent().get(first.focus()).step().endsWith("Transfer"), "the transfer is shown, not the balance read: " + first);
         assertEquals(1, first.values().size(), "two rules on one value show it once");
+    }
+
+    /** What each value of a list is written as, where the captured field holds a number and where it holds a text. */
+    @Test void brokenValuesKeepTheTypeTheyAreWrittenWith() throws Exception {
+        Scenario scenario = bundled("broken-values.yaml").withRun(List.of(Scenario.Block.vary("value", "null, \"null\", 5, \"5\", 1e999, NaN, [1], {\"a\": 1}, true, \"\"", List.of(Scenario.Block.call("send", null, Map.of("value", "{{value}}")).withAllow("0")))));
+        for (boolean number : List.of(true, false)) {
+            FlowDefinition source = flow("send", "Send"); FlowStep old = source.steps().getFirst(); var sent = old.requestTemplate();
+            FlowStep step = old.withRequestTemplate(sent.with(sent.method(), sent.scheme(), sent.host(), sent.port(), sent.pathAndQuery(), List.of("Content-Type: application/json"), number ? "{\"v\":1}" : "{\"v\":\"x\"}"));
+            FlowDefinition send = new FlowDefinition(source.id(), source.name(), "", true, List.of(step), source.rules(), null, null);
+            ProjectFunction function = new ProjectFunction("send", "Send", send.id(), Map.of("value", new ProjectFunction.Slot(step.id(), "REQUEST_JSON_PATH", "v")), Map.of());
+            List<String> bodies = new ArrayList<>();
+            FlowCaller caller = (flow, profile, variables) -> {
+                var rule = flow.steps().getFirst().injectRules().getLast();
+                String value = rule.valueSourceType() == dev.nquangit.corestra.flow.rule.InjectRule.ValueSourceType.STATIC ? rule.staticValue() : variables.get(rule.valueSourceKey());
+                bodies.add(new dev.nquangit.corestra.http.inject.JsonBodyInjector().inject(flow.steps().getFirst().requestTemplate().body(), "v", value, rule.writeStrategy(),
+                        dev.nquangit.corestra.http.transform.JsonCast.of(rule.transformChain()).orElse(null)).body());
+                return new FlowCaller.Called(List.of(record(flow.steps().getFirst(), 400, true, ExecutionFailureType.NONE)), Map.of(), "");
+            };
+            List<ScenarioResult> results = new ArrayList<>();
+            runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(send)), caller).run(scenario, ScenarioSetup.empty().withFunctions(Map.of("send", new ScenarioSetup.Passed("send", Map.of()))), results::add, ignored -> { });
+            assertEquals(List.of("value = null", "value = \"null\"", "value = 5"), results.stream().limit(3).map(ScenarioResult::label).toList());
+            assertEquals(number ? List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":5}", "{\"v\":\"5\"}", "{\"v\":1E+999}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\":1}}", "{\"v\":true}", "{\"v\":\"\"}")
+                    : List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":\"5\"}", "{\"v\":\"5\"}", "{\"v\":\"1e999\"}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\":1}}", "{\"v\":true}", "{\"v\":\"\"}"), bodies);
+        }
     }
 
     @Test void anEmptyValueIsSentNotTakenForAMissingOne() throws Exception {
