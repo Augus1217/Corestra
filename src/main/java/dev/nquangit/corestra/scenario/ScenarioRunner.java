@@ -194,7 +194,7 @@ public final class ScenarioRunner {
     }
 
     private static ScenarioResult with(ScenarioResult row, ScenarioResult.Verdict verdict, List<String> reasons) {
-        return new ScenarioResult(row.number(), row.label(), row.cell(), verdict, reasons, row.values(), row.sent(), row.focus());
+        return row.judged(verdict, reasons);
     }
 
     static final String MIDDLE = " in the middle of this case";
@@ -423,8 +423,8 @@ public final class ScenarioRunner {
         // A 500 to a value is a finding, but while nothing of the server has worked in this run it may as well be broken.
         boolean blind = !state.through() && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && before.values.isEmpty() && judged.verdict() == ScenarioResult.Verdict.CHECK);
         var sent = run.memory.keep(state.sent, judged.verdict() != ScenarioResult.Verdict.OK);
-        ScenarioResult result = new ScenarioResult(run.cases + 1, label, variant.cell, judged.verdict(), judged.reasons(), judged.values(), sent, Math.max(0, state.focus));
-        if (run.quiet.containsKey(label) && result.verdict() == ScenarioResult.Verdict.OK) run.quietRows.computeIfAbsent(label, any -> new ArrayList<>()).add(result);
+        ScenarioResult result = new ScenarioResult(run.cases + 1, label, variant.cell, judged.verdict(), judged.reasons(), judged.values(), sent, Math.max(0, state.focus), judged.findings(), judged.open());
+        if (run.quiet.containsKey(label) && result.verdict() != ScenarioResult.Verdict.NO_ANSWER) run.quietRows.computeIfAbsent(label, any -> new ArrayList<>()).add(result);
         return new CaseOutcome(result,
                 judged.measures(), judged.unchangedFailure(), blind, normal ? normalSteps(state) : Map.of(), whole(state) && judged.unchangedFailure() == null,
                 refusal, state.calls.stream().map(Call::key).collect(java.util.stream.Collectors.toSet()),
@@ -1527,7 +1527,7 @@ public final class ScenarioRunner {
         BigDecimal limit(Scenario.Rule rule, String text, Map<String, String> context) { return ScenarioRunner.number(text, dotsOf(rule, context)); }
         /** Cases that were accepted and moved nothing, and when (nanoTime), while their change may still come. */
         final Map<String, Long> quiet = new LinkedHashMap<>();
-        /** Those of them that were OK. */
+        /** Those of them that got a verdict. */
         final Map<String, List<ScenarioResult>> quietRows = new HashMap<>();
         void movedAfterQuiet() {
             warnings.add("The values moved after " + quiet() + " had been judged, so that row may be wrong. The server may work with a delay: raise the wait under Limits and test again");
@@ -1537,7 +1537,9 @@ public final class ScenarioRunner {
         void doubtQuiet() {
             quiet.keySet().stream().map(quietRows::remove).filter(java.util.Objects::nonNull).flatMap(List::stream).forEach(row -> {
                 unconfirmed.remove(row);
-                List<String> reasons = new ArrayList<>(row.reasons()); reasons.addFirst("The values moved after this case had been judged, so it may have done that. Raise the wait under Limits and test again");
+                String late = "The values moved after this case had been judged, so it may have done that. Raise the wait under Limits and test again";
+                if (row.verdict() != ScenarioResult.Verdict.OK) { results.accept(row.withOpen(late)); return; } // the finding stands; when the user allows it, this is still open
+                List<String> reasons = new ArrayList<>(row.reasons()); reasons.addFirst(late);
                 results.accept(with(row, ScenarioResult.Verdict.NO_ANSWER, reasons));
             });
         }

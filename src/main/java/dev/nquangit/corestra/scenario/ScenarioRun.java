@@ -64,7 +64,7 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
             if (finished != null && (finished || row.verdict() == ScenarioResult.Verdict.NO_ANSWER)) continue;
             List<String> reasons = new ArrayList<>(row.reasons());
             if (!earlier(row)) reasons.add((finished == null ? EARLIER : UNFINISHED) + when);
-            all.add(new ScenarioResult(++number, row.label(), row.cell(), row.verdict(), reasons, row.values(), row.sent(), row.focus()));
+            all.add(row.judged(row.verdict(), reasons).named(++number, row.label()));
         }
         return new ScenarioRun(at, summary, all, before, used);
     }
@@ -107,8 +107,8 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
             if (ok && (listed += row.sent().size()) > STORED_OK_REQUESTS) {
                 List<String> reasons = new ArrayList<>(row.reasons());
                 reasons.add("Its requests were not stored with the project, to save space");
-                out[i] = new ScenarioResult(row.number(), row.label(), row.cell(), verdict, reasons, row.values(), List.of(), 0);
-            } else out[i] = with(row, row.sent().stream().map(sent -> {
+                out[i] = row.judged(verdict, reasons).withSent(List.of());
+            } else out[i] = row.withSent(row.sent().stream().map(sent -> {
                 long size = sent.request().length() + (long) sent.response().length();
                 if (ok || size > left[0]) return bare(sent);
                 left[0] -= size;
@@ -118,12 +118,11 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
         return new ScenarioRun(at, summary, List.of(out), before, used);
     }
 
-    public ScenarioRun withoutTexts() { return new ScenarioRun(at, summary, rows.stream().map(row -> with(row, row.sent().stream().map(ScenarioRun::bare).toList())).toList(), before, used); }
+    public ScenarioRun withoutTexts() { return new ScenarioRun(at, summary, rows.stream().map(row -> row.withSent(row.sent().stream().map(ScenarioRun::bare).toList())).toList(), before, used); }
 
     public long textSize() { return rows.stream().flatMap(row -> row.sent().stream()).mapToLong(sent -> sent.request().length() + (long) sent.response().length()).sum(); }
 
     private static ScenarioResult.Sent bare(ScenarioResult.Sent sent) {
         return sent.request().isEmpty() && sent.response().isEmpty() ? sent : sent.bare();
     }
-    private static ScenarioResult with(ScenarioResult row, List<ScenarioResult.Sent> sent) { return new ScenarioResult(row.number(), row.label(), row.cell(), row.verdict(), row.reasons(), row.values(), sent, row.focus()); }
 }

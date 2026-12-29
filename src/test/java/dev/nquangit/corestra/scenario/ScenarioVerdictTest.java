@@ -128,6 +128,63 @@ class ScenarioVerdictTest {
         is(PROVEN, "Skip 2 Approve", "You said this must be refused");
     }
 
+    /** What the user sees of a case, after allowing what it found in {@code seen}. */
+    private ScenarioResult allowed(String label, ScenarioResult seen) { return Allowed.judged(row(label), List.of(Allowed.of(seen, "staff may do that"))); }
+
+    @Test void anAllowedFindingIsOkUntilTheCaseFindsSomethingElse() {
+        bank(); int[] price = {10};
+        Scenario scenario = scenario(change(Scenario.Change.SKIP), money(Scenario.Compare.AT_MOST, "normal"));
+        Server server = (step, who, values) -> { if (step.equals("Order")) values.put("id", "" + rows.size()); if (step.equals("Submit")) money[0] -= price[0]; return 200; };
+        run(scenario, setup(scenario), server);
+        ScenarioResult seen = row("Skip 2 Approve");
+        assertEquals(CHECK, seen.verdict());
+        rows.clear(); run(scenario, setup(scenario), server);
+        ScenarioResult again = allowed("Skip 2 Approve", seen);
+        assertEquals(OK, again.verdict(), again.toString());
+        assertEquals("Allowed by you: staff may do that", again.reasons().getFirst());
+        assertTrue(again.reasons().contains(row("Skip 2 Approve").reasons().getFirst()), "what it found is still said");
+        assertEquals(CHECK, allowed("Skip 1 Order, send no id", seen).verdict(), "another case");
+
+        rows.clear(); price[0] = 90; run(scenario, setup(scenario), server); // the same answer, but another amount
+        ScenarioResult other = allowed("Skip 2 Approve", seen);
+        assertEquals(CHECK, other.verdict());
+        assertTrue(other.reasons().getFirst().startsWith("You allowed “The flow went through"), other.toString());
+        assertTrue(Allowed.differs(row("Skip 2 Approve"), List.of(Allowed.of(seen, ""))));
+    }
+
+    @Test void allowingACheckAllowsNoBrokenRuleButTheOtherWayRound() {
+        ScenarioResult check = new ScenarioResult(1, "A", "", CHECK, List.of("a went through"), List.of(), List.of(), 0, List.of("a went through"), "");
+        ScenarioResult broken = new ScenarioResult(1, "A", "", PROVEN, List.of("a went through"), List.of(), List.of(), 0, List.of(Allowed.BROKEN + "a went through"), "");
+        assertEquals(PROVEN, Allowed.judged(broken, List.of(Allowed.of(check, ""))).verdict());
+        assertEquals(OK, Allowed.judged(check, List.of(Allowed.of(broken, ""))).verdict());
+        assertEquals("Allowed by you", Allowed.judged(check, List.of(Allowed.of(broken, " "))).reasons().getFirst());
+    }
+
+    @Test void anAllowedFindingNeverHidesThatSomethingIsOpenOrMissing() {
+        ScenarioResult seen = new ScenarioResult(1, "A", "", CHECK, List.of("a went through"), List.of(), List.of(), 0, List.of("a went through"), "");
+        List<Allowed> all = List.of(Allowed.of(seen, ""));
+        ScenarioResult open = Allowed.judged(seen.withOpen("The balance could not be read"), all);
+        assertEquals(NO_ANSWER, open.verdict());
+        assertTrue(open.reasons().getFirst().endsWith("The balance could not be read"), open.toString());
+        ScenarioResult none = new ScenarioResult(1, "A", "", NO_ANSWER, List.of("no answer"), List.of(), List.of(), 0);
+        assertSame(none, Allowed.judged(none, all));
+        ScenarioResult cut = new ScenarioResult(1, "A", "", PROVEN, List.of("Stopped in the middle"), List.of(), List.of(), 0);
+        assertFalse(Allowed.possible(cut));
+        assertEquals(PROVEN, Allowed.judged(cut, all).verdict());
+    }
+
+    @Test void theSameRaceIsTheSameFindingWhateverTheCount() {
+        flow("pay", step("Submit", "POST"));
+        Scenario scenario = scenario(List.of(together("4", call("pay").getFirst()).withAllow("1")));
+        int[] most = {2}, taken = {0};
+        Server server = (step, who, values) -> { if (!step.equals("Submit")) return 200; values.put("id", "" + taken[0]); return ++taken[0] <= most[0] ? 200 : 409; };
+        run(scenario, setup(scenario), server);
+        ScenarioResult seen = rows.getFirst(); assertEquals(CHECK, seen.verdict(), seen.toString());
+        rows.clear(); taken[0] = 0; most[0] = 3; run(scenario, setup(scenario), server);
+        assertNotEquals(seen.reasons(), rows.getFirst().reasons());
+        assertEquals(OK, Allowed.judged(rows.getFirst(), List.of(Allowed.of(seen, ""))).verdict(), seen.findings() + " / " + rows.getFirst().findings());
+    }
+
     @Test void aSkippedReadIsHarmless() {
         flow("pay", step("View", "GET"), step("Submit", "POST"));
         Scenario scenario = scenario(change(Scenario.Change.SKIP), money(Scenario.Compare.AT_MOST, "normal"));
@@ -466,6 +523,10 @@ class ScenarioVerdictTest {
         ScenarioSetup setup = ScenarioSetup.empty().withPeople("alice", "bob").withMustRefuse(List.of("BORROW:authorize"));
         assertEquals(setup, json.readValue(json.writeValueAsString(setup), ScenarioSetup.class));
         assertEquals(List.of(), json.readValue("{\"me\":\"alice\"}", ScenarioSetup.class).mustRefuse(), "a project saved before");
+        assertEquals(List.of(), json.readValue("{\"me\":\"alice\"}", ScenarioSetup.class).allowed(), "a project saved before");
+        assertFalse(json.writeValueAsString(setup).contains("allowed"), "nothing is written while nothing is allowed");
+        ScenarioSetup allows = setup.withAllowed(List.of(new Allowed("SKIP:a", List.of("x"), "x went through", "fine")));
+        assertEquals(allows, json.readValue(json.writeValueAsString(allows), ScenarioSetup.class));
     }
 
     @Test void anAnswerRuleDecidesWhatA200Means() {

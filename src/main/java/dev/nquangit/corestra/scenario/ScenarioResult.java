@@ -1,5 +1,7 @@
 package dev.nquangit.corestra.scenario;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.util.List;
 
 /**
@@ -11,10 +13,22 @@ import java.util.List;
  * @param reasons one plain sentence per broken rule, or why there is no answer
  * @param focus   index in {@code sent} of the request to read first: the changed step, else the first one that is not a value read
  * @param values  values read, e.g. "balance.balance of me: 100 → 90"
+ * @param findings what was found, in words that stay the same from run to run ({@link Allowed}); empty = nothing, or not known (cut short, or an older run)
+ * @param open    why there would be no verdict without the findings; blank = nothing is open
  */
-public record ScenarioResult(int number, String label, String cell, Verdict verdict, List<String> reasons,
-                             List<Value> values, List<Sent> sent, int focus) {
-    public ScenarioResult { reasons = List.copyOf(reasons); values = List.copyOf(values); sent = List.copyOf(sent); }
+public record ScenarioResult(int number, String label, String cell, Verdict verdict, List<String> reasons, List<Value> values, List<Sent> sent, int focus,
+                             @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> findings, @JsonInclude(JsonInclude.Include.NON_EMPTY) String open) {
+    public ScenarioResult {
+        reasons = List.copyOf(reasons); values = List.copyOf(values); sent = List.copyOf(sent);
+        findings = findings == null ? List.of() : List.copyOf(findings); open = open == null ? "" : open;
+    }
+    public ScenarioResult(int number, String label, String cell, Verdict verdict, List<String> reasons, List<Value> values, List<Sent> sent, int focus) {
+        this(number, label, cell, verdict, reasons, values, sent, focus, List.of(), "");
+    }
+    public ScenarioResult named(int number, String label) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open); }
+    ScenarioResult judged(Verdict verdict, List<String> reasons) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open); }
+    ScenarioResult withSent(List<Sent> sent) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, sent.isEmpty() ? 0 : focus, findings, open); }
+    ScenarioResult withOpen(String open) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open); }
 
     /** PROVEN = a rule was broken; CHECK = accepted where a person has to say whether that is right; NO_ANSWER = could not run, read or tell. */
     public enum Verdict {

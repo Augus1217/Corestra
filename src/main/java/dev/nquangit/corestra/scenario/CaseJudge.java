@@ -35,14 +35,30 @@ final class CaseJudge {
     private final CaseState state;
     private final Readings before, after;
     /** One plain sentence each: broken rules, what a person has to decide, why nothing can be concluded, what was as it should be. */
-    private final List<String> proofs = new ArrayList<>(), checks = new ArrayList<>(), unknown = new ArrayList<>(), held = new ArrayList<>();
+    private final List<String> proofs = new Findings(Allowed.BROKEN), checks = new Findings(""), unknown = new ArrayList<>(), held = new ArrayList<>();
     private final List<ScenarioResult.Value> shown = new ArrayList<>();
     private final Map<Integer, BigDecimal> measures = new HashMap<>();
+
+    /** What was found, in words that stay the same when only a count, an id or a time differs from run to run. */
+    private final LinkedHashSet<String> findings = new LinkedHashSet<>();
+    /** What the next finding is about, where its sentence says more than that; null = the sentence itself. */
+    private String about;
+
+    private final class Findings extends ArrayList<String> {
+        private final String kind;
+        private Findings(String kind) { this.kind = kind; }
+        @Override public boolean add(String text) { findings.add(kind + (about == null ? text : about).replaceAll(" · at once \\d+/\\d+", "")); return super.add(text); }
+    }
+
+    private void about(String what, Runnable finding) {
+        String outer = about; about = what;
+        try { finding.run(); } finally { about = outer; }
+    }
 
     private CaseJudge(CaseState state, Readings before, Readings after) { this.run = state.run; this.state = state; this.before = before; this.after = after; }
 
     /** @param measures what each rule measured, by its position; @param unchangedFailure why the normal run cannot be compared with, else null */
-    record Judged(ScenarioResult.Verdict verdict, List<String> reasons, List<ScenarioResult.Value> values, Map<Integer, BigDecimal> measures, String unchangedFailure) { }
+    record Judged(ScenarioResult.Verdict verdict, List<String> reasons, List<ScenarioResult.Value> values, Map<Integer, BigDecimal> measures, String unchangedFailure, List<String> findings, String open) { }
 
     static Judged judge(CaseState state, Readings before, Readings after, boolean normal) {
         CaseJudge judge = new CaseJudge(state, before, after);
@@ -57,7 +73,23 @@ final class CaseJudge {
         reasons.addAll(judge.checks); reasons.addAll(judge.unknown);
         if (verdict == ScenarioResult.Verdict.OK) reasons.addAll(normal ? List.of("The unchanged flow works; the other cases are compared with it") : judge.held);
         reasons.addAll(state.notes);
-        return new Judged(verdict, List.copyOf(reasons), List.copyOf(new LinkedHashSet<>(judge.shown)), judge.measures, unchanged);
+        if (!judge.findings.isEmpty()) judge.whatMoved();
+        return new Judged(verdict, List.copyOf(reasons), List.copyOf(new LinkedHashSet<>(judge.shown)), judge.measures, unchanged, List.copyOf(judge.findings), judge.unknown.isEmpty() ? "" : judge.unknown.getFirst());
+    }
+
+    /** What the values did in a case with a finding: the same answer that moves another amount is not the same finding. */
+    private void whatMoved() {
+        for (Scenario.Rule rule : run.scenario.rules()) {
+            if (rule.refuse() != null || run.restless.stream().anyMatch(key -> rule.value().stream().anyMatch(term -> key.reads(rule, term)))) continue;
+            String label = valueLabel(rule, state.context);
+            if (rule.must().text()) {
+                String from = ScenarioRunner.value(before, rule, rule.value().getFirst(), state.context), to = ScenarioRunner.value(after, rule, rule.value().getFirst(), state.context);
+                if (to != null && !to.equals(from)) findings.add(Allowed.MOVED + label + " to “" + to.strip() + "”");
+                continue;
+            }
+            BigDecimal from = sum(run, rule, before, state.context, new ArrayList<>()), to = sum(run, rule, after, state.context, new ArrayList<>());
+            if (from != null && to != null && from.compareTo(to) != 0) findings.add(Allowed.MOVED + label + " by " + plain(to.subtract(from)));
+        }
     }
 
     // --- the unchanged flow -------------------------------------------------------------------------------------------
@@ -122,7 +154,9 @@ final class CaseJudge {
     }
 
     /** What an accepted request proves; only a hint when another step may be the one that decides, and nothing about a session that was replaced meanwhile. */
-    private void proved(Call call, String text) {
+    private void proved(Call call, String text) { about(about == null ? text : about, () -> proof(call, text)); }
+
+    private void proof(Call call, String text) {
         String doubt = doubt(state, call);
         if (doubt == null) proofs.add(text);
         else if (state.afterSignIn.contains(call.at())) unknown.add(text + doubt);
@@ -343,8 +377,15 @@ final class CaseJudge {
             }
             String count = accepted.size() + " of " + calls.size() + (calls.size() == 1 ? " call " : " calls ") + what + (accepted.size() == 1 ? " was" : " were") + " accepted, at most " + most + " may be";
             if (accepted.isEmpty() && calls.size() > 1) { if (calls.stream().allMatch(call -> call.decision().is(REFUSED))) unknown.add("All " + calls.size() + " calls were refused, so nothing shows whether more than " + most + " could be. Check that the flow still works on its own, e.g. that nothing in it is used up"); }
-            else if (accepted.size() <= most) held.add(count); else checks.add(count + (accepted.stream().map(Call::name).distinct().count() > 1 ? ": " + String.join(", ", accepted.stream().map(call -> call.label().replaceFirst(" · at once .*", "")).toList()) : ids(accepted)));
+            else if (accepted.size() <= most) held.add(count); else {
+                String ids = ids(accepted);
+                about("more than " + most + " of the calls " + what + " accepted (" + callers(accepted) + ")" + (ids.isEmpty() ? "" : ids.startsWith("; all") ? ", all with one id" : ", each with its own id"), () ->
+                        checks.add(count + (accepted.stream().map(Call::name).distinct().count() > 1 ? ": " + String.join(", ", accepted.stream().map(call -> call.label().replaceFirst(" · at once .*", "")).toList()) : ids)));
+            }
     }
+
+    /** Which calls they are, without how often each was made. */
+    private static String callers(List<Call> calls) { return calls.stream().map(call -> call.name() + (call.who() == Scenario.Who.OTHER ? " as other" : "")).distinct().sorted().collect(java.util.stream.Collectors.joining(", ")); }
 
     private static String acceptedAnyway(Call call) { return call.label() + (call.who() == Scenario.Who.OTHER ? " as other" : "") + " was accepted (" + call.decision().shown() + "), and it must be refused"; }
 
@@ -400,7 +441,9 @@ final class CaseJudge {
         else held.add(finding);
     }
 
-    private void broken(Scenario.Rule rule, String finding) {
+    private void broken(Scenario.Rule rule, String finding) { about(finding, () -> breaks(rule, finding)); }
+
+    private void breaks(Scenario.Rule rule, String finding) {
         if (run.restless.stream().anyMatch(key -> rule.value().stream().anyMatch(term -> key.reads(rule, term)))) { unknown.add(finding + ". This value also changed while nothing was sent, so the case proves nothing"); return; }
         boolean moved = before.values().keySet().stream().filter(key -> rule.value().stream().anyMatch(term -> key.reads(rule, term))).anyMatch(key -> other(run, key, before.values().get(key), after.values().get(key)));
         state.standing |= !moved;
@@ -446,8 +489,9 @@ final class CaseJudge {
 
     private void otherAccepted(Call call) {
         var mine = run.normalSteps.get(base(call.at().record().stepId()));
-        String text = "other got " + call.decision().shown() + " on " + call.label() + "; " + comparedWithMine(mine == null ? null : mine.response(), call.at().record().receivedResponse());
-        if (mustBeRefused()) proved(call, text + ". You said this must be refused"); else checks.add(text);
+        String response = call.at().record().receivedResponse(), got = "other got " + call.decision().shown() + " on " + call.label() + "; ";
+        String text = got + comparedWithMine(mine == null ? null : mine.response(), response);
+        about(got + likeMine(mine == null ? null : mine.response(), response), () -> { if (mustBeRefused()) proved(call, text + ". You said this must be refused"); else checks.add(text); });
     }
 
     /**
@@ -565,7 +609,7 @@ final class CaseJudge {
             held.add(count + ": " + String.join(", ", burst.stream().filter(call -> call.decision().is(ACCEPTED)).map(call -> call.label().replaceFirst(" · at once .*", "")).distinct().toList()));
         } else if (accepted > 1 && proofs.isEmpty()) {
             String values = String.join("; ", moves());
-            checks.add(count + (values.isEmpty() ? "" : "; in total, " + values) + ". Safe replies and lost updates look the same here: check what each call really did, e.g. at the receiver");
+            about("more than one of the " + calls + " accepted (" + callers(burst.stream().filter(call -> call.decision().is(ACCEPTED)).toList()) + ")", () -> checks.add(count + (values.isEmpty() ? "" : "; in total, " + values) + ". Safe replies and lost updates look the same here: check what each call really did, e.g. at the receiver"));
         } else if (refused > 0 || accepted > 0) (proofs.isEmpty() ? held : state.notes).add(count + (refused > 0 ? ", " + refused + " were refused" : ""));
     }
 
@@ -666,9 +710,8 @@ final class CaseJudge {
      * a verdict: a public page looks the same to everybody, and a refusal may come as 200.
      */
     static String comparedWithMine(String mine, String theirs) {
-        if (mine == null || mine.isBlank() || theirs == null || theirs.isBlank()) return "compare the response";
-        RawHttpMessage a = RawHttpMessage.parse(mine.getBytes(StandardCharsets.UTF_8)), b = RawHttpMessage.parse(cut(theirs).getBytes(StandardCharsets.UTF_8));
-        ResponseDiff.Result diff = ResponseDiff.diff(a, b, DiffIgnoreRules.builtIn());
+        ResponseDiff.Result diff = against(mine, theirs);
+        if (diff == null) return "compare the response";
         if (diff.bodiesIdentical()) return diff.refSize() == 0 ? "the answer is empty, as mine was in the normal run" : "the answer is the same as mine in the normal run";
         if (!diff.json()) return "the answer differs from mine in the normal run (" + diff.otherSize() + " bytes, mine " + diff.refSize() + "); compare the response";
         long same = diff.count(ResponseDiff.Change.SAME), changed = diff.count(ResponseDiff.Change.CHANGED);
@@ -678,8 +721,26 @@ final class CaseJudge {
         return "the answer differs from mine in the normal run: " + (missing.isEmpty() ? "" : "without " + missing) + (missing.isEmpty() || extra.isEmpty() ? "" : ", ") + (extra.isEmpty() ? "" : "with " + extra + " added");
     }
 
+    private static ResponseDiff.Result against(String mine, String theirs) {
+        if (mine == null || mine.isBlank() || theirs == null || theirs.isBlank()) return null;
+        return ResponseDiff.diff(RawHttpMessage.parse(mine.getBytes(StandardCharsets.UTF_8)), RawHttpMessage.parse(cut(theirs).getBytes(StandardCharsets.UTF_8)), DiffIgnoreRules.builtIn());
+    }
+
+    /** {@link #comparedWithMine} for {@link Allowed}: every field that differs, without values; the size of other bodies only roughly. */
+    private static String likeMine(String mine, String theirs) {
+        ResponseDiff.Result diff = against(mine, theirs);
+        if (diff == null) return "not compared";
+        if (diff.bodiesIdentical()) return "same as mine";
+        if (!diff.json()) return "another body, about " + Math.round(10.0 * diff.otherSize() / Math.max(1, diff.refSize())) + "/10 of mine";
+        return "other values in " + fields(diff, ResponseDiff.Change.CHANGED) + ", without " + fields(diff, ResponseDiff.Change.REMOVED) + ", with " + fields(diff, ResponseDiff.Change.ADDED);
+    }
+
+    private static List<String> fields(ResponseDiff.Result diff, ResponseDiff.Change change) {
+        return diff.fields().stream().filter(field -> !field.ignored() && field.change() == change).map(field -> field.path().replaceFirst("^\\$\\.", "")).toList();
+    }
+
     private static String names(ResponseDiff.Result diff, ResponseDiff.Change change) {
-        List<String> names = diff.fields().stream().filter(field -> !field.ignored() && field.change() == change).map(field -> field.path().replaceFirst("^\\$\\.", "")).toList();
+        List<String> names = fields(diff, change);
         return names.stream().limit(3).collect(java.util.stream.Collectors.joining(", ")) + (names.size() > 3 ? " and " + (names.size() - 3) + " more" : "");
     }
 }
