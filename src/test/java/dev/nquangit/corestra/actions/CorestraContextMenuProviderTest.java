@@ -77,6 +77,14 @@ class CorestraContextMenuProviderTest {
         assertTrue(CorestraContextMenuProvider.collectRequestResponses(event).isEmpty());
     }
 
+    /** A new Repeater tab: every read of its request throws. */
+    @Test
+    void anEmptyRequestInTheEditorIsNoRequest() {
+        HttpRequest empty = proxy(HttpRequest.class, (p, m, a) -> { throw new IllegalArgumentException("fromIndex(1) > toIndex(0)"); });
+
+        assertEquals(List.of(), CorestraContextMenuProvider.collectRequestResponses(event(pair(empty), List.of())));
+    }
+
     @Test
     void takeSessionNeedsOneRequestAndSomebodyToTakeItFor() {
         InMemoryAccessRepository access = new InMemoryAccessRepository();
@@ -124,7 +132,11 @@ class CorestraContextMenuProviderTest {
     }
 
     private static HttpRequest stubRequest() {
-        return proxy(HttpRequest.class, (p, m, a) -> objectMethod(p, m.getName(), a));
+        return proxy(HttpRequest.class, (p, m, a) -> switch (m.getName()) {
+            case "method" -> "GET";
+            case "path" -> "/";
+            default -> objectMethod(p, m.getName(), a);
+        });
     }
 
     @FunctionalInterface
