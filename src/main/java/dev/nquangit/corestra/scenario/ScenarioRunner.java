@@ -385,15 +385,13 @@ public final class ScenarioRunner {
                 List.of(notReset + ". The case itself was not sent."), List.of(), run.memory.keep(state.sent, true), 0), Map.of(), normal ? notReset : null, true, Map.of(), false, Set.of(), Set.of(), null);
         if (variant.mutation != null && variant.mutation.change == Scenario.Change.BORROW) prepareBorrow(state);
         boolean untouched = run.after != null && run.after.atRequests == run.requests && run.after.success;
-        if (normal) waitForQuiet(run, label); // a late change must not become part of what every other case is compared with
+        if (normal && run.moved) waitForQuiet(run, label); // a late change must not become part of what every other case is compared with; while nothing has moved at all, no 8 s for each value
         Readings before = untouched && run.quiet.isEmpty() ? run.after : readValues(state, true);
         if (!run.quiet.isEmpty() && before.success) {
             boolean came = untouched && differ(run, run.after, before);
-            if (came) {
-                run.warnings.add("The values moved after " + run.quiet() + " had been judged, so that row may be wrong. The server may work with a delay: raise the wait under Limits and test again");
-                run.doubtQuiet();
-            }
+            if (came) run.movedAfterQuiet();
             run.quiet.values().removeIf(since -> System.nanoTime() - since >= lateMillis * 1_000_000);
+            run.quietRows.keySet().retainAll(run.quiet.keySet());
         }
         executeBlocks(run.scenario.run(), state);
         long acted = System.nanoTime();
@@ -416,6 +414,7 @@ public final class ScenarioRunner {
                 judged = CaseJudge.judge(state, before, after, normal);
             }
         }
+        if (normal && !run.quiet.isEmpty() && differ(run, before, after)) run.movedAfterQuiet(); // it was not waited for, see above
         if (normal) { run.normalBefore = before; run.normalAfter = after; run.normalContext = state.context; }
         boolean ends = run.scenario.rules().stream().anyMatch(rule -> rule.refuse() == null && !rule.changes() && !rule.must().text()); // OK even when nothing has moved yet
         if (!differ(run, before, after) && lateMillis > 0 && (run.moved || ends) && state.through() && !state.watched && !after.values.isEmpty()) run.quiet.put(label, acted);
@@ -426,7 +425,7 @@ public final class ScenarioRunner {
         boolean blind = !state.through() && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && before.values.isEmpty() && judged.verdict() == ScenarioResult.Verdict.CHECK);
         var sent = run.memory.keep(state.sent, judged.verdict() != ScenarioResult.Verdict.OK);
         ScenarioResult result = new ScenarioResult(run.cases + 1, label, variant.cell, judged.verdict(), judged.reasons(), judged.values(), sent, Math.max(0, state.focus));
-        if (run.quiet.containsKey(label) && result.verdict() == ScenarioResult.Verdict.OK) run.quietRows.put(label, result);
+        if (run.quiet.containsKey(label) && result.verdict() == ScenarioResult.Verdict.OK) run.quietRows.computeIfAbsent(label, any -> new ArrayList<>()).add(result);
         return new CaseOutcome(result,
                 judged.measures(), judged.unchangedFailure(), blind, normal ? normalSteps(state) : Map.of(), whole(state) && judged.unchangedFailure() == null,
                 refusal, state.calls.stream().map(Call::key).collect(java.util.stream.Collectors.toSet()),
@@ -1530,10 +1529,14 @@ public final class ScenarioRunner {
         /** Cases that were accepted and moved nothing although others did, and when (nanoTime), while their change may still come. */
         final Map<String, Long> quiet = new LinkedHashMap<>();
         /** Those of them that were OK. */
-        final Map<String, ScenarioResult> quietRows = new HashMap<>();
+        final Map<String, List<ScenarioResult>> quietRows = new HashMap<>();
+        void movedAfterQuiet() {
+            warnings.add("The values moved after " + quiet() + " had been judged, so that row may be wrong. The server may work with a delay: raise the wait under Limits and test again");
+            doubtQuiet();
+        }
         /** The values moved later: any of these cases may have done it, so their OK is taken back. */
         void doubtQuiet() {
-            quiet.keySet().stream().map(quietRows::remove).filter(java.util.Objects::nonNull).forEach(row -> {
+            quiet.keySet().stream().map(quietRows::remove).filter(java.util.Objects::nonNull).flatMap(List::stream).forEach(row -> {
                 unconfirmed.remove(row);
                 List<String> reasons = new ArrayList<>(row.reasons()); reasons.addFirst("The values moved after this case had been judged, so it may have done that. Raise the wait under Limits and test again");
                 results.accept(with(row, ScenarioResult.Verdict.NO_ANSWER, reasons));

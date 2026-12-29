@@ -1489,6 +1489,30 @@ class ScenarioVerdictTest {
         assertTrue(summary.warnings().stream().anyMatch(line -> line.contains("changed on its own")), summary.toString());
     }
 
+    @Test void aCaseNamedAsTheCauseOfALaterFindingIsNotOk() {
+        flow("pay", step("Submit", "POST")); late = 1500;
+        Scenario.Rule change = money(Scenario.Compare.AT_LEAST, "0");
+        Scenario.Rule end = new Scenario.Rule(change.value(), Scenario.Who.ME, null, Scenario.Measure.END, Scenario.Compare.AT_LEAST, "0", Scenario.When.ALWAYS, null);
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2, 2, 3", call("pay"))), end);
+        int[] n = {0}; long[] due = {0};
+        run(scenario, setup(scenario), (step, who, values) -> {
+            if (step.equals("Submit") && ++n[0] == 2) due[0] = System.nanoTime() + 1;
+            else if (step.equals("Submit") && n[0] == 4 && due[0] != 0) { due[0] = 0; money[0] -= 160; } // the second case books while the fourth runs
+            return 200;
+        });
+        is(CHECK, "n = 3", "An earlier case, “n = 2”");
+        assertEquals(List.of(OK, NO_ANSWER, NO_ANSWER), rows.stream().sorted(java.util.Comparator.comparing(ScenarioResult::number)).filter(row -> !row.label().equals("n = 3")).map(ScenarioResult::verdict).toList(), rows.toString());
+    }
+
+    @Test void aLateChangeInTheNextNormalRunIsSaid() {
+        flow("pay", step("Submit", "POST")); late = 1500;
+        Scenario.Rule change = money(Scenario.Compare.AT_LEAST, "0");
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2", change(Scenario.Change.REPEAT))), new Scenario.Rule(change.value(), Scenario.Who.ME, null, Scenario.Measure.END, Scenario.Compare.AT_LEAST, "0", Scenario.When.ALWAYS, null));
+        int[] n = {0};
+        var summary = run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Submit") && ++n[0] == 4) money[0] -= 10; return 200; }); // 1 normal, 2 repeated
+        assertTrue(summary.warnings().stream().anyMatch(line -> line.contains("had been judged, so that row may be wrong")), summary.toString());
+    }
+
     // --- a sign-in in the middle of a case
 
     private static Scenario.Block endsRefused(String name) { return Scenario.Block.call(name, null, Map.of()).withEndRefused(true); }

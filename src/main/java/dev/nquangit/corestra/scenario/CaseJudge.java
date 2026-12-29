@@ -410,6 +410,7 @@ final class CaseJudge {
                 .ifPresent(call -> state.notes.add(call.label() + " was taken as the step that decides, because it is the last one that changes something. If another step is, choose it in the function"));
         if (moved && !run.quiet.isEmpty()) {
             checks.add(finding + ". An earlier case, " + run.quiet() + ", was accepted without moving a value. If this server sometimes works with a delay, its change may show here: run this case again on its own");
+            run.doubtQuiet();
             return;
         }
         if (!moved && state.cutShort != null) { checks.add(finding + ". It was not watched to the end (" + state.cutShort + "), so its change may still come: run this case again"); return; }
