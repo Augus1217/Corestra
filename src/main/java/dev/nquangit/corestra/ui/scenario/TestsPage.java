@@ -71,7 +71,7 @@ import java.util.stream.Collectors;
  * who runs it, its values and what is switched off; it runs the newest scenario and never changes it.
  */
 final class TestsPage extends JPanel {
-    private enum View { PLAN, STEPS, RESULTS }
+    enum View { PLAN, STEPS, RESULTS }
     /** Characters of requests and responses kept for tests that are not open; the oldest runs lose theirs first, never their results. */
     private static final long KEPT_TEXT = 64L * 1024 * 1024;
     private static final String FOLDED_PREF = "corestra.scenarios.tests.collapsed";
@@ -109,8 +109,8 @@ final class TestsPage extends JPanel {
     private final StyledButton more = StyledButton.ghost("▸ More");
     /** The rows behind {@link #more}. */
     private final List<JComponent> rare = new ArrayList<>();
-    /** What the user chose, by page; absent = not chosen. */
-    private final Map<View, Boolean> settingsShown = new java.util.EnumMap<>(View.class);
+    /** What the user chose, by test; absent = not chosen. */
+    private final Map<String, Boolean> settingsShown = new HashMap<>();
     private boolean moreShown;
     /** Something was missing since the test was opened or run. */
     private boolean openForMissing;
@@ -801,7 +801,7 @@ final class TestsPage extends JPanel {
         setupRows.setLayout(new javax.swing.BoxLayout(setupRows, javax.swing.BoxLayout.Y_AXIS));
         rare.addAll(List.of(ScenariosPanel.row("Reset", reset), ScenariosPanel.row("Limits", limits)));
         more.addActionListener(event -> { moreShown = !moreShown; updateSettings(); });
-        settings.addActionListener(event -> { settingsShown.put(view.getSelected(), !setupRows.isVisible()); updateSettings(); });
+        settings.addActionListener(event -> { if (test != null) settingsShown.put(test.id(), !setupRows.isVisible()); updateSettings(); });
         for (JComponent line : List.of(functionRows, ScenariosPanel.row("Run as", people), inputRow, ScenariosPanel.row("", more), rare.get(0), rare.get(1))) setupRows.add(line);
         for (JButton fold : List.of(settings, more)) fold.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
         JPanel filled = new JPanel(new BorderLayout());
@@ -827,21 +827,31 @@ final class TestsPage extends JPanel {
         return group;
     }
 
-    /** Folds what is set for a test: all of it beside the results, unless something is missing; what is rarely changed everywhere. */
+    /** Folds what is set for a test: all of it once there are results, unless something is missing; what is rarely changed always. */
     private void updateSettings() {
         boolean missing = estimate != CHECKING && !estimate.problems().isEmpty();
+        if (missing && !openForMissing && test != null) settingsShown.remove(test.id()); // folded while it was complete
         openForMissing |= missing; // and stays open: the user is at work in it
         moreShown |= missing && estimate.problems().stream().anyMatch(problem -> problem.contains("before each case") || problem.startsWith("Before each case") || problem.endsWith("clear the limit"));
-        boolean shown = settingsShown.getOrDefault(view.getSelected(), view.getSelected() != View.RESULTS || openForMissing), rarely = moreShown;
-        String limits = "stops after " + setup.maxRequests() + " requests";
-        String values = scenario.inputs().stream().map(input -> input.name() + " " + setup.inputs().getOrDefault(input.name(), input.value())).collect(Collectors.joining(", "));
-        settings.setText(shown ? "▾ Settings" : "▸ Settings · " + String.join(" · ", java.util.stream.Stream.of("run as " + (setup.me().isBlank() ? "captured" : me.getSelectedItem()) + (ScenarioPlanner.usesOther(scenario) ? " ↔ " + other.getSelectedItem() : ""),
-                ChooserPopup.clip(values, 60), limits).filter(part -> !part.isBlank()).toList()));
-        more.setText(rarely ? "▾ More" : "▸ More · " + (setup.before().isBlank() ? "nothing runs before each case" : before.getSelectedItem() + " runs before each case") + " · " + limits
-                + (setup.maxDeciding() > 0 ? ", or " + setup.maxDeciding() + " that decide" : ""));
+        boolean results = test != null && (kept.containsKey(test.id()) || view.getSelected() == View.RESULTS);
+        boolean shown = settingsShown.getOrDefault(test == null ? "" : test.id(), !results || openForMissing), rarely = moreShown;
+        String limits = "stops after " + setup.maxRequests() + " requests", often = setup.maxDeciding() > 0 ? ", or " + setup.maxDeciding() + " that decide" : "";
+        settings.setText(shown ? "▾ Settings" : "▸ " + String.join(" · ", settingsInShort(limits + often)) + " · Change");
+        settings.setToolTipText(shown ? null : Tooltips.text(scenario.functions().stream().map(fn -> fn.name() + " = " + (setup.functions().get(fn.name()) == null ? "not used" : flowOf(setup.functions().get(fn.name())))).collect(Collectors.joining("\n"))));
+        more.setText(rarely ? "▾ More" : "▸ More · " + (setup.before().isBlank() ? "nothing runs before each case" : before.getSelectedItem() + " runs before each case") + " · " + limits + often);
         setupRows.setVisible(shown);
         rare.forEach(row -> row.setVisible(rarely));
     }
+
+    /** What Test would send, in one line: who, which flows, which values, and where it stops. */
+    private List<String> settingsInShort(String limits) {
+        long used = scenario.functions().stream().filter(fn -> setup.functions().containsKey(fn.name())).count();
+        String values = scenario.inputs().stream().map(input -> input.name() + " " + setup.inputs().getOrDefault(input.name(), input.value())).collect(Collectors.joining(", "));
+        return java.util.stream.Stream.of((setup.me().isBlank() ? "As captured" : me.getSelectedItem()) + (ScenarioPlanner.usesOther(scenario) ? ", other person " + other.getSelectedItem() : ""),
+                used + (used == 1 ? " function" : " functions"), ChooserPopup.clip(values, 60), setup.before().isBlank() ? "" : before.getSelectedItem() + " runs before each case", limits).filter(part -> !part.isBlank()).toList();
+    }
+
+    private String flowOf(ScenarioSetup.Passed passed) { return project.function(passed.functionId()).flatMap(function -> flows.resolve(function.flowId())).map(flows::label).orElse("deleted"); }
 
     private List<JTextField> limitFields() { return List.of(maxRequests, maxDeciding, waitMillis); }
 
@@ -1537,6 +1547,7 @@ final class TestsPage extends JPanel {
             if (!results.rows().isEmpty()) results.selectResult(ResultOrder.ordered(again).stream().findFirst().orElse(results.rows().getLast()).number()); // the worst of them
         }
         libraryChanged(); // it may have been edited meanwhile
+        updateSettings();
         status.setText(done);
         UiPalette.Tone tone = outcome(ended.judgedBy(setup.allowed())).tone();
         status.setIcon(new ScenariosPanel.ToneDot(tone == UiPalette.Tone.MUTED ? UiPalette.Tone.WARN : tone));

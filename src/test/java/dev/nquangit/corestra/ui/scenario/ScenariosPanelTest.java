@@ -541,15 +541,27 @@ class ScenariosPanelTest {
         until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
         java.util.function.Function<String, javax.swing.AbstractButton> button = text -> find(panel.testsPage, javax.swing.AbstractButton.class, each -> each.getText() != null && each.getText().startsWith(text));
         JTextField limit = find(panel.testsPage, JTextField.class, field -> "500".equals(field.getText()));
-        until(() -> button.apply("▸ Settings") != null);
+        until(() -> button.apply("▸ As captured") != null);
         SwingUtilities.invokeAndWait(() -> {
-            assertEquals("▸ Settings · run as captured ↔ Bob · stops after 500 requests", button.apply("▸ Settings").getText());
-            button.apply("▸ Settings").doClick();
+            assertEquals("▸ As captured, other person Bob · 1 function · stops after 500 requests · Change", button.apply("▸ As captured").getText());
+            assertEquals("act = Pay", button.apply("▸ As captured").getToolTipText());
+            find(panel.testsPage, dev.nquangit.corestra.ui.component.SegmentedControl.class, each -> each.values().size() == 3).setSelected(TestsPage.View.PLAN);
+            assertNotNull(button.apply("▸ As captured"), "on every page, once there is a result");
+            button.apply("▸ As captured").doClick();
             assertNotNull(button.apply("▾ Settings"));
             assertFalse(limit.getParent().getParent().getParent().isVisible());
             button.apply("▸ More").doClick();
             assertTrue(limit.getParent().getParent().getParent().isVisible());
+            panel.testsPage.open("two");
+            panel.testsPage.open("one");
+            assertNotNull(button.apply("▾ Settings"), "opened by the user before");
+            button.apply("▾ Settings").doClick();
+            assertNotNull(button.apply("▸ As captured"));
         });
+        project.functions.clear();
+        project.put("one", project.setup("one").withFunctions(Map.of()));
+        SwingUtilities.invokeAndWait(panel::projectChanged);
+        until(() -> button.apply("▾ Settings") != null); // something is missing now
         SwingUtilities.invokeAndWait(panel::close);
     }
 
