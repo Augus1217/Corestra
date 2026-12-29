@@ -946,6 +946,32 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     }
 
     /**
+     * Adds a flow made elsewhere (a case of a scenario) with one actor per person, opens it and says what is different in it.
+     *
+     * @param people Session profile ids; blank = as captured
+     */
+    public void openCase(ManualFlowImporter.Result made, List<String> people, List<String> notes) {
+        assertIdle(); if (!commitDisplayed(true)) return;
+        List<String> said = new ArrayList<>(notes);
+        List<ManualLane> actors = new ArrayList<>();
+        for (String id : people) {
+            var profile = sessions.profiles().stream().filter(each -> each.id().equals(id)).findFirst().orElse(null);
+            if (profile != null) actors.add(new ManualLane(UUID.randomUUID().toString(), profile.displayName(), profile.linkedAuthProfileId(), "", ManualRunOptions.Mode.FIXED, id, true));
+            else if (id.isBlank()) actors.add(new ManualLane(UUID.randomUUID().toString(), "As captured", "", "", ManualRunOptions.Mode.NONE, ""));
+            else said.add("The Session profile of one person was deleted, so that actor is missing here. Add another one with ＋");
+        }
+        try { ManualLane.validate(actors, sessions.bindings()); }
+        catch (IllegalArgumentException conflict) { actors.subList(1, actors.size()).clear(); said.add("Only the first person is an actor here: " + conflict.getMessage()); }
+        controller.addFlows(made.flows());
+        FlowDefinition flow = made.flows().getFirst();
+        if (!actors.isEmpty()) saveLanes(flow.id(), actors);
+        controller.setActiveFlow(flow);
+        status("Made “" + flow.name() + "”. Nothing was sent. Its values are in Variables.");
+        said.addAll(made.notices());
+        if (!said.isEmpty()) MessageDialogs.showMessageDialog(this, String.join("\n\n", said), "What is different in this flow", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    /**
      * Copies a Flowise group into a new Manual Testing group with the same name (or "(copy)" when taken) and colour.
      * Flows triggered by several members are copied once and join the group after the members. One-time snapshot.
      */

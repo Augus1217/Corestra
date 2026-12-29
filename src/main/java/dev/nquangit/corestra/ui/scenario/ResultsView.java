@@ -107,6 +107,7 @@ final class ResultsView extends JPanel {
         void noLongerAllowed(List<ScenarioResult> rows);
         /** Writes the rows on screen to a file. */
         void saveReport();
+        void openInManual(ScenarioResult row);
     }
     private final Host host;
 
@@ -408,6 +409,7 @@ final class ResultsView extends JPanel {
                 .blockedBy(() -> notAllowed().stream().allMatch(Allowed::possible) ? null : several(notAllowed().stream().filter(row -> !Allowed.possible(row)).toList(), "run this case again first", "run %d of them again first"))
                 .item("No longer allowed", () -> host.noLongerAllowed(allowed())).group(MenuGroup.EDIT)
                 .shownAs(() -> several(allowed(), "No longer allowed", "%d no longer allowed")).hiddenWhen(() -> allowed().isEmpty())
+                .item("Open in Manual Testing…", () -> host.openInManual(raw(selected()))).group(MenuGroup.RUN).blockedBy(this::onlyOne).hiddenWhen(() -> selected() == null)
                 .item("Send to Repeater", sent::sendToRepeater).group(MenuGroup.RUN).blockedBy(this::onlyOne)
                 .item("Add to Organizer", this::addToOrganizer).group(MenuGroup.RUN)
                 .item("Create Burp issue…", this::createIssue).group(MenuGroup.RUN).blockedBy(this::onlyOne).hiddenWhen(() -> selected() == null || !finding(judged(selected())))

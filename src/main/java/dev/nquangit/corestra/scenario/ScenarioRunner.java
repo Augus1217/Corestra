@@ -225,6 +225,43 @@ public final class ScenarioRunner {
         return names;
     }
 
+    /**
+     * One case as a flow that can be continued by hand; sends nothing.
+     *
+     * @throws IllegalArgumentException when the scenario cannot run or has no such case (any more)
+     */
+    public CaseFlow caseFlow(Scenario whole, ScenarioSetup setup, String row) {
+        CaseFlow.Recorder recorder = new CaseFlow.Recorder();
+        ScenarioRunner dry = new ScenarioRunner(planner.frozen(), recorder, (person, record) -> Answer.byStatus(record.responseStatusCode()), names);
+        return dry.madeFlow(whole, setup, row.startsWith(AT_END) ? row.substring(AT_END.length()) : row, recorder);
+    }
+
+    private CaseFlow madeFlow(Scenario whole, ScenarioSetup setup, String label, CaseFlow.Recorder recorder) {
+        var estimate = planner.estimate(whole, setup);
+        if (!estimate.problems().isEmpty()) throw new IllegalArgumentException(estimate.problems().getFirst());
+        Scenario scenario = ScenarioPlanner.used(whole, setup);
+        List<Vary> varies = varies(scenario.run());
+        List<Variant> variants = new ArrayList<>(); variants(scenario, setup).forEach(variants::add);
+        if (ScenarioPlanner.mutation(scenario) != null) variants.addFirst(UNCHANGED);
+        for (Map<String, String> values : combinations(varies, ScenarioPlanner.inputValues(scenario, setup))) for (Variant variant : variants) {
+            if (!caseLabel(values, varies, variant).equals(label)) continue;
+            Map<String, String> context = new LinkedHashMap<>(ScenarioPlanner.inputValues(scenario, setup)); context.putAll(values);
+            CaseState state = new CaseState(new RunState(scenario, setup, ignored -> { }, ignored -> { }, names), context, variant, label);
+            if (variant.mutation != null && (variant.mutation.change == Scenario.Change.SKIP || variant.mutation.change == Scenario.Change.BORROW)) recorder.skipped = variant.mutation.stepId;
+            List<String> left = new ArrayList<>();
+            try {
+                if (variant.mutation != null && variant.mutation.change == Scenario.Change.BORROW) prepareBorrow(state);
+                executeBlocks(scenario.run(), state);
+            } catch (RequestLimit limit) { left.add("Only the requests before the limit of the test are here: " + limit.getMessage()); }
+            if (state.answered.isEmpty()) throw new IllegalArgumentException(state.problems.isEmpty() ? "This case sends nothing" : state.problems.getFirst());
+            if (state.stop && !state.problems.isEmpty()) left.add("Not every call is here: " + state.problems.getLast());
+            for (Burst burst : state.bursts) left.add(burst.calls.size() + " calls were sent at the same time. Here they are sent one after another");
+            if (!setup.before().isBlank()) left.add(planner.projectFunction(setup.before()).map(ProjectFunction::name).orElse("A function") + " ran before the case. It is not part of this flow: run it yourself when it is needed");
+            return CaseFlow.of(scenario.name() + " · " + label, "Made from a case of a scenario test.", state.answered, recorder, planner::manual, setup, names, left);
+        }
+        throw new IllegalArgumentException("The test has no case “" + label + "” now");
+    }
+
     private Iterable<Variant> variants(Scenario scenario, ScenarioSetup setup) {
         Scenario.Block mutate = ScenarioPlanner.mutation(scenario);
         Scenario.Block orders = ScenarioPlanner.flatten(scenario.run()).stream().filter(b -> b.kind() == Scenario.Block.Kind.ORDERS).findFirst().orElse(null);

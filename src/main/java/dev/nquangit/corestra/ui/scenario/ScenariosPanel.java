@@ -67,6 +67,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     final LibraryPage libraryPage;
     private ViewRail rail;
     private Runnable openFlowise = () -> { };
+    OpenManual openManual = (flows, people, notes) -> { };
     private boolean closed;
 
     /**
@@ -133,6 +134,16 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
 
     /** Shows the tab where flows are made. */
     public void setOpenFlowise(Runnable open) { openFlowise = java.util.Objects.requireNonNull(open); }
+
+    /** Opens a new manual flow. */
+    public interface OpenManual {
+        /**
+         * @param people Session profile ids to send it as; blank = as captured
+         * @param notes  what the user has to know about it
+         */
+        void open(dev.nquangit.corestra.manual.ManualFlowImporter.Result flows, List<String> people, List<String> notes);
+    }
+    public void setOpenManual(OpenManual open) { openManual = java.util.Objects.requireNonNull(open); }
 
     /** The tests that stop working without this flow, as one line; empty = none. */
     public List<String> testsOfFlow(String flowId) { return testsPage.testsOfFlow(flowId); }

@@ -239,6 +239,18 @@ class ManualTestingPanelTest {
             assertEquals(0,sends.get());
         });
     }
+    @Test void aCaseOfAScenarioBecomesANewFlowWithItsOwnActors() throws Exception {
+        SwingUtilities.invokeAndWait(()->{
+            copy(); var before=manual.flows();
+            var made=new dev.nquangit.corestra.manual.ManualFlowImporter().copy(validFlow("case"),List.of());
+            panel.openCase(made,List.of(""),List.of());
+            assertEquals(before,manual.flows().subList(0,before.size()));
+            assertEquals(before.size()+1,manual.flows().size()); assertEquals(made.flows().getFirst().id(),manual.activeFlow().id());
+            var actors=panel.lanes(manual.activeFlow().id());
+            assertEquals(List.of("As captured"),actors.stream().map(l->l.name()).toList()); assertEquals(dev.nquangit.corestra.manual.ManualRunOptions.Mode.NONE,actors.getFirst().sessionMode());
+            assertEquals(0,sends.get());
+        });
+    }
     @Test void aRefusedDeleteKeepsWhatIsTypedAndARefusedGroupCopyLeavesNoGroup() throws Exception {
         SwingUtilities.invokeAndWait(()->{
             copy(); var second=validFlow("source2"); source.addFlow(second); panel.copyFrom(second);

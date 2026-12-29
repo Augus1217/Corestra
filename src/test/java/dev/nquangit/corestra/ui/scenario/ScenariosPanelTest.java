@@ -247,6 +247,14 @@ class ScenariosPanelTest {
         assertEquals(List.of("Again: n = 1", "Again: n = 2"), project.runs.get("one").rows().subList(3, 5).stream().map(dev.nquangit.corestra.scenario.ScenarioResult::label).toList());
         until(() -> "OK, 3 allowed".equals(says.get()));
         SwingUtilities.invokeAndWait(() -> assertNotNull(find(panel.testsPage, javax.swing.JLabel.class, label -> label.getText() != null && label.getText().startsWith("Ran again · 2 of 2 cases · 2 requests · 0 broken, 0 to check, 2 allowed"))));
+
+        AtomicReference<String> opened = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> {
+            panel.setOpenManual((flows, people, notes) -> opened.set(flows.flows().getFirst().name() + " " + people + " " + notes));
+            panel.testsPage.openInManual(panel.testsPage.results.rows().get(1));
+        });
+        until(() -> opened.get() != null);
+        assertEquals("One · n = 2 [bob] []", opened.get());
         SwingUtilities.invokeAndWait(panel::close);
     }
 

@@ -33,6 +33,7 @@ class ResultsViewTest {
         @Override public void allow(List<ScenarioResult> rows) { said.add("allow " + rows.stream().map(ScenarioResult::label).toList()); }
         @Override public void noLongerAllowed(List<ScenarioResult> rows) { said.add("not " + rows.stream().map(ScenarioResult::label).toList()); }
         @Override public void saveReport() { }
+        @Override public void openInManual(ScenarioResult row) { said.add("manual " + row.label()); }
     }
 
     private static ScenarioResult row(int number, String label, ScenarioResult.Verdict verdict, String... findings) {
@@ -97,7 +98,7 @@ class ResultsViewTest {
             Host host = new Host(); ResultsView view = view(host);
             choose(view, 1, 2, 3);
             assertNotNull(ScenariosPanelTest.find(view, JLabel.class, label -> "3 selected".equals(label.getText()) && label.isVisible()));
-            assertTrue(menu(view).containsAll(List.of("Run 3 selected cases again", "These 2 must be refused", "Allow 2 findings here…", "-Send to Repeater (one case at a time)", "-Create Burp issue… (one case at a time)", "Add to Organizer")), menu(view).toString());
+            assertTrue(menu(view).containsAll(List.of("Run 3 selected cases again", "These 2 must be refused", "Allow 2 findings here…", "-Send to Repeater (one case at a time)", "-Open in Manual Testing… (one case at a time)", "-Create Burp issue… (one case at a time)", "Add to Organizer")), menu(view).toString());
             click(view, "Run 3 selected cases again"); click(view, "These 2 must be refused"); click(view, "Allow 2 findings here…");
             assertEquals(List.of("again [Skip B, Skip A, Normal run]", "refuse true [Skip B, Skip A]", "allow [Skip B, Skip A]"), host.said);
             assertNotNull(ScenariosPanelTest.find(view, JLabel.class, label -> "Skip B".equals(label.getText())), "the case chosen last is shown");

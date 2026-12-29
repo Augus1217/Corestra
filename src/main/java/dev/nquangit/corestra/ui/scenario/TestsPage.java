@@ -3,6 +3,7 @@ package dev.nquangit.corestra.ui.scenario;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.scenario.Allowed;
+import dev.nquangit.corestra.scenario.CaseFlow;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
@@ -201,6 +202,7 @@ final class TestsPage extends JPanel {
             @Override public void allow(List<ScenarioResult> rows) { TestsPage.this.allow(rows); }
             @Override public void noLongerAllowed(List<ScenarioResult> rows) { TestsPage.this.noLongerAllowed(rows); }
             @Override public void saveReport() { TestsPage.this.saveReport(); }
+            @Override public void openInManual(ScenarioResult row) { TestsPage.this.openInManual(row); }
         });
         plan = new ScenarioCanvas(() -> scenario, selected -> { if (selected != null) readOnly(); }, null);
         functionsView = new FunctionsView(project, runner, flows, people, this::usedBy, () -> running, this::changeFunctions, api);
@@ -706,6 +708,25 @@ final class TestsPage extends JPanel {
         List<Allowed> next = new ArrayList<>(setup.allowed());
         for (ScenarioResult row : rows) Allowed.of(row, next).ifPresentOrElse(next::remove, () -> next.removeIf(each -> each.key().equals(Allowed.key(row))));
         judgeWith(setup.withAllowed(next), "No longer allowed in this test");
+    }
+
+    /** Makes a new manual flow of a case, with the scenario and settings as they are now. */
+    void openInManual(ScenarioResult row) {
+        commitSetupFields();
+        Scenario its = scenario; ScenarioSetup now = setup;
+        boolean changed = changedSinceRun(test) || settingsChangedSinceRun(test);
+        background.execute(() -> {
+            try {
+                CaseFlow made = runner.caseFlow(its, now, ScenarioRun.label(row));
+                var copy = made.toManual(flows);
+                List<String> notes = new ArrayList<>(made.left());
+                if (changed) notes.addFirst("The scenario or the settings changed after this run. This flow is made from what they are now");
+                SwingUtilities.invokeLater(() -> {
+                    try { shell.openManual.open(copy, made.people(), notes); }
+                    catch (RuntimeException refused) { Toast.warn(this, ScenariosPanel.message(refused)); }
+                });
+            } catch (RuntimeException failed) { SwingUtilities.invokeLater(() -> Toast.warn(this, "No manual flow was made. " + ScenariosPanel.message(failed))); }
+        });
     }
 
     private void judgeWith(ScenarioSetup next, String said) {
