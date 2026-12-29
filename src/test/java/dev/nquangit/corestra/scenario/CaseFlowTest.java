@@ -97,6 +97,25 @@ class CaseFlowTest {
         assertFalse(flow.toString().contains("\uE002") || made.left().toString().contains("\uE002"));
     }
 
+    @Test void aVariableThatACallReceivesAndReadsAgainGetsItsOwnName() {
+        FlowDefinition both = flow("both", reads(step("First", "POST", "/first?id={{id}}", ""), "id"), step("Second", "POST", "/second?id={{id}}", ""));
+        ScenarioFlows own = new ScenarioFlows(() -> List.of(), () -> List.of(both), List::of);
+        ProjectFunction function = new ProjectFunction("both", "Both", "both", Map.of("id", Slot.variable("id")), Map.of("r", new Slot("First", "JSON_PATH", "other")));
+        Scenario.Fn fn = new Scenario.Fn("f", List.of("id"), List.of("r"), "");
+        ScenarioSetup passed = ScenarioSetup.empty().withPeople("alice", "bob").withFunctions(Map.of("f", new ScenarioSetup.Passed("both", Map.of())));
+        for (String argument : List.of("{{f.r}}", "a-{{f.r}}")) {
+            Scenario scenario = Scenario.create("s", "S").withFunctions(List.of(fn)).withRun(List.of(call("f", null, "id", "5").withAllow("0"), call("f", null, "id", argument)));
+            CaseFlow made = new ScenarioRunner(new ScenarioPlanner(id -> Optional.of(function), own::resolve, own::manual), (flow, person, variables) -> { throw new AssertionError("sends nothing"); },
+                    (person, record) -> { throw new AssertionError(); }, id -> id).caseFlow(scenario, passed, "Whole scenario");
+            FlowDefinition flow = made.toManual(own).flows().getFirst();
+            FlowStep first = flow.steps().get(2), second = flow.steps().get(3);
+            assertEquals(2, first.extractRules().stream().map(ExtractRule::targetVariableName).distinct().count(), first.extractRules().toString());
+            String reread = first.extractRules().stream().filter(rule -> rule.sourceSelector().equals("id")).findFirst().orElseThrow().targetVariableName();
+            assertTrue(second.requestTemplate().pathAndQuery().contains("{{" + reread + "}}"), second.requestTemplate().pathAndQuery() + " " + first.extractRules());
+            assertEquals(argument.startsWith("a-"), made.left().stream().anyMatch(line -> line.contains("a text there still sends \u201cid\u201d")), made.left().toString());
+        }
+    }
+
     @Test void twoNamedCallsKeepTheirOwnAnswers() {
         Scenario scenario = scenario(call("buy", null, "amount", "1").withName("a").withAllow("0"), call("buy", null, "amount", "2").withName("b"), call("refund", null, "id", "{{a.order}}"), call("refund", null, "id", "{{b.order}}"));
         CaseFlow made = made(scenario, setup, "Whole scenario"); FlowDefinition flow = manual(made);

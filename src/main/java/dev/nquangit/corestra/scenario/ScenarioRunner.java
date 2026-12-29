@@ -378,7 +378,8 @@ public final class ScenarioRunner {
      */
     static BigDecimal number(String raw, Boolean dots) {
         if (raw == null || raw.length() > 200) return null;
-        String text = raw.strip().replace('\u2212', '-');
+        // "-R$\u00a05,00" is how a browser writes -R$ 5,00; an en dash right before a number is its sign, with a space after it a separator
+        String text = raw.replaceAll("[\u200e\u200f\u061c]", "").replaceAll("\\p{Zs}", " ").strip().replace('\u2212', '-').replaceAll("\u2013(?=\\p{Sc}?\\d)", "-");
         var found = NUMBER.matcher(text);
         if (!found.find()) return null;
         String number = found.group(), before = text.substring(0, found.start()), after = text.substring(found.end());
@@ -395,7 +396,7 @@ public final class ScenarioRunner {
             else if (dots == null && !THREE_DECIMALS.beside(before, after) && !text.matches("[+-]?[\\d.]+")) return null;
         }
         if (before.matches("(?s).*\\p{L}-\\s?")) return null; // "USD-5" or "INV-5"
-        boolean minus = before.matches("(?s)(?:.*[\\s(:=])?(?:\\p{L}{0,3}\\p{Sc}\\s?)?-\\s?\\p{Sc}?\\s?") || before.matches("(?s)-\\s?[\\p{L}\\p{Sc}.]{1,4}\\s?");
+        boolean minus = before.matches("(?s)(?:.*[\\s(:=])?(?:\\p{L}{0,3}\\p{Sc}\\s?)?-\\s?\\p{Sc}?\\s?") || before.matches("(?s)-\\s?[\\p{L}\\p{Sc}./]{1,4}\\s?");
         if (!minus && before.matches("(?s).*-\\s?\\p{Sc}?\\s?")) return null; // "Rp.-5": a minus or a dash
         BigDecimal value = decimal(number + exponent);
         return value == null || !minus ? value : value.negate();
@@ -686,7 +687,7 @@ public final class ScenarioRunner {
         List<FlowStep> steps = FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList();
         Call call = decide(state.run, block.function() + block.with(), who, steps, target(steps, block.function(), state.run.setup), mutation, latest(state.blockSent.subList(from, state.blockSent.size())));
         call = call.of(block, called.outputs);
-        state.calls.add(call); state.sentAsText(call); state.run.afterBlock(state, List.of(call));
+        state.calls.add(call); state.run.afterBlock(state, List.of(call));
         // After a refusal the next step may have nothing to go on with: that is what a refusal does, not a problem of its own.
         boolean explained = call.blocker != null || call.decision.is(Answer.Meaning.REFUSED) || call.decision.is(Answer.Meaning.SESSION_LOST) || call.decision.is(Answer.Meaning.UNCLEAR);
         if (!called.problem.isBlank() && !explained) state.problems.add(called.problem);
@@ -789,7 +790,7 @@ public final class ScenarioRunner {
         try {
             for (var e : block.with().entrySet()) {
                 String text = e.getValue(); args.put(e.getKey(), ScenarioPlanner.render(text, state.context)); state.calculated(e.getKey(), text);
-                if (ScenarioPlanner.nearly(text, state.context)) state.asText.put(block, e.getKey() + " was sent as the text “" + args.get(e.getKey()) + "”, not calculated");
+                if (ScenarioPlanner.nearly(text, state.context)) state.problem(e.getKey() + " was sent as the text “" + args.get(e.getKey()) + "”, not calculated, so what the server says to it, and what it did with it, may be about that text. For a calculation write a space on both sides of + - * / and a dot for decimals. To send it as a text, put it in quotes under For each value");
                 else if (!ScenarioPlanner.calculation(text).isEmpty() || ScenarioPlanner.MINUS.matcher(text).matches()) state.notes.add(e.getKey() + " was sent as the text “" + args.get(e.getKey()) + "”, not calculated");
                 String whole = text.strip(); // only a value that is the whole argument keeps its quotes
                 if (whole.startsWith("{{") && whole.indexOf("}}") == whole.length() - 2 && state.context.containsKey(QUOTED + whole.substring(2, whole.length() - 2).strip())) args.put(QUOTED + e.getKey(), "");
@@ -897,7 +898,7 @@ public final class ScenarioRunner {
             if (called.problem().isBlank()) goOn.add(next);
             if (ok) wentThrough.add(next);
         }
-        state.calls.addAll(made); made.forEach(state::sentAsText); state.run.afterBlock(state, made);
+        state.calls.addAll(made); state.run.afterBlock(state, made);
         if (!made.isEmpty()) state.bursts.add(new Burst(block, List.copyOf(made)));
         if (cancelled) { state.open = (int) answers.stream().filter(called -> called.records().isEmpty()).count(); throw new Stopped(); }
         if (!everybody && !signedIn.isEmpty()) {
@@ -1588,15 +1589,6 @@ public final class ScenarioRunner {
         void renewed(Scenario.Who who) {
             endedByCall |= calls.stream().anyMatch(call -> call.who == who && call.decision.is(Answer.Meaning.ACCEPTED) && !call.name.startsWith(calling + "{"));
             if (blockSent.stream().anyMatch(each -> each.who == who && CaseJudge.effective(run, each).is(Answer.Meaning.ACCEPTED))) newSession.add(who);
-        }
-        /** Calls with an argument that was most likely meant to be calculated, and what was sent. */
-        final Map<Scenario.Block, String> asText = new HashMap<>();
-        /** A refusal may be about such a text and not about the number the user meant. */
-        void sentAsText(Call call) {
-            String text = asText.get(call.block);
-            if (text == null) return;
-            if (call.decision.is(Answer.Meaning.REFUSED)) problem(text + ", so the refusal may be about that text. For a calculation write a space on both sides of + - * / and a dot for decimals. To send it as a text, put it in quotes under For each value");
-            else if (!notes.contains(text)) notes.add(text);
         }
         void problem(String why) { if (!problems.contains(why)) problems.add(why); }
         /** What was calculated in this case and how: "amount = 101, calculated as …". */

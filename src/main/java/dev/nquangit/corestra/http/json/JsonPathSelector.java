@@ -176,7 +176,8 @@ public final class JsonPathSelector {
 
     /**
      * Returns where each JSONPath match sits, so callers can replace or skip it in place.
-     * A match on the document root has a null parent. Invalid paths return no locations.
+     * A match on the document root has a null parent. Invalid paths return no locations, nor does a match below a key whose quotes or
+     * backslashes make its place unreadable: the place of its parent would be another value.
      */
     public static List<Location> locations(JsonNode root, String path) {
         if (root == null || path == null || path.isBlank()) {
@@ -200,13 +201,16 @@ public final class JsonPathSelector {
             String field = null;
             int index = -1;
             Matcher step = NORMALIZED_STEP.matcher(location);
+            int read = 1; // after "$"
             while (step.find() && current != null) {
+                if (step.start() != read) break;
+                read = step.end();
                 parent = current;
                 field = step.group(1) == null ? null : step.group(1).replace("\\'", "'").replace("\\\\", "\\");
                 index = field == null ? Integer.parseInt(step.group(2)) : -1;
                 current = field == null ? current.get(index) : current.get(field);
             }
-            if (current != null && out.size() < MAX_RESULTS) {
+            if (read == location.length() && current != null && out.size() < MAX_RESULTS) {
                 out.add(new Location(parent, field, index));
             }
         }

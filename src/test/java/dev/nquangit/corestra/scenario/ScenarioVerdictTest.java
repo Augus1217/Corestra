@@ -1957,14 +1957,14 @@ class ScenarioVerdictTest {
 
     @Test void theMinusMayStandBehindTheCurrency() {
         for (String text : List.of("$-5", "-$5", "\u20ac -5", "$ -5")) assertEquals(new java.math.BigDecimal("-5"), ScenarioRunner.number(text), text);
-        for (String text : List.of("R$-5", "US$-5", "A$ -5", "-US$5", "Fee: R$-5")) assertEquals(new java.math.BigDecimal("-5"), ScenarioRunner.number(text), text);
-        assertNull(ScenarioRunner.number("Rp.-50.000")); assertNull(ScenarioRunner.number("off-$5"));
+        for (String text : List.of("R$-5", "US$-5", "A$ -5", "-US$5", "Fee: R$-5", "-R$\u00a05", "-CHF\u00a05", "-S/ 5", "\u200e-$\u202f5", "$\u20135", "\u20135")) assertEquals(new java.math.BigDecimal("-5"), ScenarioRunner.number(text), text);
+        assertEquals(new java.math.BigDecimal("5"), ScenarioRunner.number("Fee \u2013 5")); assertNull(ScenarioRunner.number("Rp.-50.000")); assertNull(ScenarioRunner.number("off-$5"));
         assertNull(ScenarioRunner.number("USD-5")); assertNull(ScenarioRunner.number("INV-5")); assertEquals(new java.math.BigDecimal("5"), ScenarioRunner.number("$5"));
     }
 
     @Test void aNearCalculationThatIsRefusedAsATextIsNoVerdict() {
         flow("pay", needs(step("Submit", "POST"), "code")); functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of("code", ProjectFunction.Slot.variable("code")), Map.of()));
-        for (String text : List.of("{{n}}+1", "{{n}} + 0,01", "{{n}}*2", "{{n}}-1", "{{n}}*", "{{n}}-{{n}}", "{{n}} -1", "{{n}} \u2013 1", "({{n}}+1)", "-{{n}}+1")) {
+        for (String text : List.of("{{n}}+1", "{{n}} + 0,01", "{{n}}*2", "{{n}}-1", "{{n}}*", "{{n}}-{{n}}", "{{n}} -1", "{{n}} \u2013 1", "({{n}}+1)", "-{{n}}+1", "{{n}}*-1", "{{n}}+-1", "round({{n}}*1.1)", "round({{n}}*1.1, 2)", "{{n}}+.5", "{{n}} \u00d7 2", "{{n}}\u00f72", "{{n}}\u20131", "{{n}}-(1)")) {
             Scenario scenario = scenario(List.of(Scenario.Block.call("pay", null, Map.of("code", text)).withAllow("0"))).withFunctions(List.of(new Scenario.Fn("pay", List.of("code"), List.of(), ""))).withInputs(List.of(new Scenario.Input("n", "100", "")));
             rows.clear(); run(scenario, setup(scenario), (step, who, values) -> 400);
             boolean near = !List.of("{{n}}-1", "{{n}}*", "{{n}}-{{n}}").contains(text);
@@ -2184,6 +2184,29 @@ class ScenarioVerdictTest {
             run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 400 : step.equals(limited) && ++n[0] > 3 ? 429 : 200);
             is(CHECK, "Whole scenario", "8 refused tries, never blocked");
             is(CHECK, "Whole scenario", limited + " answered 429, but 2 Submit still answered as before");
+        }
+    }
+
+    @Test void aTextThatWasNotCalculatedIsNoOkEvenWhenItWasAccepted() {
+        flow("pay", needs(step("Submit", "POST"), "code")); functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of("code", ProjectFunction.Slot.variable("code")), Map.of()));
+        assertFalse(ScenarioPlanner.nearly("{{n}}" + "+1".repeat(2_000), Map.of("n", "1")));
+        assertTrue(ScenarioPlanner.nearly("{{n}}" + "+1".repeat(990), Map.of("n", "1")), "no stack overflow");
+        Scenario scenario = scenario(List.of(Scenario.Block.call("pay", null, Map.of("code", "{{n}}+1"))), new Scenario.Rule[]{money(Scenario.Compare.AT_LEAST, "-1000")}).withInputs(List.of(new Scenario.Input("n", "100", "")));
+        scenario = scenario.withFunctions(List.of(new Scenario.Fn("pay", List.of("code"), List.of(), ""), new Scenario.Fn("balance", List.of(), List.of("money"), "")));
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Submit")) money[0] -= 100; return 200; });
+        is(NO_ANSWER, "Whole scenario", "code was sent as the text \u201c100+1\u201d");
+    }
+
+    @Test void aBlockBeforeAnyTryWasJudgedMayBeOlder() {
+        for (int page : List.of(429, 403)) {
+            flow("pay", gives(step("Send", "POST"), "id"), needs(step("Submit", "POST"), "id")); rows.clear(); sent.clear(); int[] n = {0};
+            Scenario scenario = scenario(List.of(Scenario.Block.repeat("5", List.of(pay().withBlocked("3", null)))));
+            run(scenario, setup(scenario), (step, who, values) -> {
+                if (step.equals("Submit")) return 429;
+                if (++n[0] == 1) return page;
+                values.put("id", "7"); return 200;
+            });
+            is(NO_ANSWER, "Whole scenario", "blocked at try 2 of 5 (429), but no try before it was accepted or refused by 2 Submit");
         }
     }
 

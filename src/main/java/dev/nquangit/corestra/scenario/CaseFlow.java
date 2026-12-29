@@ -112,7 +112,7 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
                     String key = each.flow.id() + " " + name, held = results.get(key);
                     if (held == null || needed(held, name, each.call)) results.put(key, held = forResult(name.substring(OUT.length())));
                     names.put(name, "{{" + held + "}}");
-                } else if (plain(names.get(name)) == null) names.put(name, "{{" + (needed(name, name, each.call) ? forResult(name) : name) + "}}");
+                } else if (plain(names.get(name)) == null || readBy.getOrDefault(plain(names.get(name)), each.call) != each.call) names.put(name, "{{" + (needed(name, name, each.call) ? forResult(name) : name) + "}}");
                 if (rule.enabled() && step.enabled()) readBy.put(plain(names.get(name)), each.call);
             }
             Map<String, String> renamed = new HashMap<>();
@@ -123,8 +123,12 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
                     .withExtractRules(step.extractRules().stream().map(rule -> new ExtractRule(rule.id(), rule.name(), rule.enabled(), rule.sourceSide(), rule.extractorType(), rule.sourceSelector(),
                             plain(names.get(rule.targetVariableName())), rule.transformChain(), rule.regexSource(), rule.regexGroupIndex(), rule.ruleType(), rule.jsonResultMode())).toList())
                     .withInjectRules(step.injectRules().stream().map(rule -> renamed(rule, sends, renamed)).toList());
-            for (String name : names.keySet()) if (!name.startsWith(ARG) && !name.startsWith(OUT) && !("{{" + name + "}}").equals(names.get(name)) && readElsewhere(each.step, name))
-                left.add("“" + name + "” is " + names.get(name) + " in step " + each.step.name() + ", but an If/Then rule or a transform there still reads “" + name + "”. Change it by hand");
+            for (String name : names.keySet()) if (!name.startsWith(ARG) && !name.startsWith(OUT)) {
+                if (!("{{" + name + "}}").equals(names.get(name)) && readElsewhere(each.step, name))
+                    left.add("“" + name + "” is " + names.get(name) + " in step " + each.step.name() + ", but an If/Then rule or a transform there still reads “" + name + "”. Change it by hand");
+                String sent = sends.get(name);
+                if (sent != null && plain(sent) == null && readInText(each, name)) left.add("“" + name + "” is " + sent + " in step " + each.step.name() + ", but a text there still sends “" + name + "”. Change it by hand");
+            }
             String id = "c" + each.call + "/" + each.step.id();
             ids.put(each.step.id(), id);
             if (step.organizerLog() == null && each.flow.rules().organizerLog() != OrganizerLogMode.FULL) step = step.withOrganizerLog(each.flow.rules().organizerLog());
@@ -184,6 +188,12 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
         }
         private static InjectRule with(InjectRule rule, InjectRule.ValueSourceType type, String key, String text) {
             return new InjectRule(rule.id(), rule.name(), rule.enabled(), rule.target(), rule.targetSelector(), type, key, text, rule.writeStrategy(), rule.transformChain());
+        }
+
+        /** A text around a name can be given another name, not more text. */
+        private boolean readInText(Step each, String name) {
+            return manual.test(each.flow.id()) && ManualRequestTemplate.variableKeys(each.step.requestTemplate()).contains(name)
+                    || each.step.injectRules().stream().anyMatch(rule -> rule.enabled() && rule.valueSourceType() == InjectRule.ValueSourceType.TEMPLATE && InjectValueTemplate.variableKeys(rule.staticValue()).contains(name));
         }
 
         /** Places {@link #renamed} does not reach. */

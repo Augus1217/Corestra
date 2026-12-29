@@ -819,7 +819,8 @@ public final class ScenarioPlanner {
     private static final Pattern SUM = Pattern.compile("\\s*" + OPERAND + "(?:(?:\\s*[*/]\\s*|\\s+[+-]\\s+|(?<=}})\\+(?=\\d))" + OPERAND + ")+\\s*");
     /** Nothing but values, numbers, operators and brackets, and something no id, date or phone number has. */
     private static final Pattern ALMOST = Pattern.compile("(?i)(?=.*(?:\\*|round\\(|\\s[-+/]\\s|}}\\s*[+%^]))(?:\\{\\{[^{}]+}}|round|[-\\d.,+*/%^()\\s])+");
-    private static final Pattern NEAR = Pattern.compile("\\s*-?\\(*" + OPERAND + "\\)*(?:(?:\\s*[+*]\\s*|\\s+[-\u2013\u2212/]\\s*|[-\u2013\u2212/]\\s+)\\(*" + OPERAND + "\\)*)+\\s*");
+    private static final String SIGNED = "-?(?:round)?\\(*-?(?:" + OPERAND + "|\\.\\d+)\\)*";
+    private static final Pattern NEAR = Pattern.compile("(?i)\\s*" + SIGNED + "(?:(?:\\s*[+*\u00d7\u00f7\u2013\u2212]\\s*|\\s+[-/]\\s*|[-/]\\s+|-(?=\\())" + SIGNED + ")++(?:\\s*,\\s*\\d+\\s*\\)+)?\\s*");
     /** {{a}}-1: a calculation, or an id. */
     static final Pattern MINUS = Pattern.compile("\\s*\\{\\{[^{}]+}}-\\d+(?:[.,]\\d+)?\\s*");
     private static boolean almost(String text) { return hasTemplate(text) && text.length() <= 2_000 && !Calculation.is(text) && NEAR.matcher(text).matches(); }
@@ -831,7 +832,7 @@ public final class ScenarioPlanner {
     }
     /** What to say when a text looks like a calculation but is sent, or read as a number, as it stands, or cannot be calculated; else blank. */
     public static String calculation(String text) {
-        return Calculation.is(text) ? Calculation.problem(text) : hasTemplate(text) && text.length() <= 2_000 && (SUM.matcher(text).matches() || ALMOST.matcher(text).matches())
+        return Calculation.is(text) ? Calculation.problem(text) : hasTemplate(text) && text.length() <= 2_000 && (SUM.matcher(text).matches() || ALMOST.matcher(text).matches() || almost(text))
                 ? "“" + text.strip() + "” stays a text. A calculation needs at least one + - * / with a space on both sides, a dot for decimals, and nothing else but numbers, {{values}}, ( ) and round(…, digits)" : "";
     }
     private static void numeric(String text, List<String> out) { if (text != null && !calculation(text).isEmpty()) out.add(calculation(text)); }

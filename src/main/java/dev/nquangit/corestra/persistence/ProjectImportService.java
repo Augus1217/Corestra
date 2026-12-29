@@ -426,12 +426,13 @@ public final class ProjectImportService {
         if (!(file instanceof ObjectNode object)) return file;
         ObjectNode out = object.deepCopy();
         for (String key : IGNORE_LISTS) if (out.has(key) && !dev.nquangit.corestra.http.diff.DiffIgnoreRules.readable(out.get(key))) {
-            counter.notes.add(unreadable(key)); out.remove(key);
-            if (local != null && local.has(key)) out.set(key, local.get(key));
+            boolean mine = local != null && local.has(key);
+            counter.notes.add(unreadable(key, mine)); out.remove(key);
+            if (mine) out.set(key, local.get(key));
         }
         return out;
     }
-    private static String unreadable(String key) { return "Warning: " + key + " in the file cannot be read by this version, so it is not imported. Yours stays as it is."; }
+    private static String unreadable(String key, boolean mine) { return "Warning: " + key + " in the file cannot be read by this version, so it is not imported." + (mine ? " Yours stays as it is." : ""); }
 
     /** Local flows, then the file's (already new, or copies with new ids: counted by {@link #prepareFlowCopies}). */
     private static JsonNode append(JsonNode local, JsonNode file) {
@@ -532,7 +533,7 @@ public final class ProjectImportService {
         file.properties().forEach(entry -> {
             JsonNode mine = out.get(entry.getKey());
             JsonNode theirs = entry.getValue();
-            if (mine != null && mine.getNodeType() != theirs.getNodeType()) { counter.notes.add(unreadable(entry.getKey())); return; }
+            if (mine != null && mine.getNodeType() != theirs.getNodeType()) { counter.notes.add(unreadable(entry.getKey(), true)); return; }
             if (mine != null && mine.isArray() && theirs.isArray()) {
                 Map<String, JsonNode> items = new LinkedHashMap<>();
                 mine.forEach(item -> items.put(itemKey(item), item));

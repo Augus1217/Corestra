@@ -133,7 +133,7 @@ Danh sách **For each value** được đọc trước khi gửi bất cứ gì,
 - `+ - *` chính xác tuyệt đối; kết quả của phép tính có `/` được làm tròn tới 10 chữ số sau dấu chấm. Số thập phân viết bằng dấu chấm.
 - Giá trị không chắc chắn là một con số (`1,234`, `950.000` không có đơn vị, `007`, chữ, rỗng), hoặc chia cho 0: Corestra không đoán. Request không được gửi, case là **No verdict** và lý do nêu tên giá trị đó. Nếu giá trị ấy là input thì bài test báo trước khi chạy.
 - Kết quả ghi số đã gửi và cách tính: `amount = 101, calculated as {{balance.value}} + 1 (100 + 1)`.
-- Ô trông như phép tính nhưng không được tính (`{{amount}}*2`) có dòng nhắc màu cam: nó được gửi đúng như chữ đó. Kết quả của case cũng ghi điều đó. Nếu mọi `{{…}}` trong đó là số mà server từ chối (`{{a}}+1`, `{{a}} + 0,01`, kể cả khi nó nằm trong input hoặc danh sách) thì case là **No verdict**, vì có thể server chỉ chê chữ đó. Hai đầu của một khoảng `1..10` không tính được: hãy tạo một input chứa phép tính.
+- Ô trông như phép tính nhưng không được tính (`{{amount}}*2`) có dòng nhắc màu cam: nó được gửi đúng như chữ đó. Kết quả của case cũng ghi điều đó. Nếu mọi `{{…}}` trong đó là số (`{{a}}+1`, `{{a}} + 0,01`, `{{a}}*-1`, kể cả khi nó nằm trong input hoặc danh sách) thì case là **No verdict**, trừ khi có rule bị phá: server có thể chỉ chê chữ đó, hoặc đọc nó thành số khác. Hai đầu của một khoảng `1..10` không tính được: hãy tạo một input chứa phép tính.
 
 ### Phải bị chặn sau mấy lần thử
 
@@ -150,7 +150,7 @@ Danh sách **For each value** được đọc trước khi gửi bất cứ gì,
 - Sau khi đã bị chặn, việc các lệnh gọi *khác* bị từ chối không chứng minh gì nữa, vì có thể vẫn là lệnh chặn đó: **No verdict**, cho tới khi lệnh đó được chấp nhận lại. Vì vậy nên để riêng một scenario.
 - Nếu server trả 401 cho mã sai, hãy tạo Answer rule nói 401 đó là từ chối; nếu không Corestra hiểu là mất session và đăng nhập lại.
 - Nếu server trả 200 cho mã sai (lỗi chỉ nằm trong body), cũng cần Answer rule trước; nếu không mọi lần thử đều tính là được chấp nhận.
-- Chỉ request quyết định của lệnh gọi mới tính là bị chặn. Một bước khác trả 429 (ví dụ bước gửi lại SMS) được ghi chú, không tính là lệnh chặn. Nếu vì vậy mà request quyết định không được gửi thì case là **No verdict**: hãy cho function bắt đầu từ request đó (**Steps from … to …**).
+- Chỉ request quyết định của lệnh gọi mới tính là bị chặn. Một bước khác trả 429 (ví dụ bước gửi lại SMS) được ghi chú, không tính là lệnh chặn. Nếu vì vậy mà request quyết định không được gửi thì case là **No verdict**. Nếu chính bước bị dừng đó mới là bước kiểm tra mã, hãy chọn nó ở **Step that decides**. Nếu chỉ muốn thử request quyết định, hãy cho function bắt đầu từ đó (**Steps from … to …**).
 - Đăng nhập lại giữa chừng thì đếm lại từ đầu. Nếu cộng cả các lần trước đó mà vượt N thì là **No verdict**: server có thể đếm theo tài khoản.
 - Câu trả lời 2xx chứa chữ ở **Or it contains** (ví dụ `"locked": false`) không tính là bị chặn: case là **No verdict** cho tới khi bạn nói nó nghĩa là gì.
 - Giới hạn số SMS là chuyện khác: request được *chấp nhận* cho tới giới hạn, nên dùng **At most…**.
