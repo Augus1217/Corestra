@@ -67,6 +67,9 @@ class JsonPathSelectorTest {
         List<JsonPathSelector.Location> elements = JsonPathSelector.locations(root, "$.items[?(@.id==2)]");
         assertEquals(1, elements.get(0).index());
         assertEquals(root.get("items"), elements.get(0).parent());
+        List<JsonPathSelector.Location> last = JsonPathSelector.locations(root, "$.items[-1]");
+        assertEquals(root.get("items"), last.get(0).parent());
+        assertEquals(root.get("items").size() - 1, last.get(0).index());
     }
 
     @Test void aRememberedBodyNeverAnswersForAnotherOne() {

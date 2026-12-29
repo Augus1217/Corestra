@@ -819,11 +819,14 @@ public final class ScenarioPlanner {
     private static final Pattern SUM = Pattern.compile("\\s*" + OPERAND + "(?:(?:\\s*[*/]\\s*|\\s+[+-]\\s+|(?<=}})\\+(?=\\d))" + OPERAND + ")+\\s*");
     /** Nothing but values, numbers, operators and brackets, and something no id, date or phone number has. */
     private static final Pattern ALMOST = Pattern.compile("(?i)(?=.*(?:\\*|round\\(|\\s[-+/]\\s|}}\\s*[+%^]))(?:\\{\\{[^{}]+}}|round|[-\\d.,+*/%^()\\s])+");
-    private static final String SIGNED = "-?(?:round)?\\(*-?(?:" + OPERAND + "|\\.\\d+)\\)*";
-    private static final Pattern NEAR = Pattern.compile("(?i)\\s*" + SIGNED + "(?:(?:\\s*[+*\u00d7\u00f7\u2013\u2212]\\s*|\\s+[-/]\\s*|[-/]\\s+|-(?=\\())" + SIGNED + ")++(?:\\s*,\\s*\\d+\\s*\\)+)?\\s*");
+    /** Also numbers as people write them: "1 000", "1.000.000", "10%", "5 \u0111". */
+    private static final String SIGNED = "-?(?:round)?\\(*-?(?:\\{\\{[^{}]+}}|\\.\\d+|\\d+(?:[.,'\\h]\\d{3})*(?:[.,]\\d+)?(?:\\h?(?:%|\\p{Sc}|\u0111))?)\\)*";
+    /** A range or a size of two values: "20\u2013100", "100\u00d720". */
+    private static final Pattern PAIR = Pattern.compile("\\s*\\{\\{[^{}]+}}[\u2013\u2212\u00d7]\\{\\{[^{}]+}}\\s*");
+    private static final Pattern NEAR = Pattern.compile("(?i)\\s*" + SIGNED + "(?:(?:\\s*[+*^\u00d7\u00f7\u2013\u2212\u2014]\\s*|\\s+x\\s+|\\s+[-/]\\s*|[-/]\\s+|-(?=\\())" + SIGNED + ")++(?:\\s*,\\s*\\d+\\s*\\)+)?\\s*");
     /** {{a}}-1: a calculation, or an id. */
     static final Pattern MINUS = Pattern.compile("\\s*\\{\\{[^{}]+}}-\\d+(?:[.,]\\d+)?\\s*");
-    private static boolean almost(String text) { return hasTemplate(text) && text.length() <= 2_000 && !Calculation.is(text) && NEAR.matcher(text).matches(); }
+    private static boolean almost(String text) { return hasTemplate(text) && text.length() <= 2_000 && !Calculation.is(text) && !PAIR.matcher(text).matches() && NEAR.matcher(text).matches(); }
     /** Whether a text that is sent as it stands was most likely meant to be calculated: its values are numbers, or one of them is such a text itself. */
     static boolean nearly(String text, Map<String, String> context) {
         List<String> names = names(text);

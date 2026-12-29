@@ -1964,12 +1964,12 @@ class ScenarioVerdictTest {
 
     @Test void aNearCalculationThatIsRefusedAsATextIsNoVerdict() {
         flow("pay", needs(step("Submit", "POST"), "code")); functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of("code", ProjectFunction.Slot.variable("code")), Map.of()));
-        for (String text : List.of("{{n}}+1", "{{n}} + 0,01", "{{n}}*2", "{{n}}-1", "{{n}}*", "{{n}}-{{n}}", "{{n}} -1", "{{n}} \u2013 1", "({{n}}+1)", "-{{n}}+1", "{{n}}*-1", "{{n}}+-1", "round({{n}}*1.1)", "round({{n}}*1.1, 2)", "{{n}}+.5", "{{n}} \u00d7 2", "{{n}}\u00f72", "{{n}}\u20131", "{{n}}-(1)")) {
+        for (String text : List.of("{{n}}+1", "{{n}} + 0,01", "{{n}}*2", "{{n}}-1", "{{n}}*", "{{n}}-{{n}}", "{{n}} -1", "{{n}} \u2013 1", "({{n}}+1)", "-{{n}}+1", "{{n}}*-1", "{{n}}+-1", "round({{n}}*1.1)", "round({{n}}*1.1, 2)", "{{n}}+.5", "{{n}} \u00d7 2", "{{n}}\u00f72", "{{n}}\u20131", "{{n}}-(1)", "{{n}} + 1 000", "{{n}}*1.000.000", "{{n}}+1%", "{{n}}^2", "{{n}}+1\u0111", "{{n}} x 2", "{{n}} \u2014 1", "{{n}}\u2013{{n}}", "{{n}}\u00d7{{n}}")) {
             Scenario scenario = scenario(List.of(Scenario.Block.call("pay", null, Map.of("code", text)).withAllow("0"))).withFunctions(List.of(new Scenario.Fn("pay", List.of("code"), List.of(), ""))).withInputs(List.of(new Scenario.Input("n", "100", "")));
             rows.clear(); run(scenario, setup(scenario), (step, who, values) -> 400);
-            boolean near = !List.of("{{n}}-1", "{{n}}*", "{{n}}-{{n}}").contains(text);
+            boolean near = !List.of("{{n}}-1", "{{n}}*", "{{n}}-{{n}}", "{{n}}\u2013{{n}}", "{{n}}\u00d7{{n}}").contains(text);
             assertEquals(near ? NO_ANSWER : OK, rows.getFirst().verdict(), text + rows);
-            assertEquals(!text.equals("{{n}}-{{n}}"), rows.getFirst().reasons().stream().anyMatch(line -> line.contains("was sent as the text")), text + rows);
+            assertEquals(near || text.equals("{{n}}-1") || text.equals("{{n}}*"), rows.getFirst().reasons().stream().anyMatch(line -> line.contains("was sent as the text")), text + rows);
         }
     }
 
@@ -2141,6 +2141,8 @@ class ScenarioVerdictTest {
         tries(guess("8", "3", null), 400, 423); is(OK, "Whole scenario", "blocked at try 2 of 8 (423)");
         tries(guess("8", "3", null), 200, 200, 429); is(OK, "Whole scenario", "blocked at try 3 of 8 (429)");
         assertTrue(rows.getFirst().reasons().stream().anyMatch(line -> line.startsWith("Try 1 of 8 was accepted (200)")), rows.toString());
+        tries(guess("25", "5", null), java.util.stream.IntStream.range(0, 21).mapToObj(n -> n < 20 ? 200 : 429).toArray(Integer[]::new)); is(CHECK, "Whole scenario", "blocked only at try 21 of 25"); // a wrong code answered with 200
+        tries(guess("5", "3", null), 429, 429, 200); is(NO_ANSWER, "Whole scenario", "a run before it may have left the block");
         tries(guess("9", "3", null), 400, 400, 200, 400, 400, 429); is(OK, "Whole scenario", "blocked at try 6 of 9 (429), after 2 refused tries in a row");
     }
 
