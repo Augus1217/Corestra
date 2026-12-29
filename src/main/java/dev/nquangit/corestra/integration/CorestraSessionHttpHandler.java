@@ -216,16 +216,39 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         SessionManager.PwnFoxChoice pwnFox = sessionManager.pwnFox(requestContext(request, toolTypeName));
         SessionTrafficContext context = pwnFox.context();
         SessionSelectionConfig choice = sessionSelector == null ? null : sessionSelector.configuration();
-        if (choice != null && choice.matches(context)) return new Person("", "", "", "“Send with session” asks for the session of this request, so the function calls"
-                + " cannot know whom to run as. Take Repeater out of it in Session Handler and name the user with " + SessionManager.ACTOR_HEADER);
+        if (choice != null && choice.matches(context)) return new Person("", "", "“Send with session” asks when it is sent", "“Send with session” asks for the session only when this request is sent."
+                + " To know the user before, take the tool out of it in Session Handler and name the user with " + SessionManager.ACTOR_HEADER);
         if (pwnFox.kind() == SessionManager.PwnFoxKind.STOP) return new Person("", "", "", "PwnFox " + pwnFox.colour() + ": " + pwnFox.problem());
         if (pwnFox.kind() == SessionManager.PwnFoxKind.OUT_OF_SCOPE) return captured("PwnFox " + pwnFox.colour() + ": the host is outside Burp's target scope");
         boolean coloured = pwnFox.kind() == SessionManager.PwnFoxKind.USE;
         SessionProfile profile = coloured ? pwnFox.profile() : sessionManager.selectLiveProfile(context).profile().orElse(null);
         if (profile == null) return sessionManager.unmatchedActorProblem(context).map(problem -> new Person("", "", "", problem))
                 .orElseGet(() -> captured("no session profile matches"));
-        if (sessionManager.boundTarget(profile.id()).orElse(profile).idleLinked()) return captured("session '" + profile.name() + "' has no user");
+        if (sessionManager.boundTarget(profile.id()).orElse(profile).idleLinked()) return captured(
+                profile.isGeneral() ? "no session profile matches" : "session '" + profile.name() + "' has no user"); // General takes what nothing else matched
         return new Person(profile.id(), profile.displayName(), coloured ? "PwnFox " + pwnFox.colour() : why(context, profile), "");
+    }
+
+    /**
+     * For each variable key ({@code auth.token}, {@code profile.bob.auth.token}): why {@code {{key}}} would leave
+     * {@code request} as plain text, or null when {@link #handleHttpRequestToBeSent} fills it.
+     */
+    public java.util.function.Function<String, String> whyNotFilled(HttpRequest request, String toolTypeName) {
+        if (closed || livePaused.getAsBoolean()) return key -> "live session handling is paused";
+        SessionTrafficContext context = sessionManager.pwnFox(requestContext(request, toolTypeName)).context();
+        SessionSelectionConfig choice = sessionSelector == null ? null : sessionSelector.configuration();
+        boolean session = choice != null && choice.matches(context) || !personOf(request, toolTypeName).profileId().isEmpty();
+        ProfileVariableFill fill = profileVariables;
+        java.util.function.Function<String, String> own = fill == null ? key -> null : fill.leftOut(context);
+        java.util.function.Function<String, String> profiles = fill == null ? key -> "profile variables are off" : fill.profileLeftOut(context);
+        return key -> {
+            boolean named = key.startsWith(dev.nquangit.corestra.http.transform.ProfileValues.PREFIX);
+            String placeholder = RequestTemplateRenderer.placeholder(key);
+            if (named ? RequestTemplateRenderer.firstProfilePlaceholder(placeholder) == null : !RequestTemplateRenderer.hasPlaceholder(placeholder)) {
+                return "its name has a character that is not read in live requests";
+            }
+            return named ? profiles.apply(key) : session ? own.apply(key) : "no session handles this request";
+        };
     }
 
     private static Person captured(String why) { return new Person("", "captured", why, ""); }

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,6 +30,25 @@ class GlobalHotkeyTest {
         assertTrue(GlobalHotkey.isHotkeyPress(CTRL_ALT, KeyEvent.CHAR_UNDEFINED));
         assertTrue(GlobalHotkey.isHotkeyPress(CTRL_ALT, (char) 0x0f)); // control character for Ctrl+O
         assertTrue(GlobalHotkey.isHotkeyPress(CTRL_ALT, 'o'));
+    }
+
+    @Test
+    void observedPressesReachBurpOnceAndAMissedReleaseDoesNotSwallowTheNextOne() {
+        int[] presses = {0};
+        boolean[] keep = {false};
+        try (GlobalHotkey hotkey = GlobalHotkey.observe("Ctrl+Alt+A", anchor -> { presses[0]++; return keep[0]; })) {
+            assertFalse(hotkey.dispatcher.dispatchKeyEvent(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_A)), "Burp gets the press");
+            assertTrue(hotkey.dispatcher.dispatchKeyEvent(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_A)), "a held key repeats");
+            assertEquals(1, presses[0]);
+            hotkey.dispatcher.dispatchKeyEvent(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_CONTROL)); // released in another program
+            keep[0] = true;
+            assertTrue(hotkey.dispatcher.dispatchKeyEvent(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_A)), "it closed the list");
+            assertEquals(2, presses[0]);
+        }
+    }
+
+    private static KeyEvent key(int id, int code) {
+        return new KeyEvent(new javax.swing.JPanel(), id, 0, CTRL_ALT, code, KeyEvent.CHAR_UNDEFINED);
     }
 
     @Test

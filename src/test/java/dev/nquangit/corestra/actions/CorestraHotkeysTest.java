@@ -23,12 +23,12 @@ class CorestraHotkeysTest {
 
     @Test
     void validatesWholeSetAndAllowsDisabling() {
-        CorestraHotkeys keys = new CorestraHotkeys("ctrl+alt+f", "", "Ctrl+Alt+H", "", "ctrl+alt+o", "");
-        assertEquals(new CorestraHotkeys("Ctrl+Alt+F", "", "Ctrl+Alt+H", "", "Ctrl+Alt+O", ""), keys);
+        CorestraHotkeys keys = new CorestraHotkeys("ctrl+alt+f", "", "Ctrl+Alt+H", "", "ctrl+alt+o", "", "");
+        assertEquals(new CorestraHotkeys("Ctrl+Alt+F", "", "Ctrl+Alt+H", "", "Ctrl+Alt+O", "", ""), keys);
         assertEquals("Ctrl+Alt+F",
-                new CorestraHotkeys("Ctrl+Alt+F", "ctrl+alt+f", "", "", "", "").sendToManual());
+                new CorestraHotkeys("Ctrl+Alt+F", "ctrl+alt+f", "", "", "", "", "").sendToManual());
         assertEquals("Ctrl+Alt+V",
-                new CorestraHotkeys("", "", "", "", "Ctrl+Alt+V", "ctrl+alt+v").insertVariable());
+                new CorestraHotkeys("", "", "", "", "Ctrl+Alt+V", "ctrl+alt+v", "").insertVariable());
         assertEquals("Ctrl+Alt+F", CorestraHotkeys.defaults().addToFlow());
         assertEquals("Ctrl+Alt+O", CorestraHotkeys.defaults().totpCodes());
         assertEquals("Ctrl+Alt+V", CorestraHotkeys.defaults().insertVariable());

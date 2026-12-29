@@ -746,10 +746,11 @@ public final class CorestraBootstrap {
                 accessUiController::activeAuthProfiles, accessUiController::authProvider, controller::flows,
                 authenticationPanel::authStateChanged));
         java.util.function.Supplier<String> callKey = () -> dev.nquangit.corestra.integration.calls.CallHeaders.projectKey(api.persistence().extensionData());
-        contextMenu.setFunctionCalls(new dev.nquangit.corestra.ui.scenario.CallDialog(scenarioProject::functions, callKey, () -> {
+        var callDialog = new dev.nquangit.corestra.ui.scenario.CallDialog(scenarioProject::functions, callKey, () -> {
             dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel);
             rootPanel.viewRail().show("Functions");
-        }));
+        });
+        contextMenu.setFunctionCalls(callDialog);
         api.userInterface().registerContextMenuItemsProvider(contextMenu);
 
         // Session-handling integration: run opted-in prerequisite flows before Burp's request.
@@ -807,6 +808,11 @@ public final class CorestraBootstrap {
         var functionCalls = new dev.nquangit.corestra.integration.FunctionCallHandlers(trafficOrigin, callKey, scenarioProject::functions,
                 scenarioRunner::tryFunction, sessionHttpHandler::personOf, java.time.Duration.ofSeconds(60));
         registry.registerCloseable(functionCalls);
+        hotkeys.setQuickList(new dev.nquangit.corestra.actions.QuickListAction(flowSender, sessionManager::profilesAnonymousLast,
+                sessionManager::authProfilesInUse, sessionManager::requestTemplateValues,
+                profile -> sessionManager.boundTarget(profile.id()).orElse(profile).linkedAuthProfileId(),
+                sessionHttpHandler::personOf, sessionHttpHandler::whyNotFilled, callDialog,
+                dev.nquangit.corestra.actions.CredentialCopyAction::toClipboard, System::currentTimeMillis));
         api.http().registerHttpHandler(functionCalls.before());
         api.http().registerHttpHandler(sessionHttpHandler);
 

@@ -26,7 +26,11 @@ public final class SessionSelectAction {
 
     /** Candidates for the editor's current request. */
     public static List<SessionTargeting.Candidate> candidates(List<SessionProfile> profiles, HttpRequest request) {
-        return SessionTargeting.plan(profiles, SessionTrafficContexts.fromRequest(request, "REPEATER"));
+        return candidates(profiles, request, "REPEATER");
+    }
+
+    static List<SessionTargeting.Candidate> candidates(List<SessionProfile> profiles, HttpRequest request, String toolTypeName) {
+        return SessionTargeting.plan(profiles, SessionTrafficContexts.fromRequest(request, toolTypeName));
     }
 
     /** Row label: the profile name, marked when the profile is off. */
@@ -51,11 +55,17 @@ public final class SessionSelectAction {
             return;
         }
         ChooserPopup.show(anchor, TITLE, "Sets the headers the profile's scope needs (never Host)",
-                ChooserPopup.withAnonymous(options(candidates, c -> !anonymous.test(c.profile()), editor, anchor),
-                        options(candidates, c -> anonymous.test(c.profile()), editor, anchor)));
+                options(candidates, anonymous, editor, anchor));
     }
 
-    private static List<ChooserPopup.Option> options(List<SessionTargeting.Candidate> candidates,
+    /** One row per candidate, the Anonymous ones last. */
+    static List<ChooserPopup.Option> options(List<SessionTargeting.Candidate> candidates, java.util.function.Predicate<SessionProfile> anonymous,
+                                             MessageEditorHttpRequestResponse editor, Component anchor) {
+        return ChooserPopup.withAnonymous(rows(candidates, c -> !anonymous.test(c.profile()), editor, anchor),
+                rows(candidates, c -> anonymous.test(c.profile()), editor, anchor));
+    }
+
+    private static List<ChooserPopup.Option> rows(List<SessionTargeting.Candidate> candidates,
             java.util.function.Predicate<SessionTargeting.Candidate> wanted, MessageEditorHttpRequestResponse editor, Component anchor) {
         return candidates.stream().filter(wanted).map(c -> new ChooserPopup.Option(label(c), detail(c), false, false,
                 c.selectable() ? () -> apply(editor, c, anchor) : null)).toList();

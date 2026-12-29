@@ -45,6 +45,29 @@ class ChooserPopupTest {
     }
 
     @Test
+    void accentsOfAVietnameseKeyboardDoNotHideRows() {
+        ChooserPopup.Option password = option("password"), order = option("Đơn hàng");
+        List<ChooserPopup.Option> all = List.of(password, order);
+
+        assertEquals(List.of(password), ChooserPopup.filter(all, "pá"));
+        assertEquals(List.of(order), ChooserPopup.filter(all, "don hang"));
+        assertEquals(List.of(order), ChooserPopup.filter(all, "đơn"));
+    }
+
+    @Test
+    void searchingEverywhereFindsOtherLevelsAndStartsOnTheRowNamedByTheWords() {
+        ChooserPopup.Option alice = ChooserPopup.Option.folder("alice", "2", List.of(option("username"), option("password")));
+        ChooserPopup.Option bob = ChooserPopup.Option.folder("bob", "2", List.of(
+                new ChooserPopup.Option("username", "pascal", false, false, () -> { }), option("password")));
+
+        assertEquals(List.of("# bob", "username", "password"), texts(ChooserPopup.everywhere(List.of(alice, bob), List.of("alice"), "bob pas")));
+        assertEquals(List.of("# bob", "username", "password", "# alice", "password"),
+                texts(ChooserPopup.everywhere(List.of(alice, bob), List.of("bob"), "pas")), "the open level comes first");
+        assertEquals(2, ChooserPopup.best(ChooserPopup.everywhere(List.of(alice, bob), List.of("alice"), "bob pas"), "bob pas"));
+        assertEquals(-1, ChooserPopup.best(List.of(), "x"));
+    }
+
+    @Test
     void groupedRowsGetAHeaderWhenTheGroupChanges() {
         ChooserPopup.Option a1 = option("a1").inGroup("A");
         ChooserPopup.Option a2 = option("a2").inGroup("A");
@@ -117,6 +140,50 @@ class ChooserPopupTest {
                 }
                 popup.validate();
             });
+        } finally {
+            SwingUtilities.invokeAndWait(() -> {
+                MenuSelectionManager.defaultManager().clearSelectedPath();
+                if (frame[0] != null) frame[0].dispose();
+            });
+        }
+    }
+
+    @Test
+    void keysTypedBeforeTheListIsThereGoToItsFilterAndALongRowHidesNoDetail() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        JFrame[] frame = new JFrame[1];
+        JTextField[] editor = new JTextField[1];
+        List<String> picked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                frame[0] = new JFrame();
+                frame[0].add(editor[0] = new JTextField("request"));
+                frame[0].setSize(900, 700);
+                frame[0].setVisible(true);
+                editor[0].requestFocus();
+            });
+            for (int i = 0; i < 50 && !editor[0].isFocusOwner(); i++) Thread.sleep(20);
+            Assumptions.assumeTrue(editor[0].isFocusOwner(), "no window has the focus here");
+            SwingUtilities.invokeAndWait(() -> {
+                ChooserPopup.holdKeys();
+                var keyboard = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager();
+                for (char c : "pas\n".toCharArray()) {
+                    keyboard.dispatchEvent(new java.awt.event.KeyEvent(editor[0], java.awt.event.KeyEvent.KEY_PRESSED, 0, 0,
+                            c == '\n' ? java.awt.event.KeyEvent.VK_ENTER : Character.toUpperCase(c), c));
+                    keyboard.dispatchEvent(new java.awt.event.KeyEvent(editor[0], java.awt.event.KeyEvent.KEY_TYPED, 0, 0, 0, c));
+                }
+                List<ChooserPopup.Option> options = new ArrayList<>();
+                for (String name : List.of("username", "password", "very long ".repeat(30))) {
+                    options.add(new ChooserPopup.Option(name, "detail", false, false, () -> picked.add(name)));
+                }
+                assertTrue(ChooserPopup.show(editor[0], "Quick list", "", () -> options, 0, List.of(), true));
+                JPopupMenu popup = (JPopupMenu) MenuSelectionManager.defaultManager().getSelectedPath()[0];
+                JList<ChooserPopup.Row> list = find(popup, JList.class);
+                assertTrue(list.getPreferredSize().width <= popup.getPreferredSize().width, "details stay in view");
+            });
+            for (int i = 0; i < 100 && picked.isEmpty(); i++) Thread.sleep(20);
+            assertEquals(List.of("password"), picked);
+            assertEquals("request", editor[0].getText());
         } finally {
             SwingUtilities.invokeAndWait(() -> {
                 MenuSelectionManager.defaultManager().clearSelectedPath();

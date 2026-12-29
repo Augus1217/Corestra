@@ -17,7 +17,7 @@ import java.util.function.Consumer;
  * while a Burp window has focus, and it consumes the key press it handles.
  */
 public final class GlobalHotkey implements AutoCloseable {
-    private final KeyEventDispatcher dispatcher;
+    final KeyEventDispatcher dispatcher;
 
     private GlobalHotkey(KeyEventDispatcher dispatcher) {
         this.dispatcher = dispatcher;
@@ -45,6 +45,29 @@ public final class GlobalHotkey implements AutoCloseable {
             Component anchor = owner != null ? owner : window;
             SwingUtilities.invokeLater(() -> action.accept(anchor));
             return true;
+        });
+    }
+
+    /**
+     * Calls {@code action} on every press of {@code combo} and leaves the press to Burp, whose own hotkey handler knows the
+     * request on screen. {@code action} returns true to keep the press from Burp; so does the repeat of a held key.
+     */
+    static GlobalHotkey observe(String combo, java.util.function.Predicate<Component> action) {
+        if (combo == null || combo.isBlank()) return null;
+        String canonical = CorestraHotkeys.normalize(combo);
+        boolean[] held = {false};
+        return new GlobalHotkey(event -> {
+            if (event.getID() == KeyEvent.KEY_TYPED) return false;
+            boolean press = event.getID() == KeyEvent.KEY_PRESSED && matches(canonical, event.getModifiersEx(), event.getKeyCode())
+                    && isHotkeyPress(event.getModifiersEx(), event.getKeyChar());
+            if (!press) {
+                held[0] = false; // also the next Ctrl: a release that went to another program is never seen
+                return false;
+            }
+            if (held[0]) return true;
+            held[0] = true;
+            KeyboardFocusManager focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+            return action.test(focus.getFocusOwner() != null ? focus.getFocusOwner() : focus.getActiveWindow());
         });
     }
 

@@ -13,6 +13,7 @@ import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.UIManager;
@@ -20,6 +21,8 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.JTextComponent;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -31,12 +34,15 @@ import java.awt.MouseInfo;
 import java.awt.Point;
 import java.awt.PointerInfo;
 import java.awt.Rectangle;
+import java.awt.Toolkit;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -104,6 +110,17 @@ public final class ChooserPopup {
         }
     }
 
+    /** An {@link Option#onPick()} that tells in the footer what Enter does, and may answer Ctrl+C. */
+    public interface Action extends Runnable {
+        /** "Enter inserts at the caret · Ctrl+C copies". */
+        String says();
+
+        /** Runs on Ctrl+C with the popup closed; null = the key only copies text marked in the filter. */
+        default Runnable copy() {
+            return null;
+        }
+    }
+
     /** {@code people}, then the Anonymous profiles: behind one "Anonymous" row when several providers have one. */
     public static List<Option> withAnonymous(List<Option> people, List<Option> anonymous) {
         List<Option> all = new ArrayList<>(people);
@@ -121,15 +138,47 @@ public final class ChooserPopup {
         return text.length() <= max ? text : text.substring(0, max) + "…";
     }
 
-    /** Rows whose group, label or detail contains every word of {@code query} (case-insensitive); action rows always stay. */
+    /** Rows whose group, label or detail contains every word of {@code query} (no case, no accents); action rows always stay. */
     public static List<Option> filter(List<Option> options, String query) {
-        String q = query == null ? "" : query.strip().toLowerCase(Locale.ROOT);
-        String[] words = q.isEmpty() ? new String[0] : q.split("\\s+");
+        String[] words = words(query);
         return options.stream().filter(o -> {
-            String text = (Objects.requireNonNullElse(o.group(), "") + "\n" + o.label() + "\n" + o.detail())
-                    .toLowerCase(Locale.ROOT);
+            String text = plain(Objects.requireNonNullElse(o.group(), "") + "\n" + o.label() + "\n" + o.detail());
             return o.action() || Arrays.stream(words).allMatch(text::contains);
         }).toList();
+    }
+
+    private static String[] words(String query) {
+        String q = plain(query == null ? "" : query.strip());
+        return q.isEmpty() ? new String[0] : q.split("\\s+");
+    }
+
+    /** Lower case without accents, đ = d: a Vietnamese keyboard turns "pas" into "pá". */
+    private static String plain(String text) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (lower.chars().allMatch(c -> c < 0x80)) return lower; // most rows, on every key press
+        return Normalizer.normalize(lower, Normalizer.Form.NFD).replaceAll("\\p{M}+", "").replace('đ', 'd');
+    }
+
+    /** The rows for {@code query} over every level, those below {@code path} first. */
+    static List<Row> everywhere(List<Option> top, List<String> path, String query) {
+        List<Option> first = new ArrayList<>(top);
+        if (!path.isEmpty()) first.sort(Comparator.comparing(o -> !(o.folder() && o.label().equals(path.getFirst())))); // stable
+        return rows(first, query);
+    }
+
+    /** The row to start on: the first whose own name has the words its group does not ("bob pas" → password, not a user named pascal). */
+    static int best(List<Row> rows, String query) {
+        String[] words = words(query);
+        int first = -1;
+        for (int i = 0; i < rows.size(); i++) {
+            if (!rows.get(i).pickable()) continue;
+            if (words.length == 0) return i;
+            if (first < 0) first = i;
+            Option option = rows.get(i).option();
+            String group = plain(Objects.requireNonNullElse(option.group(), "")), label = plain(option.label());
+            if (Arrays.stream(words).allMatch(word -> group.contains(word) || label.contains(word))) return i;
+        }
+        return first;
     }
 
     /**
@@ -210,10 +259,22 @@ public final class ChooserPopup {
      */
     public static boolean show(Component anchor, String title, String subtitle, Supplier<List<Option>> rows,
                                int refreshMillis, List<String> openPath) {
+        return show(anchor, title, subtitle, rows, refreshMillis, openPath, false);
+    }
+
+    /**
+     * Like {@link #show(Component, String, String, Supplier, int, List)}.
+     *
+     * @param everywhere typing always searches every level (the open one first) and starts on the best match, and the
+     *                   popup keeps one height
+     */
+    public static boolean show(Component anchor, String title, String subtitle, Supplier<List<Option>> rows,
+                               int refreshMillis, List<String> openPath, boolean everywhere) {
         List<List<Option>> current = new ArrayList<>(List.of(rows.get()));
         if (anchor == null || !anchor.isShowing() || current.getFirst().isEmpty()) {
             return false;
         }
+        EarlyKeys early = EarlyKeys.hold();
         List<String> path = new ArrayList<>(validPath(current.getFirst(), openPath == null ? List.of() : openPath));
         JPopupMenu popup = new JPopupMenu();
         popup.setLayout(new BorderLayout());
@@ -252,7 +313,7 @@ public final class ChooserPopup {
         DefaultListModel<Row> model = new DefaultListModel<>();
         JList<Row> list = new JList<>(model);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setCellRenderer((l, row, index, selected, focus) -> render(row, selected));
+        list.setCellRenderer((l, row, index, selected, focus) -> render(row, selected, l.getWidth() > 0 ? l.getWidth() : Integer.MAX_VALUE));
         list.setFocusable(false);
         JScrollPane scroll = new JScrollPane(list, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
                 ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
@@ -260,36 +321,48 @@ public final class ChooserPopup {
         // One size for every row, so a filter key never measures them; the tallest of a header, a plain and a bold row.
         int rowHeight = Stream.of(new Row(null, "Ag"), new Row(new Option("Ag", "Ag", false, false, null), null),
                         new Row(new Option("Ag", "Ag", true, false, null), null))
-                .mapToInt(row -> render(row, false).getPreferredSize().height).max().orElseThrow();
+                .mapToInt(row -> render(row, false, Integer.MAX_VALUE).getPreferredSize().height).max().orElseThrow();
         list.setFixedCellHeight(rowHeight);
         int widest = Math.max(widest(flatten(current.getFirst(), null)),
                 widest(current.getFirst().stream().filter(Option::folder).toList()));
-        list.setFixedCellWidth(widest); // a row wider than the popup loses the end of its detail, never its name
         int width = Math.max(340, Math.min(560, widest + 40));
+        list.setFixedCellWidth(Math.min(widest, width - 40)); // never wider than the popup: one long row would push every detail out of view
         int maxHeight = (int) (GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().height * 0.6);
 
+        java.util.function.BiFunction<List<Option>, String, List<Row>> shown = (level, query) ->
+                everywhere && !query.isBlank() ? everywhere(current.getFirst(), path, query) : rows(level, query);
+        String[] counts = {""};
+        Runnable foot = () -> {
+            Row row = list.getSelectedValue();
+            Option option = row == null ? null : row.option();
+            String says = option == null ? "" : option.folder() ? "Enter / → opens · " : option.onPick() instanceof Action action ? action.says() + " · "
+                    : option.onPick() == null && !option.detail().isEmpty() ? "Not possible: " + option.detail() + " · " : "";
+            footer.setText(counts[0] + says + "Esc closes");
+        };
+        list.addListSelectionListener(event -> foot.run());
         Runnable refill = () -> {
             List<String> valid = validPath(current.getFirst(), path);
             path.clear();
             path.addAll(valid);
             List<Option> level = level(current.getFirst(), path);
-            List<Row> visible = rows(level, search.getText());
+            List<Row> visible = shown.apply(level, search.getText());
             model.clear();
             model.addAll(visible); // one event: row by row, each one moved the selection and measured every row again
-            int first = -1;
-            for (int i = 0; i < model.size() && first < 0; i++) if (model.get(i).pickable()) first = i;
+            int first = best(visible, everywhere ? search.getText() : "");
             for (int i = 0; i < model.size() && first < 0; i++) if (model.get(i).header() == null) first = i;
-            if (first >= 0) { list.setSelectedIndex(first); list.ensureIndexIsVisible(first); }
+            if (first >= 0) { list.setSelectedIndex(first); list.ensureIndexIsVisible(first == 1 ? 0 : first); } // with its header
             crumb.setText(path.isEmpty() ? "" : "‹ " + String.join(" / ", path));
             crumb.setVisible(!path.isEmpty());
             long options = visible.stream().filter(r -> r.header() == null).count();
-            long total = search.getText().isBlank() ? options : flatten(level, null).size();
-            boolean folders = level.stream().anyMatch(Option::folder);
-            footer.setText((options < total ? options + " of " + total + " · " : "")
-                    + (folders ? "Enter / → opens · " : "") + (path.isEmpty() ? "" : "← back · ") + "Esc closes");
-            int height = Math.min(maxHeight, rowHeight * Math.max(1, Math.min(model.size(), MAX_VISIBLE_ROWS)) + 4);
+            long total = search.getText().isBlank() ? options : flatten(everywhere ? current.getFirst() : level, null).size();
+            counts[0] = (options == 0 ? "Nothing matches · " : options < total ? options + " of " + total + " · " : "")
+                    + (path.isEmpty() ? "" : "← back · ");
+            foot.run();
+            int height = Math.min(maxHeight, rowHeight * (everywhere ? MAX_VISIBLE_ROWS
+                    : Math.max(1, Math.min(model.size(), MAX_VISIBLE_ROWS))) + 4);
+            boolean resized = !new Dimension(width, height).equals(scroll.getPreferredSize());
             scroll.setPreferredSize(new Dimension(width, height));
-            if (popup.isVisible()) {
+            if (popup.isVisible() && (resized || !everywhere)) {
                 popup.pack(); // a size change re-creates the popup window, which drops the filter's focus
                 SwingUtilities.invokeLater(search::requestFocusInWindow);
             }
@@ -303,6 +376,17 @@ public final class ChooserPopup {
             search.setText(""); // fires refill
             refill.run();
         };
+        java.util.function.Consumer<Runnable> close = then -> {
+            popup.setVisible(false);
+            SwingUtilities.invokeLater(() -> {
+                pickedFrom = before;
+                try {
+                    then.run();
+                } finally {
+                    pickedFrom = null;
+                }
+            });
+        };
         Runnable pick = () -> {
             Row chosen = list.getSelectedValue();
             if (chosen == null || !chosen.pickable()) return;
@@ -312,15 +396,7 @@ public final class ChooserPopup {
                 refill.run();
                 return;
             }
-            popup.setVisible(false);
-            SwingUtilities.invokeLater(() -> {
-                pickedFrom = before;
-                try {
-                    chosen.option().onPick().run();
-                } finally {
-                    pickedFrom = null;
-                }
-            });
+            close.accept(chosen.option().onPick());
         };
         crumb.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) { back.run(); }
@@ -337,6 +413,12 @@ public final class ChooserPopup {
         bind(search, KeyEvent.VK_PAGE_UP, () -> move(list, -page, false));
         bind(search, KeyEvent.VK_ENTER, pick);
         bind(search, KeyEvent.VK_ESCAPE, () -> popup.setVisible(false));
+        bind(search, KeyStroke.getKeyStroke(KeyEvent.VK_C, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()), () -> {
+            Row row = list.getSelectedValue();
+            Runnable copy = row != null && row.pickable() && row.option().onPick() instanceof Action action ? action.copy() : null;
+            if (copy == null) search.copy();
+            else close.accept(copy);
+        });
         search.addKeyListener(new KeyAdapter() {
             @Override public void keyPressed(KeyEvent e) {
                 if (!search.getText().isEmpty()) return; // arrows and Backspace edit the filter text
@@ -365,7 +447,7 @@ public final class ChooserPopup {
             Timer timer = new Timer(refreshMillis, event -> {
                 int selected = list.getSelectedIndex();
                 current.set(0, rows.get());
-                List<Row> visible = rows(level(current.getFirst(), path), search.getText());
+                List<Row> visible = shown.apply(level(current.getFirst(), path), search.getText());
                 if (visible.size() != model.size()) {
                     refill.run();
                     return;
@@ -382,17 +464,43 @@ public final class ChooserPopup {
         popup.add(header, BorderLayout.NORTH);
         popup.add(scroll, BorderLayout.CENTER);
         popup.add(footer, BorderLayout.SOUTH);
-        Point at = location(anchor);
+        Point at = location(anchor, popup.getPreferredSize().height);
         if (anchor instanceof JComponent c && Boolean.TRUE.equals(c.getClientProperty(TOP_CENTER))) {
             Rectangle visible = c.getVisibleRect(); // command-palette style: top centre of the anchor
             at = new Point(visible.x + Math.max(0, (visible.width - popup.getPreferredSize().width) / 2), visible.y + 40);
         }
+        popup.addPopupMenuListener(new PopupMenuListener() {
+            @Override public void popupMenuWillBecomeVisible(PopupMenuEvent e) { open = popup; }
+            @Override public void popupMenuWillBecomeInvisible(PopupMenuEvent e) { if (open == popup) open = null; }
+            @Override public void popupMenuCanceled(PopupMenuEvent e) { }
+        });
+        early.giveTo(search);
         popup.show(anchor, at.x, at.y);
         SwingUtilities.invokeLater(search::requestFocusInWindow);
+        // Another popup that closes for this one gives the focus back to the editor, sometimes after the line above.
+        Timer again = new Timer(80, event -> { if (popup.isVisible() && !search.isFocusOwner()) search.requestFocusInWindow(); });
+        again.setRepeats(false);
+        again.start();
         return true;
     }
 
-    private static JComponent render(Row entry, boolean selected) {
+    /** The chooser on screen, or null. */
+    private static JPopupMenu open;
+
+    /** Closes the chooser on screen; false when there is none. */
+    public static boolean close() {
+        if (open == null) return false;
+        open.setVisible(false);
+        return true;
+    }
+
+    /** Keeps what is typed from now on for the filter of the chooser about to open. Call when its key is pressed. */
+    public static void holdKeys() {
+        EarlyKeys.hold();
+    }
+
+    /** A row wider than {@code width} loses the end of its detail first, its name last. */
+    private static JComponent render(Row entry, boolean selected, int width) {
         if (entry.header() != null) {
             JLabel header = new JLabel(entry.header());
             header.setFont(header.getFont().deriveFont(Font.BOLD));
@@ -416,13 +524,18 @@ public final class ChooserPopup {
         detail.setForeground(option.onPick() == null ? UiTheme.pick(new Color(0xB00020), new Color(0xFF8A80))
                 : selected ? fg : muted());
         detail.setFont(detail.getFont().deriveFont(detail.getFont().getSize2D() - 1f));
-        row.add(name, BorderLayout.CENTER);
-        row.add(detail, BorderLayout.EAST);
+        detail.setHorizontalAlignment(SwingConstants.RIGHT);
+        Dimension whole = name.getPreferredSize();
+        name.setPreferredSize(new Dimension(Math.min(whole.width, width - row.getInsets().left - row.getInsets().right), whole.height));
+        row.add(name, BorderLayout.WEST);
+        row.add(detail, BorderLayout.CENTER);
         return row;
     }
 
     private static int widest(List<Option> options) {
-        return options.stream().mapToInt(o -> render(new Row(o, null), false).getPreferredSize().width).max().orElse(300);
+        // Measuring a row costs far more than comparing lengths: only the longest are candidates.
+        return options.stream().sorted(Comparator.comparingInt((Option o) -> o.label().length() + Math.min(o.detail().length(), MAX_DETAIL_CHARS)).reversed())
+                .limit(20).mapToInt(o -> render(new Row(o, null), false, Integer.MAX_VALUE).getPreferredSize().width).max().orElse(300);
     }
 
     /** Moves the selection by {@code delta}, skipping headers; {@code wrap} wraps around at the ends. */
@@ -442,18 +555,38 @@ public final class ChooserPopup {
     }
 
     private static void bind(JComponent target, int key, Runnable action) {
+        bind(target, KeyStroke.getKeyStroke(key, 0), action);
+    }
+
+    private static void bind(JComponent target, KeyStroke key, Runnable action) {
         String name = "chooser." + key;
-        target.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), name);
+        target.getInputMap(JComponent.WHEN_FOCUSED).put(key, name);
         target.getActionMap().put(name, new AbstractAction() {
             @Override public void actionPerformed(java.awt.event.ActionEvent e) { action.run(); }
         });
     }
 
-    /** The pointer position when it is over the anchor's window, else just inside the anchor's visible area. */
     /** Anchor client property: {@code Boolean.TRUE} opens the picker at the anchor's top centre, not at the pointer. */
     public static final String TOP_CENTER = "corestra.chooser.topCenter";
 
-    private static Point location(Component anchor) {
+    /**
+     * Below the caret of a text component (above it when {@code height} does not fit below), else at the pointer when it is
+     * over the anchor's window, else just inside the anchor's visible area.
+     */
+    private static Point location(Component anchor, int height) {
+        if (anchor instanceof JTextComponent text) {
+            try {
+                java.awt.geom.Rectangle2D line = text.modelToView2D(text.getCaretPosition());
+                if (line != null && text.getVisibleRect().intersects(line.getX(), line.getY(), 1, Math.max(1, line.getHeight()))) {
+                    Point below = new Point((int) line.getX(), (int) line.getMaxY() + 2);
+                    Rectangle screen = text.getGraphicsConfiguration().getBounds();
+                    java.awt.Insets taken = Toolkit.getDefaultToolkit().getScreenInsets(text.getGraphicsConfiguration());
+                    int bottom = text.getLocationOnScreen().y + below.y + height, top = text.getLocationOnScreen().y + (int) line.getY() - 2 - height;
+                    if (bottom > screen.y + screen.height - taken.bottom && top >= screen.y + taken.top) below.y = (int) line.getY() - 2 - height;
+                    return below;
+                }
+            } catch (BadLocationException | RuntimeException noView) { /* the pointer decides */ }
+        }
         PointerInfo pointer = MouseInfo.getPointerInfo();
         java.awt.Window window = SwingUtilities.getWindowAncestor(anchor);
         if (pointer != null && window != null && window.getBounds().contains(pointer.getLocation())) {

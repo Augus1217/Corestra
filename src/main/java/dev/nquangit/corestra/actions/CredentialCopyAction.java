@@ -63,16 +63,15 @@ public final class CredentialCopyAction {
     public static List<Entry> entries(List<AuthProfile> profiles) {
         List<String> names = UniqueLabels.of(profiles.stream().map(AuthProfile::name).toList());
         List<Entry> entries = new ArrayList<>();
-        for (int i = 0; i < profiles.size(); i++) {
-            AuthProfile profile = profiles.get(i);
-            for (Map.Entry<String, String> credential : profile.credentials().entrySet()) {
-                if (credential.getValue() != null && !credential.getValue().isBlank()) {
-                    entries.add(new Entry(names.get(i), profile.role(), credential.getKey(), credential.getValue(),
-                            profile.enabled()));
-                }
-            }
-        }
+        for (int i = 0; i < profiles.size(); i++) entries.addAll(entries(names.get(i), profiles.get(i)));
         return List.copyOf(entries);
+    }
+
+    /** Non-blank credentials of {@code profile}, shown as {@code name}. */
+    static List<Entry> entries(String name, AuthProfile profile) {
+        return profile.credentials().entrySet().stream()
+                .filter(credential -> credential.getValue() != null && !credential.getValue().isBlank())
+                .map(credential -> new Entry(name, profile.role(), credential.getKey(), credential.getValue(), profile.enabled())).toList();
     }
 
     /** Row detail: the raw value, or for TOTP {@code 123 456 · 17s} / why the secret is unusable. */
@@ -94,26 +93,27 @@ public final class CredentialCopyAction {
      */
     public static String copy(Entry entry, long epochMillis, Consumer<String> clipboard) {
         try {
-            return copyNow(entry, epochMillis, clipboard);
+            return give(entry, epochMillis, clipboard, "copied");
         } catch (IllegalStateException busy) { // another program holds the clipboard: the old content would be pasted
             return "Corestra: NOT copied, the clipboard is busy. Try again";
         }
     }
 
-    private static String copyNow(Entry entry, long epochMillis, Consumer<String> clipboard) {
+    /** Hands the value, or the code of now, to {@code target} and returns what was done; {@code done} = "copied" or "inserted". */
+    static String give(Entry entry, long epochMillis, Consumer<String> target, String done) {
         if (!entry.totp()) {
-            clipboard.accept(entry.secret());
-            return "Corestra: copied " + entry.key() + " (" + entry.profile() + ")";
+            target.accept(entry.secret());
+            return "Corestra: " + done + " " + entry.key() + " (" + entry.profile() + ")";
         }
         try {
             String code = Totp.code(entry.secret(), epochMillis);
             int remaining = Totp.secondsRemaining(entry.secret(), epochMillis);
-            clipboard.accept(code);
+            target.accept(code);
             TotpReplayGuard.markUsed(entry.secret(), epochMillis);
-            return "Corestra: copied " + code + " (" + entry.profile() + " · " + entry.key() + ")"
+            return "Corestra: " + done + " " + code + " (" + entry.profile() + " · " + entry.key() + ")"
                     + (remaining <= 3 ? ", but it expires in " + remaining + "s" : ", " + remaining + "s left");
         } catch (IllegalArgumentException exception) {
-            return "Corestra: cannot copy " + entry.key() + ": " + exception.getMessage();
+            return "Corestra: not " + done + ", " + entry.key() + " (" + entry.profile() + ") has no code: " + exception.getMessage();
         }
     }
 
@@ -155,7 +155,7 @@ public final class CredentialCopyAction {
         };
         ChooserPopup.show(anchor, TITLE, "Pick a user, then a value · type to search every user (e.g. alice pass)",
                 () -> options(entries, clock.getAsLong(), pick), 1000,
-                openPath(entries, lastUser, lastAt, clock.getAsLong()));
+                openPath(entries, lastUser, lastAt, clock.getAsLong()), true);
     }
 
     /** Puts {@code text} on the system clipboard. */
