@@ -116,7 +116,7 @@ Bình thường `{{create_order.id}}` là kết quả của lần gọi `create_
 
 `{{balance.value}} + 1` được tính rồi mới gửi. Dùng được ở giá trị của lệnh gọi, danh sách **For each value**, input, số lần lặp và giới hạn.
 
-- Cả ô phải là phép tính: số, `{{…}}`, `+ - * /`, ngoặc đơn, `round(phép tính, số chữ số)`. Cần ít nhất một `{{…}}` và ít nhất một dấu có khoảng trắng ở **hai bên**. Vì vậy `{{a}}-{{b}}`, ngày tháng, số điện thoại vẫn là chữ. Trong ngoặc kép (ở danh sách giá trị) cũng là chữ.
+- Cả ô phải là phép tính: số, `{{…}}`, `+ - * /`, ngoặc đơn, `round(phép tính, số chữ số)`. Cần ít nhất một `{{…}}` và ít nhất một dấu có khoảng trắng ở **hai bên**. Vì vậy `{{a}}-{{b}}`, ngày tháng, số điện thoại vẫn là chữ. Trong ngoặc kép (ở danh sách **For each value**) cũng là chữ: đó là cách gửi nguyên văn một câu như `{{ho}} - {{ten}}`.
 - `+ - *` chính xác tuyệt đối; `/` làm tròn tới 10 chữ số sau dấu chấm. Số thập phân viết bằng dấu chấm.
 - Giá trị không chắc chắn là một con số (`1,234`, `950.000` không có đơn vị, `007`, chữ, rỗng), hoặc chia cho 0: Corestra không đoán. Request không được gửi, case là **No verdict** và lý do nêu tên giá trị đó. Nếu giá trị ấy là input thì bài test báo trước khi chạy.
 - Kết quả ghi số đã gửi và cách tính: `amount = 101, calculated as {{balance.value}} + 1 (100 + 1)`.

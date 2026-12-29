@@ -729,6 +729,7 @@ public final class ScenarioPlanner {
                 if (most < 1) out.add(block.shown() + ": the number of refused tries after which it must be blocked must be a whole number, 1 or more");
                 else if (tries > 0 && most >= tries) out.add(block.shown() + " is called " + tries + (tries == 1 ? " time" : " times") + " in one case, so nobody can see whether it is blocked after " + most + " refused tries. Repeat it more than " + most + " times, better " + 2L * most);
             }
+            if (flatten(block.blocks()).stream().allMatch(each -> each.blockedAfter() == null && each.blockedText() == null)) continue; // reading a huge number of repeats is slow
             boolean repeat = block.kind() == Scenario.Block.Kind.REPEAT; int times = repeat ? Math.max(0, number(block.repeat(), inputs)) : 1;
             blocks(block.blocks(), saturatingMultiply(tries, times), repeated || repeat, !no.isEmpty() ? no : block.together() ? "needs tries one after another: calls at the same time have no order"
                     : block.kind() == Scenario.Block.Kind.ORDERS ? "cannot be used inside Every order, where the number of tries changes from case to case" : "", inputs, out);
