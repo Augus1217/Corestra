@@ -2,6 +2,7 @@ package dev.nquangit.corestra.actions;
 
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import burp.api.montoya.http.message.HttpRequestResponse;
+import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.proxy.ProxyHttpRequestResponse;
 import burp.api.montoya.ui.contextmenu.MessageEditorHttpRequestResponse;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
@@ -265,15 +266,16 @@ public final class FlowSender {
     }
 
     /**
-     * The editor's request when present, else the selected entries that carry a request, as listed. Runs whenever the
-     * context menu opens, so the order they were sent in is looked up only once a destination is picked ({@link #inSentOrder}).
+     * The editor's request when there is one (a new Repeater tab holds none that can be read), else the selected entries
+     * that carry a request, as listed. Runs whenever the context menu opens, so the order they were sent in is looked up
+     * only once a destination is picked ({@link #inSentOrder}).
      */
     static List<HttpRequestResponse> collect(Optional<MessageEditorHttpRequestResponse> editor,
                                              List<HttpRequestResponse> selected) {
         List<HttpRequestResponse> result = new ArrayList<>();
         editor.ifPresent(e -> {
             HttpRequestResponse rr = e.requestResponse();
-            if (rr != null && rr.request() != null) {
+            if (rr != null && readable(rr.request())) {
                 result.add(rr);
             }
         });
@@ -285,6 +287,18 @@ public final class FlowSender {
             }
         }
         return result;
+    }
+
+    /** Whether {@code request} has a request line: Burp throws for the empty one of a new Repeater tab. */
+    static boolean readable(HttpRequest request) {
+        try {
+            if (request == null) return false;
+            request.method();
+            request.path();
+            return true;
+        } catch (RuntimeException empty) {
+            return false;
+        }
     }
 
     private static String flowName(FlowWorkspaceController target, String id) {

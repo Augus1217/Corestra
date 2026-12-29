@@ -192,6 +192,62 @@ class ChooserPopupTest {
         }
     }
 
+    private static boolean altStaysIn(java.awt.Component filter) {
+        var alt = new java.awt.event.KeyEvent(filter, java.awt.event.KeyEvent.KEY_PRESSED, 0, java.awt.event.InputEvent.ALT_DOWN_MASK,
+                java.awt.event.KeyEvent.VK_ALT, java.awt.event.KeyEvent.CHAR_UNDEFINED);
+        for (var listener : filter.getKeyListeners()) listener.keyPressed(alt);
+        return alt.isConsumed();
+    }
+
+    private static boolean focusIn(JPopupMenu list) {
+        var owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        return list != null && owner != null && SwingUtilities.isDescendingFrom(owner, list);
+    }
+
+    /** A key pressed inside a list opens the next one on what the first was opened on: the first one's filter is gone by then. */
+    @Test
+    void aListOpenedFromInsideAnotherGetsTheKeys() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var keyboard = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        JFrame[] frame = new JFrame[1];
+        JTextField[] editor = new JTextField[1];
+        List<ChooserPopup.Option> options = List.of(new ChooserPopup.Option("password", "", false, false, () -> { }));
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                frame[0] = new JFrame();
+                frame[0].add(editor[0] = new JTextField("request"));
+                frame[0].setSize(900, 700);
+                frame[0].setVisible(true);
+                ChooserPopup.show(editor[0], "First", "", options);
+            });
+            for (int i = 0; i < 100 && !focusIn(ChooserPopup.keyed()); i++) Thread.sleep(20);
+            Assumptions.assumeTrue(focusIn(ChooserPopup.keyed()), "no window has the focus here");
+            JPopupMenu[] second = new JPopupMenu[1];
+            SwingUtilities.invokeAndWait(() -> {
+                assertEquals(editor[0], ChooserPopup.behind(keyboard.getFocusOwner()));
+                assertTrue(ChooserPopup.show(ChooserPopup.behind(keyboard.getFocusOwner()), "Second", "", options));
+                second[0] = ChooserPopup.keyed();
+            });
+            Thread.sleep(300);
+            SwingUtilities.invokeAndWait(() -> {
+                assertTrue(second[0].isVisible());
+                assertTrue(focusIn(second[0]), String.valueOf(keyboard.getFocusOwner()));
+                assertTrue(altStaysIn(keyboard.getFocusOwner()), "its key closes it");
+                assertTrue(ChooserPopup.show(ChooserPopup.behind(keyboard.getFocusOwner()), "Third", "", options));
+            });
+            Thread.sleep(300);
+            SwingUtilities.invokeAndWait(() -> {
+                assertTrue(keyboard.getFocusOwner() instanceof JTextField filter && filter != editor[0] && !focusIn(second[0]));
+                assertTrue(!altStaysIn(keyboard.getFocusOwner()), "Alt closes it, so that Burp sees its editor for the letter");
+            });
+        } finally {
+            SwingUtilities.invokeAndWait(() -> {
+                MenuSelectionManager.defaultManager().clearSelectedPath();
+                if (frame[0] != null) frame[0].dispose();
+            });
+        }
+    }
+
     @Test
     void typingANameStartsOnThatRowNotOnOneWhoseDetailHasTheNumber() throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());

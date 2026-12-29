@@ -77,6 +77,21 @@ class CorestraContextMenuProviderTest {
         assertTrue(CorestraContextMenuProvider.collectRequestResponses(event).isEmpty());
     }
 
+    /** A new Repeater tab: every read of its request throws. */
+    @Test
+    void anEmptyRequestInTheEditorIsNoRequest() {
+        HttpRequest empty = proxy(HttpRequest.class, (p, m, a) -> { throw new IllegalArgumentException("fromIndex(1) > toIndex(0)"); });
+
+        ContextMenuEvent event = event(pair(empty), List.of());
+        assertEquals(List.of(), CorestraContextMenuProvider.collectRequestResponses(event));
+
+        var controller = new FlowSenderGroupTest().controller();
+        var menu = (JMenu) new CorestraContextMenuProvider(controller, null, new FlowSender(controller, null, null, null), null, List::of, List::of,
+                List::of, profile -> Map.of()).provideMenuItems(event).getFirst();
+        assertEquals(List.of("The request is empty or its first line cannot be read", "Insert session variable  (none yet)", "Copy credential"),
+                java.util.Arrays.stream(menu.getMenuComponents()).map(item -> ((JMenuItem) item).getText().replace("  (no credentials)", "")).toList());
+    }
+
     @Test
     void takeSessionNeedsOneRequestAndSomebodyToTakeItFor() {
         InMemoryAccessRepository access = new InMemoryAccessRepository();
@@ -105,6 +120,8 @@ class CorestraContextMenuProviderTest {
         return proxy(ContextMenuEvent.class, (p, m, a) -> switch (m.getName()) {
             case "messageEditorRequestResponse" -> editor;
             case "selectedRequestResponses" -> selected;
+            case "inputEvent" -> null;
+            case "isFrom" -> true;
             default -> objectMethod(p, m.getName(), a);
         });
     }
@@ -124,7 +141,11 @@ class CorestraContextMenuProviderTest {
     }
 
     private static HttpRequest stubRequest() {
-        return proxy(HttpRequest.class, (p, m, a) -> objectMethod(p, m.getName(), a));
+        return proxy(HttpRequest.class, (p, m, a) -> switch (m.getName()) {
+            case "method" -> "GET";
+            case "path" -> "/";
+            default -> objectMethod(p, m.getName(), a);
+        });
     }
 
     @FunctionalInterface

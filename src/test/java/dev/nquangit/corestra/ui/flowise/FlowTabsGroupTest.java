@@ -373,6 +373,50 @@ class FlowTabsGroupTest {
         });
     }
 
+    /** Burp's look and feel closes a popup on Alt alone: the P of the same Ctrl+Alt+P must not open the list again. */
+    @Test void altLeavesTheFlowListOpenSoThatItsKeyClosesIt() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
+        var keyboard = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        var menus = javax.swing.MenuSelectionManager.defaultManager();
+        java.awt.KeyEventPostProcessor flatLaf = event -> {
+            if (!event.isConsumed() && event.getKeyCode() == java.awt.event.KeyEvent.VK_ALT && event.getID() == java.awt.event.KeyEvent.KEY_PRESSED) menus.clearSelectedPath();
+            return false;
+        };
+        var frame = new javax.swing.JFrame[1];
+        var press = new javax.swing.Action[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                keyboard.addKeyEventPostProcessor(flatLaf);
+                controller.addFlow(FlowisePerformanceTest.flow("A"));
+                var tabs = new FlowTabsPanel(controller, FlowisePerformanceTest.api(FlowisePerformanceTest.persistence()), null, new FlowExecutionLog());
+                frame[0] = new javax.swing.JFrame();
+                frame[0].add(tabs);
+                frame[0].setSize(800, 500);
+                frame[0].setVisible(true);
+                press[0] = tabs.getActionMap().get("corestra.flowList");
+                press[0].actionPerformed(null);
+            });
+            for (int i = 0; i < 100 && !(keyboard.getFocusOwner() instanceof javax.swing.JTextField); i++) Thread.sleep(20);
+            org.junit.jupiter.api.Assumptions.assumeTrue(keyboard.getFocusOwner() instanceof javax.swing.JTextField, "no window has the focus here");
+            SwingUtilities.invokeAndWait(() -> {
+                var filter = keyboard.getFocusOwner();
+                int alt = java.awt.event.InputEvent.ALT_DOWN_MASK;
+                keyboard.dispatchEvent(new java.awt.event.KeyEvent(filter, java.awt.event.KeyEvent.KEY_PRESSED, 0, alt, java.awt.event.KeyEvent.VK_ALT, java.awt.event.KeyEvent.CHAR_UNDEFINED));
+                org.junit.jupiter.api.Assertions.assertTrue(menus.getSelectedPath().length > 0, "Alt alone does not close it");
+                press[0].actionPerformed(null);
+                assertEquals(0, menus.getSelectedPath().length, "not opened again");
+                press[0].actionPerformed(null);
+                org.junit.jupiter.api.Assertions.assertTrue(menus.getSelectedPath().length > 0, "the next press opens it");
+            });
+        } finally {
+            SwingUtilities.invokeAndWait(() -> {
+                keyboard.removeKeyEventPostProcessor(flatLaf);
+                menus.clearSelectedPath();
+                if (frame[0] != null) frame[0].dispose();
+            });
+        }
+    }
+
     private static List<java.awt.Component> components(FlowTabsPanel tabs) {
         return java.util.stream.IntStream.range(0, tabs.getTabCount()).mapToObj(tabs::getTabComponentAt).toList();
     }

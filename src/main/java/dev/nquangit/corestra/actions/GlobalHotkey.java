@@ -1,10 +1,11 @@
 package dev.nquangit.corestra.actions;
 
+import dev.nquangit.corestra.ui.component.ChooserPopup;
+
 import javax.swing.SwingUtilities;
 import java.awt.Component;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
-import java.awt.Window;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.util.Locale;
@@ -39,10 +40,7 @@ public final class GlobalHotkey implements AutoCloseable {
                     || !isHotkeyPress(event.getModifiersEx(), event.getKeyChar())) {
                 return false;
             }
-            KeyboardFocusManager focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
-            Component owner = focus.getFocusOwner();
-            Window window = focus.getActiveWindow();
-            Component anchor = owner != null ? owner : window;
+            Component anchor = anchor();
             SwingUtilities.invokeLater(() -> action.accept(anchor));
             return true;
         });
@@ -66,9 +64,13 @@ public final class GlobalHotkey implements AutoCloseable {
             }
             if (held[0]) return true;
             held[0] = true;
-            KeyboardFocusManager focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
-            return action.test(focus.getFocusOwner() != null ? focus.getFocusOwner() : focus.getActiveWindow());
+            return action.test(anchor());
         });
+    }
+
+    private static Component anchor() {
+        KeyboardFocusManager focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        return focus.getFocusOwner() != null ? ChooserPopup.behind(focus.getFocusOwner()) : focus.getActiveWindow();
     }
 
     /**

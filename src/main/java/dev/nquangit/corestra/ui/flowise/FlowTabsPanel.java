@@ -380,10 +380,13 @@ public final class FlowTabsPanel extends JTabbedPane {
         refresh();
     }
 
+    /** The flow list last shown, so that its key closes it again. */
+    private javax.swing.JPopupMenu flowList;
+
     /** Opens the flow list with its key while {@code scope} is on screen, also right after a click on a tab title above it. */
     public void bindFlowList(JComponent scope) {
         scope.getActionMap().put("corestra.flowList", new javax.swing.AbstractAction() {
-            @Override public void actionPerformed(java.awt.event.ActionEvent event) { if (!ChooserPopup.close()) chooseFlow(); }
+            @Override public void actionPerformed(java.awt.event.ActionEvent event) { if (!ChooserPopup.close(flowList)) chooseFlow(); }
             @Override public boolean isEnabled() { return scope.isShowing(); }
         });
         HotkeyBinder.bind(scope, WHEN_IN_FOCUSED_WINDOW, HotkeyAction.MANUAL_QUICK_SWITCH, "corestra.flowList");
@@ -392,6 +395,7 @@ public final class FlowTabsPanel extends JTabbedPane {
     /** The list of all flows, also those a folded group or the width of the strip hides. */
     void chooseFlow() {
         ChooserPopup.show(this, "Open a flow", "Type a part of its name or group", flowOptions());
+        flowList = ChooserPopup.keyed();
     }
 
     /** Flows in no group first, then each group under its heading, both in the order of the strip. */

@@ -30,6 +30,7 @@ import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
+import java.awt.KeyboardFocusManager;
 import java.awt.MouseInfo;
 import java.awt.Point;
 import java.awt.PointerInfo;
@@ -369,7 +370,7 @@ public final class ChooserPopup {
         };
         refill.run();
 
-        Component before = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        Component before = behind(KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner());
         Runnable back = () -> {
             if (path.isEmpty()) return;
             path.removeLast();
@@ -421,6 +422,7 @@ public final class ChooserPopup {
         });
         search.addKeyListener(new KeyAdapter() {
             @Override public void keyPressed(KeyEvent e) {
+                if (e.getKeyCode() == KeyEvent.VK_ALT && popup == keyed) e.consume();
                 if (!search.getText().isEmpty()) return; // arrows and Backspace edit the filter text
                 Row selected = list.getSelectedValue();
                 if (e.getKeyCode() == KeyEvent.VK_RIGHT && selected != null && selected.header() == null
@@ -470,7 +472,7 @@ public final class ChooserPopup {
             at = new Point(visible.x + Math.max(0, (visible.width - popup.getPreferredSize().width) / 2), visible.y + 40);
         }
         popup.addPopupMenuListener(new PopupMenuListener() {
-            @Override public void popupMenuWillBecomeVisible(PopupMenuEvent e) { open = popup; }
+            @Override public void popupMenuWillBecomeVisible(PopupMenuEvent e) { open = popup; openedFrom = before; }
             @Override public void popupMenuWillBecomeInvisible(PopupMenuEvent e) { if (open == popup) open = null; }
             @Override public void popupMenuCanceled(PopupMenuEvent e) { }
         });
@@ -487,11 +489,32 @@ public final class ChooserPopup {
     /** The chooser on screen, or null. */
     private static JPopupMenu open;
 
-    /** Closes the chooser on screen; false when there is none. */
-    public static boolean close() {
-        if (open == null) return false;
-        open.setVisible(false);
+    /** What had the focus before {@link #open} was shown. */
+    private static Component openedFrom;
+
+    /** The chooser that Alt leaves open, see {@link #keyed()}. */
+    private static JPopupMenu keyed;
+
+    /**
+     * The chooser just opened by a key that closes it again with {@link #close(JPopupMenu)}; null when none opened. Burp's look
+     * and feel closes every popup on Alt alone, so the letter of Ctrl+Alt+key would find no list: this one keeps Alt to itself.
+     * The others let it close them, which gives the editor back its focus and so Burp its hotkeys.
+     */
+    public static JPopupMenu keyed() {
+        return keyed = open;
+    }
+
+    /** For the second press of the key that opened {@code list}: closes it; false when it is not on screen. */
+    public static boolean close(JPopupMenu list) {
+        if (list == null || list != open) return false;
+        list.setVisible(false);
         return true;
+    }
+
+    /** {@code focused}, or what the chooser on screen was opened on when {@code focused} is inside it: it is gone once another one opens. */
+    public static Component behind(Component focused) {
+        return open != null && focused != null && SwingUtilities.isDescendingFrom(focused, open)
+                ? openedFrom != null && openedFrom.isShowing() ? openedFrom : open.getInvoker() : focused;
     }
 
     /** Keeps what is typed from now on for the filter of the chooser about to open. Call when its key is pressed. */
