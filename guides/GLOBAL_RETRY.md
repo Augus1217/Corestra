@@ -14,7 +14,7 @@ Profile (chọn theo request)          ← thử từ trái sang phải, profile
 
 ### Profile
 
-Các profile là **dải tab** phía trên form, theo thứ tự ưu tiên (tab trái nhất được thử trước). Chấm xanh = profile bật, chấm xám = tắt. Tab **+** tạo profile mới; double-click tab để đổi tên tại chỗ (Enter lưu, Esc huỷ); kéo tab để đổi thứ tự; chuột phải: Rename, Duplicate, Move left/right, Delete…, Clear all…. Chưa có profile nào thì view hiện thẻ "No retry profiles" với nút **+ New profile**. Mọi thay đổi vẫn chỉ được lưu khi nhấn **Save**.
+Các profile là **dải tab** phía trên form, theo thứ tự ưu tiên (tab trái nhất được thử trước). Chấm xanh = profile bật, chấm xám = tắt. Tab **+** tạo profile mới; dải tab dùng được bằng bàn phím ([các phím](WORKSPACE.md#dải-tab-của-flow-watch-và-global-retry)); double-click tab để đổi tên tại chỗ (Enter lưu, Esc huỷ); kéo tab để đổi thứ tự; chuột phải: Rename, Duplicate, Move left/right, Delete…, Clear all…. Chưa có profile nào thì view hiện thẻ "No retry profiles" với nút **+ New profile**. Mọi thay đổi vẫn chỉ được lưu khi nhấn **Save**.
 
 Mỗi profile gồm:
 
