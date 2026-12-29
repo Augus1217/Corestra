@@ -153,7 +153,7 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
         if (action == null) Toast.show(anchor, "Corestra: still loading, press the key again in a moment");
         else {
             action.open(anchor, event);
-            quickShown = ChooserPopup.current();
+            quickShown = ChooserPopup.keyed();
         }
     }
 

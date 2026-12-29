@@ -395,7 +395,7 @@ public final class FlowTabsPanel extends JTabbedPane {
     /** The list of all flows, also those a folded group or the width of the strip hides. */
     void chooseFlow() {
         ChooserPopup.show(this, "Open a flow", "Type a part of its name or group", flowOptions());
-        flowList = ChooserPopup.current();
+        flowList = ChooserPopup.keyed();
     }
 
     /** Flows in no group first, then each group under its heading, both in the order of the strip. */
