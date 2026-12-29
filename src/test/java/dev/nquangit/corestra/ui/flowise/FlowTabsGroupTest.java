@@ -353,6 +353,26 @@ class FlowTabsGroupTest {
         });
     }
 
+    /** Pressed again (or held down) it closes the list, as the quick list does; it must not open anew and lose the filter. */
+    @Test void theFlowListKeyClosesTheListItOpened() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
+        SwingUtilities.invokeAndWait(() -> {
+            controller.addFlow(FlowisePerformanceTest.flow("A"));
+            var tabs = new FlowTabsPanel(controller, FlowisePerformanceTest.api(FlowisePerformanceTest.persistence()), null, new FlowExecutionLog());
+            var frame = new javax.swing.JFrame();
+            frame.add(tabs);
+            frame.setSize(800, 500);
+            frame.setVisible(true);
+            var press = tabs.getActionMap().get("corestra.flowList");
+            press.actionPerformed(null);
+            int open = javax.swing.MenuSelectionManager.defaultManager().getSelectedPath().length;
+            press.actionPerformed(null);
+            int after = javax.swing.MenuSelectionManager.defaultManager().getSelectedPath().length;
+            frame.dispose();
+            assertEquals(List.of(true, 0), List.of(open > 0, after));
+        });
+    }
+
     private static List<java.awt.Component> components(FlowTabsPanel tabs) {
         return java.util.stream.IntStream.range(0, tabs.getTabCount()).mapToObj(tabs::getTabComponentAt).toList();
     }
