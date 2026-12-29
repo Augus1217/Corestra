@@ -122,6 +122,15 @@ class GlobalRetryHttpHandlerTest {
     }
 
     @Test
+    void aRequestThatCallsFunctionsIsNotResentAndTheLogSaysWhy() {
+        HttpRequestToBeSent request = request(17, ToolType.REPEATER, true, "GET", "/api/calls");
+        handler.handleHttpRequestToBeSent(request);
+        assertEquals(429, handler.handleHttpResponseReceived(received(17, request, 429, List.of(), "")).response().statusCode());
+        assertEquals(List.of(), resent);
+        assertEquals("Will not be resent: the request calls functions", only(CorestraLog.Level.INFO).message());
+    }
+
+    @Test
     void responsesCorestraWroteForAStoppedRequestAreNeverRetried() {
         RetryProfile limited = policy.get().profiles().getFirst();
         RetryRule unavailable = RetryRule.of("Unavailable", RetryRule.Action.RETRY, List.of(RetryCondition.of(
@@ -283,7 +292,7 @@ class GlobalRetryHttpHandlerTest {
             case "path" -> path;
             case "httpService" -> service;
             case "headers" -> List.<HttpHeader>of();
-            case "hasHeader" -> false;
+            case "hasHeader" -> path.equals("/api/calls") && a[0].equals("X-Corestra-Before");
             case "hashCode" -> System.identityHashCode(p);
             case "equals" -> p == a[0];
             case "toString" -> method + " /api #" + id;

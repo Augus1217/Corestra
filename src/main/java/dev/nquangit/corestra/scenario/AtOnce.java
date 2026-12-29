@@ -6,6 +6,7 @@ import dev.nquangit.corestra.flow.execution.ExecutionFailureType;
 import dev.nquangit.corestra.integration.HttpClient;
 import dev.nquangit.corestra.integration.HttpTransportException;
 import dev.nquangit.corestra.integration.TransportOptions;
+import dev.nquangit.corestra.integration.calls.CallHeaders;
 import dev.nquangit.corestra.persistence.HttpSendMode;
 import dev.nquangit.corestra.session.SessionManager;
 
@@ -116,7 +117,7 @@ final class AtOnce {
             if (burst == null) return delegate.send(request, mode);
             CURRENT.remove();
             HttpRequest plain = request;
-            for (String marker : List.of(SessionManager.ACTOR_HEADER, SessionManager.PWNFOX_HEADER)) // as RoutingHttpClient: never reaches the target
+            for (String marker : List.of(SessionManager.ACTOR_HEADER, SessionManager.PWNFOX_HEADER, CallHeaders.BEFORE, CallHeaders.AFTER)) // as RoutingHttpClient: never reaches the target
                 if (plain.hasHeader(marker)) plain = plain.withRemovedHeader(marker);
             Answer answer = burst.hold(new Held(this, plain, mode, TransportOptions.sni(), new CompletableFuture<>()));
             if (!answer.sent) return delegate.send(request, mode);

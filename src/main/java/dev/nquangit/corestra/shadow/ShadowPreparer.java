@@ -10,6 +10,7 @@ import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.http.WireText;
 import dev.nquangit.corestra.http.inject.InjectionService;
 import dev.nquangit.corestra.http.inject.RequestMutationResult;
+import dev.nquangit.corestra.integration.calls.CallHeaders;
 import dev.nquangit.corestra.session.SessionManager;
 import dev.nquangit.corestra.http.csrf.ActorCsrf;
 import dev.nquangit.corestra.http.csrf.CsrfTokens;
@@ -119,9 +120,10 @@ public final class ShadowPreparer implements ShadowEngine.Preparer {
         return profile;
     }
 
-    /** Corestra's actor header and PwnFox's colour: routing hints for Burp, never for the target. */
+    /** Corestra's actor header, PwnFox's colour and function calls: meant for Burp, never for the target. */
     private static boolean isActorHeader(String line) {
-        return named(line, SessionManager.ACTOR_HEADER) || named(line, SessionManager.PWNFOX_HEADER);
+        return named(line, SessionManager.ACTOR_HEADER) || named(line, SessionManager.PWNFOX_HEADER)
+                || CallHeaders.isCall(line.substring(0, Math.max(0, line.indexOf(':'))).strip());
     }
 
     private static boolean named(String line, String name) {

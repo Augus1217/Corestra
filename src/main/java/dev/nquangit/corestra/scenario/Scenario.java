@@ -76,26 +76,29 @@ public record Scenario(String corestra, int version, String id, String name, Str
      * with {@code prepareOnce} the steps before the deciding request run once and all calls send what they gave.
      * VARY gives {@code {{vary}}} one value per case for its blocks; ORDERS makes one case per sequence of 1 to
      * {@code orders} of its blocks, each usable more than once (looks for loops that leave a gain).
+     * {@code endRefused} of a CALL: an ended session is the refusal that is tested (a logout), so nobody signs in again.
+     * {@code together} sends every call inside at the same moment; {@code allow} on it counts all of them.
      * {@code allow} of a CALL is how many of its calls may be accepted in one case: "0" = it must be refused; null = not judged.
      */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
-    @JsonPropertyOrder({"call", "mutate", "repeat", "together", "prepare-once", "vary", "values", "orders", "as", "with", "allow", "changes", "do"})
+    @JsonPropertyOrder({"call", "mutate", "repeat", "together", "prepare-once", "vary", "values", "orders", "as", "with", "allow", "ended-is-refused", "changes", "do"})
     public record Block(@JsonInclude(JsonInclude.Include.NON_NULL) String call, @JsonInclude(JsonInclude.Include.NON_NULL) String mutate,
                         @JsonInclude(JsonInclude.Include.NON_NULL) String repeat, @JsonInclude(JsonInclude.Include.NON_NULL) String vary,
                         String values, Who as, Map<String, String> with,
                         List<Change> changes, @JsonProperty("do") List<Block> blocks,
                         @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean together,
                         @JsonInclude(JsonInclude.Include.NON_NULL) String orders, @JsonInclude(JsonInclude.Include.NON_NULL) String allow,
-                        @JsonProperty("prepare-once") @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean prepareOnce) {
+                        @JsonProperty("prepare-once") @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean prepareOnce,
+                        @JsonProperty("ended-is-refused") @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean endRefused) {
         public enum Kind { CALL, MUTATE, REPEAT, VARY, ORDERS }
 
-        public Block { values = vary == null ? values : text(values); with = map(with); changes = list(changes); blocks = list(blocks); together &= repeat != null; prepareOnce &= together; }
+        public Block { values = vary == null ? values : text(values); with = map(with); changes = list(changes); blocks = list(blocks); together &= repeat != null; prepareOnce &= together; endRefused &= call != null; }
 
-        public static Block call(String fn, Who as, Map<String, String> with) { return new Block(fn, null, null, null, null, as, with, null, null, false, null, null, false); }
-        public static Block mutate(String fn, List<Change> changes) { return new Block(null, fn, null, null, null, Who.ME, null, changes, null, false, null, null, false); }
-        public static Block repeat(String times, List<Block> blocks) { return new Block(null, null, times, null, null, null, null, null, blocks, false, null, null, false); }
-        public static Block vary(String name, String values, List<Block> blocks) { return new Block(null, null, null, name, values, null, null, null, blocks, false, null, null, false); }
-        public static Block orders(String longest, List<Block> blocks) { return new Block(null, null, null, null, null, null, null, null, blocks, false, longest, null, false); }
+        public static Block call(String fn, Who as, Map<String, String> with) { return new Block(fn, null, null, null, null, as, with, null, null, false, null, null, false, false); }
+        public static Block mutate(String fn, List<Change> changes) { return new Block(null, fn, null, null, null, Who.ME, null, changes, null, false, null, null, false, false); }
+        public static Block repeat(String times, List<Block> blocks) { return new Block(null, null, times, null, null, null, null, null, blocks, false, null, null, false, false); }
+        public static Block vary(String name, String values, List<Block> blocks) { return new Block(null, null, null, name, values, null, null, null, blocks, false, null, null, false, false); }
+        public static Block orders(String longest, List<Block> blocks) { return new Block(null, null, null, null, null, null, null, null, blocks, false, longest, null, false, false); }
 
         /** The kind, or null when the block names none or more than one. */
         @JsonIgnore public Kind kind() {
@@ -107,13 +110,15 @@ public record Scenario(String corestra, int version, String id, String name, Str
         /** Function called or mutated, else null. */
         @JsonIgnore public String function() { return call != null ? call : mutate; }
         @JsonIgnore public boolean container() { return repeat != null || vary != null || orders != null; }
-        public Block withBlocks(List<Block> blocks) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce); }
-        public Block withTogether(boolean together) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce); }
-        public Block withPrepareOnce(boolean once) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, once); }
-        public Block withAs(Who as) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce); }
-        public Block withArgs(Map<String, String> with) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce); }
-        public Block withAllow(String allow) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce); }
-        public Block withChanges(List<Change> changes) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce); }
+        public Block withBlocks(List<Block> blocks) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused); }
+        public Block withRepeat(String times) { return new Block(call, mutate, times, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused); }
+        public Block withTogether(boolean together) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, together ? allow : null, together && prepareOnce, endRefused); }
+        public Block withPrepareOnce(boolean once) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, once, endRefused); }
+        public Block withAs(Who as) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused); }
+        public Block withArgs(Map<String, String> with) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused); }
+        public Block withAllow(String allow) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused); }
+        public Block withEndRefused(boolean refused) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, refused); }
+        public Block withChanges(List<Change> changes) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused); }
     }
 
     /** One summand of a checked value: result {@code get} of {@code call}, multiplied by {@code times} (blank = 1), read as {@code of} (null = as the rule says). */

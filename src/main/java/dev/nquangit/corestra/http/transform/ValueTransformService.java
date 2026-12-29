@@ -452,6 +452,7 @@ public final class ValueTransformService {
             case "jwtheader" -> jwtPart(value, 0);
             case "jwtpayload" -> jwtPart(value, 1);
             case "jwtclaim" -> jwtClaim(value, requiredArgument(operation, argument));
+            case "jsonpath" -> jsonPath(value, requiredArgument(operation, argument));
             case "substring" -> substring(value, requiredArgument(operation, argument));
             case "prefix" -> requiredArgument(operation, argument) + value;
             case "suffix" -> value + requiredArgument(operation, argument);
@@ -790,6 +791,12 @@ public final class ValueTransformService {
         } catch (JsonProcessingException impossible) {
             throw new IllegalArgumentException("not a JWT");
         }
+    }
+
+    private static String jsonPath(String value, String path) {
+        List<String> values = JsonPathSelector.bodyValues(value, path);
+        if (values.isEmpty()) throw new IllegalArgumentException("nothing in the text is at " + path);
+        return values.getFirst();
     }
 
     private static String safeSpecification(String specification) {

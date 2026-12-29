@@ -526,12 +526,11 @@ public final class CorestraBootstrap {
         var scenarioProject = new dev.nquangit.corestra.scenario.StoredScenarioProject(api.persistence());
         var scenarioPlanner = new dev.nquangit.corestra.scenario.ScenarioPlanner(scenarioProject::function, scenarioFlows::resolve, scenarioFlows::manual);
         String scenarioFolderPref = "corestra.scenarios.folder";
-        var scenariosPanel = new dev.nquangit.corestra.ui.scenario.ScenariosPanel(scenarioProject, scenarioPlanner,
-                new dev.nquangit.corestra.scenario.ScenarioRunner(scenarioPlanner,
-                        new dev.nquangit.corestra.scenario.EngineFlowCaller(scenarioEngine, scenarioTransport, scenarioFlows::manual, sessionManager::signInAgain),
-                        (profileId, record) -> sessionManager.answer(profileId, answerRules.rules(), record.renderedRequest(), record.responseStatusCode(), record.receivedResponse()),
-                        profileId -> sessionManager.profiles().stream().filter(profile -> profile.id().equals(profileId)).map(dev.nquangit.corestra.session.SessionProfile::displayName).findFirst().orElse("")),
-                scenarioFlows,
+        var scenarioRunner = new dev.nquangit.corestra.scenario.ScenarioRunner(scenarioPlanner,
+                new dev.nquangit.corestra.scenario.EngineFlowCaller(scenarioEngine, scenarioTransport, scenarioFlows::manual, sessionManager::signInAgain),
+                (profileId, record) -> sessionManager.answer(profileId, answerRules.rules(), record.renderedRequest(), record.responseStatusCode(), record.receivedResponse()),
+                profileId -> sessionManager.profiles().stream().filter(profile -> profile.id().equals(profileId)).map(dev.nquangit.corestra.session.SessionProfile::displayName).findFirst().orElse(""));
+        var scenariosPanel = new dev.nquangit.corestra.ui.scenario.ScenariosPanel(scenarioProject, scenarioPlanner, scenarioRunner, scenarioFlows,
                 () -> sessionManager.profilesAnonymousLast().stream()
                         .map(profile -> new dev.nquangit.corestra.ui.scenario.ScenariosPanel.Person(profile.id(), profile.displayName())).toList(),
                 () -> {
@@ -733,6 +732,11 @@ public final class CorestraBootstrap {
         contextMenu.setTakeSession(new dev.nquangit.corestra.ui.session.TakeSessionDialog(sessionManager, authManager,
                 accessUiController::activeAuthProfiles, accessUiController::authProvider, controller::flows,
                 authenticationPanel::authStateChanged));
+        java.util.function.Supplier<String> callKey = () -> dev.nquangit.corestra.integration.calls.CallHeaders.projectKey(api.persistence().extensionData());
+        contextMenu.setFunctionCalls(new dev.nquangit.corestra.ui.scenario.CallDialog(scenarioProject::functions, callKey, () -> {
+            dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel);
+            rootPanel.viewRail().show("Functions");
+        }));
         api.userInterface().registerContextMenuItemsProvider(contextMenu);
 
         // Session-handling integration: run opted-in prerequisite flows before Burp's request.
@@ -785,6 +789,12 @@ public final class CorestraBootstrap {
                 .flatMap(flow -> flow.steps().stream()).filter(FlowStep::enabled).map(FlowStep::triggerRule)
                 .anyMatch(rule -> rule.enabled() && rule.inheritsProfileSession()));
         registry.registerCloseable(sessionHttpHandler);
+        // Functions called around a Repeater request: before() ahead of the Session Handler, so the session is read after
+        // the calls and signs what they filled in; after() is registered last, below.
+        var functionCalls = new dev.nquangit.corestra.integration.FunctionCallHandlers(trafficOrigin, callKey, scenarioProject::functions,
+                scenarioRunner::tryFunction, sessionHttpHandler::personOf, java.time.Duration.ofSeconds(60));
+        registry.registerCloseable(functionCalls);
+        api.http().registerHttpHandler(functionCalls.before());
         api.http().registerHttpHandler(sessionHttpHandler);
 
         var sessionBindings = new SessionFlowBindingService(
@@ -848,6 +858,7 @@ public final class CorestraBootstrap {
         api.http().registerHttpHandler(new dev.nquangit.corestra.shadow.ShadowHttpHandler(shadowConfig,
                 url -> api.scope().isInScope(url), trafficOrigin, shadowEngine,
                 new dev.nquangit.corestra.shadow.ShadowDecider.Deduper(), Clock.systemUTC()));
+        api.http().registerHttpHandler(functionCalls.after()); // the calls after a response read the one Burp shows
         var shadowPanel = new dev.nquangit.corestra.ui.shadow.ShadowPanel(shadowStore, shadowEngine, shadowConfig,
                 config -> settingsRepo.save(settingsRepo.load().withShadow(config)), () -> {
                     return dev.nquangit.corestra.auth.AuthProfile.anonymousLast(accessRepository.authProfiles()).stream()

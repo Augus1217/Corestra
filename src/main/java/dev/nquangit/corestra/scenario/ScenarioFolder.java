@@ -37,7 +37,7 @@ import java.util.regex.Pattern;
 /** Reads and writes scenario files ({@code *.yaml}); the file on disk is the only copy. Blocking: call off the EDT. */
 public final class ScenarioFolder {
     private static final long MAX_BYTES = 256L * 1024;
-    private static final List<String> BUNDLED = List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "currency-rounding.yaml",
+    private static final List<String> BUNDLED = List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "broken-values.yaml", "currency-rounding.yaml",
             "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml");
     private static final ObjectMapper YAML = new ObjectMapper(YAMLFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)

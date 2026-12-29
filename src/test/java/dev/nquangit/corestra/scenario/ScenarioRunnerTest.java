@@ -27,7 +27,7 @@ class ScenarioRunnerTest {
     }
 
     @Test void bundledTemplatesReadAndValidate() throws Exception {
-        for (String name : List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "currency-rounding.yaml",
+        for (String name : List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "broken-values.yaml", "currency-rounding.yaml",
                 "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml")) {
             try (InputStream in = getClass().getResourceAsStream("/scenarios/" + name)) {
                 assertNotNull(in, name);
@@ -323,10 +323,71 @@ class ScenarioRunnerTest {
         ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id)));
         List<ScenarioResult> results = new ArrayList<>();
 
-        assertEquals(new ScenarioPlanner.Estimate(List.of(), 3, 11, java.util.Map.of("First", 4L, "Second", 1L), java.util.Set.of()), planner.estimate(scenario, setup));
+        assertEquals(new ScenarioPlanner.Estimate(List.of(), 3, 11, java.util.Map.of("First", 6L, "Second", 2L), java.util.Set.of()), planner.estimate(scenario, setup));
         assertEquals(ScenarioRunner.End.DONE, runner(planner, caller).run(scenario, setup, results::add, ignored -> { }).end());
         assertEquals(List.of("first", "first → first", "first → second"), results.stream().map(ScenarioResult::label).toList());
         assertEquals(List.of("first", "first", "first", "first", "second"), calls);
+    }
+
+    @Test void aTriedFunctionIsJudgedByTheStepsThatCount() {
+        for (String[] each : new String[][]{ // statuses of POST, POST, GET; decides; what it says ("" = it worked)
+                {"200", "200", "404", "", ""}, {"403", "200", "200", "", "1 Quote was refused with 403"}, {"200", "409", "200", "", "2 Create was refused with 409"},
+                {"403", "200", "200", "create", ""}, {"200", "500", "200", "", "2 Create answered 500, which does not say"}, {"302", "200", "200", "", ""}, {"401", "401", "401", "", "1 Quote answered 401: the session has ended"}}) {
+            FlowDefinition flow = quoteFlow();
+            List<FlowStep> steps = flow.steps();
+            FlowCaller caller = (called, profile, variables) -> {
+                List<StepExecutionRecord> records = new ArrayList<>();
+                for (int i = 0; i < 3; i++) { int status = Integer.parseInt(each[i]); records.add(record(steps.get(i), status, status < 400, ExecutionFailureType.NONE)); }
+                return new FlowCaller.Called(records, variables, "");
+            };
+            ProjectFunction function = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of(), each[3]);
+            String problem = runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(flow)), caller).tryFunction(function, Map.of(), "").problem();
+            assertTrue(each[4].isEmpty() ? problem.isEmpty() : problem.startsWith(each[4]), String.join(" ", each) + " → " + problem);
+        }
+    }
+
+    @Test void aFunctionWhoseWorkWasNotSentDidNotWork() {
+        FlowDefinition flow = quoteFlow();
+        List<StepExecutionRecord> only = List.of(record(flow.steps().get(2), 200, true, ExecutionFailureType.NONE));
+        FlowCaller caller = (called, profile, variables) -> new FlowCaller.Called(only, variables, ""); // “If … then break flow” before the POST
+        for (String decides : List.of("", "create")) {
+            ProjectFunction function = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of(), decides);
+            assertTrue(runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(flow)), caller).tryFunction(function, Map.of(), "").problem().startsWith("2 Create was not sent"), decides);
+        }
+    }
+
+    /** “Find the cart, else create it”: it was found. */
+    @Test void aFunctionThatGotItsResultNeedNotHaveCreatedAnything() {
+        FlowDefinition flow = quoteFlow();
+        for (int status : new int[]{200, 404}) {
+            FlowCaller caller = (called, profile, variables) -> { Map<String, String> found = new HashMap<>(variables); found.put("id", "7"); return new FlowCaller.Called(List.of(record(flow.steps().get(2), status, status < 400, ExecutionFailureType.NONE)), found, ""); };
+            for (String decides : List.of("", "create")) {
+                ProjectFunction function = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of("id", ProjectFunction.Slot.variable("id")), decides);
+                String problem = runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(flow)), caller).tryFunction(function, Map.of(), "").problem();
+                assertEquals(status == 200 && decides.isEmpty(), problem.isEmpty(), status + decides + problem);
+            }
+        }
+    }
+
+    @Test void aSessionLostBeforeAnUnclearAnswerIsSaid() {
+        FlowDefinition flow = quoteFlow();
+        FlowCaller caller = (called, profile, variables) -> new FlowCaller.Called(List.of(record(flow.steps().get(2), 401, false, ExecutionFailureType.NONE), record(flow.steps().get(1), 302, true, ExecutionFailureType.NONE)), variables, "");
+        ProjectFunction function = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of(), "create");
+        String problem = runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(flow)), caller).tryFunction(function, Map.of(), "").problem();
+        assertTrue(problem.contains("The session of me was lost"), problem);
+        // also when an earlier step was accepted
+        FlowCaller later = (called, profile, variables) -> new FlowCaller.Called(List.of(record(flow.steps().get(0), 200, true, ExecutionFailureType.NONE), record(flow.steps().get(2), 401, false, ExecutionFailureType.NONE), record(flow.steps().get(1), 302, true, ExecutionFailureType.NONE)), variables, "");
+        ProjectFunction every = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of(), "");
+        problem = runner(new ScenarioPlanner(id -> Optional.of(every), id -> Optional.of(flow)), later).tryFunction(every, Map.of(), "").problem();
+        assertTrue(problem.contains("The session of me was lost"), problem);
+    }
+
+    @Test void aFunctionThatStopsNamesTheRefusalBeforeIt() {
+        FlowDefinition flow = quoteFlow();
+        FlowCaller caller = (called, profile, variables) -> new FlowCaller.Called(List.of(record(flow.steps().get(0), 422, false, ExecutionFailureType.NONE), record(flow.steps().get(1), 0, false, ExecutionFailureType.INPUT_ERROR)), variables, "Step 'Create' could not be sent: it needs quoteId");
+        ProjectFunction function = new ProjectFunction("f", "F", flow.id(), Map.of(), Map.of());
+        assertEquals("Step 'Create' could not be sent: it needs quoteId. Before that, 1 Quote was refused with 422",
+                runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(flow)), caller).tryFunction(function, Map.of(), "").problem());
     }
 
     @Test void tryFunctionUsesTheProjectNamesAndReturnsProblems() {
@@ -368,6 +429,30 @@ class ScenarioRunnerTest {
         var first = results.getFirst();
         assertTrue(first.sent().get(first.focus()).step().endsWith("Transfer"), "the transfer is shown, not the balance read: " + first);
         assertEquals(1, first.values().size(), "two rules on one value show it once");
+    }
+
+    /** What each value of a list is written as, where the captured field holds a number and where it holds a text. */
+    @Test void brokenValuesKeepTheTypeTheyAreWrittenWith() throws Exception {
+        Scenario scenario = bundled("broken-values.yaml").withRun(List.of(Scenario.Block.vary("value", "null, \"null\", 5, \"5\", 1e999, NaN, [1], {\"a\": 1}, true, \"\"", List.of(Scenario.Block.call("send", null, Map.of("value", "{{value}}")).withAllow("0")))));
+        for (boolean number : List.of(true, false)) {
+            FlowDefinition source = flow("send", "Send"); FlowStep old = source.steps().getFirst(); var sent = old.requestTemplate();
+            FlowStep step = old.withRequestTemplate(sent.with(sent.method(), sent.scheme(), sent.host(), sent.port(), sent.pathAndQuery(), List.of("Content-Type: application/json"), number ? "{\"v\":1}" : "{\"v\":\"x\"}"));
+            FlowDefinition send = new FlowDefinition(source.id(), source.name(), "", true, List.of(step), source.rules(), null, null);
+            ProjectFunction function = new ProjectFunction("send", "Send", send.id(), Map.of("value", new ProjectFunction.Slot(step.id(), "REQUEST_JSON_PATH", "v")), Map.of());
+            List<String> bodies = new ArrayList<>();
+            FlowCaller caller = (flow, profile, variables) -> {
+                var rule = flow.steps().getFirst().injectRules().getLast();
+                String value = rule.valueSourceType() == dev.nquangit.corestra.flow.rule.InjectRule.ValueSourceType.STATIC ? rule.staticValue() : variables.get(rule.valueSourceKey());
+                bodies.add(new dev.nquangit.corestra.http.inject.JsonBodyInjector().inject(flow.steps().getFirst().requestTemplate().body(), "v", value, rule.writeStrategy(),
+                        dev.nquangit.corestra.http.transform.JsonCast.of(rule.transformChain()).orElse(null)).body());
+                return new FlowCaller.Called(List.of(record(flow.steps().getFirst(), 400, true, ExecutionFailureType.NONE)), Map.of(), "");
+            };
+            List<ScenarioResult> results = new ArrayList<>();
+            runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(send)), caller).run(scenario, ScenarioSetup.empty().withFunctions(Map.of("send", new ScenarioSetup.Passed("send", Map.of()))), results::add, ignored -> { });
+            assertEquals(List.of("value = null", "value = \"null\"", "value = 5"), results.stream().limit(3).map(ScenarioResult::label).toList());
+            assertEquals(number ? List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":5}", "{\"v\":\"5\"}", "{\"v\":1E+999}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\":1}}", "{\"v\":true}", "{\"v\":\"\"}")
+                    : List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":\"5\"}", "{\"v\":\"5\"}", "{\"v\":\"1e999\"}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\":1}}", "{\"v\":true}", "{\"v\":\"\"}"), bodies);
+        }
     }
 
     @Test void anEmptyValueIsSentNotTakenForAMissingOne() throws Exception {
@@ -674,6 +759,10 @@ class ScenarioRunnerTest {
         var request = new StoredRequestTemplate("POST", "https", "example.test", 443, "/" + id, List.of(), "");
         var step = new FlowStep(id + "-step", name, true, "", request, List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
         return new FlowDefinition(id + "-flow", id, "", true, List.of(step), null, null, null);
+    }
+
+    private static FlowDefinition quoteFlow() {
+        return new FlowDefinition("order-flow", "order", "", true, List.of(step("quote", "Quote", "POST", ""), step("create", "Create", "POST", ""), step("look", "Look", "GET", "")), null, null, null);
     }
 
     private static FlowDefinition checkoutFlow() {

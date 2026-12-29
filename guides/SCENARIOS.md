@@ -41,7 +41,9 @@ Phần điền nằm trên kế hoạch của bài test:
 
 **Reset** và **Limits** nằm sau **▸ More**; dòng đó luôn ghi giá trị đang dùng. Khi xem **Results**, cả phần điền gập thành một dòng **▸ Settings**, bấm để mở.
 
-**Bước quyết định** là request cuối cùng làm thay đổi dữ liệu (method khác GET/HEAD/OPTIONS), ví dụ bước thanh toán. Dòng trạng thái cho biết sẽ có bao nhiêu case, khoảng bao nhiêu request, hoặc **Not ready** kèm lý do.
+**Bước quyết định** là request mà câu trả lời cho biết việc đó được nhận hay bị từ chối, và là request được gửi cùng lúc. Corestra lấy request cuối cùng làm thay đổi dữ liệu (method khác GET/HEAD/OPTIONS). Nếu sau bước thanh toán còn bước xác nhận hay ghi log bằng POST, hãy chọn đúng bước thanh toán ở **Step that decides** trong hộp thoại function. Khi chưa chọn mà một bước trước bị từ chối còn bước sau được nhận, kết quả chỉ là **Check** và nêu tên cả hai bước.
+
+Dòng trạng thái cho biết sẽ có bao nhiêu case, khoảng bao nhiêu request, hoặc **Not ready** kèm lý do.
 
 Danh sách bài test xếp theo flow. Dòng thứ hai nói bài test còn thiếu gì, hoặc chạy dưới tên ai và kết quả lần cuối.
 
@@ -61,6 +63,7 @@ Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **
 | **Swap people** | Gửi từng request có chứa id, hoặc giá trị của bước trước, dưới tên người kia. Cần có user thứ hai trong Authentication |
 | **Used value again** | Mã, token hoặc id chỉ được dùng một lần mà dùng lại được, hoặc giá trị của lần chạy này đi cùng giá trị của lần khác |
 | **Same request at once** | Giới hạn được kiểm tra quá muộn: gửi request thay đổi dữ liệu cuối cùng nhiều lần cùng lúc (mặc định 10, tối đa 30) |
+| **Broken values** | Gửi id hỏng, số lạ và sai kiểu JSON vào một field; server phải từ chối tất cả. Field được phép rỗng hoặc `null` thì bỏ giá trị đó khỏi danh sách |
 | **Odd amounts** | Số tiền âm, rất nhỏ, rất lớn, `null`, dạng mũ, rỗng |
 | **Currency rounding** | Làm tròn khi đổi tiền: lặp lại nhiều lần có sinh ra tiền không |
 | **Find a loop that pays** | Thứ tự thao tác làm số dư tăng lên |
@@ -82,6 +85,10 @@ Khi chạy, Corestra:
 
 **Mất session giữa chừng.** Corestra đăng nhập lại một lần rồi gửi lại từ request bị mất session (không áp dụng cho **As captured**). Nếu sau request đó đã có một bước làm thay đổi dữ liệu, Corestra **không** gửi lại, trừ khi bước ấy bị từ chối hoặc chưa được gửi: gửi lại có thể thực hiện thao tác hai lần. Khi đó case là **No verdict**, Corestra chỉ đăng nhập lại cho case sau.
 
+Session mới không chắc giống session cũ: nó chưa đi qua các bước trước, hoặc nó thay cho chính session mà bạn đang kiểm tra xem đã chết chưa. Vì vậy, khi phải đăng nhập lại *sau khi* đã có request của case được nhận, câu trả lời của các request sau đó không dùng để kết luận: case là **No verdict**. Giá trị thay đổi (ví dụ số dư) vẫn là bằng chứng. Muốn thử "đăng xuất rồi session cũ phải chết" thì đặt lệnh gọi sau đăng xuất là **Must be refused** và bật **An ended session counts as refused**: 401 khi đó là từ chối, Corestra không đăng nhập lại.
+
+**Thứ chỉ dùng được một lần.** Nếu mã giảm giá đã hết sau lần chạy bình thường, mọi case sau đều bị từ chối, và đó không phải là bảo vệ. Khi các case cuối chỉ OK vì bị từ chối, Corestra chạy lại một lần flow nguyên bản (hoặc case gần nhất đã chạy được), hiện ở dòng **At the end: …**. Nếu lần này cũng bị từ chối, các case đó đổi thành **No verdict** và gợi ý chọn function **Reset**. Nếu một case sau đó đã được nhận thì không cần chạy thêm. Khi hết giới hạn request hoặc bạn bấm Stop, kết quả ghi rõ là chưa kiểm tra điều này.
+
 **Server làm chậm.** Nếu một case được chấp nhận mà không làm giá trị nào thay đổi, thay đổi của nó có thể tới trễ và rơi vào case sau. Trong lúc còn nghi ngờ đó, case sau chỉ là **Check** và nêu tên case trước: chạy lại riêng nó để chắc. Trước một **Normal run** mới và sau case cuối cùng, Corestra đợi cho hết thời gian đó (dòng trạng thái ghi rõ đang đợi case nào), vì các case khác được so với nó.
 
 ## 5. Tự viết scenario
@@ -92,9 +99,28 @@ Khi chạy, Corestra:
 | --- | --- |
 | **Call a function** | Gọi dưới tên bạn hoặc người kia; có thể đặt **Must be refused** hoặc **At most…** lần được chấp nhận |
 | **Repeat** / **Repeat at the same time** | Gọi lần lượt (tối đa 200) hoặc cùng lúc (tối đa 30) |
-| **For each value** | Mỗi giá trị một case: danh sách, khoảng `1000..1400 step 25`, hoặc `rounding(1000, 25200, 0.01)` |
+| **Different calls at the same time** | Nhiều lệnh *khác nhau* đi cùng lúc, ví dụ rút tiền và chuyển tiền trên cùng một số dư; mỗi lệnh có người gửi và giá trị riêng. Ghi **At most…** bao nhiêu lệnh được chấp nhận, hoặc thêm một điều phải đúng về giá trị: hai request khác nhau cùng được nhận chưa chắc đã sai |
+| **For each value** | Mỗi giá trị một case: danh sách, khoảng `1000..1400 step 25`, `rounding(1000, 25200, 0.01)`, hoặc bộ có sẵn. Xem [Bộ giá trị](#bộ-giá-trị) |
 | **Every order** | Mỗi thứ tự của các bước bên trong một case, dài tối đa 6 |
 | **Change the flow of …** | Mỗi thay đổi một case: **Skip**, **Repeat**, **Again later**, **Swap**, **Borrow** (dùng giá trị của lần chạy khác), **Other person** |
+
+Corestra không tính toán: `{{amount}} + 1` được gửi đúng như chữ đó. Dưới ô nhập có dòng nhắc, và ô cần một con số thì báo lỗi. Hãy tạo một input chứa sẵn kết quả.
+
+### Bộ giá trị
+
+Danh sách nằm ngay trong file scenario, nên đi theo scenario khi bạn chia sẻ. Ngăn cách bằng dấu phẩy hoặc xuống dòng. **Insert ▾** chèn bộ có sẵn (**Broken numbers**, **Broken ids**, **Odd texts**, **Broken dates**, **Other JSON types**) thành chữ để bạn sửa. Dòng dưới ô đếm số giá trị, hoặc nói vì sao danh sách không đọc được.
+
+| Viết | Được gửi |
+| --- | --- |
+| `null`, `true`, `[]`, `{"a": 1}` | Trong body JSON: đúng kiểu đó. Trong form, URL, header: là chữ |
+| `"null"`, `"5"` | Luôn là chữ, kể cả khi field đang chứa số |
+| `5`, `1e999` | Số nếu field đang chứa số, chữ nếu field đang chứa chữ |
+| `NaN`, `Infinity` | Chữ: JSON không có hai số này |
+| `""` | Chữ rỗng |
+| `"1,000"`, `'nói "hi"'` | Một giá trị có dấu phẩy hoặc ngoặc kép |
+| `long(5000)` | Chữ dài 5.000 ký tự |
+
+Server trả `500` cho một giá trị đang thử thì case là **Check** (server không xử lý được giá trị đó), không phải **No verdict**. `502`, `503`, `504` vẫn là không rõ. Tối đa 1.000 giá trị một danh sách; dò số lượng lớn hơn từ file là việc của Intruder.
 
 **Skip** một bước cho ra giá trị thì có thêm case: các request sau được gửi không có field đó, và gửi với field rỗng.
 
@@ -115,6 +141,8 @@ Khi chạy, Corestra:
 - request bị từ chối nhưng đi ra mà không có cookie session, hoặc mang token CSRF mà người này chưa từng nhận;
 - gửi cùng lúc, chỉ một request được nhận, còn lại bị từ chối vì token CSRF dùng một lần đã được dùng: server chặn token, chưa chắc đã chặn việc làm hai lần (409 vẫn được coi là từ chối thật);
 - một request riêng lẻ bị từ chối khi nó mang lại token CSRF đã gửi một lần: có thể server chỉ nhận token đúng một lần. Điều này không áp dụng khi trang vẫn hiện lại token đó, hoặc khi server đã nhận lại nó ở một request thay đổi dữ liệu;
+- gửi cùng lúc khi session hết hạn mà chỉ đăng nhập lại được một trong hai người: các request không được gửi lại, lý do ghi rõ ai không đăng nhập được;
+- gửi cùng lúc mà bước chuẩn bị của một số lệnh (ví dụ tạo đơn) đã bị từ chối: các lệnh đó không có cơ hội lọt, nên không kết luận được gì về race;
 - gửi cùng lúc mà tất cả đều bị từ chối: chưa thấy được có thể lọt hơn một request hay không (trừ khi chính scenario yêu cầu phải bị từ chối);
 - số có dấu chấm không rõ nghĩa (mục 7).
 
@@ -192,7 +220,7 @@ Nếu request có thứ giống chữ ký, Corestra cảnh báo: đổi id có t
 ## 11. Giới hạn và những việc không làm
 
 - Tối đa 5.000 case và 20.000 request mỗi lần chạy, 30 request cùng lúc, 1.000 giá trị cho một danh sách, 256 KB cho một file scenario.
-- Gửi cùng lúc đi thành một gói chỉ với HTTP/2. Khi không gửi được thành một loạt, các request đi sát nhau từng cái một và kết quả ghi cảnh báo.
+- **Gửi cùng lúc** nghĩa là gần nhau hết mức Burp làm được: Burp giữ đoạn cuối của mọi request rồi thả cùng lúc, nên chúng thường tới server cách nhau khoảng một phần nghìn giây (HTTP/2 gửi trên một kết nối, HTTP/1 mỗi request một kết nối). Không ai bảo đảm được đúng cùng một thời điểm. Khi không gửi được thành một loạt, các request đi sát nhau từng cái một và kết quả ghi cảnh báo.
 - **Change the flow** chỉ dùng một lần trong một scenario, không cùng lúc với **At the same time** hay **Every order**.
 - Corestra không tự đoán nghiệp vụ: bạn phải nói điều gì luôn đúng. OK chỉ có nghĩa là các case đã chạy không cho thấy vi phạm.
 - Corestra không dọn dữ liệu sau khi chạy. Dùng **Reset** nếu case trước làm ảnh hưởng case sau.

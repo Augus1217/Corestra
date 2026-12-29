@@ -7,6 +7,7 @@ import dev.nquangit.corestra.persistence.ProjectSettings;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -30,6 +31,15 @@ class RoutingHttpClientTest {
         assertEquals(HttpSendMode.PROXY_PIPELINE, settings.get().sendMode());
         assertEquals(2, proxy.count());
         assertEquals(2, standard.count());
+    }
+
+    @Test
+    void functionCallsNeverReachTheTarget() {
+        List<HttpRequest> sent = new java.util.ArrayList<>();
+        HttpClient keeps = request -> { sent.add(request); return null; };
+        new RoutingHttpClient(ProjectSettings::defaults, keeps, keeps).send(ManualTestMessages.request(ManualTestMessages.service("a.test", 443, true),
+                "GET", "/", List.of(ManualTestMessages.header("X-Corestra-Before", "k a = b"), ManualTestMessages.header("x-corestra-after", "k c = d")), ""));
+        assertEquals(List.of(), sent.getFirst().headers());
     }
 
     @Test

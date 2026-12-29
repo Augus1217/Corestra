@@ -197,10 +197,10 @@ final class ScenarioForms {
             case CALL -> callFields(form, block, path);
             case REPEAT -> {
                 form.add("Times", commit(expression(block.repeat(), ScenarioScope.names(scenario.get(), path)),
-                        value -> replace(path, Scenario.Block.repeat(value, block(path).blocks()).withTogether(block(path).together()).withPrepareOnce(block(path).prepareOnce()), "repeat", true)));
+                        value -> replace(path, block(path).withRepeat(value), "repeat", true)));
                 SegmentedControl<Boolean> together = new SegmentedControl<Boolean>()
                         .addSegment(false, "One after another", "The next round starts when the last one ended")
-                        .addSegment(true, "At the same time", "All requests leave together as one batch (one packet over HTTP/2), to find limits that are checked too late. Needs exactly one function call inside.");
+                        .addSegment(true, "At the same time", "All requests leave together as one batch (as close together as Burp can send them), to find limits that are checked too late. Function calls only: one of them, or different ones.");
                 together.setSelected(block.together());
                 together.addChangeListener(value -> replace(path, block(path).withTogether(value), "together", false));
                 form.add("How", together);
@@ -211,25 +211,49 @@ final class ScenarioForms {
                     prepare.setSelected(block.prepareOnce());
                     prepare.addChangeListener(value -> replace(path, block(path).withPrepareOnce(value), "prepare", false));
                     form.add("Prepare", prepare);
+                    allowed(form, block, path);
+                    if (block.blocks().size() > 1) {
+                        WrappedText help = new WrappedText("All of these leave together, " + block.repeat() + " × each. Say how many may be accepted in all, or let a check of a value decide.", 300);
+                        help.setForeground(UiPalette.muted());
+                        form.add("", help);
+                    }
                 }
             }
             case VARY -> {
                 form.add("Name", text(block.vary(), value -> replace(path, Scenario.Block.vary(value, block(path).values(),
                         block(path).blocks()), "vary.name", true), "Value name"));
-                JTextField values = text(block.values(), value -> replace(path, Scenario.Block.vary(block(path).vary(), value,
-                        block(path).blocks()), "vary.values", true), "Values");
+                JTextArea values = area(block.values(), value -> replace(path, Scenario.Block.vary(block(path).vary(), value,
+                        block(path).blocks()), "vary.values", true));
+                values.setRows(3);
                 JPanel line = new JPanel(new BorderLayout(4, 0));
                 line.setOpaque(false);
-                line.add(values, BorderLayout.CENTER);
+                line.add(new JScrollPane(values), BorderLayout.CENTER);
                 JButton insert = StyledButton.neutral("Insert ▾");
                 insert.addActionListener(event -> ChooserPopup.show(insert, "Values", "Added to the list", List.of(
-                        preset(values, "A range", "1000..1400 step 25"),
-                        preset(values, "Where rounding pays", "rounding(1000, 25200, 0.01)"),
-                        preset(values, "Odd amounts", "0, -1, 0.001, 1e3, 99999999999999, \"\""),
-                        preset(values, "Around a limit", "99, 100, 101"))));
-                line.add(insert, BorderLayout.EAST);
+                        preset(values, "A range", "1000..1400 step 25").inGroup("Made for you to change"),
+                        preset(values, "Where rounding pays", "rounding(1000, 25200, 0.01)").inGroup("Made for you to change"),
+                        preset(values, "Around a limit", "99, 100, 101").inGroup("Made for you to change"),
+                        preset(values, "Broken numbers", BROKEN_NUMBERS).inGroup("Ready sets"),
+                        preset(values, "Broken ids", BROKEN_IDS).inGroup("Ready sets"),
+                        preset(values, "Odd texts", ODD_TEXTS).inGroup("Ready sets"),
+                        preset(values, "Broken dates", BROKEN_DATES).inGroup("Ready sets"),
+                        preset(values, "Other JSON types", OTHER_TYPES).inGroup("Ready sets"))));
+                JPanel top = new JPanel(new BorderLayout());
+                top.setOpaque(false);
+                top.add(insert, BorderLayout.NORTH);
+                line.add(top, BorderLayout.EAST);
                 form.add("Values", line);
-                WrappedText help = new WrappedText("One case per value. Separate with commas; 1000..1400 step 25 is a range; rounding(min, rate, unit) finds amounts just past a rounding edge. Use {{" + block.vary() + "}} in the steps inside.", 300);
+                WrappedText count = new WrappedText("", 300);
+                Runnable counted = () -> {
+                    String says = dev.nquangit.corestra.scenario.ScenarioPlanner.valuesHint(values.getText());
+                    count.setText(says);
+                    count.setForeground(says.matches("\\d+ values?") ? UiPalette.muted() : UiPalette.Tone.WARN.foreground());
+                    count.setVisible(!says.isEmpty());
+                };
+                values.getDocument().addDocumentListener(new Documents(counted));
+                counted.run();
+                form.add("", count);
+                WrappedText help = new WrappedText("One case per value. Separate with commas or new lines. null, true, [] and {} go into a JSON body as that type; in quotes they are a text. 1000..1400 step 25 is a range, long(5000) a text of that length, rounding(min, rate, unit) amounts just past a rounding edge. Use {{" + block.vary() + "}} in the steps inside.", 300);
                 help.setForeground(UiPalette.muted());
                 form.add("", help);
             }
@@ -245,19 +269,25 @@ final class ScenarioForms {
         return form.panel;
     }
 
-    private static ChooserPopup.Option preset(JTextField field, String label, String values) {
+    private static ChooserPopup.Option preset(JTextArea field, String label, String values) {
         return new ChooserPopup.Option(label, values, false, false, () -> {
             field.setText(field.getText().isBlank() ? values : field.getText().strip() + ", " + values);
-            field.postActionEvent();
+            field.requestFocusInWindow();
         });
     }
+
+    static final String BROKEN_NUMBERS = "0, -1, -0.01, 0.001, 1.5, 1e3, 1e999, 2147483648, 9223372036854775808, 99999999999999999999, 007, 0x10, \"1,000\", \"1 \", NaN, Infinity, -Infinity, abc, null, \"\"";
+    static final String BROKEN_IDS = "00000000-0000-0000-0000-000000000000, ffffffff-ffff-ffff-ffff-ffffffffffff, 123e4567-e89b-12d3-a456-42661417400, 123e4567-e89b-12d3-a456-42661417400z, not-an-id, 0, -1, 99999999999999999999, \"1,2\", \"*\", ../1, undefined, null, \"\"";
+    static final String ODD_TEXTS = "\" \", \"null\", \"undefined\", long(300), long(5000), \"a, b\", 'say \"hi\"', \"it's\", \"<b>x</b>\", \"{{7*7}}\", \"%00\", \"Tiếng Việt\", \"👍\", null, \"\"";
+    static final String BROKEN_DATES = "0000-00-00, 2025-02-29, 2025-13-01, 31/12/2025, 1970-01-01, 9999-12-31, 2025-01-01T25:00:00Z, 0, -1, now, null, \"\"";
+    static final String OTHER_TYPES = "null, true, false, [], {}, [1], {\"a\": 1}, 1, \"1\", \"true\"";
 
     private void callFields(Form form, Scenario.Block block, List<Integer> path) {
         form.add("Function", used(functionNames(), block.call(), next -> {
             Scenario.Fn fn = scenario.get().function(next);
             Map<String, String> args = new LinkedHashMap<>();
             if (fn != null) fn.params().forEach(param -> args.put(param, block(path).with().getOrDefault(param, "")));
-            replace(path, Scenario.Block.call(next, block(path).as(), args).withAllow(block(path).allow()), "call.function", false);
+            replace(path, Scenario.Block.call(next, block(path).as(), args).withAllow(block(path).allow()).withEndRefused(block(path).endRefused()), "call.function", false);
         }));
         SegmentedControl<Scenario.Who> who = who(block.as());
         who.addChangeListener(value -> replace(path, block(path).withAs(value), "call.person", false));
@@ -268,12 +298,13 @@ final class ScenarioForms {
             JComboBox<String> value = commit(expression(block.with().getOrDefault(param, ""), ScenarioScope.names(scenario.get(), path)),
                     next -> replace(path, block(path).withArgs(with(block(path).with(), param, next)), "call." + param, true));
             form.add(param, value);
+            sumHint(form, value);
         }
     }
 
     private enum Allowed { ANY, NONE, SOME }
 
-    /** How many of the calls of this block may be accepted in one case. */
+    /** How many of the calls of this block, or of all calls at the same time, may be accepted in one case. */
     private void allowed(Form form, Scenario.Block block, List<Integer> path) {
         Allowed now = block.allow() == null ? Allowed.ANY : block.allow().strip().equals("0") ? Allowed.NONE : Allowed.SOME;
         SegmentedControl<Allowed> choice = new SegmentedControl<Allowed>()
@@ -283,8 +314,29 @@ final class ScenarioForms {
         choice.setSelected(now);
         choice.addChangeListener(value -> replace(path, block(path).withAllow(switch (value) { case ANY -> null; case NONE -> "0"; case SOME -> "1"; }), "call.allow", false));
         form.add("Accepted", choice);
+        if (block.call() != null && (now != Allowed.ANY || block.endRefused())) {
+            SwitchBox ended = new SwitchBox("An ended session counts as refused", block.endRefused());
+            ended.setToolTipText(Tooltips.text("For a logout or a changed password: the old session has to stop working. Corestra then does not sign in again at this call. The session must have worked earlier in the case."));
+            ended.addActionListener(event -> replace(path, block(path).withEndRefused(ended.isSelected()), "call.ended", false));
+            form.add("", ended);
+        }
         if (now != Allowed.SOME) return;
-        form.add("Times", commit(expression(block.allow(), ScenarioScope.names(scenario.get(), path)), next -> replace(path, block(path).withAllow(next.strip()), "call.allow.times", true)));
+        form.add("At most", commit(expression(block.allow(), ScenarioScope.names(scenario.get(), path)), next -> replace(path, block(path).withAllow(next.strip()), "call.allow.times", true)));
+    }
+
+    /** Says under the field that {@code {{amount}} + 1} is not calculated. */
+    private static void sumHint(Form form, JComboBox<String> value) {
+        WrappedText hint = new WrappedText("", 300);
+        hint.setForeground(UiPalette.Tone.WARN.foreground());
+        Runnable show = () -> {
+            String now = value.getEditor().getEditorComponent() instanceof JTextField field ? field.getText() : String.valueOf(value.getSelectedItem());
+            String says = dev.nquangit.corestra.scenario.ScenarioPlanner.sum(now);
+            hint.setText(says);
+            hint.setVisible(!says.isEmpty());
+        };
+        if (value.getEditor().getEditorComponent() instanceof JTextField field) field.getDocument().addDocumentListener(new Documents(show));
+        form.add("", hint);
+        show.run();
     }
 
     private static JLabel hint(String text) {
@@ -305,6 +357,7 @@ final class ScenarioForms {
             JComboBox<String> value = commit(expression(block.with().getOrDefault(param, ""), ScenarioScope.names(scenario.get(), path)),
                     next -> replace(path, block(path).withArgs(with(block(path).with(), param, next)), "mutate." + param, true));
             form.add(param, value);
+            sumHint(form, value);
         }
         ChipField changes = ChipField.toggle(CHANGES.stream().map(ScenarioForms::change).toList());
         changes.setValues(block.changes().stream().map(ScenarioForms::change).toList());

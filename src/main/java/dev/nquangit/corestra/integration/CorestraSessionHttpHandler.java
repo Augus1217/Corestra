@@ -203,6 +203,33 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         return "scope: " + profile.scope().matchReason(context);
     }
 
+    /**
+     * @param profileId the Session profile, blank = as captured
+     * @param why       how it was chosen
+     * @param problem   why the request cannot be sent as the user it names, or whom it would ask for; blank = none
+     */
+    public record Person(String profileId, String name, String why, String problem) { }
+
+    /** Whom {@link #handleHttpRequestToBeSent} will send {@code request} as, for work that must happen before it as the same person. */
+    public Person personOf(HttpRequest request, String toolTypeName) {
+        if (closed || livePaused.getAsBoolean()) return captured("live session handling is paused (Sessions view)");
+        SessionManager.PwnFoxChoice pwnFox = sessionManager.pwnFox(requestContext(request, toolTypeName));
+        SessionTrafficContext context = pwnFox.context();
+        SessionSelectionConfig choice = sessionSelector == null ? null : sessionSelector.configuration();
+        if (choice != null && choice.matches(context)) return new Person("", "", "", "“Send with session” asks for the session of this request, so the function calls"
+                + " cannot know whom to run as. Take Repeater out of it in Session Handler and name the user with " + SessionManager.ACTOR_HEADER);
+        if (pwnFox.kind() == SessionManager.PwnFoxKind.STOP) return new Person("", "", "", "PwnFox " + pwnFox.colour() + ": " + pwnFox.problem());
+        if (pwnFox.kind() == SessionManager.PwnFoxKind.OUT_OF_SCOPE) return captured("PwnFox " + pwnFox.colour() + ": the host is outside Burp's target scope");
+        boolean coloured = pwnFox.kind() == SessionManager.PwnFoxKind.USE;
+        SessionProfile profile = coloured ? pwnFox.profile() : sessionManager.selectLiveProfile(context).profile().orElse(null);
+        if (profile == null) return sessionManager.unmatchedActorProblem(context).map(problem -> new Person("", "", "", problem))
+                .orElseGet(() -> captured("no session profile matches"));
+        if (sessionManager.boundTarget(profile.id()).orElse(profile).idleLinked()) return captured("session '" + profile.name() + "' has no user");
+        return new Person(profile.id(), profile.displayName(), coloured ? "PwnFox " + pwnFox.colour() : why(context, profile), "");
+    }
+
+    private static Person captured(String why) { return new Person("", "captured", why, ""); }
+
     private RequestToBeSentAction handleRequest(HttpRequestToBeSent requestToBeSent, Pending decision) {
         boolean choosingSession = false;
         decision.request = requestToBeSent;

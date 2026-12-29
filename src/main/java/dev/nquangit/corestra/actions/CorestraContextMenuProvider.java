@@ -59,6 +59,13 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
         webSocketActors = opener;
     }
 
+    private volatile dev.nquangit.corestra.ui.scenario.CallDialog functionCalls;
+
+    /** Enables "Call a function before sending…" and "…after the response…" in request editors. */
+    public void setFunctionCalls(dev.nquangit.corestra.ui.scenario.CallDialog dialog) {
+        functionCalls = dialog;
+    }
+
     private volatile dev.nquangit.corestra.ui.session.TakeSessionDialog takeSession;
 
     /** Enables "Take session for ▸ user" on one HTTP request. */
@@ -235,6 +242,18 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
         if (sessionProfiles != null && templateValues != null && SessionHeaderAction.editable(event)) {
             event.messageEditorRequestResponse().ifPresent(editor -> root.add(insertVariableMenu(editor, anchor,
                     keys.insertVariable())));
+        }
+        var calls = functionCalls;
+        // Calls run only for Repeater: elsewhere the request would be stopped.
+        if (calls != null && event.isFromTool(burp.api.montoya.core.ToolType.REPEATER)
+                && event.isFrom(burp.api.montoya.ui.contextmenu.InvocationType.MESSAGE_EDITOR_REQUEST)) {
+            event.messageEditorRequestResponse().ifPresent(editor -> {
+                for (boolean before : new boolean[]{true, false}) {
+                    JMenuItem item = new JMenuItem(before ? dev.nquangit.corestra.ui.scenario.CallDialog.BEFORE : dev.nquangit.corestra.ui.scenario.CallDialog.AFTER);
+                    item.addActionListener(e -> calls.open(anchor, editor, before));
+                    root.add(item);
+                }
+            });
         }
         if (takeSession != null) {
             root.add(takeSessionMenu(takeSession, pairs, anchor));

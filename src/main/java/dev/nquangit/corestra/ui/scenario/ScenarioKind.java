@@ -19,7 +19,7 @@ enum ScenarioKind {
     ORDERS("Tries its actions in every order", 2),
     FLOW("Changes the steps of a flow", 0),
     PEOPLE("Sends one person's requests as another person", 1),
-    TOGETHER("Sends the same request many times at once", 4),
+    TOGETHER("Sends requests at the same time", 4),
     VALUES("Tries many values", 3),
     REPEAT("Repeats its actions", 5),
     CALLS("Calls functions one after the other", 0),

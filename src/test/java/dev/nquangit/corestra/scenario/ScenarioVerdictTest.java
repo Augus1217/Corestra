@@ -68,7 +68,7 @@ class ScenarioVerdictTest {
         };
         var runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id))), caller, answers, id -> "Name of " + id);
         runner.settleMillis = 0; runner.lateMillis = late;
-        return runner.run(scenario, setup, rows::add, ignored -> { });
+        return runner.run(scenario, setup, row -> { rows.removeIf(old -> old.number() == row.number()); rows.add(row); }, ignored -> { });
     }
     private static Map<String, String> found(Map<String, String> old, Map<String, String> now) {
         Map<String, String> found = new HashMap<>(now); found.entrySet().removeAll(old.entrySet()); return found;
@@ -902,7 +902,7 @@ class ScenarioVerdictTest {
         Scenario scenario = scenario(change(Scenario.Change.REPEAT), money(Scenario.Compare.AT_LEAST, "normal"));
         flow("balance", step("Balance", "GET"));
         var planner = new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id)));
-        assertEquals(Map.of("Submit", 5L), planner.estimate(scenario, setup(scenario)).deciding(), "normal run, three repeats, one of them of Submit itself");
+        assertEquals(Map.of("Submit", 6L), planner.estimate(scenario, setup(scenario)).deciding(), "normal run, three repeats, one of them of Submit itself, and a normal run in the end");
         var summary = run(scenario, setup(scenario).withMaxDeciding(3), (step, who, values) -> take(step, values));
         assertEquals(ScenarioRunner.End.REQUEST_LIMIT, summary.end());
         assertEquals("Submit was sent 3 times, the most you allow", summary.note());
@@ -1053,14 +1053,14 @@ class ScenarioVerdictTest {
     @Test void theEstimateFollowsTheTriedValuesAndTheRepeats() {
         flow("pay", step("Submit", "POST")); Scenario.Block pay = Scenario.Block.call("pay", null, Map.of());
         Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1,5,10", List.of(Scenario.Block.repeat("{{n}}", List.of(pay))))), money(Scenario.Compare.AT_LEAST, "0"));
-        assertEquals(Map.of("Submit", 16L), planner().estimate(scenario, setup(scenario)).deciding());
+        assertEquals(Map.of("Submit", 22L), planner().estimate(scenario, setup(scenario)).deciding());
         run(scenario, setup(scenario), (step, who, values) -> take(step, values));
         assertEquals(16, sent.size());
         Scenario nested = scenario(List.of(Scenario.Block.vary("a", "3,4", List.of(Scenario.Block.vary("b", "1..{{a}}", List.of(pay))))), money(Scenario.Compare.AT_LEAST, "0"));
         assertEquals(7, planner().estimate(nested, setup(nested)).cases());
         sent.clear();
         Scenario repeated = scenario(List.of(Scenario.Block.repeat("3", change(Scenario.Change.REPEAT))), money(Scenario.Compare.AT_LEAST, "normal"));
-        assertEquals(Map.of("Submit", 9L), planner().estimate(repeated, setup(repeated)).deciding());
+        assertEquals(Map.of("Submit", 12L), planner().estimate(repeated, setup(repeated)).deciding(), "with one more normal run, which only refusals ask for");
         run(repeated, setup(repeated), (step, who, values) -> take(step, values));
         assertEquals(9, sent.size());
         assertEquals(Set.of(), planner().estimate(repeated, setup(repeated)).again());
@@ -1476,5 +1476,473 @@ class ScenarioVerdictTest {
         Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2, 3", call("pay"))), money(Scenario.Compare.AT_LEAST, "-10"));
         var summary = run(scenario, setup(scenario), slowBooks(3, 300, n -> n == 1 ? 10 : 0));
         assertTrue(summary.warnings().stream().anyMatch(line -> line.contains("balance.money changed on its own after the last case had been judged: 990 → 980")), summary.toString());
+        is(NO_ANSWER, "n = 3", "moved after this case had been judged");
+    }
+
+    /** Nothing had moved yet, so nothing but the wait at the end can show it. */
+    @Test void aLateChangeIsNoOkForWhereAValueEnds() {
+        flow("pay", step("Submit", "POST")); late = 500;
+        Scenario.Rule change = money(Scenario.Compare.AT_LEAST, "0");
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2, 3", call("pay"))), new Scenario.Rule(change.value(), Scenario.Who.ME, null, Scenario.Measure.END, Scenario.Compare.AT_LEAST, "0", Scenario.When.ALWAYS, null));
+        var summary = run(scenario, setup(scenario), slowBooks(3, 300, n -> 0));
+        is(OK, "n = 1", "has not changed in any accepted case so far"); is(NO_ANSWER, "n = 3", "moved after this case had been judged");
+        assertTrue(summary.warnings().stream().anyMatch(line -> line.contains("changed on its own")), summary.toString());
+    }
+
+    @Test void aCaseNamedAsTheCauseOfALaterFindingIsNotOk() {
+        flow("pay", step("Submit", "POST")); late = 1500;
+        Scenario.Rule change = money(Scenario.Compare.AT_LEAST, "0");
+        Scenario.Rule end = new Scenario.Rule(change.value(), Scenario.Who.ME, null, Scenario.Measure.END, Scenario.Compare.AT_LEAST, "0", Scenario.When.ALWAYS, null);
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2, 2, 3", call("pay"))), end);
+        int[] n = {0}; long[] due = {0};
+        run(scenario, setup(scenario), (step, who, values) -> {
+            if (step.equals("Submit") && ++n[0] == 2) due[0] = System.nanoTime() + 1;
+            else if (step.equals("Submit") && n[0] == 4 && due[0] != 0) { due[0] = 0; money[0] -= 160; } // the second case books while the fourth runs
+            return 200;
+        });
+        is(CHECK, "n = 3", "An earlier case, “n = 2”");
+        assertEquals(List.of(OK, NO_ANSWER, NO_ANSWER), rows.stream().sorted(java.util.Comparator.comparing(ScenarioResult::number)).filter(row -> !row.label().equals("n = 3")).map(ScenarioResult::verdict).toList(), rows.toString());
+    }
+
+    @Test void aLateChangeIsNotBlamedOnTheNextCaseWhenNothingHasMovedYet() {
+        flow("pay", step("Submit", "POST")); late = 1500;
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2, 3", call("pay"))), money(Scenario.Compare.AT_LEAST, "-50"));
+        int[] n = {0};
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Submit") && ++n[0] == 3) money[0] -= 160; return 200; }); // booked by the second case
+        is(CHECK, "n = 3", "An earlier case, “n = 2”");
+    }
+
+    @Test void aLateChangeInTheNextNormalRunIsSaid() {
+        flow("pay", step("Submit", "POST")); late = 1500;
+        Scenario.Rule change = money(Scenario.Compare.AT_LEAST, "0");
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2", change(Scenario.Change.REPEAT))), new Scenario.Rule(change.value(), Scenario.Who.ME, null, Scenario.Measure.END, Scenario.Compare.AT_LEAST, "0", Scenario.When.ALWAYS, null));
+        int[] n = {0};
+        var summary = run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Submit") && ++n[0] == 4) money[0] -= 10; return 200; }); // 1 normal, 2 repeated
+        assertTrue(summary.warnings().stream().anyMatch(line -> line.contains("had been judged, so that row may be wrong")), summary.toString());
+    }
+
+    // --- a sign-in in the middle of a case
+
+    private static Scenario.Block endsRefused(String name) { return Scenario.Block.call(name, null, Map.of()).withEndRefused(true); }
+    private static Scenario.Block mustNot(Scenario.Block block) { return block.withAllow("0"); }
+    /** Order is the page before, Logout ends the session, Submit takes 10; a new sign-in brings a new session. */
+    private void logout() {
+        flow("pay", step("Submit", "POST")); flow("approve", step("Logout", "POST"));
+    }
+
+    @Test void aSignInAfterALogoutIsNoProofThatTheOldSessionStillWorked() {
+        logout(); boolean[] on = {true}; renew = who -> { on[0] = true; return ""; };
+        Server good = (step, who, values) -> { if (!on[0] && !step.equals("Balance")) return 401; if (step.equals("Logout")) on[0] = false; return take(step, values); };
+        Scenario scenario = scenario(List.of(call("pay").getFirst(), call("approve").getFirst(), mustNot(call("pay").getFirst())), money(Scenario.Compare.AT_LEAST, "-10"));
+        run(scenario, setup(scenario), good);
+        ScenarioResult row = rows.getFirst();
+        assertNotEquals(PROVEN, row.verdict(), row.toString());
+        assertTrue(String.join(" | ", row.reasons()).contains("An ended session counts as refused"), row.reasons().toString());
+
+        rows.clear(); renewed.clear(); on[0] = true; money[0] = 100;
+        Scenario said = scenario(List.of(call("pay").getFirst(), call("approve").getFirst(), mustNot(endsRefused("pay"))), money(Scenario.Compare.AT_LEAST, "-10"));
+        run(said, setup(said), good);
+        assertEquals(OK, rows.getFirst().verdict(), rows.toString());
+        assertEquals(List.of(), renewed, "a refusal is no reason to sign in");
+
+        rows.clear(); on[0] = true; // a server that keeps the old session alive
+        run(said, setup(said), (step, who, values) -> take(step, values));
+        assertEquals(PROVEN, rows.getFirst().verdict(), rows.toString());
+    }
+
+    @Test void anEndedSessionIsOnlyARefusalWhenItWasSeenWorkingBefore() {
+        logout(); renew = who -> "";
+        Scenario scenario = scenario(List.of(mustNot(endsRefused("pay"))));
+        run(scenario, setup(scenario), (step, who, values) -> 401);
+        is(NO_ANSWER, "Whole scenario", "was not seen working before");
+    }
+
+    @Test void aRefusalAfterASignInMayComeFromTheNewSession() {
+        flow("pay", step("Start", "POST"), step("Submit", "POST")); boolean[] started = {false}, dead = {false}; renew = who -> { started[0] = dead[0] = false; return ""; }; int[] n = {0};
+        Scenario scenario = scenario(call("pay"), money(Scenario.Compare.AT_MOST, "0"));
+        run(scenario, setup(scenario), (step, who, values) -> {
+            if (step.equals("Balance")) return 200;
+            if (step.equals("Start")) { started[0] = true; return 200; }
+            if (n[0]++ == 0) return 401;
+            return started[0] ? take(step, values) : 403;
+        });
+        is(NO_ANSWER, "Whole scenario", "the new session has not done what the old one did");
+    }
+
+    @Test void aSignInBeforeAnythingWorkedChangesNoVerdict() {
+        flow("pay", step("Submit", "POST")); boolean[] on = {false}; renew = who -> { on[0] = true; return ""; };
+        Scenario scenario = scenario(List.of(mustNot(call("pay").getFirst())));
+        run(scenario, setup(scenario), (step, who, values) -> on[0] ? take(step, values) : 401);
+        is(PROVEN, "Whole scenario", "it must be refused");
+    }
+
+    // --- the step that decides
+
+    @Test void aLaterStepThatOnlyReportsDoesNotProveThatAnEarlierOneWasAccepted() {
+        flow("pay", step("Submit", "POST"), step("Track", "POST"));
+        Scenario scenario = scenario(List.of(mustNot(call("pay").getFirst())));
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 403 : 200);
+        is(CHECK, "Whole scenario", "1 Submit was refused with 403");
+        is(CHECK, "Whole scenario", "Step that decides");
+        rows.clear();
+        functions.put("pay", functions.get("pay").withDecides("Submit"));
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 403 : 200);
+        is(OK, "Whole scenario", "refused with 403 on 1 Submit");
+        assertEquals(Map.of("Submit", 1L), planner().estimate(scenario, setup(scenario)).deciding());
+        rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 200 : 403);
+        is(PROVEN, "Whole scenario", "1 Submit was accepted");
+    }
+
+    // --- different calls at once, and values the server fails on
+
+    private Scenario twoWays(String allow, Scenario.Rule... rules) {
+        flow("pay", gives(step("Order", "POST"), "id"), needs(step("Submit", "POST"), "id")); flow("approve", step("Withdraw", "POST"));
+        return scenario(List.of(Scenario.Block.repeat("1", call("pay", "approve")).withTogether(true).withAllow(allow)), rules);
+    }
+
+    @Test void differentCallsAtOnceAreCountedTogether() {
+        Scenario scenario = twoWays("1");
+        run(scenario, setup(scenario), (step, who, values) -> take(step, values));
+        is(CHECK, "Whole scenario", "2 of 2 calls at once were accepted, at most 1 may be: 2 Submit, 1 Withdraw");
+        assertEquals("Order/alice", sent.getFirst(), "what a call needs is done before anything is released");
+        rows.clear(); boolean[] spent = {false};
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Order")) return take(step, values); if (spent[0]) return 409; spent[0] = true; return 200; });
+        is(OK, "Whole scenario", "1 of 2 calls at once was accepted, at most 1 may be");
+        rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Order") ? take(step, values) : 409);
+        is(NO_ANSWER, "Whole scenario", "All 2 calls were refused");
+    }
+
+    @Test void aValueJudgesDifferentCallsAtOnce() {
+        Scenario scenario = twoWays(null, money(Scenario.Compare.AT_LEAST, "-10"));
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Withdraw")) money[0] -= 10; return take(step, values); });
+        is(PROVEN, "Whole scenario", "changed by -20");
+        rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> take(step, values));
+        is(OK, "Whole scenario", "changed by -10"); // two different requests may both be right
+    }
+
+    @Test void everyCallAtOnceKeepsItsPersonAndASignInIsForAllOfThem() {
+        renew = who -> ""; Scenario first = twoWays("1"); Scenario scenario = first.withRun(List.of(Scenario.Block.repeat("2", List.of(call("pay").getFirst(), Scenario.Block.call("approve", Scenario.Who.OTHER, Map.of()))).withTogether(true).withAllow("1")));
+        int[] lost = {4};
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Order")) return take(step, values); synchronized (lost) { return lost[0]-- > 0 ? 401 : 200; } });
+        assertEquals(Set.of("alice", "bob"), Set.copyOf(renewed));
+        assertEquals(4, sent.stream().filter("Withdraw/bob"::equals).count());
+        assertEquals(4, sent.stream().filter("Submit/alice"::equals).count());
+        is(CHECK, "Whole scenario", "4 of 4 calls at once were accepted");
+        renewed.clear(); sent.clear(); rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Order") ? take(step, values) : who.equals("bob") ? 401 : 200);
+        assertEquals(2, sent.stream().filter("Submit/alice"::equals).count(), "what was accepted once is never sent again");
+        is(CHECK, "Whole scenario", "2 of 4 calls at once were accepted, at most 1 may be");
+    }
+
+    @Test void aServerErrorOnATriedValueIsShownNotDropped() {
+        bank();
+        Scenario.Fn pay = new Scenario.Fn("pay", List.of("id"), List.of(), "");
+        functions.put("pay", new ProjectFunction("pay", "pay", functions.get("pay").flowId(), Map.of("id", ProjectFunction.Slot.variable("n")), Map.of()));
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, null", List.of(Scenario.Block.call("pay", null, Map.of("id", "{{n}}")).withAllow("0"))))).withFunctions(List.of(pay));
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? "null".equals(values.get("n")) ? 500 : 400 : take(step, values));
+        is(OK, "n = 1", "refused with 400");
+        is(CHECK, "n = null", "answered 500 with n = null: the server did not handle this value");
+        rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 503 : take(step, values));
+        is(NO_ANSWER, "n = null", "503"); // the server is down, whatever was sent
+    }
+
+    @Test void theChosenStepIsTheOneSentAtOnce() {
+        flow("pay", step("Submit", "POST"), step("Track", "POST")); functions.put("pay", functions.get("pay").withDecides("Submit"));
+        Scenario scenario = burst(money(Scenario.Compare.AT_LEAST, "-10"));
+        run(scenario, setup(scenario), (step, who, values) -> take(step, values));
+        is(PROVEN, "Whole scenario", "changed by -50");
+        assertEquals(Collections.nCopies(5, "Submit/alice"), sent.subList(0, 5));
+    }
+
+    @Test void aChosenStepThatIsGoneIsSaid() {
+        bank(); functions.put("pay", functions.get("pay").withDecides("gone"));
+        Scenario scenario = scenario(List.of(mustNot(call("pay").getFirst())));
+        assertTrue(planner().estimate(scenario, setup(scenario)).problems().stream().anyMatch(line -> line.contains("Step that decides")), planner().estimate(scenario, setup(scenario)).problems().toString());
+    }
+
+    /** A flow "pay" of one POST that takes {@code value}, called once for each of {@code values}. */
+    private Scenario eachValue(String values, Scenario.Block call) {
+        flow("pay", step("Submit", "POST")); functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of("value", ProjectFunction.Slot.variable("value")), Map.of()));
+        return scenario(List.of(Scenario.Block.vary("n", values, List.of(call)))).withFunctions(List.of(new Scenario.Fn("pay", List.of("value"), List.of(), ""), new Scenario.Fn("approve", List.of(), List.of(), "")));
+    }
+    private static Scenario.Block pay(String value) { return Scenario.Block.call("pay", null, Map.of("value", value)); }
+    private static Scenario.Block together(String times, Scenario.Block... calls) { return Scenario.Block.repeat(times, List.of(calls)).withTogether(true); }
+    private static Scenario.Block other(String name) { return Scenario.Block.call(name, Scenario.Who.OTHER, Map.of()); }
+
+    @Test void aServerErrorOnATriedValueIsShownHoweverItIsWrittenAndAlsoAtOnce() {
+        for (Scenario.Block call : List.of(pay("{{ n }}").withAllow("0"), together("2", pay("{{n}}")).withAllow("0"))) {
+            rows.clear(); Scenario scenario = eachValue("null", call);
+            run(scenario, setup(scenario), (step, who, values) -> 500);
+            is(CHECK, "n = null", "answered 500 with n = null: the server did not handle this value");
+        }
+    }
+
+    @Test void aLongValueHasANameOfItsOwn() {
+        String one = "eyJhbGciOiJIUzI1NiJ9." + "a1".repeat(30) + ".same-end-of-both", two = one.replaceFirst("a1a1", "a1b1");
+        List<String> labels = List.of(ScenarioRunner.shown(Map.of("n", one), "n"), ScenarioRunner.shown(Map.of("n", two), "n"));
+        assertNotEquals(labels.getFirst(), labels.getLast(), "a verdict chosen for one must not hit the other");
+        assertEquals("AAAAAAAAAAAAAAAAAAAA… (100 characters)", ScenarioRunner.shown(Map.of("n", "A".repeat(100)), "n"));
+    }
+
+    @Test void aRefusalOfAStepBeforeTheBurstMakesAnAcceptedReportAHint() {
+        flow("pay", step("Submit", "POST"), step("Track", "POST"));
+        Scenario scenario = scenario(List.of(together("2", call("pay").getFirst().withAllow("0"))));
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 403 : 200);
+        is(CHECK, "Whole scenario", "But before it, 1 Submit · 1/2 was refused with 403");
+    }
+
+    @Test void anAcceptedCallOfTheOtherPersonAtOnceIsNotMine() {
+        flow("pay", step("Submit", "POST")); int[] calls = {0};
+        Scenario scenario = scenario(List.of(call("pay").getFirst(), together("1", other("approve"), call("pay").getFirst()).withAllow("2")), Scenario.Rule.refused(Scenario.Who.ME));
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") && calls[0]++ > 0 ? 403 : 200);
+        is(CHECK, "Whole scenario", "The last call was refused, but the same call was accepted before");
+    }
+
+    @Test void aSignInThatWorksForOnlyOneOfTwoAtOnceIsSaid() {
+        flow("pay", step("Submit", "POST")); flow("logout", step("Logout", "POST")); boolean[] on = {true};
+        renew = who -> { if (who.equals("bob")) return "no login"; on[0] = true; return ""; };
+        Scenario scenario = scenario(List.of(call("pay").getFirst(), call("logout").getFirst(), together("1", call("approve").getFirst(), other("approve")).withAllow("2"), call("pay").getFirst().withAllow("0")));
+        List<Scenario.Fn> all = new ArrayList<>(scenario.functions()); all.add(new Scenario.Fn("logout", List.of(), List.of(), "")); scenario = scenario.withFunctions(all);
+        run(scenario, setup(scenario), (step, who, values) -> { if (who.equals("bob") || !on[0]) return 401; if (step.equals("Logout")) on[0] = false; return 200; });
+        is(NO_ANSWER, "Whole scenario", "Signed in again as me, but not as the other person (no login), so they were not sent again");
+    }
+
+    @Test void aBurstOfOneCallIsCountedToo() {
+        flow("pay", step("Submit", "POST"));
+        Scenario scenario = scenario(List.of(together("1", call("pay").getFirst()).withAllow("0")));
+        run(scenario, setup(scenario), (step, who, values) -> 200);
+        is(PROVEN, "Whole scenario", "1 Submit · at once 1/1 was accepted (200), and it must be refused");
+        rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> 403);
+        is(OK, "Whole scenario", "refused with 403");
+        rows.clear(); Scenario more = scenario(List.of(together("3", call("pay").getFirst()).withAllow("0")));
+        run(more, setup(more), (step, who, values) -> 403);
+        is(OK, "Whole scenario", "All 3 calls at once were refused, as they must be");
+    }
+
+    @Test void whatABurstProvedBeforeTheStopIsKept() {
+        flow("pay", step("Submit", "POST")); Thread runs = Thread.currentThread();
+        Scenario scenario = scenario(List.of(together("2", call("pay").getFirst()).withAllow("0"), call("approve").getFirst()));
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Approve")) runs.interrupt(); return 200; });
+        assertTrue(Thread.interrupted());
+        is(PROVEN, "Whole scenario", "was accepted (200), and it must be refused");
+    }
+
+    @Test void oneOfTwoDifferentCallsAcceptedMoreThanOnceIsForAPersonToJudge() {
+        flow("pay", step("Submit", "POST"));
+        Scenario scenario = scenario(List.of(together("5", call("pay").getFirst(), call("approve").getFirst())), money(Scenario.Compare.AT_LEAST, "-100"));
+        run(scenario, setup(scenario), (step, who, values) -> take(step, values));
+        is(CHECK, "Whole scenario", "10 of 10 calls at once were accepted");
+    }
+
+    @Test void whatTheAcceptedCallGaveCountsWhateverTheOrder() {
+        for (boolean first : List.of(true, false)) {
+            rows.clear(); Set<String> paid = Collections.synchronizedSet(new HashSet<>());
+            flow("pay", gives(step("Order", "POST"), "id"), needs(step("Submit", "POST"), "id")); flow("status", step("Status", "GET"));
+            functions.put("status", new ProjectFunction("status", "status", "status", Map.of("id", ProjectFunction.Slot.variable("id")), Map.of("state", ProjectFunction.Slot.variable("state"))));
+            Scenario scenario = scenario(List.of(first ? together("1", call("pay").getFirst(), other("pay")) : together("1", other("pay"), call("pay").getFirst())))
+                    .withFunctions(List.of(new Scenario.Fn("pay", List.of(), List.of("id"), ""), new Scenario.Fn("status", List.of("id"), List.of("state"), "")))
+                    .withRules(List.of(new Scenario.Rule(List.of(new Scenario.Term("status", "state", "")), null, Map.of("id", "{{pay.id}}"), Scenario.Measure.END, Scenario.Compare.IS_NOT, "paid", Scenario.When.ALWAYS, null)));
+            run(scenario, setup(scenario), (step, who, values) -> {
+                if (step.equals("Order")) values.put("id", who.equals("alice") ? "1" : "2");
+                if (step.equals("Submit")) { if (who.equals("bob")) return 403; paid.add(values.get("id")); }
+                if (step.equals("Status")) values.put("state", paid.contains(values.get("id")) ? "paid" : "open");
+                return 200;
+            });
+            is(PROVEN, "Whole scenario", "ended as “paid”");
+        }
+    }
+
+    @Test void aRefusedBurstIsRightOnlyForThePeopleWhoMustBeRefused() {
+        flow("pay", step("Submit", "POST"));
+        Scenario scenario = scenario(List.of(together("1", other("approve"), call("pay").getFirst())), Scenario.Rule.refused(Scenario.Who.OTHER), money(Scenario.Compare.AT_LEAST, "-10"));
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Balance") ? 200 : 403);
+        is(NO_ANSWER, "Whole scenario", "All 2 calls at once were refused");
+    }
+
+    @Test void aSignInWhilePreparingABurstDoesNotBreakTheLimit() {
+        flow("pay", step("Order", "POST"), step("Submit", "POST")); boolean[] on = {false}; renew = who -> { on[0] = true; return ""; };
+        Scenario scenario = scenario(List.of(together("3", call("pay").getFirst()).withAllow("1")));
+        var summary = run(scenario, setup(scenario).withLimits(6, 0), (step, who, values) -> on[0] ? 200 : 401);
+        assertEquals(ScenarioRunner.End.REQUEST_LIMIT, summary.end()); assertEquals(4, sent.size(), sent.toString());
+    }
+
+    @Test void aSessionSeenWorkingInAnEarlierCaseOnlyWasNotEndedByThisOne() {
+        Scenario scenario = eachValue("1, 2", pay("{{n}}").withAllow("0").withEndRefused(true));
+        run(scenario, setup(scenario), (step, who, values) -> values.get("value").equals("1") ? 200 : 401);
+        is(NO_ANSWER, "n = 2", "it was not seen working before");
+    }
+
+    @Test void aSignInAfterARedirectThatWorkedIsAnotherSession() {
+        bank(); location = "/done"; boolean[] order = {false}, gone = {false}; int[] submits = {0};
+        renew = who -> { gone[0] = false; order[0] = false; return ""; };
+        Scenario scenario = scenario(change(Scenario.Change.SKIP), money(Scenario.Compare.AT_LEAST, "-10"));
+        run(scenario, setup(scenario), (step, who, values) -> {
+            if (step.equals("Balance")) return 200;
+            if (step.equals("Submit") && ++submits[0] == 4) gone[0] = true;
+            if (gone[0]) return 401;
+            if (step.equals("Order")) order[0] = true;
+            if (step.equals("Submit") && !order[0]) return 403;
+            if (step.equals("Submit")) order[0] = false;
+            take(step, values); return 302;
+        });
+        is(NO_ANSWER, "Skip 2 Approve", "after a sign-in in the middle of this case");
+    }
+
+    // --- used up
+
+    @Test void anotherAcceptedCallDoesNotHideThatSomethingIsUsedUp() {
+        bank(); flow("approve", step("Hello", "POST")); int[] coupons = {1};
+        Scenario scenario = scenario(List.of(call("approve").getFirst(), change(Scenario.Change.SKIP).getFirst()), money(Scenario.Compare.AT_LEAST, "-10"));
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") && coupons[0]-- <= 0 ? 403 : take(step, values));
+        is(NO_ANSWER, "Skip 2 Approve", "the unchanged flow was refused as well when it was run again");
+    }
+
+    private static final String AT_END = ScenarioRunner.AT_END;
+
+    @Test void refusalsProveNothingWhenTheUnchangedFlowIsRefusedInTheEndAsWell() {
+        bank(); int[] coupons = {1};
+        Scenario scenario = scenario(change(Scenario.Change.SKIP), money(Scenario.Compare.AT_LEAST, "-10"));
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") && coupons[0]-- <= 0 ? 403 : take(step, values));
+        is(NO_ANSWER, "Skip 2 Approve", "the unchanged flow was refused as well when it was run again");
+        is(NO_ANSWER, "Skip 2 Approve", "Reset");
+        assertEquals(NO_ANSWER, row(AT_END + "Normal run").verdict());
+        assertEquals(OK, row("Skip 3 Submit").verdict(), "nothing was refused there");
+    }
+
+    @Test void refusalsStandWhenTheUnchangedFlowStillWorksInTheEnd() {
+        bank(); boolean[] approved = {false};
+        Scenario scenario = scenario(change(Scenario.Change.SKIP), money(Scenario.Compare.AT_LEAST, "-10"));
+        Server server = (step, who, values) -> { if (step.equals("Order")) approved[0] = false; if (step.equals("Approve")) approved[0] = true; return step.equals("Submit") && !approved[0] ? 403 : take(step, values); };
+        run(scenario, setup(scenario), server);
+        is(OK, "Skip 2 Approve", "It was refused with 403");
+        assertEquals(OK, row(AT_END + "Normal run").verdict());
+
+        rows.clear(); // no room for the check: the refusal stays, and the summary says what was not checked
+        var summary = run(scenario, setup(scenario).withMaxDeciding(4), server);
+        assertEquals(ScenarioRunner.End.DONE, summary.end(), summary.toString());
+        is(OK, "Skip 2 Approve", "Not checked");
+        assertTrue(summary.warnings().stream().anyMatch(line -> line.contains("used up")), summary.warnings().toString());
+    }
+
+    @Test void aLaterCaseThatWorksIsCheckEnough() {
+        flow("pay", needs(step("Submit", "POST"), "amount")); functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of("amount", ProjectFunction.Slot.variable("amount")), Map.of("id", ProjectFunction.Slot.variable("id"))));
+        Server server = (step, who, values) -> step.equals("Submit") && values.get("amount").startsWith("-") ? 400 : take(step, values);
+        for (String order : List.of("-1, 5", "5, -1")) {
+            rows.clear();
+            Scenario scenario = new Scenario("scenario", 1, "s", "S", "", List.of(new Scenario.Fn("pay", List.of("amount"), List.of(), ""), new Scenario.Fn("balance", List.of(), List.of("money"), "")), List.of(),
+                    List.of(Scenario.Block.vary("a", order, List.of(Scenario.Block.call("pay", null, Map.of("amount", "{{a}}"))))), List.of(money(Scenario.Compare.AT_LEAST, "-10")));
+            run(scenario, setup(scenario), server);
+            assertEquals(order.startsWith("-") ? 2 : 3, rows.size(), rows.toString());
+            assertTrue(rows.stream().allMatch(row -> row.verdict() == OK), rows.toString());
+        }
+        assertEquals(AT_END + "a = 5", rows.getLast().label());
+    }
+
+    // --- sums
+
+    @Test void aSumInATextIsNotCalculated() {
+        assertEquals("", ScenarioPlanner.sum("{{amount}}")); assertEquals("", ScenarioPlanner.sum("5 + 1")); assertEquals("", ScenarioPlanner.sum("+84 {{phone}}"));
+        assertEquals("", ScenarioPlanner.sum("{{a}}-{{b}}"), "an id may look like this");
+        for (String text : List.of("{{amount}} + 1", "{{amount}}*2", "2 * {{rate}}", "{{a}} - {{b}}")) assertTrue(ScenarioPlanner.sum(text).contains("does not calculate"), text);
+    }
+
+    // --- found by the second round of checks
+
+    /** Two equal calls at once: the second one's 200 was not looked at, and an accepted payment was sent again. */
+    @Test void anAcceptedCallNextToAnEqualOneIsNeverSentAgain() {
+        flow("pay", step("Submit", "POST")); renew = who -> ""; int[] n = {0};
+        Scenario scenario = scenario(List.of(together("1", Scenario.Block.call("pay", null, Map.of()), Scenario.Block.call("pay", null, Map.of())).withAllow("1")), money(Scenario.Compare.AT_LEAST, "-10"));
+        run(scenario, setup(scenario), (step, who, values) -> {
+            if (step.equals("Balance")) return 200;
+            synchronized (n) { if (n[0]++ == 0) return 401; money[0] -= 10; return 200; }
+        });
+        is(NO_ANSWER, "Whole scenario", "1 of 2 calls at once answered 401");
+        assertEquals(2, sent.stream().filter(line -> line.startsWith("Submit")).count(), sent.toString());
+    }
+
+    /** Only a case that used the coupon says whether the coupon still works. */
+    @Test void aCaseWithoutTheRefusedFunctionConfirmsNothing() {
+        for (boolean last : List.of(false, true)) {
+            rows.clear(); money[0] = 100; int[] left = {1};
+            flow("pay", step("Coupon", "POST")); flow("approve", step("Buy", "POST"));
+            Scenario scenario = scenario(List.of(Scenario.Block.orders("2", last ? call("approve", "pay") : call("pay", "approve"))), money(Scenario.Compare.AT_MOST, "5"));
+            run(scenario, setup(scenario), (step, who, values) -> {
+                if (step.equals("Coupon")) { if (left[0]-- <= 0) return 403; money[0] += 5; }
+                if (step.equals("Buy")) money[0]--;
+                return 200;
+            });
+            is(NO_ANSWER, AT_END + "pay", "refused with 403");
+            for (String label : List.of("pay → pay", "pay → approve", "approve → pay")) assertEquals(NO_ANSWER, rows.stream().filter(row -> row.label().equals(label)).reduce((a, b) -> b).orElseThrow().verdict(), label);
+        }
+    }
+
+    @Test void aCallThatMustBeRefusedAndWasUsedUpBeforeIsNotPlainlyOk() {
+        int[] left = {1};
+        Scenario scenario = eachValue("1, 2", pay("{{n}}")).withRun(List.of(Scenario.Block.vary("n", "1, 2", List.of(Scenario.Block.call("approve", null, Map.of()), mustNot(pay("{{n}}"))))));
+        ScenarioRunner.Summary summary = run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") && left[0]-- <= 0 ? 403 : 200);
+        is(PROVEN, "n = 1", "must be refused");
+        assertTrue(rows.getLast().reasons().stream().anyMatch(line -> line.startsWith("Not checked")), rows.toString());
+        assertTrue(summary.warnings().stream().anyMatch(line -> line.startsWith("One refusal was not checked")), summary.toString());
+    }
+
+    @Test void differentCallsWithALimitOfTheirOwnThatAreAllRefusedProveNothing() {
+        flow("pay", step("Submit", "POST"));
+        Scenario scenario = scenario(List.of(together("1", Scenario.Block.call("pay", null, Map.of()).withAllow("1"), Scenario.Block.call("approve", null, Map.of()).withAllow("1"))));
+        run(scenario, setup(scenario), (step, who, values) -> 403);
+        is(NO_ANSWER, "Whole scenario", "All 2 calls at once were refused");
+        rows.clear(); scenario = scenario(List.of(together("1", mustNot(Scenario.Block.call("pay", null, Map.of())), mustNot(Scenario.Block.call("approve", null, Map.of())))));
+        run(scenario, setup(scenario), (step, who, values) -> 403);
+        assertEquals(OK, rows.getLast().verdict(), rows.toString());
+    }
+
+    @Test void aRaceWhoseOtherRoundsCouldNotBePreparedProvesNothing() {
+        flow("pay", step("Order", "POST"), step("Submit", "POST")); int[] orders = {0}; Set<String> ready = java.util.Collections.synchronizedSet(new HashSet<>());
+        Scenario scenario = scenario(List.of(together("5", Scenario.Block.call("pay", null, Map.of())).withAllow("1")));
+        run(scenario, setup(scenario), (step, who, values) -> {
+            if (step.equals("Order")) { if (orders[0]++ > 0) return 403; values.put("order", "1"); return 200; }
+            return values.containsKey("order") ? 200 : 400;
+        });
+        is(NO_ANSWER, "Whole scenario", "4 of 5 calls at once never had a chance: 1 Order");
+    }
+
+    @Test void whichOfMyDifferentCallsAtOnceMustBeRefusedIsForThePerson() {
+        flow("pay", step("Submit", "POST"));
+        for (List<Scenario.Block> calls : List.of(call("pay", "approve"), call("approve", "pay"))) {
+            rows.clear(); Scenario scenario = scenario(List.of(together("1", calls.toArray(Scenario.Block[]::new)).withAllow("1")), Scenario.Rule.refused(Scenario.Who.ME));
+            run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 200 : 403);
+            is(CHECK, "Whole scenario", "Only you know which of them must be refused");
+            rows.clear(); // and once the user has said which, there is nothing left to ask
+            scenario = scenario(List.of(together("1", calls.stream().map(call -> call.call().equals("approve") ? mustNot(call) : call).toArray(Scenario.Block[]::new))), Scenario.Rule.refused(Scenario.Who.ME));
+            run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 200 : 403);
+            assertEquals(OK, rows.getLast().verdict(), rows.toString());
+        }
+    }
+
+    @Test void aLateBookingIsSeenByARuleOnWhereAValueEnds() {
+        flow("pay", step("Submit", "POST")); late = 2_000; long[] at = {0};
+        Scenario scenario = scenario(call("pay"), new Scenario.Rule(List.of(new Scenario.Term("balance", "money", "")), null, null, Scenario.Measure.END, Scenario.Compare.AT_LEAST, "0", null, null));
+        run(scenario, setup(scenario), (step, who, values) -> {
+            if (step.equals("Submit")) at[0] = System.nanoTime(); else if (at[0] > 0 && System.nanoTime() - at[0] > 700_000_000L) money[0] = -60;
+            return 200;
+        });
+        is(PROVEN, "Whole scenario", "ended at -60");
+    }
+
+    @Test void aServerThatAnswers500ToEverythingEndsTheRun() {
+        Scenario scenario = eachValue("1..200", mustNot(pay("{{n}}")));
+        ScenarioRunner.Summary summary = run(scenario, setup(scenario), (step, who, values) -> 500);
+        assertEquals(10, rows.size()); assertTrue(summary.note().contains("10 cases in a row went nowhere"), summary.toString());
+        rows.clear(); // the balance is read each time, so the server is not broken: the last value is tried too
+        Scenario withRule = withFunction(eachValue("1..12, -5", pay("{{n}}")), new Scenario.Fn("balance", List.of(), List.of("money"), "")).withRules(List.of(money(Scenario.Compare.AT_MOST, "0")));
+        run(withRule, setup(withRule), (step, who, values) -> { if (step.equals("Balance")) return 200; if (!"-5".equals(values.get("value"))) return 500; money[0] += 5; return 200; });
+        is(PROVEN, "n = -5", "changed by +5");
+        rows.clear(); // one value it does handle: the others are findings, however many
+        run(scenario, setup(scenario), (step, who, values) -> "1".equals(values.get("value")) ? 403 : 500);
+        assertTrue(rows.size() >= 200, rows.size() + "");
     }
 }
