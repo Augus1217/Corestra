@@ -1,6 +1,10 @@
 package dev.nquangit.corestra.ui.scenario;
 
+import dev.nquangit.corestra.flow.FlowDefinition;
+import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.Scenario;
+import dev.nquangit.corestra.scenario.ScenarioFlows;
+import dev.nquangit.corestra.ui.component.SwitchBox;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.JComboBox;
@@ -84,6 +88,75 @@ class ScenarioFormsTest {
             name.postActionEvent();
             assertTrue(problem.getText().contains("“Refund three times”"), "names what is stored now");
         });
+    }
+
+    @Test
+    void anEndedSessionCanBeTheRefusalAndASumIsNotCalculated() throws Exception {
+        Scenario.Block pay = Scenario.Block.call("pay", null, java.util.Map.of("amount", "{{amount}} + 1"));
+        AtomicReference<Scenario> scenario = new AtomicReference<>(new Scenario("scenario", 1, "s", "S", "", List.of(new Scenario.Fn("pay", List.of("amount"), List.of(), "")), List.of(), List.of(pay), List.of()));
+        SwingUtilities.invokeAndWait(() -> {
+            ScenarioCanvas.Selection call = new ScenarioCanvas.Selection(false, List.of(0));
+            JComponent form = forms(scenario).form(call);
+            assertTrue(ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> area.getText().contains("does not calculate")).isVisible());
+            assertNull(ScenariosPanelTest.find(form, SwitchBox.class, box -> true), "only where a refusal is judged");
+            scenario.set(scenario.get().withRun(List.of(pay.withAllow("0"))));
+            ScenariosPanelTest.find(forms(scenario).form(call), SwitchBox.class, box -> box.getText().contains("ended session")).doClick();
+            assertTrue(scenario.get().run().getFirst().endRefused());
+            assertEquals("0", scenario.get().run().getFirst().allow());
+        });
+    }
+
+    @Test
+    void readySetsAreValuesTheScenarioCanRead() throws Exception {
+        for (String set : List.of(ScenarioForms.BROKEN_NUMBERS, ScenarioForms.BROKEN_IDS, ScenarioForms.BROKEN_DATES, ScenarioForms.OTHER_TYPES))
+            assertTrue(dev.nquangit.corestra.scenario.ScenarioPlanner.valuesHint(set).matches("\\d+ values"), set);
+        AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withRun(List.of(Scenario.Block.vary("n", ScenarioForms.OTHER_TYPES, List.of()))));
+        SwingUtilities.invokeAndWait(() -> {
+            JComponent form = forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(0)));
+            javax.swing.JTextArea count = ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> area.getText().equals("10 values"));
+            javax.swing.JTextArea values = ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> area.getText().equals(ScenarioForms.OTHER_TYPES));
+            values.setText("1, \"open");
+            assertTrue(count.getText().contains("quote is not closed"));
+        });
+    }
+
+    @Test
+    void howManyCallsAtTheSameTimeMayBeAcceptedIsKept() throws Exception {
+        AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withFunctions(List.of(PAY)).withRun(List.of(
+                Scenario.Block.repeat("2", List.of(Scenario.Block.call("pay", null, Map.of()), Scenario.Block.call("pay", Scenario.Who.OTHER, Map.of()))).withTogether(true).withAllow("1"))));
+        SwingUtilities.invokeAndWait(() -> {
+            JComponent form = forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(0)));
+            JComboBox<?> times = ScenariosPanelTest.find(form, JComboBox.class, box -> "2".equals(box.getSelectedItem()));
+            times.setSelectedItem("3");
+            assertNull(ScenariosPanelTest.find(form, SwitchBox.class, box -> true));
+        });
+        assertEquals("3", scenario.get().run().getFirst().repeat());
+        assertEquals("1", scenario.get().run().getFirst().allow());
+        assertEquals("Repeat 3 times at the same time", ScenarioSentences.block(scenario.get().run().getFirst()).title());
+        assertEquals("At the same time", ScenarioSentences.block(scenario.get().run().getFirst().withRepeat("1")).title());
+    }
+
+    @Test
+    void theStepThatDecidesIsSuggestedAndKept() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            FlowDefinition flow = new FlowDefinition("f", "Flow", "", true, List.of(step("a", "Submit"), step("b", "Track")), dev.nquangit.corestra.flow.FlowRuleSet.empty(), null, null);
+            ScenarioFlows flows = new ScenarioFlows(() -> List.of(flow), List::of, List::of);
+            FunctionDialog.Editor fresh = new FunctionDialog.Editor(null, null, List.of(flow), flows);
+            assertEquals("The last one that changes something: 2 Track", String.valueOf(fresh.decides.getSelectedItem()));
+            assertEquals("", fresh.value().decides());
+            fresh.decides.setSelectedIndex(1);
+            assertEquals("a", fresh.value().decides());
+            fresh.cancel();
+            ProjectFunction gone = new ProjectFunction("p", "Pay", "f", java.util.Map.of(), java.util.Map.of(), "deleted");
+            FunctionDialog.Editor old = new FunctionDialog.Editor(gone, null, List.of(flow), flows);
+            assertEquals("A step that is off or was deleted", String.valueOf(old.decides.getSelectedItem()));
+            assertEquals("deleted", old.value().decides(), "never another one silently");
+            old.cancel();
+        });
+    }
+
+    private static dev.nquangit.corestra.flow.FlowStep step(String id, String name) {
+        return new dev.nquangit.corestra.flow.FlowStep(id, name, true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "api.test", 443, "/", List.of(), ""), List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
     }
 
     private static ScenarioForms forms(AtomicReference<Scenario> scenario) {

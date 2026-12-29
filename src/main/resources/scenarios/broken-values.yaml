@@ -1,0 +1,21 @@
+corestra: scenario
+version: 1
+id: basic.broken-values
+name: Broken values
+about: Send broken ids, numbers and JSON types in one field. The server must refuse every one of them. Shorten the list if the field may be empty or null.
+functions:
+  - name: send
+    params: [value]
+    about: The flow that sends the field you want to try.
+run:
+  - vary: value
+    values: |-
+      null, "", "null", true, [], {}, [1]
+      0, -1, 1.5, 1e999, 99999999999999999999, NaN, Infinity
+      00000000-0000-0000-0000-000000000000, 123e4567-e89b-12d3-a456-42661417400z, not-an-id
+      long(5000)
+    do:
+      - call: send
+        with:
+          value: '{{value}}'
+        allow: '0'

@@ -418,7 +418,7 @@ The **Scenarios** tab (after Manual Testing) runs your flows in unusual ways and
 
 **Set up.** Choose the test in the list and fill in its functions, **Run as** (**As captured** applies no session), **Values**, **Reset** (a function without parameters that runs before each case) and **Limits** (500 requests by default, at most 20,000; how often the deciding step may be sent; how long to wait before values are read again). The deciding step is the last request that changes something. **Plan** shows the steps and checks, **Steps** the changes to try (click a cell to switch it for this test), **Results** the cases.
 
-**Write your own.** In the **Library**, **Duplicate to edit** copies a basic template (Break the flow, Swap people, Used value again, Same request at once, Odd amounts, Currency rounding, Find a loop that pays) and **+ New scenario** starts an empty one. Edits are saved by themselves; Ctrl+Z undoes them. Tests use the newest version and say when it changed since their last run.
+**Write your own.** In the **Library**, **Duplicate to edit** copies a basic template (Break the flow, Swap people, Used value again, Same request at once, Odd amounts, Broken values, Currency rounding, Find a loop that pays) and **+ New scenario** starts an empty one. **For each value** takes a list kept in the scenario itself; **Insert ▾** adds a ready set (broken numbers, broken ids, odd texts, broken dates, other JSON types) as text you can edit. `null`, `true`, `[]` and `{}` go into a JSON body as that type, and in quotes as a text; `long(5000)` is a text of that length. A `500` on a tried value is **Check**. **Different calls at the same time** releases several calls together, each with its own person and values: say how many may be accepted, or add a check of a value. Edits are saved by themselves; Ctrl+Z undoes them. Tests use the newest version and say when it changed since their last run.
 
 **Results.**
 
@@ -435,7 +435,7 @@ A refusal without a session cookie, or with a CSRF token this person never recei
 
 **Files and sharing.** Scenarios are `.yaml` files in `Corestra/scenarios` in your home folder; a sub-folder is a group. **Scenario folder…** picks another folder, such as a shared Git repository; **Export file…** and **Import file…** move one scenario. Tests, functions and answer rules belong to the Burp project and travel with project export. The last run of each test is stored in the project, with request text only for cases that are not OK, and is not exported.
 
-Limits: 5,000 cases, 30 calls at the same time, 256 KB per file. A burst leaves as one packet on HTTP/2 only. OK means that the cases that ran showed no problem, not that there is none. See [Scenarios](guides/SCENARIOS.md).
+Limits: 5,000 cases, 30 calls at the same time, 256 KB per file. A burst is sent as close together as Burp can: it holds back the end of every request and releases them together, usually about a millisecond apart. No tool can promise the very same moment. OK means that the cases that ran showed no problem, not that there is none. See [Scenarios](guides/SCENARIOS.md).
 
 ### Answer rules (servers that answer 200 to everything)
 

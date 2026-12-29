@@ -162,7 +162,7 @@ public final class ScenarioPlanner {
                 if (cells.isEmpty() && !cells(block.mutate(), setup).isEmpty()) out.add("Turn on at least one mutation");
                 for (Cell cell : cells) mutationCases += mutationMultiplicity(cell, block.mutate(), setup);
             }
-            if (block.together() && number(block.repeat(), inputs) > MAX_TOGETHER) out.add("At the same time allows at most 30 calls");
+            if (block.together() && (long) number(block.repeat(), inputs) * block.blocks().size() > MAX_TOGETHER) out.add("At the same time allows at most 30 calls");
             if (block.kind() != Scenario.Block.Kind.ORDERS || mutation(scenario) != null) continue;
             int longest = longest(block, inputs);
             if (longest < 1) { out.add("Every order: longest must be between 1 and 6"); continue; }
@@ -171,20 +171,22 @@ public final class ScenarioPlanner {
         }
         long each = mutationCases > 0 ? mutationCases + 1 : Math.max(1, orderCases); // a normal run for every value
         long cases = saturatingMultiply(combinations, each);
-        ToLongFunction<String> steps = function -> enabledSteps(function, setup), prepared = function -> { List<FlowStep> own = steps(function, setup); FlowStep decider = decider(own); return Math.max(0, decider == null ? own.size() - 1 : own.indexOf(decider)); };
+        ToLongFunction<String> steps = function -> enabledSteps(function, setup), prepared = function -> { List<FlowStep> own = steps(function, setup); FlowStep decider = decider(function, setup); return Math.max(0, decider == null ? own.size() - 1 : own.indexOf(decider)); };
+        long confirms = mutationCases > 0 ? combinations : cases > 1 ? 1 : 0, runs = cases + confirms; // one case once more in the end, when refusals are left to be checked
         long requests = overValues(scenario, inputs, combinations, values -> sent(scenario, setup, values, steps, prepared, cell -> mutationDelta(cell, mutation(scenario).mutate(), setup)))
                 + saturatingMultiply(cases, valueReads(scenario, steps));
         Map<String, Long> deciding = new LinkedHashMap<>(); Set<String> again = new LinkedHashSet<>(), counted = new HashSet<>();
         ProjectFunction reset = setup.before().isBlank() ? null : functions.apply(setup.before()).orElse(null);
         List<FlowStep> resetSteps = reset == null ? List.of() : flows.apply(reset.flowId()).map(FlowDefinition::steps).orElse(List.of());
         for (String function : flatten(scenario.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull).distinct().toList()) {
-            List<FlowStep> own = steps(function, setup); FlowStep decider = decider(own);
+            List<FlowStep> own = steps(function, setup); FlowStep decider = decider(function, setup);
             if (decider == null) continue;
             long times = overValues(scenario, inputs, combinations, values -> sent(scenario, setup, values, name -> name.equals(function) ? 1 : 0, name -> 0,
                     cell -> function.equals(mutation(scenario).mutate()) ? more(cell, own, decider) : NOTHING_MORE));
+            times += mutationCases > 0 ? overValues(scenario, inputs, combinations, values -> countCalls(scenario.run(), values, name -> name.equals(function) ? 1 : 0, name -> 0)) : confirms * Math.ceilDiv(times, cases);
             if (counted.add(decider.id())) { // the same step also counts where it reads a value or puts things back
-                times += saturatingMultiply(cases + 1, resetSteps.stream().filter(step -> step.enabled() && step.id().equals(decider.id())).count());
-                times += saturatingMultiply(cases, valueReads(scenario, name -> steps(name, setup).stream().filter(step -> step.id().equals(decider.id())).count()));
+                times += saturatingMultiply(runs + 1, resetSteps.stream().filter(step -> step.enabled() && step.id().equals(decider.id())).count());
+                times += saturatingMultiply(runs, valueReads(scenario, name -> steps(name, setup).stream().filter(step -> step.id().equals(decider.id())).count()));
             }
             deciding.merge(decider.name(), times, Long::sum);
             String repeats = sendsAgain(own, decider);
@@ -220,6 +222,7 @@ public final class ScenarioPlanner {
             for (String result : fn.returns()) if (!project.returns().containsKey(passed.name(result)))
                 out.add("Choose where " + result + " is read (" + fn.name() + ")");
             Set<String> on = flow.steps().stream().filter(FlowStep::enabled).map(FlowStep::id).collect(java.util.stream.Collectors.toSet());
+            if (!project.decides().isEmpty() && !on.contains(project.decides())) out.add(fn.name() + ": its “Step that decides” is no longer sent; choose another in the function");
             List<String> unfilled = unfilled(flow, fn.params().stream().map(param -> project.params().get(passed.name(param))));
             if (!unfilled.isEmpty()) out.add(fn.name() + ": " + unfilled(unfilled));
             fn.params().forEach(param -> slotProblem(fn, param, project.params().get(passed.name(param)), on, out));
@@ -257,8 +260,13 @@ public final class ScenarioPlanner {
         return project == null ? List.of() : flows.apply(project.flowId()).map(flow -> FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of());
     }
 
-    /** The last step that changes something; null when all only read. */
-    static FlowStep decider(List<FlowStep> steps) { return steps.stream().filter(ScenarioPlanner::changesState).reduce((first, second) -> second).orElse(null); }
+    /** The step whose answer counts: the one chosen for the function, else the last step that changes something; null when all only read. */
+    FlowStep decider(String function, ScenarioSetup setup) {
+        List<FlowStep> steps = steps(function, setup); ScenarioSetup.Passed passed = setup.functions().get(function);
+        String chosen = passed == null ? "" : functions.apply(passed.functionId()).map(ProjectFunction::decides).orElse("");
+        return steps.stream().filter(step -> step.id().equals(chosen)).findFirst().orElseGet(() -> decider(steps));
+    }
+    public static FlowStep decider(List<FlowStep> steps) { return steps.stream().filter(ScenarioPlanner::changesState).reduce((first, second) -> second).orElse(null); }
 
     /** The step whose If/Then rule may send {@code decider} once more; null = none. */
     private static String sendsAgain(List<FlowStep> steps, FlowStep decider) {
@@ -462,12 +470,32 @@ public final class ScenarioPlanner {
         }
     }
 
-    static List<String> values(String source, Map<String, String> context) {
+    static List<String> values(String source, Map<String, String> context) { return items(source, context).stream().map(Item::value).toList(); }
+
+    /** "12 values", or why the list cannot be read; blank while it depends on an input. */
+    public static String valuesHint(String source) {
+        if (hasTemplate(source)) return "";
+        try { int count = items(source, Map.of()).size(); return count + (count == 1 ? " value" : " values"); }
+        catch (IllegalArgumentException problem) { return problem.getMessage(); }
+    }
+
+    /** One value to try; {@code text} = it was in quotes, so {@code "null"} is sent as that text and {@code "5"} not as a number. */
+    record Item(String value, boolean text) { Item(String value) { this(value, false); } }
+
+    static List<Item> items(String source, Map<String, String> context) {
         String rendered = render(source, context);
-        List<String> result = new ArrayList<>();
+        List<Item> result = new ArrayList<>();
         for (String raw : splitValues(rendered)) {
             String item = raw.strip();
-            if (item.equals("\"\"") || item.equals("''")) { result.add(""); continue; }
+            if (QUOTED.matcher(item).matches()) { result.add(new Item(item.substring(1, item.length() - 1), true)); continue; }
+            if (item.startsWith("\"") || item.startsWith("'")) { if (item.indexOf(item.charAt(0), 1) < 0) throw new IllegalArgumentException("A quote is not closed: " + (item.length() > 30 ? item.substring(0, 30) + "…" : item)); }
+            else if (item.chars().filter(c -> "([{".indexOf(c) >= 0).count() > item.chars().filter(c -> ")]}".indexOf(c) >= 0).count()) throw new IllegalArgumentException("A bracket is not closed: " + (item.length() > 30 ? item.substring(0, 30) + "…" : item) + ". Put the value in quotes if that is meant");
+            Matcher longText = LONG.matcher(item);
+            if (longText.matches()) {
+                int length = whole(longText.group(1));
+                if (length < 1 || length > 1_000_000) throw new IllegalArgumentException("long(…) needs a length from 1 to 1000000");
+                result.add(new Item("A".repeat(length), true)); continue;
+            }
             Matcher rounding = ROUNDING.matcher(item);
             if (rounding.matches()) {
                 BigDecimal min = decimal(rounding.group(1)), rate = decimal(rounding.group(2)), unit = decimal(rounding.group(3));
@@ -483,9 +511,9 @@ public final class ScenarioPlanner {
                     if (half.compareTo(min) >= 0) edge.add(half);
                     if (just.compareTo(min) >= 0) edge.add(just);
                 }
-                edge.stream().map(ScenarioPlanner::plain).forEach(result::add); continue;
+                edge.stream().map(ScenarioPlanner::plain).map(Item::new).forEach(result::add); continue;
             }
-            Matcher range = Pattern.compile("^(.+?)\\.\\.(.+?)(?:\\s+step\\s+(.+))?$", Pattern.CASE_INSENSITIVE).matcher(item);
+            Matcher range = Pattern.compile("^([^.].*?|\\..+?)\\.\\.([^/.].*?)(?:\\s+step\\s+(.+))?$", Pattern.CASE_INSENSITIVE).matcher(item);
             if (range.matches()) {
                 BigDecimal start = decimal(range.group(1)), end = decimal(range.group(2));
                 BigDecimal step = range.group(3) == null ? BigDecimal.ONE : decimal(range.group(3));
@@ -495,13 +523,13 @@ public final class ScenarioPlanner {
                     throw new IllegalArgumentException("Range step goes the wrong way");
                 BigDecimal current = start;
                 for (int count = 0; count < 1_000 && (step.signum() > 0 ? current.compareTo(end) <= 0 : current.compareTo(end) >= 0); count++) {
-                    result.add(plain(current)); current = current.add(step);
+                    result.add(new Item(plain(current))); current = current.add(step);
                 }
                 if (step.signum() > 0 ? current.compareTo(end) <= 0 : current.compareTo(end) >= 0)
                     throw new IllegalArgumentException("A value range may contain at most 1000 values");
                 continue;
             }
-            if (!item.isEmpty()) result.add(item);
+            if (!item.isEmpty()) result.add(new Item(item));
         }
         if (result.isEmpty()) throw new IllegalArgumentException("Try values needs at least one value");
         if (result.size() > 1_000) throw new IllegalArgumentException("Try values may contain at most 1000 values");
@@ -534,10 +562,13 @@ public final class ScenarioPlanner {
                     for (String arg : fn.params()) if (!block.with().containsKey(arg)) out.add(block.function() + ": add argument " + arg);
                     block.with().values().forEach(value -> templates(value, supplied, out));
                     templates(block.allow(), supplied, out);
+                    numeric(block.allow(), out);
                     if (kind == Scenario.Block.Kind.CALL) fn.returns().forEach(result -> supplied.add(fn.name() + "." + result));
                 }
             }
-            if (block.allow() != null && kind != Scenario.Block.Kind.CALL) out.add("Only a call can say how many may be accepted");
+            boolean burst = kind == Scenario.Block.Kind.REPEAT && block.together();
+            if (burst) { templates(block.allow(), supplied, out); numeric(block.allow(), out); }
+            if (block.allow() != null && kind != Scenario.Block.Kind.CALL && !burst) out.add("Only a call, or calls at the same time, can say how many may be accepted");
             else if (block.allow() != null && !hasTemplate(block.allow()) && whole(block.allow()) < 0) out.add("How many calls may be accepted must be a whole number, 0 or more");
             if (kind == Scenario.Block.Kind.MUTATE) {
                 mutations[0]++;
@@ -545,6 +576,7 @@ public final class ScenarioPlanner {
             } else if (kind == Scenario.Block.Kind.REPEAT) {
                 if (block.blocks().isEmpty()) out.add("Repeat needs blocks to run");
                 templates(block.repeat(), supplied, out);
+                numeric(block.repeat(), out);
                 if (!hasTemplate(block.repeat())) {
                     BigDecimal count = decimal(block.repeat());
                     if (count == null || count.scale() > 0 && count.stripTrailingZeros().scale() > 0
@@ -552,9 +584,11 @@ public final class ScenarioPlanner {
                         out.add("Repeat must be between 1 and 200");
                 }
                 if (block.together()) {
-                    if (block.blocks().size() != 1 || block.blocks().getFirst().kind() != Scenario.Block.Kind.CALL)
-                        out.add("At the same time needs exactly one function call");
-                    if (number(block.repeat(), Map.of()) > MAX_TOGETHER) out.add("At the same time allows at most 30 calls");
+                    if (block.blocks().isEmpty() || block.blocks().stream().anyMatch(child -> child.kind() != Scenario.Block.Kind.CALL))
+                        out.add("At the same time needs function calls inside, and nothing else");
+                    else if (block.blocks().size() > 1 && block.allow() == null && block.blocks().stream().allMatch(child -> child.allow() == null) && scenario.rules().stream().noneMatch(rule -> rule.refuse() == null))
+                        out.add("Different calls at the same time: say how many of them may be accepted, or add a check of a value");
+                    if ((long) number(block.repeat(), Map.of()) * block.blocks().size() > MAX_TOGETHER) out.add("At the same time allows at most 30 calls");
                 }
                 validateBlocks(scenario, block.blocks(), depth + 1, new LinkedHashSet<>(supplied), mutations, out);
             } else if (kind == Scenario.Block.Kind.ORDERS) {
@@ -612,7 +646,18 @@ public final class ScenarioPlanner {
         else if (!rule.againstNormal() && !hasTemplate(rule.than()) && decimal(rule.than()) == null)
             out.add("Rule limit must be a number, template, or normal");
         templates(rule.than(), supplied, out);
+        if (!rule.must().text()) numeric(rule.than(), out);
+        numeric(rule.fee(), out);
+        rule.value().forEach(term -> numeric(term.times(), out));
     }
+
+    private static final String OPERAND = "(?:\\{\\{[^{}]+}}|\\d+(?:[.,]\\d+)?)";
+    private static final Pattern SUM = Pattern.compile("\\s*" + OPERAND + "(?:(?:\\s*[*/]\\s*|\\s+[+-]\\s+|(?<=}})\\+(?=\\d))" + OPERAND + ")+\\s*");
+    /** What to say when a text looks like a sum, which is sent, or read as a number, as it stands; else blank. */
+    public static String sum(String text) {
+        return hasTemplate(text) && SUM.matcher(text).matches() ? "“" + text.strip() + "” stays a text: Corestra does not calculate. Use an input with the finished number" : "";
+    }
+    private static void numeric(String text, List<String> out) { if (text != null && !sum(text).isEmpty()) out.add(sum(text)); }
 
     private static void names(List<String> names, String kind, List<String> out) {
         Set<String> seen = new HashSet<>();
@@ -632,7 +677,7 @@ public final class ScenarioPlanner {
     public static boolean judgedWithoutRule(Scenario scenario) { return judged(scenario.run(), false); }
     /** One call that may be accepted once can never be wrong; only one made again, or one that must be refused, says something. */
     private static boolean judged(List<Scenario.Block> blocks, boolean again) {
-        return blocks.stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.MUTATE || block.allow() != null && (again || block.allow().strip().equals("0"))
+        return blocks.stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.MUTATE || block.allow() != null && (again || block.together() || block.allow().strip().equals("0"))
                 || judged(block.blocks(), again || block.kind() == Scenario.Block.Kind.REPEAT || block.kind() == Scenario.Block.Kind.ORDERS));
     }
 
@@ -743,18 +788,19 @@ public final class ScenarioPlanner {
         List<String> parts = new ArrayList<>(); StringBuilder part = new StringBuilder(); int parens = 0; char quote = 0;
         for (int i = 0; i < source.length(); i++) { char c = source.charAt(i);
             if (quote != 0) { part.append(c); if (c == quote) quote = 0; continue; }
-            if (c == '\'' || c == '"') { quote = c; part.append(c); }
-            else if (c == '(') { parens++; part.append(c); }
-            else if (c == ')') { parens--; part.append(c); }
-            else if (c == ',' && parens == 0) { parts.add(part.toString()); part.setLength(0); }
+            if ((c == '\'' || c == '"') && part.toString().isBlank()) { quote = c; part.append(c); } // inside a word it is an apostrophe
+            else if (c == '(' || c == '[' || c == '{') { parens++; part.append(c); }
+            else if ((c == ')' || c == ']' || c == '}') && parens > 0) { parens--; part.append(c); }
+            else if ((c == ',' || c == '\n') && parens == 0) { parts.add(part.toString()); part.setLength(0); }
             else part.append(c);
         }
         parts.add(part.toString()); return parts;
     }
 
+    private static final Pattern QUOTED = Pattern.compile("(?s)\"[^\"]*\"|'[^']*'"), LONG = Pattern.compile("(?i)long\\(\\s*(\\d+)\\s*\\)");
     /** The texts of a comma list; quotes keep a comma or an empty text. */
     static List<String> texts(String source) {
-        return splitValues(source).stream().map(String::strip).filter(item -> !item.isEmpty()).map(item -> item.matches("(?s)\"[^\"]*\"|'[^']*'") ? item.substring(1, item.length() - 1) : item).toList();
+        return splitValues(source).stream().map(String::strip).filter(item -> !item.isEmpty()).map(item -> QUOTED.matcher(item).matches() ? item.substring(1, item.length() - 1) : item).toList();
     }
     /** A whole number from 0 on, or -1. */
     static int whole(String text) { try { return Math.max(-1, new BigDecimal(text.strip()).intValueExact()); } catch (ArithmeticException | NumberFormatException other) { return -1; } }

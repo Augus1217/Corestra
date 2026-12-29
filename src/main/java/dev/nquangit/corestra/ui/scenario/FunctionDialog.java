@@ -81,6 +81,7 @@ final class FunctionDialog {
         JPanel shown = panel;
         final JTextField name = new JTextField(28);
         final JComboBox<FlowItem> flow;
+        final JComboBox<StepItem> decides = new JComboBox<>();
         final JPanel slots = new JPanel();
         final JLabel problem = new JLabel(" ");
         final List<Row> params = new ArrayList<>();
@@ -110,6 +111,8 @@ final class FunctionDialog {
             JPanel head = new JPanel(new GridBagLayout());
             add(head, 0, "Name", name);
             add(head, 1, "Flow", flow);
+            decides.setToolTipText(Tooltips.text("Whether this step was accepted or refused is what counts for a call of this function. It is also the request that is sent at the same time. Choose the step that does the work, for example the payment, when later steps only confirm or report."));
+            add(head, 2, "Step that decides", decides);
             panel.add(head, BorderLayout.NORTH);
             slots.setLayout(new BoxLayout(slots, BoxLayout.Y_AXIS));
             // At the top: a stretched BoxLayout would spread the headings over the whole dialog.
@@ -138,8 +141,31 @@ final class FunctionDialog {
             load();
         }
 
+        /** The steps that are sent, with the one Corestra would take first. A chosen step that is gone stays chosen and says so. */
+        private void fillSteps() {
+            FlowItem selected = (FlowItem) flow.getSelectedItem();
+            StepItem before = (StepItem) decides.getSelectedItem();
+            String wanted = before != null ? before.id : current == null ? "" : current.decides();
+            decides.removeAllItems();
+            decides.putClientProperty("JComponent.outline", null);
+            if (selected == null) return;
+            List<dev.nquangit.corestra.flow.FlowStep> steps = selected.flow.steps().stream().filter(dev.nquangit.corestra.flow.FlowStep::enabled).toList();
+            var suggested = dev.nquangit.corestra.scenario.ScenarioPlanner.decider(steps);
+            int last = suggested == null ? steps.size() - 1 : steps.indexOf(suggested);
+            decides.addItem(new StepItem("", steps.isEmpty() ? "The flow has no enabled step" : (suggested == null ? "The last step: " : "The last one that changes something: ") + (last + 1) + " " + steps.get(last).name()));
+            for (int i = 0; i < steps.size(); i++) decides.addItem(new StepItem(steps.get(i).id(), (i + 1) + " " + steps.get(i).name()));
+            boolean here = wanted.isEmpty() || steps.stream().anyMatch(step -> step.id().equals(wanted));
+            if (!here && current != null && selected.flow.id().equals(current.flowId())) {
+                decides.addItem(new StepItem(wanted, "A step that is off or was deleted"));
+                decides.putClientProperty("JComponent.outline", "error");
+                here = true;
+            }
+            for (int i = 0; here && i < decides.getItemCount(); i++) if (decides.getItemAt(i).id.equals(wanted)) decides.setSelectedIndex(i);
+        }
+
         void load() {
             cancel();
+            fillSteps();
             if (flow.getSelectedItem() == null) {
                 problem.setForeground(UiPalette.Tone.BAD.foreground());
                 problem.setText("The flow of this function is gone. Choose another one.");
@@ -226,7 +252,7 @@ final class FunctionDialog {
             returns.forEach(row -> returnSlots.put(row.name, row.choice().slot()));
             FlowItem selected = (FlowItem) flow.getSelectedItem();
             return new ProjectFunction(current == null ? UUID.randomUUID().toString() : current.id(), name.getText().strip(),
-                    selected.flow.id(), paramSlots, returnSlots);
+                    selected.flow.id(), paramSlots, returnSlots, ((StepItem) decides.getSelectedItem()).id);
         }
 
         void setRowsEnabled(boolean enabled) {
@@ -328,6 +354,7 @@ final class FunctionDialog {
     }
 
     private record Choices(List<FunctionSlots.Choice> params, List<FunctionSlots.Choice> returns, List<String> needs) { }
+    record StepItem(String id, String label) { @Override public String toString() { return label; } }
     private record FlowItem(FlowDefinition flow, String label) { @Override public String toString() { return label; } }
 
     private static final class ChoiceRenderer extends javax.swing.DefaultListCellRenderer {
