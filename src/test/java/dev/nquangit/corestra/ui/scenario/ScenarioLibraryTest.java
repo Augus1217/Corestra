@@ -20,7 +20,7 @@ class ScenarioLibraryTest {
         Map<String, ScenarioKind> kinds = new ScenarioFolder(Path.of("no-such-folder")).list().stream()
                 .collect(Collectors.toMap(entry -> entry.scenario().name(), entry -> ScenarioKind.of(entry.scenario())));
         assertEquals(Map.of("Break the flow", ScenarioKind.FLOW, "Swap people", ScenarioKind.PEOPLE, "Broken values", ScenarioKind.VALUES, "Odd amounts", ScenarioKind.VALUES,
-                "Currency rounding", ScenarioKind.VALUES, "Same request at once", ScenarioKind.TOGETHER, "Find a loop that pays", ScenarioKind.ORDERS, "Used value again", ScenarioKind.FLOW), kinds);
+                "Currency rounding", ScenarioKind.VALUES, "Same request at once", ScenarioKind.TOGETHER, "Find a loop that pays", ScenarioKind.ORDERS, "Used value again", ScenarioKind.FLOW, "Guess a code", ScenarioKind.REPEAT), kinds);
         assertEquals(ScenarioKind.BROKEN, ScenarioKind.of(null));
         assertEquals(ScenarioKind.EMPTY, ScenarioKind.of(Scenario.create("s", "New")));
     }

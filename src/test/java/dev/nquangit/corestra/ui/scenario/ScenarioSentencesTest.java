@@ -13,6 +13,7 @@ class ScenarioSentencesTest {
     void writesBlockTitlesFromTheScenarioVocabulary() {
         assertEquals("transfer(amount = {{amount}})", ScenarioSentences.block(
                 Scenario.Block.call("transfer", Scenario.Who.ME, Map.of("amount", "{{amount}}"))).title());
+        assertEquals("a = order()", ScenarioSentences.block(Scenario.Block.call("order", null, Map.of()).withName("a")).title());
         assertEquals("Repeat 10 times", ScenarioSentences.block(Scenario.Block.repeat("10", List.of())).title());
         assertEquals("For each amount of 1000..1400 step 25", ScenarioSentences.block(
                 Scenario.Block.vary("amount", "1000..1400 step 25", List.of())).title());

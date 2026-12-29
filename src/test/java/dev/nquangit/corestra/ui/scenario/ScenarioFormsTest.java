@@ -2,6 +2,7 @@ package dev.nquangit.corestra.ui.scenario;
 
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.scenario.ProjectFunction;
+import dev.nquangit.corestra.scenario.BlockTree;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.ui.component.SwitchBox;
@@ -91,18 +92,64 @@ class ScenarioFormsTest {
     }
 
     @Test
-    void anEndedSessionCanBeTheRefusalAndASumIsNotCalculated() throws Exception {
-        Scenario.Block pay = Scenario.Block.call("pay", null, java.util.Map.of("amount", "{{amount}} + 1"));
+    void anEndedSessionCanBeTheRefusalAndASumWithoutSpacesStaysAText() throws Exception {
+        Scenario.Block pay = Scenario.Block.call("pay", null, java.util.Map.of("amount", "{{amount}}*2"));
         AtomicReference<Scenario> scenario = new AtomicReference<>(new Scenario("scenario", 1, "s", "S", "", List.of(new Scenario.Fn("pay", List.of("amount"), List.of(), "")), List.of(), List.of(pay), List.of()));
         SwingUtilities.invokeAndWait(() -> {
             ScenarioCanvas.Selection call = new ScenarioCanvas.Selection(false, List.of(0));
             JComponent form = forms(scenario).form(call);
-            assertTrue(ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> area.getText().contains("does not calculate")).isVisible());
+            assertTrue(ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> area.getText().contains("stays a text")).isVisible());
             assertNull(ScenariosPanelTest.find(form, SwitchBox.class, box -> true), "only where a refusal is judged");
             scenario.set(scenario.get().withRun(List.of(pay.withAllow("0"))));
             ScenariosPanelTest.find(forms(scenario).form(call), SwitchBox.class, box -> box.getText().contains("ended session")).doClick();
             assertTrue(scenario.get().run().getFirst().endRefused());
             assertEquals("0", scenario.get().run().getFirst().allow());
+        });
+    }
+
+    @Test
+    void aCallKeepsItsNameAndAWrongOneIsNotSaved() throws Exception {
+        Scenario.Fn order = new Scenario.Fn("order", List.of(), List.of("id"), ""), pay = new Scenario.Fn("pay", List.of("id"), List.of(), "");
+        AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withFunctions(List.of(order, pay)).withRun(List.of(
+                Scenario.Block.call("order", null, java.util.Map.of()), Scenario.Block.call("pay", null, java.util.Map.of("id", "{{order.id}}")))));
+        SwingUtilities.invokeAndWait(() -> {
+            JComponent form = forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(0)));
+            JTextField name = ScenariosPanelTest.find(form, JTextField.class, field -> "field:Name".equals(field.getName()));
+            javax.swing.JTextArea means = ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> !area.isVisible() && area.getText().isEmpty());
+            name.setText("pay");
+            name.postActionEvent();
+            assertNull(scenario.get().run().getFirst().name());
+            assertTrue(means.isVisible() && means.getText().contains("already the name of a function, so it is not saved"), means.getText());
+            name.setText("a");
+            assertNull(scenario.get().run().getFirst().name(), "not while it is typed");
+            name.postActionEvent();
+            assertEquals("a", scenario.get().run().getFirst().name());
+            assertEquals("{{a.id}}", scenario.get().run().getLast().with().get("id"));
+            assertTrue(means.getText().contains("{{a.id}}. It does not change {{order.id}}"), means.getText());
+            JComboBox<?> function = ScenariosPanelTest.find(form, JComboBox.class, box -> "order".equals(box.getSelectedItem()));
+            function.setSelectedItem("pay");
+            assertEquals("a", scenario.get().run().getFirst().name(), "another function keeps the name");
+        });
+    }
+
+    @Test
+    void onlyACallInARepeatCanSayWhenItMustBeBlocked() throws Exception {
+        Scenario.Fn guess = new Scenario.Fn("guess", List.of(), List.of(), "");
+        Scenario.Block call = Scenario.Block.call("guess", null, java.util.Map.of());
+        AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withFunctions(List.of(guess)).withRun(List.of(call, Scenario.Block.repeat("10", List.of(call)), Scenario.Block.repeat("10", List.of(call)).withTogether(true))));
+        SwingUtilities.invokeAndWait(() -> {
+            java.util.function.Function<List<Integer>, SwitchBox> box = path -> ScenariosPanelTest.find(forms(scenario).form(new ScenarioCanvas.Selection(false, path)), SwitchBox.class, any -> any.getText().startsWith("Must be blocked"));
+            assertNull(box.apply(List.of(0)));
+            assertNull(box.apply(List.of(2, 0)), "calls at the same time have no order");
+            box.apply(List.of(1, 0)).doClick();
+            Scenario.Block now = scenario.get().run().get(1).blocks().getFirst();
+            assertEquals("5", now.blockedAfter());
+            assertEquals("As me, must be blocked after 5 refused tries", ScenarioSentences.block(now).detail());
+            JComboBox<?> text = ScenariosPanelTest.find(forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(1, 0))), JComboBox.class, combo -> "field:Or it contains".equals(combo.getName()));
+            text.setSelectedItem("too many");
+            assertEquals("too many", scenario.get().run().get(1).blocks().getFirst().blockedText());
+            box.apply(List.of(1, 0)).doClick();
+            assertEquals(call, scenario.get().run().get(1).blocks().getFirst(), "off = nothing is left behind");
         });
     }
 
@@ -183,11 +230,10 @@ class ScenarioFormsTest {
         return new ScenarioForms(new javax.swing.JPanel(), scenario::get, new ScenarioForms.Actions() {
             @Override public void scenario(Scenario next, String field, boolean typing) { scenario.set(next); }
             @Override public void block(List<Integer> path, Scenario.Block next, String field, boolean typing) {
-                List<Scenario.Block> run = new java.util.ArrayList<>(scenario.get().run());
-                run.set(path.getFirst(), next);
-                scenario.set(scenario.get().withRun(run));
+                scenario.set(scenario.get().withRun(BlockTree.replace(scenario.get().run(), path, next)));
             }
             @Override public void rule(int index, Scenario.Rule next, String field, boolean typing) { scenario.set(scenario.get().withRules(List.of(next))); }
+            @Override public void nameCall(List<Integer> path, String name) { scenario.set(ScenarioRefactor.call(scenario.get(), path, name)); }
             @Override public void renameFunction(String oldName, String newName, Scenario.Fn replacement) { }
             @Override public void removeFunction(String name) { }
         });

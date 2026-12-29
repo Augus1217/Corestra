@@ -29,7 +29,7 @@ class ScenarioVerdictTest {
     private final List<ScenarioResult> rows = new ArrayList<>();
     private Function<String, String> renew = who -> "no login";
     private ScenarioRunner.Answers answers = (who, record) -> Answer.byStatus(record.responseStatusCode());
-    private String location = "", csrf = "";
+    private String location = "", csrf = "", body = "";
     private List<String> notes = List.of();
     private long late;
 
@@ -59,7 +59,7 @@ class ScenarioVerdictTest {
                     int status = 200; Map<String, String> old = Map.copyOf(values);
                     if (step.name().equals("Balance")) { status = server.answer("Balance", who, values); if (status == 200) values.putIfAbsent("money", "" + money[0]); }
                     else { sent.add(step.name() + "/" + who); synchronized (sent) { status = server.answer(step.name(), who, values); } }
-                    records.add(new StepExecutionRecord(step.id(), "request", "HTTP/1.1 " + status + " X\r\nLocation: " + location + csrf + "\r\n\r\n", status, status > 0, "", 1, 1, status == 200 ? found(old, values) : Map.of(), status > 0 ? ExecutionFailureType.NONE : ExecutionFailureType.NO_RESPONSE).withSkippedRules(notes));
+                    records.add(new StepExecutionRecord(step.id(), "request", "HTTP/1.1 " + status + " X\r\nLocation: " + location + csrf + "\r\n\r\n" + body, status, status > 0, "", 1, 1, status == 200 ? found(old, values) : Map.of(), status > 0 ? ExecutionFailureType.NONE : ExecutionFailureType.NO_RESPONSE).withSkippedRules(notes));
                     if (status == 0) return new Called(records, values, "no answer");
                 }
                 return new Called(records, values, "");
@@ -1904,12 +1904,270 @@ class ScenarioVerdictTest {
         assertEquals(AT_END + "a = 5", rows.getLast().label());
     }
 
-    // --- sums
+    // --- calculated values
 
-    @Test void aSumInATextIsNotCalculated() {
-        assertEquals("", ScenarioPlanner.sum("{{amount}}")); assertEquals("", ScenarioPlanner.sum("5 + 1")); assertEquals("", ScenarioPlanner.sum("+84 {{phone}}"));
-        assertEquals("", ScenarioPlanner.sum("{{a}}-{{b}}"), "an id may look like this");
-        for (String text : List.of("{{amount}} + 1", "{{amount}}*2", "2 * {{rate}}", "{{a}} - {{b}}")) assertTrue(ScenarioPlanner.sum(text).contains("does not calculate"), text);
+    private static String calculated(String text, String... values) {
+        Map<String, String> context = new HashMap<>(); for (int i = 0; i < values.length; i += 2) context.put(values[i], values[i + 1]);
+        return ScenarioPlanner.render(text, context);
+    }
+
+    @Test void aCalculationIsExactAndWrittenPlainly() {
+        assertEquals("101", calculated("{{a}} + 1", "a", "100")); assertEquals("0.3", calculated("{{a}} + 0.2", "a", "0.1")); assertEquals("-5", calculated("0 - {{a}}", "a", "5"));
+        assertEquals("7", calculated("1 + {{a}} * 3", "a", "2")); assertEquals("9", calculated("(1 + {{ a }}) * 3", "a", "2")); assertEquals("1", calculated("{{a}} - 2 - 3", "a", "6"));
+        assertEquals("0.3333333333", calculated("{{a}} / 3", "a", "1")); assertEquals("0.6666666667", calculated("{{a}} / 3", "a", "2")); assertEquals("100", calculated("{{a}} * 10", "a", "10.0"));
+        assertEquals("33.33", calculated("round({{a}} / 3, 2)", "a", "100")); assertEquals("3", calculated("round({{a}} * 1, 0)", "a", "2.5")); assertEquals("-10", calculated("{{a}} * -1", "a", "10"));
+        assertEquals("1000000000000000000001", calculated("{{a}} + 1", "a", "1000000000000000000000"), "no double in between");
+        assertEquals("50000", calculated("{{a}} * 2", "a", "25.000 \u20ab"), "a clear amount of money is a number"); assertEquals("1234.5", calculated("{{a}} + 0", "a", "$1,234.50"));
+    }
+
+    @Test void onlyAWholeTextWithASpacedOperatorIsACalculation() {
+        for (String text : List.of("{{a}}", "{{a}}-{{b}}", "5 + 1", "+84 {{a}}", "2026-12-{{a}}", "{{a}}*2", "{{a}} + 1,5", "round({{a}}, 2)", "id {{a}} + 1", "{{a}} + ", "({{a}} + 1", "{{a}} + 007", "{{a}} + 1e3", "\"{{a}} + 1\""))
+            assertEquals(text.replace("{{a}}", "8").replace("{{b}}", "9"), calculated(text, "a", "8", "b", "9"));
+        assertEquals("010.50", calculated("{{a}}", "a", "010.50"), "a value alone is never rewritten");
+        assertEquals("", ScenarioPlanner.calculation("{{a}} + 1"));
+        for (String text : List.of("{{a}}", "{{a}}-{{b}}", "5 + 1", "+84 {{a}}", "2026-12-{{a}}", "ORD-{{a}} / x")) assertEquals("", ScenarioPlanner.calculation(text), text);
+        for (String text : List.of("{{a}}*2", "2*{{a}}", "{{a}} + 1,5", "round({{a}}, 2)", "({{a}} + 1", "{{a}}+1", "{{a}} % 2 ")) assertTrue(ScenarioPlanner.calculation(text).contains("stays a text"), text);
+        assertTrue(ScenarioPlanner.calculation("{{a}} + 25.200").contains("25.200 may mean 25200 or 25.2"), ScenarioPlanner.calculation("{{a}} + 25.200"));
+        assertTrue(ScenarioPlanner.calculation("{{a}} / 0").contains("divides by 0"));
+        assertEquals("", ScenarioPlanner.calculation("{{a}} / ({{b}} - 1)"));
+    }
+
+    @Test void aValueThatIsNotClearlyANumberIsNeverGuessed() {
+        for (String odd : List.of("1,234", "950.000", "007", "", " ", "12 of 30", "abc", "1.2.3", "Order 12", "true")) {
+            var bad = assertThrows(Calculation.Bad.class, () -> calculated("{{a}} + 1", "a", odd), odd);
+            assertTrue(bad.getMessage().startsWith("“{{a}} + 1” cannot be calculated: {{a}} is "), bad.getMessage());
+        }
+        assertThrows(Calculation.Bad.class, () -> calculated("1 / {{a}}", "a", "0.00"));
+        assertEquals(List.of("14.29", "5", "a, b"), ScenarioPlanner.values("round({{a}} / 7, 2), 5, \"a, b\"", Map.of("a", "100")), "a comma inside round() parts no values");
+        var none = assertThrows(IllegalArgumentException.class, () -> calculated("{{a}} + 1"));
+        assertEquals("{{a}} has no value", none.getMessage());
+    }
+
+    /** "pay" and "mix" as in {@link #orders}, and "balance", which reads "money". */
+    private Scenario sums(Scenario.Block... blocks) {
+        Scenario scenario = orders(blocks);
+        return scenario.withFunctions(List.of(PAY, MIX, new Scenario.Fn("balance", List.of(), List.of("money"), "")));
+    }
+
+    @Test void aCallSendsTheCalculatedNumberAndTheResultSaysHow() {
+        List<String> got = new ArrayList<>(); money[0] = 100;
+        Server server = (step, who, values) -> { if (step.equals("Mix")) got.add(values.get("one") + "|" + values.get("two")); return step.equals("Mix") ? 403 : 200; };
+        Scenario scenario = sums(call("balance").getFirst(), mix("{{balance.money}} + 1", "{{balance.money}}-1").withAllow("0"));
+        run(scenario, setup(scenario), server);
+        assertEquals(List.of("101|100-1"), got);
+        is(OK, "Whole scenario", "one = 101, calculated as {{balance.money}} + 1 (100 + 1)");
+        got.clear(); rows.clear();
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Balance")) values.put("money", "1,234"); return server.answer(step, who, values); });
+        assertEquals(List.of(), got, "nothing is sent with a guess");
+        is(NO_ANSWER, "Whole scenario", "mix was not sent, nor what comes after it: “{{balance.money}} + 1” cannot be calculated: {{balance.money}} is “1,234”, which is not clearly one number");
+    }
+
+    @Test void valuesToTryInputsAndLimitsCalculateToo() {
+        List<String> got = new ArrayList<>(); money[0] = 100;
+        Scenario scenario = sums(Scenario.Block.vary("n", "{{rate}} * 2, 5, {{half}} / {{none}}, \"{{rate}} + 1\"", List.of(mix("{{n}}", "{{half}}").withAllow("0"))))
+                .withInputs(List.of(new Scenario.Input("rate", "25200", ""), new Scenario.Input("half", "{{rate}} / 2", ""), new Scenario.Input("none", "0", "")));
+        assertEquals(List.of(), problems(scenario));
+        assertEquals(4, planner().estimate(scenario, setup(scenario)).cases());
+        var summary = run(scenario, setup(scenario), (step, who, values) -> { got.add(values.get("one") + "|" + values.get("two")); return step.equals("Mix") ? 403 : 200; });
+        assertEquals(ScenarioRunner.End.DONE, summary.end(), summary.toString());
+        assertTrue(got.containsAll(List.of("50400|12600", "5|12600", "25200 + 1|12600")), got + " " + rows);
+        assertEquals(3, got.stream().distinct().count(), got.toString());
+        is(OK, "n = 50400", "n = 50400, calculated as {{rate}} * 2 (25200 * 2)");
+        is(OK, "n = 50400", "half = 12600, calculated as {{rate}} / 2 (25200 / 2)");
+        assertTrue(rows.stream().anyMatch(row -> row.verdict() == NO_ANSWER && row.reasons().getFirst().contains("it divides by 0. The case itself was not sent")), rows.toString());
+    }
+
+    @Test void aLimitIsCalculatedAndNamedInTheResult() {
+        bank(); money[0] = 100;
+        Scenario scenario = scenario(call("pay"), money(Scenario.Compare.AT_LEAST, "{{fee}} * -2")).withInputs(List.of(new Scenario.Input("fee", "5", "")));
+        assertEquals(List.of(), problems(scenario));
+        run(scenario, setup(scenario), (step, who, values) -> take(step, values));
+        is(OK, "Whole scenario", "The limit = -10, calculated as {{fee}} * -2 (5 * -2)");
+        rows.clear(); run(scenario, setup(scenario).withInputs(Map.of("fee", "4")), (step, who, values) -> take(step, values));
+        is(PROVEN, "Whole scenario", "The limit = -8");
+    }
+
+    @Test void aCalculationThatCannotWorkIsSaidBeforeTheRun() {
+        Scenario scenario = sums(mix("{{rate}} + 1", "{{twice}}").withAllow("0")).withInputs(List.of(new Scenario.Input("rate", "1", ""), new Scenario.Input("twice", "{{rate}} * 2", "")));
+        assertEquals(List.of(), planner().estimate(scenario, setup(scenario)).problems());
+        for (String odd : List.of("1,234", "950.000", "x", "{{twice}} + 1"))
+            assertTrue(planner().estimate(scenario, setup(scenario).withInputs(Map.of("rate", odd))).problems().stream().anyMatch(line -> line.contains("cannot be calculated")), odd);
+        assertTrue(planner().estimate(scenario, setup(scenario).withInputs(Map.of("rate", "{{nobody}} + 1"))).problems().stream().anyMatch(line -> line.contains("nobody")));
+    }
+
+    @Test void theNumbersCorestraMakesAreReadAsItWroteThem() {
+        List<String> got = new ArrayList<>();
+        Scenario scenario = sums(Scenario.Block.vary("n", "0.125..0.125, {{rate}} / 8", List.of(mix("{{n}} * 1", "x").withAllow("0")))).withInputs(List.of(new Scenario.Input("rate", "9", "")));
+        run(scenario, setup(scenario), (step, who, values) -> { got.add(values.get("one")); return 403; });
+        assertTrue(got.containsAll(List.of("0.125", "1.125")), got + " " + rows); // 1.125 typed by a person could be 1125
+    }
+
+    @Test void aRepeatAndItsLimitCalculate() {
+        Scenario scenario = sums(Scenario.Block.repeat("{{n}} + 1", List.of(pay().withAllow("{{n}} - 1")))).withInputs(List.of(new Scenario.Input("n", "2", "")));
+        assertEquals(List.of(), problems(scenario));
+        int[] n = {0}; run(scenario, setup(scenario), (step, who, values) -> ++n[0] == 1 ? 200 : 409);
+        assertEquals(3, rows.getFirst().sent().size());
+        is(OK, "Whole scenario", "The number of accepted calls = 1, calculated as {{n}} - 1 (2 - 1)");
+        is(OK, "Whole scenario", "The number of repeats = 3");
+    }
+
+    // --- calls with a name
+
+    private static final Scenario.Fn PAY = new Scenario.Fn("pay", List.of(), List.of("id"), ""), MIX = new Scenario.Fn("mix", List.of("one", "two"), List.of(), "");
+    private static Scenario.Block mix(String one, String two) { return Scenario.Block.call("mix", null, new TreeMap<>(Map.of("one", one, "two", two))); }
+    /** "pay" gives order ids 1, 2, 3…; "mix" takes two values. */
+    private Scenario orders(Scenario.Block... blocks) {
+        flow("pay", step("Submit", "POST")); flow("mix", step("Mix", "POST"));
+        functions.put("mix", new ProjectFunction("mix", "mix", "mix", Map.of("one", ProjectFunction.Slot.variable("one"), "two", ProjectFunction.Slot.variable("two")), Map.of()));
+        return scenario(List.of(blocks)).withFunctions(List.of(PAY, MIX));
+    }
+    private static Scenario.Block pay() { return Scenario.Block.call("pay", null, Map.of()); }
+    private static List<String> problems(Scenario scenario) { return ScenarioPlanner.problems(scenario); }
+
+    @Test void twoCallsOfOneFunctionKeepTheirOwnResults() {
+        Scenario scenario = orders(pay().withName("a"), pay().withName("b"), pay(), mix("{{a.id}}", "{{b.id}}").withAllow("0"), mix("{{ pay.id }}", "{{a.id}}"));
+        int[] id = {0}; List<String> mixed = new ArrayList<>();
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Submit")) values.put("id", "" + ++id[0]); else mixed.add(values.get("one") + "+" + values.get("two")); return step.equals("Mix") && mixed.size() == 1 ? 403 : 200; });
+        assertEquals(List.of("1+2", "3+1"), mixed, rows.toString());
+        is(OK, "Whole scenario", "It was refused with 403 on 1 Mix");
+        assertEquals(List.of("1 Submit (a)", "1 Submit (b)", "1 Submit", "1 Mix", "1 Mix"), rows.getFirst().sent().stream().map(ScenarioResult.Sent::step).toList());
+    }
+
+    @Test void aNamedCallGivesWhatItsLastRoundOrItsLastAcceptedCallGave() {
+        for (boolean together : List.of(false, true)) {
+            Scenario scenario = orders(Scenario.Block.repeat("3", List.of(pay().withName("a"))).withTogether(together), mix("{{a.id}}", "x").withAllow("0"));
+            int[] id = {0}; List<String> mixed = new ArrayList<>(); rows.clear();
+            run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Submit")) { values.put("id", "" + ++id[0]); return !together || id[0] == 1 ? 200 : 409; } mixed.add(values.get("one")); return 403; });
+            assertEquals(List.of(together ? "1" : "3"), mixed, rows.toString());
+            assertTrue(ScenarioPlanner.nameMeans(scenario, scenario.run().getFirst().blocks().getFirst()).contains(together ? "the last accepted one" : "the last round"));
+        }
+    }
+
+    @Test void aNameMeansOneThingOnly() {
+        assertEquals(List.of(), problems(orders(pay().withName("a"), mix("{{a.id}}", "1").withAllow("0"))));
+        for (String taken : List.of("pay", "mix", "normal", "session")) assertTrue(problems(orders(pay().withName(taken), mix("1", "1").withAllow("0"))).stream().anyMatch(line -> line.startsWith("The call name " + taken + " is ")), taken);
+        assertTrue(problems(orders(pay().withName("a"), pay().withName("a"), mix("1", "1").withAllow("0"))).contains("The call name a is already the name of another call"));
+        assertTrue(problems(orders(pay().withName("a b"), mix("1", "1").withAllow("0"))).contains("The call name “a b” needs letters, digits, - or _ only, and no digit first"));
+        assertTrue(problems(orders(Scenario.Block.vary("a", "1, 2", List.of(pay().withName("a"), mix("1", "1").withAllow("0"))))).stream().anyMatch(line -> line.contains("already the name of a value to try")));
+        assertTrue(problems(orders(Scenario.Block.repeat("2", List.of(pay(), mix("1", "1").withAllow("0"))).withName("a"))).contains("Only a call can have a name"));
+        assertEquals(List.of("{{pay.id}} has no value: every call of it has a name, so write {{a.id}} or {{b.id}}"), problems(orders(pay().withName("a"), pay().withName("b"), mix("{{pay.id}}", "1").withAllow("0"))));
+        assertEquals(List.of("{{b.id}} has no value"), problems(orders(pay().withName("a"), mix("{{b.id}}", "1").withAllow("0"))));
+    }
+
+    @Test void everyOrderWaitsForTheNamedCall() {
+        Scenario scenario = orders(Scenario.Block.orders("2", List.of(pay().withName("a"), mix("{{a.id}}", "1")))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.ME)));
+        run(scenario, setup(scenario), (step, who, values) -> { values.put("id", "1"); return 403; });
+        assertEquals(List.of("pay (a)", "pay (a) → pay (a)", "pay (a) → mix"), rows.stream().map(ScenarioResult::label).toList());
+    }
+
+    // --- blocked after refused tries
+
+    /** {@code times} tries of "pay", which must be blocked after {@code most} refused ones. */
+    private Scenario guess(String times, String most, String text) {
+        flow("pay", step("Submit", "POST")); rows.clear(); sent.clear(); renewed.clear();
+        return scenario(List.of(Scenario.Block.repeat(times, List.of(pay().withBlocked(most, text)))));
+    }
+    /** Answers the tries one after the other; the last status goes on. */
+    private ScenarioRunner.Summary tries(Scenario scenario, Integer... statuses) {
+        int[] n = {0};
+        return run(scenario, setup(scenario), (step, who, values) -> statuses[Math.min(n[0]++, statuses.length - 1)]);
+    }
+
+    @Test void aBlockInTimeIsOkAndNamesTheTry() {
+        var summary = tries(guess("8", "3", null), 400, 400, 400, 429);
+        is(OK, "Whole scenario", "pay was blocked at try 4 of 8 (429), after 3 refused tries; at most 3 may come before the block");
+        assertEquals("blocked", rows.getFirst().sent().get(3).answer());
+        assertEquals(List.of(), summary.warnings(), "a block shows that the tries were looked at");
+        tries(guess("8", "3", null), 400, 423); is(OK, "Whole scenario", "blocked at try 2 of 8 (423)");
+        tries(guess("8", "3", null), 200, 200, 429); is(OK, "Whole scenario", "blocked at try 3 of 8 (429)");
+        assertTrue(rows.getFirst().reasons().stream().anyMatch(line -> line.startsWith("Try 1 of 8 was accepted (200)")), rows.toString());
+        tries(guess("9", "3", null), 400, 400, 200, 400, 400, 429); is(OK, "Whole scenario", "blocked at try 6 of 9 (429), after 2 refused tries in a row");
+    }
+
+    @Test void noBlockOrALateOneIsACheckAndNeverABrokenRule() {
+        tries(guess("8", "3", null), 400); is(CHECK, "Whole scenario", "pay: 8 refused tries, never blocked; it must be blocked after 3");
+        tries(guess("8", "3", null), 400, 400, 400, 400, 400, 429); is(CHECK, "Whole scenario", "pay was blocked only at try 6 of 8 (429), after 5 refused tries; it must be blocked after 3");
+        tries(guess("8", "3", null), 400, 400, 429, 400); is(CHECK, "Whole scenario", "blocked at try 3 of 8 (429), after 2 refused tries, but try 4 was answered as usual again (400)");
+    }
+
+    @Test void whatShowsNoRowOfRefusedTriesIsNoVerdict() {
+        tries(guess("8", "3", null), 429); is(NO_ANSWER, "Whole scenario", "at try 1 of 8 (429), so this case does not show how many tries");
+        tries(guess("6", "3", null), 400, 400, 200, 400); is(NO_ANSWER, "Whole scenario", "only 3 refused tries in a row, because try 3 was accepted");
+        tries(guess("8", "3", null), 400, 400, 503, 400); is(NO_ANSWER, "Whole scenario", "try 3 of 8 answered 503, and that may be the block");
+        tries(guess("8", "3", null), 400, 400, 0); is(NO_ANSWER, "Whole scenario", "try 3 of 3 got no answer");
+        tries(guess("8", "3", null), 400, 503, 503, 503, 429); is(NO_ANSWER, "Whole scenario", "not every try before it has a clear answer");
+        tries(guess("8", "3", null), 400, 401); is(NO_ANSWER, "Whole scenario", "The session of me looks lost");
+    }
+
+    @Test void aNewSessionStartsTheCountAgain() {
+        renew = who -> "";
+        tries(guess("5", "3", null), 400, 400, 401, 400); is(NO_ANSWER, "Whole scenario", "in one session, because of a sign-in in between");
+        assertEquals(1, renewed.size());
+        tries(guess("8", "3", null), 400, 400, 401, 400); is(CHECK, "Whole scenario", "6 refused tries in a row, never blocked");
+    }
+
+    @Test void theBlockMayBeATextInTheAnswer() {
+        body = "{\"message\":\"B\\u1ea1n \u0111\u00e3 th\u1eed QU\u00c1 nhi\u1ec1u l\u1ea7n\"}"; body = new String(body.getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.ISO_8859_1); // as Burp hands it over
+        tries(guess("5", "3", "b\u1ea1n \u0111\u00e3 th\u1eed qu\u00e1 nhi\u1ec1u"), 200); is(NO_ANSWER, "Whole scenario", "or every answer contains that text");
+        body = ""; Scenario scenario = guess("5", "3", "too many"); int[] n = {0};
+        run(scenario, setup(scenario), (step, who, values) -> { body = ++n[0] > 3 ? "Too many tries" : "wrong"; return n[0] > 3 ? 401 : 400; });
+        is(OK, "Whole scenario", "blocked at try 4 of 5 (401, “too many”)");
+        assertEquals(List.of(), renewed, "a block is no lost session");
+        assertEquals("blocked: “too many”", rows.getFirst().sent().getLast().answer());
+    }
+
+    @Test void anAcceptedTryIsWhatAcceptedJudges() {
+        Scenario scenario = guess("6", "3", null);
+        tries(scenario.withRun(List.of(Scenario.Block.repeat("6", List.of(pay().withBlocked("3", null).withAllow("0"))))), 400, 200, 429);
+        is(PROVEN, "Whole scenario", "1 Submit was accepted (200), and it must be refused");
+        tries(scenario.withRun(List.of(Scenario.Block.repeat("6", List.of(pay().withBlocked("3", null).withAllow("0"))))), 400, 400, 429);
+        is(OK, "Whole scenario", "All 6 calls of pay were refused, as they must be");
+    }
+
+    @Test void afterABlockARefusalProvesNothing() {
+        guess("4", "2", null); Scenario.Block tries = Scenario.Block.repeat("4", List.of(pay().withBlocked("2", null)));
+        Scenario same = scenario(List.of(call("approve").getFirst().withAllow("0"), tries, call("approve").getFirst().withAllow("0")));
+        tries(same, 403, 400, 429, 429, 429, 403);
+        is(NO_ANSWER, "Whole scenario", "1 Approve was refused with 403, but that proves nothing: pay was blocked with 429 in “Whole scenario”, and that block may still hold");
+        rows.clear(); tries(scenario(List.of(tries, call("approve").getFirst().withAllow("1"), call("approve").getFirst().withAllow("0"))), 400, 429, 429, 429, 200, 403);
+        is(OK, "Whole scenario", "blocked at try 2 of 4");
+        rows.clear(); int[] n = {0}; Scenario cases = scenario(List.of(Scenario.Block.vary("n", "1, 2", List.of(tries, call("approve").getFirst().withAllow("0")))));
+        run(cases, setup(cases), (step, who, values) -> step.equals("Approve") ? 403 : ++n[0] < 3 ? 400 : 429);
+        is(NO_ANSWER, "n = 2", "at try 1 of 4 (429)"); is(NO_ANSWER, "n = 2", "pay was blocked with 429 in “n = 2”");
+    }
+
+    @Test void theOkOfABlockIsNotTakenBackAtTheEnd() {
+        guess("4", "2", null);
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2", List.of(call("approve").getFirst(), Scenario.Block.repeat("4", List.of(pay().withBlocked("2", null)))))));
+        int[] n = {0}; run(scenario, setup(scenario), (step, who, values) -> step.equals("Approve") ? 200 : ++n[0] % 4 == 1 ? 400 : 429);
+        is(OK, "n = 1", "blocked at try 2 of 4"); is(OK, "n = 2", "blocked at try 2 of 4");
+        assertEquals(2, rows.size(), rows.toString());
+    }
+
+    @Test void aBlockNeedsMoreTriesThanItAllowsAndAnOrder() {
+        assertEquals(List.of(), problems(guess("4", "3", null)));
+        for (var each : Map.of(guess("3", "3", null), "pay is called 3 times in one case, so nobody can see whether it is blocked after 3 refused tries",
+                guess("9", "0", null), "a whole number, 1 or more", guess("9", "x", null), "a whole number, 1 or more", guess("9", null, "locked"), "“Or it contains” needs the number",
+                scenario(List.of(pay().withBlocked("3", null))), "put the call into a Repeat",
+                scenario(List.of(Scenario.Block.vary("n", "1..9", List.of(pay().withBlocked("3", null))))), "with one try, for every value",
+                scenario(List.of(together("9", pay().withBlocked("3", null)))), "calls at the same time have no order",
+                scenario(List.of(Scenario.Block.repeat("9", List.of(Scenario.Block.orders("2", List.of(pay().withBlocked("3", null))))))), "cannot be used inside Every order",
+                scenario(List.of(change(Scenario.Change.SKIP).getFirst(), Scenario.Block.repeat("9", List.of(pay().withBlocked("3", null))))), "cannot be used with Change the flow").entrySet())
+            assertTrue(problems(each.getKey()).stream().anyMatch(line -> line.contains(each.getValue())), each.getValue() + " in " + problems(each.getKey()));
+        assertEquals(List.of(), problems(scenario(List.of(Scenario.Block.repeat("2", List.of(Scenario.Block.repeat("2", List.of(pay().withBlocked("3", null)))))))));
+        Scenario open = guess("{{times}}", "{{most}}", null).withInputs(List.of(new Scenario.Input("times", "5", ""), new Scenario.Input("most", "5", "")));
+        assertEquals(List.of(), problems(open));
+        assertTrue(planner().estimate(open, setup(open)).problems().getFirst().contains("called 5 times in one case"), "the numbers of a test count too");
+    }
+
+    @Test void theTemplateGuessACodeAnswersTheQuestion() {
+        flow("pay", needs(step("Submit", "POST"), "code")); functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of("code", ProjectFunction.Slot.variable("code")), Map.of())); int[] n = {0};
+        ask("guess-a-code", (step, who, values) -> !"000000".equals(values.get("code")) ? 500 : ++n[0] > 5 ? 429 : 400);
+        is(OK, "Whole scenario", "guess was blocked at try 6 of 10 (429), after 5 refused tries");
+        ask("guess-a-code", (step, who, values) -> 400);
+        is(CHECK, "Whole scenario", "guess: 10 refused tries, never blocked; it must be blocked after 5");
+        ask("guess-a-code", (step, who, values) -> 200);
+        is(PROVEN, "Whole scenario", "it must be refused");
     }
 
     // --- found by the second round of checks

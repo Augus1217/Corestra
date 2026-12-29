@@ -75,6 +75,7 @@ Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **
 | **Odd amounts** | Số tiền âm, rất nhỏ, rất lớn, `null`, dạng mũ, rỗng |
 | **Currency rounding** | Làm tròn khi đổi tiền: lặp lại nhiều lần có sinh ra tiền không |
 | **Find a loop that pays** | Thứ tự thao tác làm số dư tăng lên |
+| **Guess a code** | Gửi một mã sai (OTP, coupon, mật khẩu) nhiều lần: sau vài lần bị từ chối, server có chặn không. Tài khoản đang thử có thể bị khoá một lúc |
 
 ## 4. Chạy
 
@@ -107,14 +108,45 @@ Session mới không chắc giống session cũ: nó chưa đi qua các bước 
 
 | Bước | Tạo case |
 | --- | --- |
-| **Call a function** | Gọi dưới tên bạn hoặc người kia; có thể đặt **Must be refused** hoặc **At most…** lần được chấp nhận |
+| **Call a function** | Gọi dưới tên bạn hoặc người kia; có thể đặt **Must be refused** hoặc **At most…** lần được chấp nhận, một [tên riêng](#đặt-tên-cho-một-lệnh-gọi), và trong **Repeat** là [phải bị chặn sau mấy lần](#phải-bị-chặn-sau-mấy-lần-thử) |
 | **Repeat** / **Repeat at the same time** | Gọi lần lượt (tối đa 200) hoặc cùng lúc (tối đa 30) |
 | **Different calls at the same time** | Nhiều lệnh *khác nhau* đi cùng lúc, ví dụ rút tiền và chuyển tiền trên cùng một số dư; mỗi lệnh có người gửi và giá trị riêng. Ghi **At most…** bao nhiêu lệnh được chấp nhận, hoặc thêm một điều phải đúng về giá trị: hai request khác nhau cùng được nhận chưa chắc đã sai |
 | **For each value** | Mỗi giá trị một case: danh sách, khoảng `1000..1400 step 25`, `rounding(1000, 25200, 0.01)`, hoặc bộ có sẵn. Xem [Bộ giá trị](#bộ-giá-trị) |
 | **Every order** | Mỗi thứ tự của các bước bên trong một case, dài tối đa 6 |
 | **Change the flow of …** | Mỗi thay đổi một case: **Skip**, **Repeat**, **Again later**, **Swap**, **Borrow** (dùng giá trị của lần chạy khác), **Other person** |
 
-Corestra không tính toán: `{{amount}} + 1` được gửi đúng như chữ đó. Dưới ô nhập có dòng nhắc, và ô cần một con số thì báo lỗi. Hãy tạo một input chứa sẵn kết quả.
+### Đặt tên cho một lệnh gọi
+
+Bình thường `{{create_order.id}}` là kết quả của lần gọi `create_order` gần nhất. Cần hai đơn cùng lúc thì điền **Name** ở từng lệnh gọi, ví dụ `a` và `b`: các bước sau đọc `{{a.id}}` và `{{b.id}}`, ví dụ để trộn id của đơn này với mã của đơn kia. Lệnh gọi có tên không ghi vào `{{create_order.id}}`.
+
+- Trong **Repeat**, tên giữ kết quả của vòng cuối. Trong **At the same time**: của lệnh được chấp nhận sau cùng. Trong **Every order**: của lần dùng gần nhất trước bước đó. Dòng dưới ô **Name** nói rõ điều này.
+- Đổi tên thì mọi chỗ đang đọc nó đổi theo. Tên trùng với function, input, giá trị đang thử hoặc lệnh gọi khác thì không được lưu.
+
+### Giá trị được tính
+
+`{{balance.value}} + 1` được tính rồi mới gửi. Dùng được ở giá trị của lệnh gọi, danh sách **For each value**, input, số lần lặp và giới hạn.
+
+- Cả ô phải là phép tính: số, `{{…}}`, `+ - * /`, ngoặc đơn, `round(phép tính, số chữ số)`. Cần ít nhất một `{{…}}` và ít nhất một dấu có khoảng trắng ở **hai bên**. Vì vậy `{{a}}-{{b}}`, ngày tháng, số điện thoại vẫn là chữ. Trong ngoặc kép (ở danh sách **For each value**) cũng là chữ: đó là cách gửi nguyên văn một câu như `{{ho}} - {{ten}}`.
+- `+ - *` chính xác tuyệt đối; `/` làm tròn tới 10 chữ số sau dấu chấm. Số thập phân viết bằng dấu chấm.
+- Giá trị không chắc chắn là một con số (`1,234`, `950.000` không có đơn vị, `007`, chữ, rỗng), hoặc chia cho 0: Corestra không đoán. Request không được gửi, case là **No verdict** và lý do nêu tên giá trị đó. Nếu giá trị ấy là input thì bài test báo trước khi chạy.
+- Kết quả ghi số đã gửi và cách tính: `amount = 101, calculated as {{balance.value}} + 1 (100 + 1)`.
+- Ô trông như phép tính nhưng không được tính (`{{amount}}*2`) có dòng nhắc màu cam: nó được gửi đúng như chữ đó. Hai đầu của một khoảng `1..10` không tính được: hãy tạo một input chứa phép tính.
+
+### Phải bị chặn sau mấy lần thử
+
+Để thử đoán OTP, coupon, mật khẩu: đặt lệnh gọi trong **Repeat**, bật **Must be blocked after refused tries**, ghi số lần bị từ chối được phép (N). **Bị chặn** là status 429 hoặc 423, hoặc câu trả lời của request quyết định có chứa chữ bạn ghi ở **Or it contains** (không phân biệt hoa thường).
+
+| Điều xảy ra trong một case | Kết quả |
+| --- | --- |
+| Bị chặn sau nhiều nhất N lần bị từ chối | **OK**, nêu lần thử thứ mấy |
+| Hơn N lần bị từ chối mà không bị chặn, chặn muộn hơn, hoặc chặn rồi lại nhận tiếp | **Check**: server có thể chặn mà không nói. Thử xem mã đúng còn dùng được không |
+| Bị chặn ngay lần đầu, không đủ số lần thử, mất session, câu trả lời không rõ (ví dụ 503) | **No verdict** kèm lý do |
+| Một lần thử được chấp nhận | Do **Accepted** của lệnh gọi đó đánh giá. Đếm lại từ đầu |
+
+- Phải lặp nhiều hơn N lần. **For each value** không tính: mỗi giá trị là một case, chỉ có một lần thử. Không dùng được với **At the same time**, **Every order**, **Change the flow**.
+- Sau khi đã bị chặn, việc các lệnh gọi *khác* bị từ chối không chứng minh gì nữa, vì có thể vẫn là lệnh chặn đó: **No verdict**, cho tới khi lệnh đó được chấp nhận lại. Vì vậy nên để riêng một scenario.
+- Nếu server trả 401 cho mã sai, hãy tạo Answer rule nói 401 đó là từ chối; nếu không Corestra hiểu là mất session và đăng nhập lại.
+- Giới hạn số SMS là chuyện khác: request được *chấp nhận* cho tới giới hạn, nên dùng **At most…**.
 
 ### Bộ giá trị
 
@@ -154,7 +186,8 @@ Server trả `500` cho một giá trị đang thử thì case là **Check** (ser
 - gửi cùng lúc khi session hết hạn mà chỉ đăng nhập lại được một trong hai người: các request không được gửi lại, lý do ghi rõ ai không đăng nhập được;
 - gửi cùng lúc mà bước chuẩn bị của một số lệnh (ví dụ tạo đơn) đã bị từ chối: các lệnh đó không có cơ hội lọt, nên không kết luận được gì về race;
 - gửi cùng lúc mà tất cả đều bị từ chối: chưa thấy được có thể lọt hơn một request hay không (trừ khi chính scenario yêu cầu phải bị từ chối);
-- số có dấu chấm không rõ nghĩa (mục 7).
+- số có dấu chấm không rõ nghĩa (mục 7), hoặc một phép tính cần một giá trị không chắc chắn là số;
+- một lệnh gọi bị từ chối sau khi một lệnh khác đã bị chặn vì thử quá nhiều lần.
 
 Trong danh sách bài test, **Partly checked** nghĩa là các case đều OK nhưng có điều phải đúng không được kiểm tra vì một function đang để **Not used**.
 

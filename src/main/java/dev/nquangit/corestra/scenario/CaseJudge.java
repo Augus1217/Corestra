@@ -72,7 +72,7 @@ final class CaseJudge {
         LinkedHashSet<String> reasons = new LinkedHashSet<>(judge.proofs);
         reasons.addAll(judge.checks); reasons.addAll(judge.unknown);
         if (verdict == ScenarioResult.Verdict.OK) reasons.addAll(normal ? List.of("The unchanged flow works; the other cases are compared with it") : judge.held);
-        reasons.addAll(state.notes);
+        reasons.addAll(state.notes); reasons.addAll(state.how());
         if (!judge.findings.isEmpty()) judge.whatMoved();
         return new Judged(verdict, List.copyOf(reasons), List.copyOf(new LinkedHashSet<>(judge.shown)), judge.measures, unchanged, List.copyOf(judge.findings), judge.unknown.isEmpty() ? "" : judge.unknown.getFirst());
     }
@@ -140,7 +140,7 @@ final class CaseJudge {
             allRefused &= call.decision().is(REFUSED);
             unclear |= !call.decision().is(ACCEPTED) && !call.decision().is(REFUSED);
             if (call.mutation() == null) said(call); else changed(call);
-            if (call.decision().is(REFUSED) && state.afterSignIn.contains(call.at())) unknown.add(call.label() + " was refused with " + call.decision().shown() + " after a sign-in in the middle of this case; the new session has not done what the old one did before, and that may be why. Run this case again on its own");
+            if (call.decision().is(REFUSED) && state.afterSignIn.contains(call.at()) && !countsTries(call)) unknown.add(call.label() + " was refused with " + call.decision().shown() + " after a sign-in in the middle of this case; the new session has not done what the old one did before, and that may be why. Run this case again on its own");
         }
         for (int i = 0; i < run.scenario.rules().size(); i++) {
             Scenario.Rule rule = run.scenario.rules().get(i);
@@ -149,6 +149,7 @@ final class CaseJudge {
             else meRefused();
         }
         allowed();
+        blockedAfter();
         change(through);
         atOnce();
     }
@@ -184,7 +185,7 @@ final class CaseJudge {
 
     /** What an ordinary call says; the calls of one burst are counted together. */
     private void said(Call call) {
-        if (call.atOnce() > 1) return;
+        if (call.atOnce() > 1 || countsTries(call) && (call.decision().is(REFUSED) || call.block().allow() == null)) return;
         if (call.decision().is(REFUSED)) held.add("It was refused with " + call.decision().shown() + " on " + call.label());
         else if (!call.decision().is(ACCEPTED)) unclear(call);
     }
@@ -243,7 +244,7 @@ final class CaseJudge {
     private void textRule(int i, Scenario.Rule rule, boolean through, boolean allRefused, boolean unclear) {
         String ended = ended(rule), label = valueLabel(rule, state.context), first = ScenarioRunner.value(before, rule, rule.value().getFirst(), state.context);
         if (ended == null) return;
-        String moved = label + " ended as “" + ended + "”", finding = moved + " (must " + (rule.must() == Scenario.Compare.IS_NOT ? "not " : "") + "be one of: " + ScenarioPlanner.render(rule.than(), state.context) + ")";
+        String moved = label + " ended as “" + ended + "”", finding = moved + " (must " + (rule.must() == Scenario.Compare.IS_NOT ? "not " : "") + "be one of: " + ScenarioPlanner.renderList(rule.than(), state.context) + ")";
         boolean holds = allows(rule, ended);
         if (!applies(rule, through, allRefused)) notApplied(rule, finding, moved, holds, through, unclear);
         else if (holds && through && !run.moved && first != null) unknown.add(moved + " as before, and no value has changed in any accepted case so far: it may be the wrong value, or the server needs more time (raise the wait under Limits)");
@@ -259,13 +260,13 @@ final class CaseJudge {
         String from = ScenarioRunner.value(before, rule, rule.value().getFirst(), state.context), to = ScenarioRunner.value(after, rule, rule.value().getFirst(), state.context);
         shown.add(new ScenarioResult.Value(valueLabel(rule, state.context), from == null ? "" : from, to == null ? "" : to));
         if (to == null) notRead(rule);
-        try { if (to != null) ScenarioPlanner.render(rule.than(), state.context); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return null; }
+        try { if (to != null) ScenarioPlanner.renderList(rule.than(), state.context); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return null; }
         return to == null ? null : to.strip();
     }
 
     /** Upper and lower case are the same, and so are 1 and 1.0. */
     private boolean allows(Scenario.Rule rule, String ended) {
-        boolean named = ScenarioPlanner.texts(ScenarioPlanner.render(rule.than(), state.context)).stream().anyMatch(text -> text.equalsIgnoreCase(ended)
+        boolean named = ScenarioPlanner.texts(ScenarioPlanner.renderList(rule.than(), state.context)).stream().anyMatch(text -> text.equalsIgnoreCase(ended)
                 || text.matches(PLAIN) && ended.matches(PLAIN) && new BigDecimal(text).compareTo(new BigDecimal(ended)) == 0);
         return named == (rule.must() == Scenario.Compare.IS);
     }
@@ -284,13 +285,14 @@ final class CaseJudge {
     private void value(int i, Scenario.Rule rule, boolean through, boolean allRefused, boolean unclear) {
         if (rule.must().text()) { textRule(i, rule, through, allRefused, unclear); return; }
         run.readsLikeItsLimit(rule, state.context);
+        rule.value().forEach(term -> state.calculated("The factor of " + term.get(), term.times()));
         BigDecimal measured = measure(i, rule);
         if (measured == null) return;
         String label = valueLabel(rule, state.context), moved = label + " " + ScenarioRunner.changed(rule, measured);
         boolean change = rule.changes();
         BigDecimal limit;
         if (rule.againstNormal()) limit = run.normal.get(i);
-        else try { limit = run.limit(rule, ScenarioPlanner.render(rule.than(), state.context), state.context); }
+        else try { limit = run.limit(rule, rule.than(), state.context); state.calculated("The limit", rule.than()); }
         catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return; }
         if (limit == null) { unknown.add(rule.againstNormal() ? "What the normal run changed could not be read as a number, so there is nothing to compare " + label + " with" : "The limit of " + label + " is not a number that can be read for certain (" + ScenarioPlanner.render(rule.than(), state.context) + ")"); return; }
         if (!rule.againstNormal() && thousandTimesTooSmall(rule, limit)) {
@@ -332,7 +334,7 @@ final class CaseJudge {
         if (oneSide(rule, finding)) return;
         if (!holds) { broken(rule, finding); return; }
         BigDecimal fee = BigDecimal.ZERO;
-        if (!rule.fee().isBlank()) try { fee = run.limit(rule, ScenarioPlanner.render(rule.fee(), state.context), state.context); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return; }
+        if (!rule.fee().isBlank()) try { fee = run.limit(rule, rule.fee(), state.context); state.calculated("The fee", rule.fee()); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); return; }
         if (fee == null) { unknown.add("The fee is not a number"); return; }
         BigDecimal lost = limit.min(BigDecimal.ZERO).subtract(measured); // a gain that is allowed but did not come is no loss
         if (rule.must() == Scenario.Compare.AT_MOST && lost.compareTo(fee.abs().add(unit(run, rule, state.context, before, after))) > 0)
@@ -354,18 +356,69 @@ final class CaseJudge {
         for (Call each : state.calls) {
             if (each.block() == null || each.block().allow() == null || !blocks.add(each.block())) continue;
             int most;
-            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(each.block().allow(), state.context)); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
-            if (most < 0) { unknown.add("How many calls of " + each.block().call() + " may be accepted is not a whole number"); continue; }
-            counted(most, state.calls.stream().filter(call -> call.block() == each.block()).toList(), "of " + each.block().call());
+            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(each.block().allow(), state.context)); state.calculated("The number of accepted calls", each.block().allow()); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
+            if (most < 0) { unknown.add("How many calls of " + each.block().shown() + " may be accepted is not a whole number"); continue; }
+            counted(most, state.calls.stream().filter(call -> call.block() == each.block()).toList(), "of " + each.block().shown());
         }
         for (Burst burst : state.bursts) if (burst.block().allow() != null) {
             int most;
-            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(burst.block().allow(), state.context)); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
+            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(burst.block().allow(), state.context)); state.calculated("The number of accepted calls", burst.block().allow()); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
             if (most < 0) unknown.add("How many of the calls at once may be accepted is not a whole number"); else counted(most, burst.calls(), "at once");
         }
         for (Scenario.Block block : ScenarioPlanner.flatten(state.planned()))
-            if (block.call() != null && block.allow() != null && !blocks.contains(block)) unknown.add(block.function() + " was not called, so nothing shows whether it would be accepted");
+            if (block.call() != null && block.allow() != null && !blocks.contains(block)) unknown.add(block.shown() + " was not called, so nothing shows whether it would be accepted");
             else if (block.together() && block.allow() != null && state.bursts.stream().noneMatch(burst -> burst.block() == block) && state.problems.isEmpty()) unknown.add("The calls at once were not made, so nothing shows how many would be accepted");
+    }
+
+    /** Whether the call must be blocked after refused tries: {@link #blockedAfter()} then says what its answers mean. */
+    private static boolean countsTries(Call call) { return call.block() != null && call.block().blockedAfter() != null; }
+
+    private void blockedAfter() {
+        for (Scenario.Block block : ScenarioPlanner.flatten(state.planned())) if (block.blockedAfter() != null) {
+            int most;
+            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(block.blockedAfter(), state.context)); state.calculated("The number of refused tries", block.blockedAfter()); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
+            List<Integer> tries = java.util.stream.IntStream.range(0, state.calls.size()).filter(i -> state.calls.get(i).block() == block).boxed().toList();
+            if (most < 1) unknown.add("After how many refused tries " + block.shown() + " must be blocked is not a whole number, 1 or more");
+            else if (!tries.isEmpty()) blockedAfter(block, most, tries);
+            else if (block.allow() == null) unknown.add(block.shown() + " was not called, so nothing shows whether it would be blocked");
+        }
+    }
+
+    /**
+     * Whether the server blocked after {@code most} refused tries. An accepted try and a new session both start the count again, so what
+     * counts is the longest row of refused tries; an answer nobody can read may have been one of them, or the block itself.
+     *
+     * @param tries positions of the calls in the case
+     */
+    private void blockedAfter(Scenario.Block block, int most, List<Integer> tries) {
+        int row = 0, open = 0, longest = 0, longestOpen = 0, blockedAt = -1, again = -1, acceptedAt = -1, unclearAt = -1; boolean renewed = false;
+        for (int k = 0; k < tries.size(); k++) {
+            Call call = state.calls.get(tries.get(k)); int from = k == 0 ? tries.get(0) : tries.get(k - 1), to = tries.get(k);
+            boolean accepted = call.decision().is(ACCEPTED), refused = call.decision().is(REFUSED);
+            if (accepted && acceptedAt < 0) acceptedAt = k;
+            if (blockedAt >= 0) { if (again < 0 && call.blocked() == null && (accepted || refused)) again = k; continue; }
+            if (state.signIns.stream().anyMatch(at -> at > from && at <= to)) { renewed = true; row = open = 0; }
+            if (call.blocked() != null) { blockedAt = k; continue; }
+            if (accepted) row = open = 0; else { open++; if (refused) row++; else if (unclearAt < 0) unclearAt = k; }
+            longest = Math.max(longest, row); longestOpen = Math.max(longestOpen, open);
+        }
+        String name = block.shown(), all = " of " + tries.size(), refused = longest == 0 ? "with no refused try before it" : "after " + longest + (longest == 1 ? " refused try" : " refused tries") + (acceptedAt >= 0 || renewed ? " in a row" : "");
+        if (acceptedAt >= 0 && block.allow() == null) state.notes.add("Try " + (acceptedAt + 1) + all + " was accepted (" + state.calls.get(tries.get(acceptedAt)).decision().shown() + "). Whether it may be is judged by “Accepted” at that call, which says “Not judged”");
+        if (blockedAt >= 0) {
+            String shown = state.calls.get(tries.get(blockedAt)).blocked().shown(), at = name + " was blocked at try " + (blockedAt + 1) + all + " (" + shown + ")";
+            if (blockedAt == 0) unknown.add(at + ", so this case does not show how many tries that takes: a run before it may have left the block" + (shown.contains(", ") ? ", or every answer contains that text" : "") + ". Run it again once the block is over");
+            else if (again >= 0) { String usual = ", but try " + (again + 1) + " was answered as usual again (" + state.calls.get(tries.get(again)).decision().shown() + "), so the block did not hold"; about(name + " was blocked, but the block did not hold", () -> checks.add(at + ", " + refused + usual)); }
+            else if (blockedAt <= most || longest > 0 && longestOpen <= most) held.add(at + ", " + refused + "; at most " + most + " may come before the block");
+            else if (longest == 0 || longest > most) checks.add(name + " was blocked only at try " + (blockedAt + 1) + all + " (" + shown + "), " + refused + "; it must be blocked after " + most);
+            else unknown.add(at + ", but not every try before it has a clear answer, so nothing shows whether more than " + most + " were refused");
+        } else if (unclearAt >= 0) {
+            Call call = state.calls.get(tries.get(unclearAt)); Answer answer = call.decision();
+            unknown.add(name + " was not seen blocked, but try " + (unclearAt + 1) + all + (answer.is(NO_ANSWER) ? " got no answer" : answer.is(NOT_SENT) ? " was not sent" : " answered " + answer.shown())
+                    + (answer.is(NO_ANSWER) ? ", and that may be the block" : answer.is(UNCLEAR) ? ", and that may be the block. If it is, write a part of that answer under “Or it contains”" : ""));
+            if (block.allow() == null) unclear(call);
+        } else if (longest > most && state.problems.isEmpty()) { String text = name + ": " + longest + " refused tries" + (longest < tries.size() ? " in a row" : "") + ", never blocked; it must be blocked after " + most + ". A server may block without saying so: see whether the right value still works now"; about(name + " was never blocked after more than " + most + " refused tries", () -> checks.add(text)); }
+        else if (longest > most) unknown.add(name + " was never blocked in " + tries.size() + " tries, but what is said here about them leaves it open whether the server counted them");
+        else unknown.add(name + ": only " + longest + (longest == 1 ? " refused try" : " refused tries") + (acceptedAt >= 0 ? " in a row, because try " + (acceptedAt + 1) + " was accepted" : renewed ? " in one session, because of a sign-in in between" : "") + ", and the block is due after " + most + ", so nothing shows whether it comes");
     }
 
     private void counted(int most, List<Call> calls, String what) {
