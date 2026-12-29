@@ -74,6 +74,8 @@ Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **
 - **Steps**: bảng bước × kiểu thay đổi. Bấm một ô để bật/tắt, chỉ cho bài test này. Sau khi chạy, bấm ô để mở kết quả; bật/tắt bằng chuột phải. Bằng bàn phím: các phím mũi tên để chọn ô, **Space** để bật/tắt, **Enter** để mở kết quả.
 - **Results**: danh sách case.
 
+Khi bài test đã đủ thông tin và có kết quả, phần cài đặt gập thành một dòng, ví dụ `▸ Alice, other person Bob · 2 functions · stops after 500 requests · Change`. Bấm vào dòng đó để mở lại; thiếu mục nào thì nó tự mở.
+
 **▶ Test** bắt đầu, cũng nút đó thành **■ Stop**. Mỗi lúc chỉ một lần chạy. **Test several…** trong menu của danh sách chạy nhiều bài test lần lượt; **Stop** dừng tất cả.
 
 Khi chạy, Corestra:
@@ -131,7 +133,7 @@ Server trả `500` cho một giá trị đang thử thì case là **Check** (ser
 | Kết quả | Nghĩa |
 | --- | --- |
 | **Rule broken** | Một điều phải đúng đã sai. Có lý do và giá trị trước/sau |
-| **Check** | Server chấp nhận một việc mà chỉ bạn biết có được phép hay không. Bấm **This must be refused** thì từ lần sau, chấp nhận việc đó là **Rule broken** trong bài test này |
+| **Check** | Server chấp nhận một việc mà chỉ bạn biết có được phép hay không. Bấm **This must be refused** thì từ lần sau, chấp nhận việc đó là **Rule broken** trong bài test này. Nếu app được phép làm vậy thì bấm **Allowed here…** |
 | **No verdict** | Không đủ bằng chứng. Lý do nói thiếu gì. Không bao giờ được tính là OK |
 | **OK** | Server từ chối, hoặc các giá trị cho thấy không có gì sai |
 
@@ -148,7 +150,21 @@ Server trả `500` cho một giá trị đang thử thì case là **Check** (ser
 
 Trong danh sách bài test, **Partly checked** nghĩa là các case đều OK nhưng có điều phải đúng không được kiểm tra vì một function đang để **Not used**.
 
-Bộ lọc: **All | Findings | Changed** (khác lần chạy trước). **Findings** là mọi case không OK. Chuột phải một case: chạy lại, **This must be refused**, **Send to Repeater**, **Add to Organizer**, **Create Burp issue…** (bản Professional), chép báo cáo Markdown. **Save report…** ghi mọi case ra file Markdown. Corestra không tự tạo Burp issue.
+Bộ lọc: **All | Findings | Changed | Allowed**. **Findings** là mọi case không OK, **Changed** là khác lần chạy trước, **Allowed** là các case bạn đã cho phép. Chuột phải một case: chạy lại, **This must be refused**, **Allowed here…**, **Open in Manual Testing…**, **Send to Repeater**, **Add to Organizer**, **Create Burp issue…** (bản Professional), chép báo cáo Markdown. **Save report…** ghi mọi case ra file Markdown. Corestra không tự tạo Burp issue.
+
+**Allowed here…** dành cho một **Check** hoặc **Rule broken** mà bạn đã xem và thấy đúng với app này. Bạn có thể ghi lý do. Từ đó, đúng phát hiện ấy là **OK · allowed**, kèm "Allowed by you: lý do".
+
+- Case đó mà tìm ra điều khác (điều kiện khác bị phá, số tiền thay đổi khác đi, người kia đọc được thêm trường) thì vẫn được báo như cũ, kèm câu "You allowed …".
+- **No verdict** không cho phép được. Nếu bỏ phát hiện đi mà case vẫn thiếu bằng chứng thì nó thành **No verdict**, không thành OK.
+- Số case được cho phép luôn hiện cạnh ngày chạy và có trong báo cáo. **No longer allowed** bỏ cho phép.
+- Việc cho phép chỉ lưu trong bài test này, không ghi vào file scenario. Với **For each value**, một lần cho phép áp dụng cho mọi giá trị có cùng phát hiện.
+- Kết quả của phiên bản cũ phải chạy lại trước khi cho phép.
+
+**Chọn nhiều case** bằng Ctrl, Shift hoặc Ctrl+A rồi chuột phải: chạy lại các case đã chọn (một lần chạy, theo thứ tự của Plan, có **Normal run** để so sánh), cho phép, chép. Lệnh nào chỉ làm được với từng case thì menu ghi rõ.
+
+**Vs normal run** (cạnh **Request** và **Response**) so câu trả lời của bước đang chọn với chính bước đó ở lần chạy bình thường có cùng giá trị. Các trường luôn thay đổi được bỏ qua theo ignore rules của **Manual Testing › Compare**. Nếu không có gì để so (ví dụ mở lại project: chỉ request của case không OK được lưu), tab nói lý do; hãy chạy lại case.
+
+**Open in Manual Testing…** tạo một flow mới gồm các bước đúng như case đã gửi: bước bị bỏ vẫn còn nhưng đang tắt, bước lặp có hai lần, thứ tự đã đổi. Giá trị của case nằm trong **Variables**, mỗi người là một actor, các rule extract/inject và If/Then được giữ. Không có gì được gửi và không flow nào bị ghi đè. Một cửa sổ nói những gì flow này không làm giống case, ví dụ gửi cùng lúc hoặc function **Reset**. Flow được tạo từ kịch bản và cài đặt hiện tại; nếu chúng đã đổi sau lần chạy thì cửa sổ đó cũng nói.
 
 ## 7. Cách đọc số tiền
 
