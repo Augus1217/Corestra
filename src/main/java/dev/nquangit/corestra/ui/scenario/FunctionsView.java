@@ -256,12 +256,12 @@ final class FunctionsView extends JPanel {
 
     private final class Model extends AbstractTableModel {
         private List<ProjectFunction> rows = List.of();
-        private Map<String, String> flowNames = Map.of();
+        private Map<String, String> flowNames = Map.of(); // by function
         private List<String> users = List.of();
 
         void set(List<ProjectFunction> functions) {
             Map<String, String> names = new HashMap<>();
-            flows.all().forEach(flow -> names.put(flow.id(), flows.label(flow)));
+            for (var flow : flows.all()) for (ProjectFunction function : functions) if (flow.id().equals(function.flowId())) names.put(function.id(), flows.label(flow) + function.part(flow));
             flowNames = names;
             users = functions.stream().map(function -> String.join(", ", usedBy.apply(function.id()))).toList();
             rows = List.copyOf(functions);
@@ -275,7 +275,7 @@ final class FunctionsView extends JPanel {
             ProjectFunction function = rows.get(row);
             return switch (column) {
                 case 0 -> ScenariosPanel.signature(function);
-                case 1 -> Optional.ofNullable(flowNames.get(function.flowId())).orElse("(flow missing)");
+                case 1 -> Optional.ofNullable(flowNames.get(function.id())).orElse("(flow missing)");
                 default -> users.get(row);
             };
         }

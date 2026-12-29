@@ -895,7 +895,7 @@ final class TestsPage extends JPanel {
 
     /** "available of Bank accounts", or "Bank transfer · amount". */
     private String chosen(Scenario.Fn fn, ScenarioSetup.Passed passed, ProjectFunction function, FlowDefinition flow) {
-        String name = flows.label(flow);
+        String name = flows.label(flow) + function.part(flow);
         String reads = String.join(", ", fn.returns().stream().map(result -> function.returns().get(passed.name(result))).filter(Objects::nonNull).map(slot -> last(slot.selector())).toList());
         String takes = String.join(", ", fn.params().stream().map(param -> function.params().get(passed.name(param))).filter(Objects::nonNull).map(slot -> last(slot.selector())
                 + (slot.isVariable() || flow.steps().size() < 2 ? "" : " in " + stepName(slot, flow))).toList());
@@ -928,13 +928,13 @@ final class TestsPage extends JPanel {
             ProjectFunction before = project.function(function.id()).orElse(null);
             if (before == null) { storeAndBind(required, function); return; }
             List<String> others = tests().stream().filter(each -> !each.id().equals(test.id()) && uses(each, function.id())).map(this::nameOf).toList();
-            boolean same = before.flowId().equals(function.flowId()) && before.decides().equals(function.decides()) && function.params().entrySet().containsAll(before.params().entrySet()) && function.returns().entrySet().containsAll(before.returns().entrySet());
+            boolean same = before.flowId().equals(function.flowId()) && before.from().equals(function.from()) && before.to().equals(function.to()) && before.decides().equals(function.decides()) && function.params().entrySet().containsAll(before.params().entrySet()) && function.returns().entrySet().containsAll(before.returns().entrySet());
             if (others.isEmpty() || same) { storeAndBind(required, function); return; }
             String all = others.size() == 1 ? "Both tests" : "All " + (others.size() + 1) + " tests";
             int answer = MessageDialogs.showOptionDialog(this, "“" + function.name() + "” is also used by " + String.join(", ", others) + ".\nWhich tests should use the change?", "Function used by other tests",
                     javax.swing.JOptionPane.DEFAULT_OPTION, javax.swing.JOptionPane.QUESTION_MESSAGE, null, new Object[]{"Only this test", all, "Cancel"}, "Only this test");
             if (answer == 0) storeAndBind(required, new ProjectFunction(UUID.randomUUID().toString(), dev.nquangit.corestra.util.Duplicates.copyName(function.name(), project.functions().stream().map(ProjectFunction::name).toList()),
-                    function.flowId(), function.params(), function.returns(), function.decides()));
+                    function.flowId(), function.params(), function.returns(), function.decides(), function.from(), function.to()));
             else if (answer == 1) storeAndBind(required, function);
         });
     }
@@ -1052,24 +1052,22 @@ final class TestsPage extends JPanel {
     private void chooseFunction(Component anchor, Scenario.Fn required, ProjectFunction current) {
         List<ProjectFunction> functions = project.functions();
         List<FlowDefinition> all = safeFlows();
-        Map<String, String> flowNames = new HashMap<>();
-        all.forEach(flow -> flowNames.put(flow.id(), flows.label(flow)));
         List<ChooserPopup.Option> options = new ArrayList<>();
         for (FlowFit.Known known : fit().suggestions(required)) if (known.tests() > 0) options.add(new ChooserPopup.Option(chosen(required, known.passed(), known.function(), flows.resolve(known.function().flowId()).orElseThrow()),
                 known.tests() == 1 ? "in 1 test" : "in " + known.tests() + " tests", false, false, () -> choose(required, known.function(), known.passed())).inGroup("As in other tests"));
         List<String> labels = UniqueLabels.of(all.stream().map(flows::label).toList());
         for (int i = 0; i < all.size(); i++) {
             FlowDefinition flow = all.get(i);
-            options.add(new ChooserPopup.Option(labels.get(i), flow.steps().size() == 1 ? "1 step" : flow.steps().size() + " steps", current != null && current.flowId().equals(flow.id()), false,
+            options.add(new ChooserPopup.Option(labels.get(i), flow.steps().size() == 1 ? "1 step" : flow.steps().size() + " steps", current != null && current.whole() && current.flowId().equals(flow.id()), false,
                     () -> chooseFlow(required, flow)).inGroup("Flows"));
         }
         List<String> names = UniqueLabels.of(functions.stream().map(ProjectFunction::name).toList());
         for (int i = 0; i < functions.size(); i++) {
             ProjectFunction candidate = functions.get(i);
-            options.add(new ChooserPopup.Option(names.get(i), flowNames.getOrDefault(candidate.flowId(), "(flow deleted)"), candidate == current, false,
+            options.add(new ChooserPopup.Option(names.get(i), all.stream().filter(flow -> flow.id().equals(candidate.flowId())).findFirst().map(flow -> flows.label(flow) + candidate.part(flow)).orElse("(flow deleted)"), candidate == current, false,
                     () -> pick(required, candidate)).inGroup("Functions already set up"));
         }
-        if (current != null) options.add(new ChooserPopup.Option("Where its values go…", current.name(), false, true,
+        if (current != null) options.add(new ChooserPopup.Option("Its steps, and where its values go…", current.name(), false, true,
                 () -> placeValues(required, current)).inGroup("Actions"));
         if (setup.functions().containsKey(required.name()) || !ScenarioPlanner.noLongerAsked(scenario, setup).isEmpty()) options.add(new ChooserPopup.Option(required.optional() ? "Do not use" : "Clear", required.optional() ? "Rules that need it are not checked" : "Choose nothing for now", false, true,
                 () -> clearBinding(required.name())).inGroup("Actions"));
@@ -1108,7 +1106,7 @@ final class TestsPage extends JPanel {
         ScenarioSetup next = setup.withFunctions(bindings);
         if (required.name().equals(FlowFit.subject(scenario)) && !function.flowId().equals(before)) { // other steps: what was switched off means nothing there
             FlowDefinition flow = flows.resolve(function.flowId()).orElse(null);
-            if (flow != null) next = FlowFit.withSteps(scenario, next, flow);
+            if (flow != null) next = FlowFit.withSteps(scenario, next, function.of(flow));
         }
         changeSetup(next);
         projectChanged(); // the function itself may have changed while the choice stayed the same

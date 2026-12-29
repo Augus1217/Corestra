@@ -64,6 +64,22 @@ public final class ScenarioPlanner {
     }
     private static String unfilled(List<String> names) { return "the flow needs " + String.join(", ", names) + ", and nothing gives it a value; set a default in its Flow settings"; }
 
+    /** Why {@code function} cannot run its part of {@code flow} with these places filled in, or blank. Never left to the first request: the ones before it would have been sent. */
+    String partProblem(ProjectFunction function, FlowDefinition flow, java.util.Collection<ProjectFunction.Slot> given) {
+        String broken = function.partProblem(flow);
+        if (!broken.isEmpty()) return broken;
+        List<FunctionSlots.LeftOut> open = FunctionSlots.leftOut(flow, function, manual.test(flow.id())).stream().filter(value -> value.given().isBlank()
+                && given.stream().noneMatch(slot -> slot != null && slot.isVariable() && slot.selector().equals(value.variable()))).toList();
+        return open.isEmpty() ? "" : "it needs " + open.stream().map(value -> value.variable() + " from step " + value.step()).collect(java.util.stream.Collectors.joining(", "))
+                + ", which it leaves out. Give it a value: a parameter that the scenario fills in, or a default in the Flow settings";
+    }
+
+    /** "4 Pay": a step with its place in its own flow, whatever part or changed order of it runs. */
+    static String label(FlowDefinition flow, FlowStep step) {
+        int at = ProjectFunction.at(flow, CaseJudge.base(step.id()));
+        return at < 0 ? step.name() : (at + 1) + " " + step.name();
+    }
+
     /** Problems of the scenario file itself, without any project; empty = valid. */
     public static List<String> problems(Scenario scenario) {
         List<String> out = new ArrayList<>();
@@ -177,7 +193,7 @@ public final class ScenarioPlanner {
                 + saturatingMultiply(cases, valueReads(scenario, steps));
         Map<String, Long> deciding = new LinkedHashMap<>(); Set<String> again = new LinkedHashSet<>(), counted = new HashSet<>();
         ProjectFunction reset = setup.before().isBlank() ? null : functions.apply(setup.before()).orElse(null);
-        List<FlowStep> resetSteps = reset == null ? List.of() : flows.apply(reset.flowId()).map(FlowDefinition::steps).orElse(List.of());
+        List<FlowStep> resetSteps = reset == null ? List.of() : flow(reset).map(FlowDefinition::steps).orElse(List.of());
         for (String function : flatten(scenario.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull).distinct().toList()) {
             List<FlowStep> own = steps(function, setup); FlowStep decider = decider(function, setup);
             if (decider == null) continue;
@@ -197,10 +213,12 @@ public final class ScenarioPlanner {
         if (cases > MAX_CASES) out.add("Scenario makes more than 5000 cases");
         if (!setup.before().isBlank()) {
             ProjectFunction before = functions.apply(setup.before()).orElse(null);
-            FlowDefinition flow = before == null ? null : flows.apply(before.flowId()).orElse(null);
+            FlowDefinition flow = before == null ? null : flow(before).orElse(null);
+            String part = flow == null ? "" : partProblem(before, flows.apply(before.flowId()).orElse(flow), List.of());
             if (before == null) out.add("The function to run before each case was deleted; choose another, or Nothing");
             else if (!before.params().isEmpty()) out.add("Before each case: " + before.name() + " has parameters, so it cannot run there");
             else if (flow == null) out.add("Before each case: the flow of " + before.name() + " was deleted; choose another function, or Nothing");
+            else if (!part.isEmpty()) out.add("Before each case: " + before.name() + ": " + part);
             else if (!flow.enabled() || flow.steps().stream().noneMatch(FlowStep::enabled)) out.add("Before each case: the flow of " + before.name() + " is off");
             else if (!unfilled(flow, java.util.stream.Stream.empty()).isEmpty()) out.add("Before each case: " + unfilled(unfilled(flow, java.util.stream.Stream.empty())));
             else requests += saturatingMultiply(cases + 1, flow.steps().stream().filter(FlowStep::enabled).count());
@@ -213,8 +231,11 @@ public final class ScenarioPlanner {
             }
             ProjectFunction project = functions.apply(passed.functionId()).orElse(null);
             if (project == null) { out.add("Choose another flow for " + fn.name() + ": its function was deleted"); continue; }
-            FlowDefinition flow = flows.apply(project.flowId()).orElse(null);
-            if (flow == null) { out.add("Choose another flow for " + fn.name() + ": its flow was deleted"); continue; }
+            FlowDefinition source = flows.apply(project.flowId()).orElse(null);
+            if (source == null) { out.add("Choose another flow for " + fn.name() + ": its flow was deleted"); continue; }
+            FlowDefinition flow = project.of(source);
+            String part = partProblem(project, source, fn.params().stream().map(param -> project.params().get(passed.name(param))).toList());
+            if (!part.isEmpty()) { out.add(fn.name() + ": " + part); if (!project.partProblem(source).isEmpty()) continue; }
             if (!flow.enabled()) out.add(fn.name() + ": flow is disabled");
             if (flow.steps().stream().noneMatch(FlowStep::enabled)) out.add(fn.name() + ": flow has no enabled steps");
             for (String param : fn.params()) if (!project.params().containsKey(passed.name(param)))
@@ -224,7 +245,7 @@ public final class ScenarioPlanner {
             Set<String> on = flow.steps().stream().filter(FlowStep::enabled).map(FlowStep::id).collect(java.util.stream.Collectors.toSet());
             if (!project.decides().isEmpty() && !on.contains(project.decides())) out.add(fn.name() + ": its “Step that decides” is no longer sent; choose another in the function");
             List<String> unfilled = unfilled(flow, fn.params().stream().map(param -> project.params().get(passed.name(param))));
-            if (!unfilled.isEmpty()) out.add(fn.name() + ": " + unfilled(unfilled));
+            if (!unfilled.isEmpty() && part.isEmpty()) out.add(fn.name() + ": " + unfilled(unfilled));
             fn.params().forEach(param -> slotProblem(fn, param, project.params().get(passed.name(param)), on, out));
             fn.returns().forEach(result -> slotProblem(fn, result, project.returns().get(passed.name(result)), on, out));
         }
@@ -257,7 +278,7 @@ public final class ScenarioPlanner {
     /** The enabled steps of the flow behind {@code function}, with what they share; empty while it is not bound. */
     List<FlowStep> steps(String function, ScenarioSetup setup) {
         ScenarioSetup.Passed passed = setup.functions().get(function); ProjectFunction project = passed == null ? null : functions.apply(passed.functionId()).orElse(null);
-        return project == null ? List.of() : flows.apply(project.flowId()).map(flow -> FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of());
+        return project == null ? List.of() : flow(project).map(flow -> FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of());
     }
 
     /** The step whose answer counts: the one chosen for the function, else the last step that changes something; null when all only read. */
@@ -349,14 +370,14 @@ public final class ScenarioPlanner {
         if (passed == null) return List.of();
         ProjectFunction project = functions.apply(passed.functionId()).orElse(null);
         if (project == null) return List.of();
-        FlowDefinition found = flows.apply(project.flowId()).orElse(null);
+        FlowDefinition found = flow(project).orElse(null);
         if (found == null) return List.of();
         FlowDefinition flow = FlowStepEffective.materialize(found);
         List<FlowStep> enabled = flow.steps().stream().filter(FlowStep::enabled).toList();
         List<Cell> result = new ArrayList<>();
         for (int i = 0; i < enabled.size(); i++) {
             FlowStep step = enabled.get(i);
-            String label = (i + 1) + " " + step.name();
+            String label = label(flow, step);
             if (enabled.size() > 1) add(result, setup, Scenario.Change.SKIP, step, label);
             if (changesState(step)) add(result, setup, Scenario.Change.REPEAT, step, label);
             if (changesState(step) && i + 1 < enabled.size()) add(result, setup, Scenario.Change.AGAIN_LATER, step, label);
@@ -376,6 +397,8 @@ public final class ScenarioPlanner {
 
     Optional<ProjectFunction> projectFunction(String id) { return functions.apply(id); }
     Optional<FlowDefinition> flow(String id) { return flows.apply(id); }
+    /** The flow as {@code function} runs it: its other steps are off. */
+    Optional<FlowDefinition> flow(ProjectFunction function) { return flows.apply(function.flowId()).map(function::of); }
     boolean manual(String flowId) { return manual.test(flowId); }
 
     static Map<String, String> inputValues(Scenario scenario, ScenarioSetup setup) {
@@ -737,7 +760,7 @@ public final class ScenarioPlanner {
     private long enabledSteps(String function, ScenarioSetup setup) {
         ScenarioSetup.Passed passed = setup.functions().get(function); if (passed == null) return 0;
         ProjectFunction project = functions.apply(passed.functionId()).orElse(null); if (project == null) return 0;
-        return flows.apply(project.flowId()).map(flow -> flow.steps().stream().filter(FlowStep::enabled).count()).orElse(0L);
+        return flow(project).map(flow -> flow.steps().stream().filter(FlowStep::enabled).count()).orElse(0L);
     }
 
     private long mutationMultiplicity(Cell cell, String function, ScenarioSetup setup) {
@@ -745,7 +768,7 @@ public final class ScenarioPlanner {
         List<FlowStep> steps = steps(function, setup);
         for (int i = 0; i < steps.size(); i++) if (steps.get(i).id().equals(cell.stepId())) {
             if (cell.change() == Scenario.Change.AGAIN_LATER) return Math.max(1, steps.size() - i - 1);
-            Set<String> lost = LostValue.of(flows.apply(functions.apply(setup.functions().get(function).functionId()).orElseThrow().flowId()).orElseThrow(), steps, i);
+            Set<String> lost = LostValue.of(flow(functions.apply(setup.functions().get(function).functionId()).orElseThrow()).orElseThrow(), steps, i);
             return !lost.isEmpty() && LostValue.canLeaveOut(steps, i, lost) ? 2 : 1;
         }
         return 1;

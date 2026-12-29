@@ -259,7 +259,7 @@ public final class ScenarioRunner {
         ScenarioSetup setup = state.run.setup;
         if (setup.before().isBlank()) return null;
         ProjectFunction function = planner.projectFunction(setup.before()).orElseThrow();
-        Prepared prepared = prepare(planner.flow(function.flowId()).orElseThrow(), new Scenario.Fn(function.name(), List.of(), List.of(), ""),
+        Prepared prepared = prepare(planner.flow(function).orElseThrow(), new Scenario.Fn(function.name(), List.of(), List.of(), ""),
                 function, new ScenarioSetup.Passed(function.id(), Map.of()), Map.of());
         var called = invoke(state, prepared.flow, Scenario.Who.ME, prepared.variables, false, " · before the case");
         Answer answer = state.lastAnswer;
@@ -560,7 +560,7 @@ public final class ScenarioRunner {
         String key = slot.isVariable() ? slot.selector() : "__out_" + result;
         StepSent source = null;
         for (StepSent each : sent) if (each.record.extractedVariables().containsKey(key)) source = each;
-        boolean extracted = source != null || !slot.isVariable() || FlowStepEffective.materialize(planner.flow(project.flowId()).orElseThrow()).steps().stream()
+        boolean extracted = source != null || !slot.isVariable() || FlowStepEffective.materialize(planner.flow(project).orElseThrow()).steps().stream()
                 .filter(FlowStep::enabled).flatMap(step -> step.extractRules().stream()).anyMatch(rule -> rule.enabled() && rule.targetVariableName().equals(key));
         Answer answer = source == null ? state.lastAnswer : source.answer; int status = source == null ? state.lastStatus : source.record.responseStatusCode();
         if (!answer.is(Answer.Meaning.ACCEPTED) && !(answer.is(Answer.Meaning.UNCLEAR) && status < 400)) return ": the server answered " + answer.shown();
@@ -597,7 +597,7 @@ public final class ScenarioRunner {
         catch (IllegalArgumentException missing) { state.problems.add(missing.getMessage()); state.stop = true; return; }
         Scenario.Fn fn = state.run.scenario.function(block.mutate()); ScenarioSetup.Passed passed = state.run.setup.functions().get(block.mutate());
         ProjectFunction project = planner.projectFunction(passed.functionId()).orElseThrow();
-        Prepared prepared = prepare(planner.flow(project.flowId()).orElseThrow(), fn, project, passed, args);
+        Prepared prepared = prepare(planner.flow(project).orElseThrow(), fn, project, passed, args);
         int at = index(prepared.flow, state.mutation.stepId);
         FlowCaller.Called prefix = invoke(state, range(prepared.flow, 0, at), block.as() == null ? Scenario.Who.ME : block.as(), prepared.variables, true);
         StepSent bad = latest(state.blockSent).stream().filter(sent -> !fine(state.run, sent)).findFirst().orElse(null);
@@ -618,7 +618,7 @@ public final class ScenarioRunner {
         CallResult called;
         state.endRefused = block.endRefused(); state.calling = block.function();
         try { called = callFunction(state, block.function(), args, who, mutation, true); } finally { state.endRefused = false; }
-        FlowDefinition flow = planner.flow(planner.projectFunction(state.run.setup.functions().get(block.function()).functionId()).orElseThrow().flowId()).orElseThrow();
+        FlowDefinition flow = planner.flow(planner.projectFunction(state.run.setup.functions().get(block.function()).functionId()).orElseThrow()).orElseThrow();
         List<FlowStep> steps = FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList();
         Call call = decide(state.run, block.function() + block.with(), who, steps, target(steps, block.function(), state.run.setup), mutation, latest(state.blockSent.subList(from, state.blockSent.size())));
         state.calls.add(call.of(block, called.outputs));
@@ -645,17 +645,18 @@ public final class ScenarioRunner {
         return new Call(name, who, steps, sent, mutation, at, at == null ? Answer.NOT_SENT : CaseJudge.effective(run, at), mutation == null ? null : blocker(run, steps, mutation, sent), copy, skipped, 0, null, Map.of(), decides);
     }
 
-    /** Position of the step that decides, and whether the user chose it. */
-    record Target(int at, boolean chosen) { }
+    /** Position of the step that decides among those sent, whether the user chose it, and its name. */
+    record Target(int at, boolean chosen, String label) { }
     /** What was sent at the same time; {@code block} is the step “At the same time” that holds the calls. */
     record Burst(Scenario.Block block, List<Call> calls) {
         boolean has(Call call) { return calls.stream().anyMatch(each -> each == call); }
     }
     private Target target(List<FlowStep> steps, String function, ScenarioSetup setup) {
-        String chosen = planner.projectFunction(setup.functions().get(function).functionId()).map(ProjectFunction::decides).orElse("");
+        ProjectFunction project = planner.projectFunction(setup.functions().get(function).functionId()).orElseThrow();
+        FlowDefinition flow = planner.flow(project).orElseThrow();
         int last = steps.size() - 1;
-        for (int i = 0; i < steps.size(); i++) if (steps.get(i).id().equals(chosen)) return new Target(i, true); else if (ScenarioPlanner.changesState(steps.get(i))) last = i;
-        return new Target(last, false);
+        for (int i = 0; i < steps.size(); i++) if (steps.get(i).id().equals(project.decides())) return new Target(i, true, label(flow, steps.get(i))); else if (ScenarioPlanner.changesState(steps.get(i))) last = i;
+        return new Target(last, false, label(flow, steps.get(last)));
     }
 
     /** The first step before the changed place that did not work; null = the change was reached. */
@@ -730,7 +731,7 @@ public final class ScenarioRunner {
             if (args == null) return;
             Scenario.Fn fn = state.run.scenario.function(each.call()); ScenarioSetup.Passed passed = state.run.setup.functions().get(each.call());
             ProjectFunction project = planner.projectFunction(passed.functionId()).orElseThrow();
-            Prepared prepared = prepare(planner.flow(project.flowId()).orElseThrow(), fn, project, passed, args);
+            Prepared prepared = prepare(planner.flow(project).orElseThrow(), fn, project, passed, args);
             Lane lane = new Lane(each, fn, passed, project, prepared, each.as() == null ? Scenario.Who.ME : each.as(), target(prepared.flow.steps(), each.call(), state.run.setup));
             lanes.add(lane);
             needs += (once ? 1L : count) * lane.decides.at + (long) count * (lane.steps().size() - lane.decides.at);
@@ -910,8 +911,10 @@ public final class ScenarioRunner {
         CaseState state = new CaseState(new RunState(Scenario.create("try", "Try"), setup, ignored -> { }, ignored -> { }, names),
                 Map.of(), new Variant("", "", null, List.of()), "");
         try {
-            FlowDefinition flow = planner.flow(function.flowId()).orElse(null);
+            FlowDefinition flow = planner.flow(function).orElse(null);
             if (flow == null) return new Tried(Map.of(), List.of(), "The flow is missing");
+            String part = planner.partProblem(function, planner.flow(function.flowId()).orElse(flow), function.params().values());
+            if (!part.isEmpty()) return new Tried(Map.of(), List.of(), function.name() + ": " + part);
             if (flow.steps().stream().noneMatch(FlowStep::enabled)) return new Tried(Map.of(), List.of(), "The flow has no enabled steps");
             Map<String, String> filled = new LinkedHashMap<>();
             fn.params().forEach(param -> filled.put(param, args.getOrDefault(param, "")));
@@ -927,7 +930,7 @@ public final class ScenarioRunner {
      * Why a function did not do its work, or "": {@code problem} with the refusal before it that may be its cause, else the
      * step that counts was not accepted: the one chosen as “Step that decides”, or any that changes something.
      */
-    private static String tryProblem(CaseState state, FlowDefinition flow, ProjectFunction function, String problem) {
+    private String tryProblem(CaseState state, FlowDefinition flow, ProjectFunction function, String problem) {
         Map<String, StepSent> last = new LinkedHashMap<>(); // a step sent again after a sign-in counts as it ended
         state.answered.forEach(sent -> last.put(CaseJudge.base(sent.record.stepId()), sent));
         List<FlowStep> steps = flow.steps().stream().filter(FlowStep::enabled).toList();
@@ -937,7 +940,7 @@ public final class ScenarioRunner {
         // It only reads, or “find it, else create it” found it: the flow may end when it has what it needs.
         if (count.isEmpty() || none && decides == null && !function.returns().isEmpty()) count = steps.stream().filter(step -> last.containsKey(step.id())).reduce((first, second) -> second).map(List::of).orElse(List.of());
         else if (problem.isBlank() && none)
-            problem = (steps.indexOf(count.getLast()) + 1) + " " + count.getLast().name() + " was not sent: the flow ended before it or left it out";
+            problem = label(flow, count.getLast()) + " was not sent: the flow ended before it or left it out";
         for (FlowStep step : problem.isBlank() ? count : steps) {
             StepSent sent = last.get(step.id());
             String said = sent == null || !problem.isBlank() && sent.record.responseStatusCode() <= 0 ? "" : notAccepted(state.run, sent);
@@ -966,7 +969,7 @@ public final class ScenarioRunner {
 
     private CallResult callFunction(CaseState state, Scenario.Fn fn, ProjectFunction project, ScenarioSetup.Passed passed, Map<String, String> args,
                                     Scenario.Who who, Mutation mutation, boolean blocks) {
-        FlowDefinition source = planner.flow(project.flowId()).orElseThrow();
+        FlowDefinition source = planner.flow(project).orElseThrow();
         Prepared prepared = prepare(source, fn, project, passed, args); String problem = ""; Map<String, String> finalVariables;
         if (mutation != null && mutation.change == Scenario.Change.OTHER_PERSON) {
             int target = index(prepared.flow, mutation.stepId); Map<String, String> variables = prepared.variables; finalVariables = variables;
@@ -1007,9 +1010,8 @@ public final class ScenarioRunner {
         if (state.run.requests + steps > state.run.setup.maxRequests()) throw new RequestLimit();
         state.run.allowDeciding(flow.steps(), 1);
         if (blocks) {
-            int position = 0;
             for (FlowStep step : flow.steps()) if (step.enabled())
-                state.blockExpected.add(new ExpectedStep(step.id(), ++position + " " + step.name()));
+                state.blockExpected.add(new ExpectedStep(step.id(), label(flow, step)));
         }
         int from = state.answered.size();
         var called = record(state, flow, who, caller.call(flow, person(state, who), variables), blocks, suffix);
@@ -1141,7 +1143,7 @@ public final class ScenarioRunner {
                 if (!state.run.alive.contains(who)) state.problems.add("The session of " + (who == Scenario.Who.OTHER ? "the other person" : "me") + " had ended (" + answer.shown() + "), but it was not seen working before, so nothing shows that this case ended it. Add a call as " + (who == Scenario.Who.OTHER ? "other" : "me") + " that is accepted first");
             }
             if (who == Scenario.Who.OTHER) { state.run.otherAsked = true; state.run.otherAccepted |= answer.is(Answer.Meaning.ACCEPTED); }
-            String label = step == null ? "request" : (flow.steps().indexOf(step) + 1) + " " + step.name() + suffix;
+            String label = step == null ? "request" : label(flow, step) + suffix;
             state.sent.add(new ScenarioResult.Sent(label, who == Scenario.Who.OTHER ? "other" : "me", record.responseStatusCode(), cut(record.renderedRequest()), cut(record.receivedResponse()), record.errorMessage(), false, origin(record, step), record.responseStatusCode() > 0 ? answer.words() : "", record.startedAtEpochMillis(), Math.max(0, record.completedAtEpochMillis() - record.startedAtEpochMillis()), state.run.name(person(state, who))));
             StepSent known = new StepSent(record, who, label, answer);
             if (blocks && state.newSession.contains(who)) state.afterSignIn.add(known);
@@ -1212,7 +1214,7 @@ public final class ScenarioRunner {
 
     private List<Mutation> mutations(Scenario.Block block, ScenarioSetup setup) {
         List<Mutation> result = new ArrayList<>(); var passed = setup.functions().get(block.mutate()); var project = planner.projectFunction(passed.functionId()).orElseThrow();
-        FlowDefinition flow = FlowStepEffective.materialize(planner.flow(project.flowId()).orElseThrow()); List<FlowStep> enabled = flow.steps().stream().filter(FlowStep::enabled).toList();
+        FlowDefinition flow = FlowStepEffective.materialize(planner.flow(project).orElseThrow()); List<FlowStep> enabled = flow.steps().stream().filter(FlowStep::enabled).toList();
         for (var cell : planner.cells(block.mutate(), setup)) if (cell.on() && block.changes().contains(cell.change())) {
             int at = index(enabled, cell.stepId());
             boolean both = at + 1 < enabled.size() && ScenarioPlanner.changesState(enabled.get(at)) && ScenarioPlanner.changesState(enabled.get(at + 1));
@@ -1224,10 +1226,10 @@ public final class ScenarioRunner {
                     result.add(new Mutation(cell.change(), cell.stepId(), -1, skip + ", send " + (lost.size() == 1 ? "an empty " : "empty ") + names, cell.key(), both, lost, true, false));
                 }
                 case REPEAT -> result.add(new Mutation(cell.change(), cell.stepId(), -1, "Repeat " + cell.stepLabel(), cell.key(), both));
-                case SWAP -> result.add(new Mutation(cell.change(), cell.stepId(), -1, "Swap " + cell.stepLabel() + " and " + (at + 2) + " " + enabled.get(at + 1).name(), cell.key(), both));
+                case SWAP -> result.add(new Mutation(cell.change(), cell.stepId(), -1, "Swap " + cell.stepLabel() + " and " + label(flow, enabled.get(at + 1)), cell.key(), both));
                 case BORROW -> result.add(new Mutation(cell.change(), cell.stepId(), -1, "Skip " + cell.stepLabel() + ", borrow " + enabled.get(at).extractRules().stream().filter(ExtractRule::enabled).map(ExtractRule::targetVariableName).distinct().collect(java.util.stream.Collectors.joining(", ")), cell.key(), both));
                 case OTHER_PERSON -> result.add(new Mutation(cell.change(), cell.stepId(), -1, cell.stepLabel() + " as other person", cell.key(), both));
-                case AGAIN_LATER -> { for (int later = at + 1; later < enabled.size(); later++) result.add(new Mutation(cell.change(), cell.stepId(), later, cell.stepLabel() + (later == enabled.size() - 1 ? " again at the end" : " again after " + (later + 1) + " " + enabled.get(later).name()), cell.key(), both)); }
+                case AGAIN_LATER -> { for (int later = at + 1; later < enabled.size(); later++) result.add(new Mutation(cell.change(), cell.stepId(), later, cell.stepLabel() + (later == enabled.size() - 1 ? " again at the end" : " again after " + label(flow, enabled.get(later))), cell.key(), both)); }
             }
         }
         return List.copyOf(result);
@@ -1382,6 +1384,8 @@ public final class ScenarioRunner {
     private static boolean same(InjectRule rule, InjectRule.Target target, String selector) { return rule.target() == target && (target == InjectRule.Target.REQUEST_HEADER ? rule.targetSelector().equalsIgnoreCase(selector) : rule.targetSelector().equals(selector)); }
     private static int index(FlowDefinition flow, String id) { return index(flow.steps(), id); }
     private static int index(List<FlowStep> steps, String id) { for (int i = 0; i < steps.size(); i++) if (steps.get(i).id().equals(id)) return i; throw new IllegalArgumentException("Step is missing"); }
+    /** A step as the flow it comes from numbers it. */
+    private String label(FlowDefinition flow, FlowStep step) { return ScenarioPlanner.label(planner.flow(flow.id()).orElse(flow), step); }
     private static FlowDefinition copy(FlowDefinition flow, List<FlowStep> steps) { return new FlowDefinition(flow.id(), flow.name(), flow.description(), true, steps, flow.rules(), AggregationPlan.disabled(), FlowTriggerConfig.none()); }
     private static FlowDefinition range(FlowDefinition flow, int first, int last) { List<FlowStep> steps = new ArrayList<>(); for (int i = 0; i < flow.steps().size(); i++) steps.add(flow.steps().get(i).withEnabled(i >= first && i <= last && flow.steps().get(i).enabled())); return copy(flow, steps); }
     private static FlowStep copyId(FlowStep s, String id) { return new FlowStep(id, s.name(), s.enabled(), s.notes(), s.requestTemplate(), s.extractRules(), s.injectRules(), s.preconditions(), s.errorStrategy(), s.lastResponseRaw(), s.triggerRule(), s.includeInAggregation(), s.conditionActionRules(), s.sendModeOverride(), s.manualInjectRulesEnabled(), s.targetRule(), s.organizerLog()); }
@@ -1430,7 +1434,7 @@ public final class ScenarioRunner {
         Call of(Scenario.Block block, Map<String, String> outputs) { return new Call(name, who, steps, sent, mutation, at, decision, blocker, copy, skipped, atOnce, block, outputs, decides); }
         String function() { return block == null ? name : block.function(); }
         boolean repeats() { return mutation != null && (mutation.change == Scenario.Change.REPEAT || mutation.change == Scenario.Change.AGAIN_LATER); }
-        String label() { int target = decides.at; return at != null ? at.label : (target + 1) + " " + steps.get(target).name(); }
+        String label() { return at != null ? at.label : decides.label; }
     }
     record ExpectedStep(String id, String label) { }
     /**

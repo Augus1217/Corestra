@@ -1,10 +1,12 @@
 package dev.nquangit.corestra.ui.scenario;
 
 import dev.nquangit.corestra.flow.FlowDefinition;
+import dev.nquangit.corestra.flow.FlowStep;
 import dev.nquangit.corestra.scenario.FunctionSlots;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
+import dev.nquangit.corestra.ui.component.ChooserPopup;
 import dev.nquangit.corestra.ui.component.FormDialogs;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.ShrinkingGridBagLayout;
@@ -18,6 +20,7 @@ import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -70,6 +73,7 @@ final class FunctionDialog {
                 editor.problem.setText(problem);
                 continue;
             }
+            editor.cancel(); // it may still be looking for captured values
             return Optional.of(editor.value());
         }
         editor.cancel();
@@ -81,20 +85,31 @@ final class FunctionDialog {
         JPanel shown = panel;
         final JTextField name = new JTextField(28);
         final JComboBox<FlowItem> flow;
+        /** The first and the last step it runs. */
+        final JComboBox<StepItem> first = new JComboBox<>(), last = new JComboBox<>();
         final JComboBox<StepItem> decides = new JComboBox<>();
         final JPanel slots = new JPanel();
-        final JLabel problem = new JLabel(" ");
+        final WrappedText problem = new WrappedText(" ", 600);
+        /** What a change of the steps took away. */
+        final WrappedText dropped = new WrappedText("", 420);
         final List<Row> params = new ArrayList<>();
         final List<Row> returns = new ArrayList<>();
         final ProjectFunction current;
         final List<FlowDefinition> flows;
         final ScenarioFlows source;
-        SwingWorker<Choices, Void> worker;
+        final boolean asked;
+        SwingWorker<List<String>, Void> worker;
+        /** What the chosen steps get from those left out. */
+        private final JPanel leftOut = new JPanel();
+        /** Values sent as they were captured, or why they are not known; found after the rows are on screen. */
+        List<String> captured = List.of();
+        private boolean reading, filling;
         String suggestedName = "";
         Choices choices = new Choices(List.of(), List.of(), List.of());
 
         Editor(ProjectFunction current, Scenario.Fn required, List<FlowDefinition> flows, ScenarioFlows source) {
             this.source = source;
+            this.asked = required != null;
             this.current = current;
             this.flows = List.copyOf(flows);
             List<String> labels = UniqueLabels.of(flows.stream().map(source::label).toList());
@@ -105,16 +120,37 @@ final class FunctionDialog {
             if (current != null) flow.setSelectedIndex(-1); // its flow may be deleted: never pick another one silently
             for (int i = items.length - 1; i >= 0; i--) {
                 boolean first = current != null ? items[i].flow.id().equals(current.flowId())
-                        : items[i].flow.steps().stream().anyMatch(dev.nquangit.corestra.flow.FlowStep::enabled);
+                        : items[i].flow.steps().stream().anyMatch(FlowStep::enabled);
                 if (first) flow.setSelectedIndex(i);
             }
             JPanel head = new JPanel(new GridBagLayout());
             add(head, 0, "Name", name);
             add(head, 1, "Flow", flow);
             decides.setToolTipText(Tooltips.text("Whether this step was accepted or refused is what counts for a call of this function. It is also the request that is sent at the same time. Choose the step that does the work, for example the payment, when later steps only confirm or report."));
-            add(head, 2, "Step that decides", decides);
+            JPanel range = new JPanel(new ShrinkingGridBagLayout());
+            GridBagConstraints cell = new GridBagConstraints();
+            cell.fill = GridBagConstraints.HORIZONTAL;
+            cell.weightx = 1;
+            range.add(first, cell);
+            JLabel to = new JLabel("to");
+            to.setLabelFor(last);
+            cell.weightx = 0; cell.insets = new Insets(0, 8, 0, 8);
+            range.add(to, cell);
+            cell.weightx = 1; cell.insets = new Insets(0, 0, 0, 0);
+            range.add(last, cell);
+            first.setToolTipText("The function starts with this step. The steps before it are not sent");
+            last.setToolTipText("The function ends with this step");
+            first.getAccessibleContext().setAccessibleName("First step");
+            last.getAccessibleContext().setAccessibleName("Last step");
+            add(head, 2, "Steps from", range);
+            add(head, 3, "Step that decides", decides);
+            dropped.setForeground(UiPalette.Tone.WARN.foreground());
+            dropped.setVisible(false);
+            add(head, 4, "", dropped);
             panel.add(head, BorderLayout.NORTH);
             slots.setLayout(new BoxLayout(slots, BoxLayout.Y_AXIS));
+            leftOut.setLayout(new BoxLayout(leftOut, BoxLayout.Y_AXIS));
+            leftOut.setAlignmentX(Component.LEFT_ALIGNMENT);
             // At the top: a stretched BoxLayout would spread the headings over the whole dialog.
             FitWidthPanel top = new FitWidthPanel();
             top.setLayout(new BorderLayout());
@@ -137,35 +173,93 @@ final class FunctionDialog {
             oldReturns.forEach(mergedReturns::putIfAbsent);
             mergedParams.forEach((value, slot) -> params.add(new Row(value, slot, requiredParams.contains(value))));
             mergedReturns.forEach((value, slot) -> returns.add(new Row(value, slot, requiredReturns.contains(value))));
-            flow.addActionListener(event -> load());
-            load();
+            flow.addActionListener(event -> { fillRange(); dropped.setVisible(false); load(false); });
+            first.addActionListener(event -> { if (!filling) load(true); });
+            last.addActionListener(event -> { if (!filling) load(true); });
+            fillRange();
+            load(false);
         }
 
-        /** The steps that are sent, with the one Corestra would take first. A chosen step that is gone stays chosen and says so. */
-        private void fillSteps() {
+        /** Every step of the flow, with the stored part or the whole flow chosen. An end that was deleted stays chosen and says so. */
+        private void fillRange() {
+            filling = true;
+            try {
+                FlowItem selected = (FlowItem) flow.getSelectedItem();
+                boolean own = selected != null && current != null && selected.flow.id().equals(current.flowId());
+                for (JComboBox<StepItem> end : List.of(first, last)) {
+                    end.removeAllItems();
+                    end.putClientProperty("JComponent.outline", null);
+                    if (selected == null) continue;
+                    List<FlowStep> steps = selected.flow.steps();
+                    for (FlowStep step : steps) end.addItem(new StepItem(step.id(), (end.getItemCount() + 1) + " " + step.name() + (step.enabled() ? "" : " (off)")));
+                    String wanted = !own ? "" : end == first ? current.from() : current.to();
+                    int at = wanted.isEmpty() ? end == first ? 0 : steps.size() - 1 : steps.stream().map(FlowStep::id).toList().indexOf(wanted);
+                    if (at < 0 && !wanted.isEmpty()) {
+                        end.addItem(new StepItem(wanted, "A step that was deleted"));
+                        end.putClientProperty("JComponent.outline", "error");
+                        at = end.getItemCount() - 1;
+                    }
+                    if (at < end.getItemCount()) end.setSelectedIndex(at);
+                }
+            } finally { filling = false; }
+        }
+
+        /** Nothing but the flow and the steps chosen now; the first to the last one is the whole flow. */
+        private ProjectFunction part() {
+            FlowItem selected = (FlowItem) flow.getSelectedItem();
+            ProjectFunction whole = new ProjectFunction("", "", selected.flow.id(), Map.of(), Map.of());
+            if (first.getSelectedIndex() <= 0 && last.getSelectedIndex() == selected.flow.steps().size() - 1) return whole;
+            return whole.withSteps(((StepItem) first.getSelectedItem()).id, ((StepItem) last.getSelectedItem()).id);
+        }
+
+        /** Why the chosen steps cannot be run, or null. */
+        private String partProblem() {
+            FlowDefinition selected = ((FlowItem) flow.getSelectedItem()).flow;
+            ProjectFunction part = part();
+            if (part.partProblem(selected).isEmpty()) return null;
+            for (JComboBox<StepItem> end : List.of(first, last)) if (!selected.hasStep(((StepItem) end.getSelectedItem()).id)) return "Choose the " + (end == first ? "first" : "last") + " step again: it was deleted from the flow.";
+            return first.getSelectedIndex() > last.getSelectedIndex() ? "The first step comes after the last one." : "None of these steps is on.";
+        }
+
+        /**
+         * The steps that are sent, with the one Corestra would take first. A chosen step that is gone stays chosen and says so.
+         *
+         * @param narrowed the user just chose other steps: a step that is not among them is given up; returned by its name, else null
+         */
+        private String fillSteps(boolean narrowed) {
             FlowItem selected = (FlowItem) flow.getSelectedItem();
             StepItem before = (StepItem) decides.getSelectedItem();
             String wanted = before != null ? before.id : current == null ? "" : current.decides();
             decides.removeAllItems();
             decides.putClientProperty("JComponent.outline", null);
-            if (selected == null) return;
-            List<dev.nquangit.corestra.flow.FlowStep> steps = selected.flow.steps().stream().filter(dev.nquangit.corestra.flow.FlowStep::enabled).toList();
+            if (selected == null) return null;
+            List<FlowStep> all = selected.flow.steps(), steps = part().of(selected.flow).steps().stream().filter(FlowStep::enabled).toList();
+            List<String> labels = steps.stream().map(step -> (all.indexOf(step) + 1) + " " + step.name()).toList();
             var suggested = dev.nquangit.corestra.scenario.ScenarioPlanner.decider(steps);
             int last = suggested == null ? steps.size() - 1 : steps.indexOf(suggested);
-            decides.addItem(new StepItem("", steps.isEmpty() ? "The flow has no enabled step" : (suggested == null ? "The last step: " : "The last one that changes something: ") + (last + 1) + " " + steps.get(last).name()));
-            for (int i = 0; i < steps.size(); i++) decides.addItem(new StepItem(steps.get(i).id(), (i + 1) + " " + steps.get(i).name()));
+            decides.addItem(new StepItem("", steps.isEmpty() ? "The flow has no enabled step" : (suggested == null ? "The last step: " : "The last one that changes something: ") + labels.get(last)));
+            for (int i = 0; i < steps.size(); i++) decides.addItem(new StepItem(steps.get(i).id(), labels.get(i)));
             boolean here = wanted.isEmpty() || steps.stream().anyMatch(step -> step.id().equals(wanted));
-            if (!here && current != null && selected.flow.id().equals(current.flowId())) {
+            if (!here && !narrowed && current != null && selected.flow.id().equals(current.flowId())) {
                 decides.addItem(new StepItem(wanted, "A step that is off or was deleted"));
                 decides.putClientProperty("JComponent.outline", "error");
                 here = true;
             }
             for (int i = 0; here && i < decides.getItemCount(); i++) if (decides.getItemAt(i).id.equals(wanted)) decides.setSelectedIndex(i);
+            return here || before == null ? null : before.label;
         }
 
-        void load() {
+        /** Reads the places of the chosen steps. @param narrowed the user just chose other steps of the same flow */
+        void load(boolean narrowed) {
             cancel();
-            fillSteps();
+            String broken = flow.getSelectedItem() == null ? null : partProblem();
+            if (broken != null && narrowed) { // the rows stay until the steps make sense again
+                reading = false;
+                fail(broken);
+                return;
+            }
+            String decided = fillSteps(narrowed);
+            captured = List.of();
             if (flow.getSelectedItem() == null) {
                 problem.setForeground(UiPalette.Tone.BAD.foreground());
                 problem.setText("The flow of this function is gone. Choose another one.");
@@ -176,21 +270,40 @@ final class FunctionDialog {
             problem.setText("Reading flow…");
             setRowsEnabled(false);
             FlowDefinition selected = ((FlowItem) flow.getSelectedItem()).flow;
+            ProjectFunction part = part();
             // A function serves every scenario of the project, so it is named after its flow until the user types a name.
-            if (current == null && name.getText().equals(suggestedName)) name.setText(suggestedName = selected.name());
+            // A part must not take the name of the whole flow: a request header calls a function by its name.
+            String suggestion = broken != null ? "" : part.whole() ? selected.name() : first.getSelectedIndex() == last.getSelectedIndex() ? selected.steps().get(first.getSelectedIndex()).name()
+                    : selected.steps().get(first.getSelectedIndex()).name() + " to " + selected.steps().get(last.getSelectedIndex()).name();
+            if (!suggestion.isEmpty() && (current == null && name.getText().equals(suggestedName) || narrowed && (name.getText().equals(suggestedName) || name.getText().equals(selected.name())))) name.setText(suggestedName = suggestion);
+            reading = true;
             worker = new SwingWorker<>() {
-                @Override protected Choices doInBackground() {
+                @Override protected List<String> doInBackground() {
                     boolean manual = source.manual(selected.id());
-                    return new Choices(FunctionSlots.params(selected, manual), FunctionSlots.returns(selected), FunctionSlots.needs(selected, manual));
+                    FlowDefinition sent = part.of(selected);
+                    Choices read = new Choices(FunctionSlots.params(selected, part, manual), FunctionSlots.returns(sent), FunctionSlots.needs(sent, manual),
+                            FunctionSlots.leftOut(selected, part, manual), FunctionSlots.startAgain(selected, part));
+                    javax.swing.SwingUtilities.invokeLater(() -> {
+                        if (isCancelled()) return;
+                        reading = false;
+                        show(read, narrowed, decided);
+                        if (broken != null) fail(broken);
+                    });
+                    return FunctionSlots.captured(selected, part); // may take seconds
                 }
 
                 @Override protected void done() {
                     if (isCancelled()) return;
                     try {
-                        choices = get();
-                        rebuildRows();
-                        return;
+                        captured = get();
+                        fillLeftOut();
                     } catch (Exception exception) {
+                        if (!reading) {
+                            captured = List.of("not known, because the saved answers could not be compared (" + ScenariosPanel.message(exception) + ")");
+                            fillLeftOut();
+                            return;
+                        }
+                        reading = false;
                         choices = new Choices(List.of(), List.of(), List.of());
                         rebuildRows();
                         problem.setForeground(UiPalette.Tone.BAD.foreground());
@@ -201,8 +314,88 @@ final class FunctionDialog {
             worker.execute();
         }
 
+        private void fail(String text) {
+            problem.setForeground(UiPalette.Tone.BAD.foreground());
+            problem.setText(text);
+        }
+
+        /** New places for the rows. A choice that still fits stays; after a change of the steps the others are named. */
+        private void show(Choices read, boolean narrowed, String decided) {
+            choices = read;
+            params.removeIf(row -> row.offered && row.picked == null && read.leftOut.stream().noneMatch(value -> row.stored.equals(ProjectFunction.Slot.variable(value.variable()))));
+            Map<Row, FunctionSlots.Choice> before = new LinkedHashMap<>();
+            for (List<Row> rows : List.of(params, returns)) for (Row row : rows) {
+                if (row.choice() != null) before.put(row, row.choice());
+                row.gone = false;
+                if (narrowed) row.fit(rows == params ? read.params : read.returns);
+            }
+            rebuildRows();
+            if (!narrowed) return;
+            for (FunctionSlots.LeftOut value : read.leftOut) if (value.given().isBlank() && given(value) == null) params.add(offered(value));
+            rebuildRows();
+            List<String> gone = new ArrayList<>(decided == null ? List.of() : List.of("the step that decides (" + decided + ")"));
+            List<String> moved = new ArrayList<>();
+            before.forEach((row, place) -> {
+                if (row.choice() == null) gone.add(row.name + " (" + place.label() + ")");
+                else if (!row.choice().slot().equals(place.slot())) moved.add(row.name + " (" + row.choice().label() + ")");
+            });
+            dropped.setText((gone.isEmpty() ? "" : "Not among these steps, so no longer chosen: " + String.join(", ", gone))
+                    + (gone.isEmpty() || moved.isEmpty() ? "" : "\n") + (moved.isEmpty() ? "" : "Now at the place of the same name in these steps: " + String.join(", ", moved)));
+            dropped.setVisible(!dropped.getText().isEmpty());
+            panel.revalidate();
+        }
+
+        /** The parameter that gives this value, or null. */
+        private Row given(FunctionSlots.LeftOut value) {
+            return params.stream().filter(row -> row.choice() != null && row.choice().slot().equals(ProjectFunction.Slot.variable(value.variable()))).findFirst().orElse(null);
+        }
+        private Row offered(FunctionSlots.LeftOut value) {
+            String name = value.variable();
+            for (int i = 2; taken(name); i++) name = value.variable() + i;
+            Row row = new Row(name, ProjectFunction.Slot.variable(value.variable()), false);
+            row.offered = true;
+            return row;
+        }
+        private boolean taken(String name) { return params.stream().anyMatch(row -> row.name.equals(name)); }
+
+        /** What the chosen steps get from those left out: values that can be parameters, and values that stay as they were captured. */
+        private void fillLeftOut() {
+            leftOut.removeAll();
+            leftOut.revalidate();
+            leftOut.repaint();
+            if (choices.leftOut.isEmpty() && captured.isEmpty() && choices.startAgain.isEmpty()) return;
+            leftOut.add(header("From the steps left out", null, null));
+            for (FunctionSlots.LeftOut value : choices.leftOut) {
+                JCheckBox parameter = new JCheckBox(value.variable() + ", set by " + value.step() + (value.given().isBlank() ? "" : ". Its default is sent: " + ChooserPopup.clip(value.given(), 40)), given(value) != null);
+                parameter.setToolTipText("Ticked: a parameter of this function gives the value");
+                parameter.setAlignmentX(Component.LEFT_ALIGNMENT);
+                parameter.setBorder(BorderFactory.createEmptyBorder(2, 7, 2, 7));
+                parameter.setName("leftOut " + value.variable());
+                parameter.addActionListener(event -> {
+                    Row row = given(value);
+                    if (parameter.isSelected()) params.add(offered(value));
+                    else if (row != null && row.required) row.fit(List.of());
+                    else params.remove(row);
+                    rebuildRows();
+                    for (Component each : leftOut.getComponents()) if (parameter.getName().equals(each.getName())) each.requestFocusInWindow(); // it was built again
+                });
+                leftOut.add(parameter);
+            }
+            if (!captured.isEmpty()) addText("Sent as captured, although an answer of a step left out gave them:\n" + String.join("\n", captured)
+                    + "\nA session still replaces its own cookies and tokens. For the others, add a parameter or an extract and an inject rule in the flow.", UiPalette.Tone.WARN.foreground());
+            if (!choices.startAgain.isEmpty()) addText("“Retry flow from start” in " + String.join(", ", choices.startAgain) + " starts again at the first of these steps.", UiPalette.muted());
+        }
+        private void addText(String text, java.awt.Color colour) {
+            WrappedText says = new WrappedText(text, 600);
+            says.setForeground(colour);
+            says.setBorder(BorderFactory.createEmptyBorder(4, 7, 4, 7));
+            says.setAlignmentX(Component.LEFT_ALIGNMENT);
+            leftOut.add(says);
+        }
+
         void rebuildRows() {
             slots.removeAll();
+            slots.add(leftOut);
             slots.add(header("Parameters", "+ Add parameter", () -> addRow(params, true)));
             params.forEach(row -> slots.add(row.panel(choices.params, params)));
             slots.add(header("Results", "+ Add result", () -> addRow(returns, false)));
@@ -210,6 +403,7 @@ final class FunctionDialog {
             slots.revalidate();
             slots.repaint();
             setRowsEnabled(true);
+            fillLeftOut();
             showNeeds();
         }
 
@@ -217,10 +411,12 @@ final class FunctionDialog {
         void showNeeds() {
             if (flow.getSelectedItem() == null) return;
             List<String> open = new ArrayList<>(choices.needs);
+            List<String> cut = choices.leftOut.stream().filter(value -> value.given().isBlank()).filter(value -> { Row row = given(value); return row == null || asked && !row.required; }).map(FunctionSlots.LeftOut::variable).toList();
+            open.removeAll(choices.leftOut.stream().map(FunctionSlots.LeftOut::variable).toList());
             for (Row row : params) if (row.choice() != null && row.choice().slot().isVariable()) open.remove(row.choice().slot().selector());
             problem.setForeground(UiPalette.Tone.WARN.foreground());
-            problem.setText(open.isEmpty() ? " " : "The flow also needs " + String.join(", ", open) + ". Add a parameter, or set a default in its Flow settings.");
-            problem.setToolTipText(open.isEmpty() ? null : Tooltips.text(problem.getText()));
+            problem.setText((cut.isEmpty() ? "" : "Nothing gives " + String.join(", ", cut) + " a value" + (asked ? " in this scenario: set a default in the Flow settings, or give the scenario a parameter for it." : ": tick it, or set a default in the Flow settings."))
+                    + (open.isEmpty() ? cut.isEmpty() ? " " : "" : (cut.isEmpty() ? "" : "\n") + "The flow also needs " + String.join(", ", open) + ". Add a parameter, or set a default in its Flow settings."));
         }
 
         void addRow(List<Row> rows, boolean parameter) {
@@ -239,7 +435,9 @@ final class FunctionDialog {
         String problem() {
             if (name.getText().isBlank()) return "Give the function a name.";
             if (flow.getSelectedItem() == null) return "Choose a flow.";
-            if (worker != null && !worker.isDone()) return "Wait until the flow has been read.";
+            String steps = partProblem();
+            if (steps != null) return steps;
+            if (reading) return "Wait until the flow has been read.";
             for (Row row : params) if (row.choice() == null) return "Connect parameter “" + row.name + "”.";
             for (Row row : returns) if (row.choice() == null) return "Connect result “" + row.name + "”.";
             return null;
@@ -251,8 +449,9 @@ final class FunctionDialog {
             Map<String, ProjectFunction.Slot> returnSlots = new LinkedHashMap<>();
             returns.forEach(row -> returnSlots.put(row.name, row.choice().slot()));
             FlowItem selected = (FlowItem) flow.getSelectedItem();
+            ProjectFunction part = part();
             return new ProjectFunction(current == null ? UUID.randomUUID().toString() : current.id(), name.getText().strip(),
-                    selected.flow.id(), paramSlots, returnSlots, ((StepItem) decides.getSelectedItem()).id);
+                    selected.flow.id(), paramSlots, returnSlots, ((StepItem) decides.getSelectedItem()).id, part.from(), part.to());
         }
 
         void setRowsEnabled(boolean enabled) {
@@ -270,9 +469,10 @@ final class FunctionDialog {
             JLabel label = new JLabel(title);
             label.setFont(label.getFont().deriveFont(java.awt.Font.BOLD));
             label.setBorder(BorderFactory.createEmptyBorder(8, 7, 4, 7));
+            header.add(label, BorderLayout.WEST);
+            if (addLabel == null) return header;
             JButton button = StyledButton.ghost(addLabel);
             button.addActionListener(event -> add.run());
-            header.add(label, BorderLayout.WEST);
             header.add(button, BorderLayout.EAST);
             return header;
         }
@@ -293,6 +493,10 @@ final class FunctionDialog {
             final boolean required;
             /** Chosen in this form and not saved yet: adding or removing another row builds all rows again. */
             ProjectFunction.Slot picked;
+            /** Its place is not among the chosen steps, so nothing is chosen until the user does; no other place of the same name instead. */
+            boolean gone;
+            /** Added for a value of a step that is left out. */
+            boolean offered;
             JComboBox<FunctionSlots.Choice> combo;
             WrappedText preview;
 
@@ -300,6 +504,12 @@ final class FunctionDialog {
                 this.name = name;
                 this.stored = stored;
                 this.required = required;
+            }
+
+            /** Gives up a chosen place that {@code options} do not have; the stored one comes back when they have it again. */
+            void fit(List<FunctionSlots.Choice> options) {
+                ProjectFunction.Slot chosen = picked != null ? picked : stored;
+                gone = chosen != null && options.stream().noneMatch(choice -> choice.slot().equals(chosen));
             }
 
             JPanel panel(List<FunctionSlots.Choice> options, List<Row> owner) {
@@ -319,17 +529,20 @@ final class FunctionDialog {
                         : options.stream().filter(choice -> choice.slot().equals(stored)).findFirst().orElse(null);
                 FunctionSlots.Choice kept = picked == null ? null : options.stream().filter(choice -> choice.slot().equals(picked)).findFirst().orElse(null);
                 if (kept != null) best = kept;
+                if (gone) best = null;
                 combo.setSelectedItem(best);
-                preview = new WrappedText(best != null ? best.preview() : !options.isEmpty() ? "Not connected"
+                preview = new WrappedText(best != null ? best.preview() : !options.isEmpty() ? gone || stored != null ? "Not connected: its place is in a step that is off, deleted or left out" : "Not connected"
                         : owner == returns ? "Nothing to choose from: the flow has no saved response and extracts no variable. Run it once, or add an extract rule."
                         : "Nothing to choose from: the flow has no field or variable to fill in.", 200);
                 preview.setForeground(best == null ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
                 combo.addActionListener(event -> {
                     FunctionSlots.Choice choice = choice();
                     picked = choice == null ? null : choice.slot();
+                    gone = false;
                     preview.setText(choice == null ? "Not connected" : choice.preview());
                     preview.setForeground(choice == null ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
                     showNeeds();
+                    fillLeftOut();
                 });
                 GridBagConstraints left = new GridBagConstraints();
                 left.gridx = 0; left.gridy = 0; left.gridheight = 2; left.anchor = GridBagConstraints.NORTHWEST;
@@ -358,7 +571,10 @@ final class FunctionDialog {
         }
     }
 
-    record Choices(List<FunctionSlots.Choice> params, List<FunctionSlots.Choice> returns, List<String> needs) { }
+    /** @param startAgain steps whose “Retry flow from start” means the first of the chosen steps */
+    record Choices(List<FunctionSlots.Choice> params, List<FunctionSlots.Choice> returns, List<String> needs, List<FunctionSlots.LeftOut> leftOut, List<String> startAgain) {
+        Choices(List<FunctionSlots.Choice> params, List<FunctionSlots.Choice> returns, List<String> needs) { this(params, returns, needs, List.of(), List.of()); }
+    }
     record StepItem(String id, String label) { @Override public String toString() { return label; } }
     private record FlowItem(FlowDefinition flow, String label) { @Override public String toString() { return label; } }
 

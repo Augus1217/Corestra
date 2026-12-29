@@ -23,12 +23,13 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
         for (Scenario.Fn fn : scenario.functions()) {
             ScenarioSetup.Passed passed = setup.functions().get(fn.name());
             ProjectFunction function = passed == null ? null : functions.apply(passed.functionId()).orElse(null);
-            parts.add(fn.name() + "=" + (function == null ? "" : function.flowId() + (function.decides().isEmpty() ? "" : " decides " + function.decides()) // only its places: a shared function may have more, for other tests
+            parts.add(fn.name() + "=" + (function == null ? "" : function.flowId() + part(function) + (function.decides().isEmpty() ? "" : " decides " + function.decides()) // only its places: a shared function may have more, for other tests
                     + fn.params().stream().map(param -> function.params().get(passed.name(param))).toList() + fn.returns().stream().map(result -> function.returns().get(passed.name(result))).toList()));
         }
-        parts.add(setup.before().isBlank() ? "" : functions.apply(setup.before()).map(ProjectFunction::flowId).orElse(""));
+        parts.add(setup.before().isBlank() ? "" : functions.apply(setup.before()).map(function -> function.flowId() + part(function)).orElse(""));
         return String.join("\n", parts);
     }
+    private static String part(ProjectFunction function) { return function.whole() ? "" : " steps " + function.from() + "–" + function.to(); }
 
     /** Starts the label of a case that was run once more by hand. */
     public static final String AGAIN = "Again: ";
