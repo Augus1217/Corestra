@@ -857,19 +857,20 @@ final class TestsPage extends JPanel {
         boolean results = test != null && (kept.containsKey(test.id()) || view.getSelected() == View.RESULTS);
         boolean shown = settingsShown.getOrDefault(test == null ? "" : test.id(), !results || openForMissing), rarely = moreShown;
         String limits = "stops after " + setup.maxRequests() + " requests", often = setup.maxDeciding() > 0 ? ", or " + setup.maxDeciding() + " that decide" : "";
-        settings.setText(shown ? "▾ Settings" : "▸ " + String.join(" · ", settingsInShort(limits + often)) + " · Change");
-        settings.setToolTipText(shown ? null : Tooltips.text(scenario.functions().stream().map(fn -> fn.name() + " = " + (setup.functions().get(fn.name()) == null ? "not used" : flowOf(setup.functions().get(fn.name())))).collect(Collectors.joining("\n"))));
+        List<String> line = shown ? List.of() : settingsInShort(limits + often, 20), whole = shown ? line : settingsInShort(limits + often, 200);
+        settings.setText(shown ? "▾ Settings" : "▸ " + String.join(" · ", line) + " · Change");
+        settings.setToolTipText(shown ? null : Tooltips.text((line.equals(whole) ? "" : String.join(" · ", whole) + "\n") + scenario.functions().stream().map(fn -> fn.name() + " = " + (setup.functions().get(fn.name()) == null ? "not used" : flowOf(setup.functions().get(fn.name())))).collect(Collectors.joining("\n"))));
         more.setText(rarely ? "▾ More" : "▸ More · " + (setup.before().isBlank() ? "nothing runs before each case" : before.getSelectedItem() + " runs before each case") + " · " + limits + often);
         setupRows.setVisible(shown);
         rare.forEach(row -> row.setVisible(rarely));
     }
 
-    /** What Test would send, in one line: who, which flows, which values, and where it stops. */
-    private List<String> settingsInShort(String limits) {
+    /** What Test would send, in one line: who, which flows, which values, and where it stops; names no longer than {@code longest}, so “Change” stays in sight. */
+    private List<String> settingsInShort(String limits, int longest) {
         long used = scenario.functions().stream().filter(fn -> setup.functions().containsKey(fn.name())).count();
         String values = scenario.inputs().stream().map(input -> input.name() + " " + setup.inputs().getOrDefault(input.name(), input.value())).collect(Collectors.joining(", "));
-        return java.util.stream.Stream.of((setup.me().isBlank() ? "As captured" : me.getSelectedItem()) + (ScenarioPlanner.usesOther(scenario) ? ", other person " + other.getSelectedItem() : ""),
-                used + (used == 1 ? " function" : " functions"), ChooserPopup.clip(values, 60), setup.before().isBlank() ? "" : before.getSelectedItem() + " runs before each case", limits).filter(part -> !part.isBlank()).toList();
+        return java.util.stream.Stream.of((setup.me().isBlank() ? "As captured" : ChooserPopup.clip(String.valueOf(me.getSelectedItem()), longest)) + (ScenarioPlanner.usesOther(scenario) ? ", other person " + ChooserPopup.clip(String.valueOf(other.getSelectedItem()), longest) : ""),
+                used + (used == 1 ? " function" : " functions"), ChooserPopup.clip(values, 2 * longest), setup.before().isBlank() ? "" : ChooserPopup.clip(String.valueOf(before.getSelectedItem()), longest) + " runs before each case", limits).filter(part -> !part.isBlank()).toList();
     }
 
     private String flowOf(ScenarioSetup.Passed passed) { return project.function(passed.functionId()).flatMap(function -> flows.resolve(function.flowId())).map(flows::label).orElse("deleted"); }

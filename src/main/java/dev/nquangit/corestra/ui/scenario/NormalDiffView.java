@@ -59,7 +59,7 @@ final class NormalDiffView extends JPanel {
     private static String words(NormalRun found, ScenarioResult.Sent sent, ResponseDiff.Result diff) {
         int count = OwnerDiff.differences(diff);
         long ignored = diff.fields().stream().filter(each -> each.ignored() && each.change() != ResponseDiff.Change.SAME).count() + diff.headers().stream().filter(each -> each.ignored() && each.change() != ResponseDiff.Change.SAME).count();
-        return "Case " + found.row().number() + ", “" + found.row().label() + "”, step " + found.sent().step() + ": " + (count == 0 ? "the same answer" : count == 1 ? "1 difference" : count + " differences")
+        return "Case " + found.row().number() + ", “" + found.row().label() + "”, step " + found.sent().step() + (found.sent().who().equals(sent.who()) ? "" : ", sent there by " + found.sent().whom()) + ": " + (count == 0 ? "the same answer" : count == 1 ? "1 difference" : count + " differences")
                 + (ignored > 0 ? ". " + ignored + " more ignored, by the ignore rules of Manual Testing › Compare" : "")
                 + (diff.truncated() ? ". Only the first " + ResponseDiff.MAX_FIELDS + " fields are listed" : "")
                 + (cut(sent) || cut(found.sent()) ? ". An answer was too long to keep whole, so only its beginning is compared, as text" : "");

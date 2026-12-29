@@ -25,7 +25,9 @@ public record NormalRun(ScenarioResult row, ScenarioResult.Sent sent, String why
         if (sent.dropped()) return none("The text of this answer was not kept, to save memory. Run the case again to compare it.");
         if (sent.response().isBlank()) return none("There was no answer to compare.");
         if (sent.stepId().isBlank()) return none("This result is from an older version, which did not note the step. Run the case again to compare it.");
-        Predicate<ScenarioResult.Sent> same = each -> each.stepId().equals(sent.stepId()) && each.who().equals(sent.who());
+        Predicate<ScenarioResult.Sent> step = each -> each.stepId().equals(sent.stepId()), mine = step.and(each -> each.who().equals(sent.who()));
+        // A step that only this case sent as this person: with the answer the normal run's own person got.
+        Predicate<ScenarioResult.Sent> same = near.stream().flatMap(each -> each.sent().stream()).anyMatch(mine) ? mine : step;
         int nth = (int) row.sent().subList(0, Math.max(0, identity(row.sent(), sent))).stream().filter(same).count();
         NormalRun first = null;
         for (ScenarioResult each : near) {

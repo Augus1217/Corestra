@@ -953,6 +953,18 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     public void openCase(ManualFlowImporter.Result made, List<String> people, List<String> notes) {
         assertIdle(); if (!commitDisplayed(true)) return;
         List<String> said = new ArrayList<>(notes);
+        List<ManualLane> actors = actorsOf(people, said);
+        controller.addFlows(made.flows());
+        FlowDefinition flow = made.flows().getFirst();
+        if (!actors.isEmpty()) saveLanes(flow.id(), actors);
+        controller.setActiveFlow(flow);
+        status("Made “" + flow.name() + "”. Nothing was sent. Its values are in Variables.");
+        said.addAll(made.notices());
+        if (!said.isEmpty()) MessageDialogs.showMessageDialog(this, String.join("\n\n", said), "What is different in this flow", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    /** One actor per person; {@code said} gets a sentence for each one that cannot be here. */
+    List<ManualLane> actorsOf(List<String> people, List<String> said) {
         List<ManualLane> actors = new ArrayList<>();
         for (String id : people) {
             var profile = sessions.profiles().stream().filter(each -> each.id().equals(id)).findFirst().orElse(null);
@@ -962,13 +974,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         }
         try { ManualLane.validate(actors, sessions.bindings()); }
         catch (IllegalArgumentException conflict) { actors.subList(1, actors.size()).clear(); said.add("Only the first person is an actor here: " + conflict.getMessage()); }
-        controller.addFlows(made.flows());
-        FlowDefinition flow = made.flows().getFirst();
-        if (!actors.isEmpty()) saveLanes(flow.id(), actors);
-        controller.setActiveFlow(flow);
-        status("Made “" + flow.name() + "”. Nothing was sent. Its values are in Variables.");
-        said.addAll(made.notices());
-        if (!said.isEmpty()) MessageDialogs.showMessageDialog(this, String.join("\n\n", said), "What is different in this flow", JOptionPane.INFORMATION_MESSAGE);
+        return actors;
     }
 
     /**

@@ -248,6 +248,16 @@ class ManualTestingPanelTest {
             assertEquals(before.size()+1,manual.flows().size()); assertEquals(made.flows().getFirst().id(),manual.activeFlow().id());
             var actors=panel.lanes(manual.activeFlow().id());
             assertEquals(List.of("As captured"),actors.stream().map(l->l.name()).toList()); assertEquals(dev.nquangit.corestra.manual.ManualRunOptions.Mode.NONE,actors.getFirst().sessionMode());
+
+            for(var name:List.of("alice","bob"))sessionManager.saveProfile(new SessionProfile("s-"+name,name,false,false,null,"a-"+name,null,null,null,List.of(),List.of()));
+            panel.openCase(new dev.nquangit.corestra.manual.ManualFlowImporter().copy(validFlow("two"),List.of()),List.of("s-alice","s-bob"),List.of());
+            assertEquals(List.of("alice FIXED s-alice true","bob FIXED s-bob true"),panel.lanes(manual.activeFlow().id()).stream().map(l->l.name()+" "+l.sessionMode()+" "+l.sessionProfileId()+" "+l.stripIdentity()).toList());
+            var said=new java.util.ArrayList<String>();
+            assertEquals(List.of("bob"),panel.actorsOf(List.of("gone","s-bob"),said).stream().map(l->l.name()).toList());
+            assertTrue(said.getFirst().startsWith("The Session profile of one person was deleted"),said.toString());
+            sessionManager.bind("s-alice","s-bob"); said.clear();
+            assertEquals(1,panel.actorsOf(List.of("s-alice","s-bob"),said).size());
+            assertTrue(said.getFirst().startsWith("Only the first person is an actor here"),said.toString());
             assertEquals(0,sends.get());
         });
     }

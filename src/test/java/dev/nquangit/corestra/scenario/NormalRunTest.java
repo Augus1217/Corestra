@@ -21,6 +21,12 @@ class NormalRunTest {
         assertEquals(List.of("before", "paid", "paid", "after"), repeat.sent().stream().map(each -> NormalRun.of(repeat, each, all).sent().response()).toList());
     }
 
+    @Test void aStepSentAsTheOtherPersonIsComparedWithTheOneOfMine() {
+        var normal = row(1, "Normal run", "", sent("read", "me", "mine"), sent("pay", "me", "paid"));
+        var other = row(2, "1 read as other person", "OTHER_PERSON:read", sent("read", "other", "theirs"), sent("pay", "me", "paid"));
+        assertEquals("mine", NormalRun.of(other, other.sent().getFirst(), List.of(normal, other)).sent().response());
+    }
+
     @Test void everyCaseIsComparedWithTheNormalRunOfItsOwnValuesAndTheOneBeforeIt() {
         var one = row(1, "n = 1, Normal run", "", sent("pay", "me", "one"));
         var ten = row(3, "n = 10, Normal run", "", sent("pay", "me", "ten"));
