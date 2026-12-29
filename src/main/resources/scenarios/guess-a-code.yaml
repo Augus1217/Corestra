@@ -6,7 +6,7 @@ about: Send one wrong code (an OTP, a coupon, a password) again and again. Every
 functions:
   - name: guess
     params: [code]
-    about: The flow that sends the code. If it refuses a wrong one with 401, first say under Project > Answer rules that this means refused.
+    about: The flow that sends the code. If it answers a wrong one with 200 or 401, first say under Project > Answer rules that this means refused.
 inputs:
   - name: code
     value: '000000'

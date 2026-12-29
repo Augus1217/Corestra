@@ -121,16 +121,19 @@ Bình thường `{{create_order.id}}` là kết quả của lần gọi `create_
 
 - Trong **Repeat**, tên giữ kết quả của vòng cuối. Trong **At the same time**: của lệnh được chấp nhận sau cùng. Trong **Every order**: của lần dùng gần nhất trước bước đó. Dòng dưới ô **Name** nói rõ điều này.
 - Đổi tên thì mọi chỗ đang đọc nó đổi theo. Tên trùng với function, input, giá trị đang thử hoặc lệnh gọi khác thì không được lưu.
+- Tên gồm chữ cái a-z, số, `-`, `_`, không bắt đầu bằng số. Không dùng được: `normal`, `auth`, `credentials`, `data`, `profile`, `request`, `response`, `runtime`, `session`, `totp`.
 
 ### Giá trị được tính
 
-`{{balance.value}} + 1` được tính rồi mới gửi. Dùng được ở giá trị của lệnh gọi, danh sách **For each value**, input, số lần lặp và giới hạn.
+`{{balance.value}} + 1` được tính rồi mới gửi. Dùng được ở giá trị của lệnh gọi, danh sách **For each value**, input, số lần lặp và giới hạn. `balance` phải được gọi trước đó trong cùng case.
 
-- Cả ô phải là phép tính: số, `{{…}}`, `+ - * /`, ngoặc đơn, `round(phép tính, số chữ số)`. Cần ít nhất một `{{…}}` và ít nhất một dấu có khoảng trắng ở **hai bên**. Vì vậy `{{a}}-{{b}}`, ngày tháng, số điện thoại vẫn là chữ. Trong ngoặc kép (ở danh sách **For each value**) cũng là chữ: đó là cách gửi nguyên văn một câu như `{{ho}} - {{ten}}`.
-- `+ - *` chính xác tuyệt đối; `/` làm tròn tới 10 chữ số sau dấu chấm. Số thập phân viết bằng dấu chấm.
+Danh sách **For each value** được đọc trước khi gửi bất cứ gì, nên chỉ dùng được input và giá trị của danh sách bên ngoài, không dùng được kết quả của một lệnh gọi. Muốn thử "hơn số dư 1 đồng" thì ghi `{{balance.value}} + 1` thẳng vào giá trị của lệnh gọi.
+
+- Cả ô phải là phép tính: số, `{{…}}`, `+ - * /`, ngoặc đơn, `round(phép tính, số chữ số)`. Cần ít nhất một `{{…}}` và ít nhất một dấu có khoảng trắng ở **hai bên**. Vì vậy `{{a}}-{{b}}`, ngày tháng, số điện thoại vẫn là chữ. Trong ngoặc kép ở danh sách **For each value** cũng là chữ. Đó là cách gửi nguyên văn một câu như `{{ho}} - {{ten}}`: tạo danh sách một giá trị `"{{ho}} - {{ten}}"` rồi dùng giá trị đó trong lệnh gọi.
+- `+ - *` chính xác tuyệt đối; kết quả của phép tính có `/` được làm tròn tới 10 chữ số sau dấu chấm. Số thập phân viết bằng dấu chấm.
 - Giá trị không chắc chắn là một con số (`1,234`, `950.000` không có đơn vị, `007`, chữ, rỗng), hoặc chia cho 0: Corestra không đoán. Request không được gửi, case là **No verdict** và lý do nêu tên giá trị đó. Nếu giá trị ấy là input thì bài test báo trước khi chạy.
 - Kết quả ghi số đã gửi và cách tính: `amount = 101, calculated as {{balance.value}} + 1 (100 + 1)`.
-- Ô trông như phép tính nhưng không được tính (`{{amount}}*2`) có dòng nhắc màu cam: nó được gửi đúng như chữ đó. Hai đầu của một khoảng `1..10` không tính được: hãy tạo một input chứa phép tính.
+- Ô trông như phép tính nhưng không được tính (`{{amount}}*2`) có dòng nhắc màu cam: nó được gửi đúng như chữ đó. Nếu server từ chối một chữ rõ ràng định là phép tính (`{{a}}+1`, `{{a}} + 0,01`) thì case là **No verdict**, vì có thể server chỉ chê chữ đó. Hai đầu của một khoảng `1..10` không tính được: hãy tạo một input chứa phép tính.
 
 ### Phải bị chặn sau mấy lần thử
 
@@ -140,12 +143,16 @@ Bình thường `{{create_order.id}}` là kết quả của lần gọi `create_
 | --- | --- |
 | Bị chặn sau nhiều nhất N lần bị từ chối | **OK**, nêu lần thử thứ mấy |
 | Hơn N lần bị từ chối mà không bị chặn, chặn muộn hơn, hoặc chặn rồi lại nhận tiếp | **Check**: server có thể chặn mà không nói. Thử xem mã đúng còn dùng được không |
-| Bị chặn ngay lần đầu, không đủ số lần thử, mất session, câu trả lời không rõ (ví dụ 503) | **No verdict** kèm lý do |
+| Bị chặn ngay lần đầu, không đủ số lần thử, mất session, câu trả lời không rõ (ví dụ 503), kể cả sau khi đã bị chặn | **No verdict** kèm lý do |
 | Một lần thử được chấp nhận | Do **Accepted** của lệnh gọi đó đánh giá. Đếm lại từ đầu |
 
 - Phải lặp nhiều hơn N lần. **For each value** không tính: mỗi giá trị là một case, chỉ có một lần thử. Không dùng được với **At the same time**, **Every order**, **Change the flow**.
 - Sau khi đã bị chặn, việc các lệnh gọi *khác* bị từ chối không chứng minh gì nữa, vì có thể vẫn là lệnh chặn đó: **No verdict**, cho tới khi lệnh đó được chấp nhận lại. Vì vậy nên để riêng một scenario.
 - Nếu server trả 401 cho mã sai, hãy tạo Answer rule nói 401 đó là từ chối; nếu không Corestra hiểu là mất session và đăng nhập lại.
+- Nếu server trả 200 cho mã sai (lỗi chỉ nằm trong body), cũng cần Answer rule trước; nếu không mọi lần thử đều tính là được chấp nhận.
+- Chỉ request quyết định của lệnh gọi mới tính là bị chặn. Một bước khác trả 429 (ví dụ bước gửi lại SMS) được ghi chú, không tính là lệnh chặn.
+- Đăng nhập lại giữa chừng thì đếm lại từ đầu. Nếu cộng cả các lần trước đó mà vượt N thì là **No verdict**: server có thể đếm theo tài khoản.
+- Câu trả lời 2xx chứa chữ ở **Or it contains** (ví dụ `"locked": false`) không tính là bị chặn: case là **No verdict** cho tới khi bạn nói nó nghĩa là gì.
 - Giới hạn số SMS là chuyện khác: request được *chấp nhận* cho tới giới hạn, nên dùng **At most…**.
 
 ### Bộ giá trị
@@ -198,12 +205,13 @@ Bộ lọc: **All | Findings | Changed | Allowed**. **Findings** là mọi case 
 - Case đó mà tìm ra điều khác (điều kiện khác bị phá, số tiền thay đổi khác đi, người kia đọc được thêm trường) thì vẫn được báo như cũ, kèm câu "You allowed …".
 - **No verdict** không cho phép được. Nếu bỏ phát hiện đi mà case vẫn thiếu bằng chứng thì nó thành **No verdict**, không thành OK.
 - Số case được cho phép luôn hiện cạnh ngày chạy và có trong báo cáo. **No longer allowed** bỏ cho phép.
+- Đổi giá trị của một input thì phát hiện được coi là khác: cho phép với số tiền 1 không có nghĩa là cho phép với 1.000.000.
 - Việc cho phép chỉ lưu trong bài test này, không ghi vào file scenario. Với **For each value**, một lần cho phép áp dụng cho mọi giá trị có cùng phát hiện.
 - Kết quả của phiên bản cũ phải chạy lại trước khi cho phép.
 
 **Chọn nhiều case** bằng Ctrl, Shift hoặc Ctrl+A rồi chuột phải: chạy lại các case đã chọn (một lần chạy, theo thứ tự của Plan, có **Normal run** để so sánh), cho phép, chép. Lệnh nào chỉ làm được với từng case thì menu ghi rõ.
 
-**Vs normal run** (cạnh **Request** và **Response**) so câu trả lời của bước đang chọn với chính bước đó ở lần chạy bình thường có cùng giá trị. Các trường luôn thay đổi được bỏ qua theo ignore rules của **Manual Testing › Compare**. Nếu không có gì để so (ví dụ mở lại project: chỉ request của case không OK được lưu), tab nói lý do; hãy chạy lại case.
+**Vs normal run** (cạnh **Request** và **Response**) so câu trả lời của bước đang chọn với chính bước đó ở lần chạy bình thường có cùng giá trị. Các trường luôn thay đổi được bỏ qua theo ignore rules của **Manual Testing › Compare** và danh sách **Project › Ignored fields**. Câu trả lời dài chỉ được so 2.000 trường đầu, và tab nói rõ điều đó. Nếu không có gì để so (ví dụ mở lại project: chỉ request của case không OK được lưu), tab nói lý do; hãy chạy lại case.
 
 **Open in Manual Testing…** tạo một flow mới gồm các bước đúng như case đã gửi: bước bị bỏ vẫn còn nhưng đang tắt, bước lặp có hai lần, thứ tự đã đổi. Giá trị của case nằm trong **Variables**, mỗi người là một actor, các rule extract/inject và If/Then được giữ. Không có gì được gửi và không flow nào bị ghi đè. Một cửa sổ nói những gì flow này không làm giống case, ví dụ gửi cùng lúc hoặc function **Reset**. Flow được tạo từ kịch bản và cài đặt hiện tại; nếu chúng đã đổi sau lần chạy thì cửa sổ đó cũng nói.
 
