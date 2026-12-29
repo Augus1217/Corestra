@@ -200,7 +200,7 @@ final class ScenarioForms {
                         value -> replace(path, Scenario.Block.repeat(value, block(path).blocks()).withTogether(block(path).together()).withPrepareOnce(block(path).prepareOnce()), "repeat", true)));
                 SegmentedControl<Boolean> together = new SegmentedControl<Boolean>()
                         .addSegment(false, "One after another", "The next round starts when the last one ended")
-                        .addSegment(true, "At the same time", "All requests leave together as one batch (one packet over HTTP/2), to find limits that are checked too late. Needs exactly one function call inside.");
+                        .addSegment(true, "At the same time", "All requests leave together as one batch (as close together as Burp can send them), to find limits that are checked too late. Needs exactly one function call inside.");
                 together.setSelected(block.together());
                 together.addChangeListener(value -> replace(path, block(path).withTogether(value), "together", false));
                 form.add("How", together);
@@ -257,7 +257,7 @@ final class ScenarioForms {
             Scenario.Fn fn = scenario.get().function(next);
             Map<String, String> args = new LinkedHashMap<>();
             if (fn != null) fn.params().forEach(param -> args.put(param, block(path).with().getOrDefault(param, "")));
-            replace(path, Scenario.Block.call(next, block(path).as(), args).withAllow(block(path).allow()), "call.function", false);
+            replace(path, Scenario.Block.call(next, block(path).as(), args).withAllow(block(path).allow()).withEndRefused(block(path).endRefused()), "call.function", false);
         }));
         SegmentedControl<Scenario.Who> who = who(block.as());
         who.addChangeListener(value -> replace(path, block(path).withAs(value), "call.person", false));
@@ -268,6 +268,7 @@ final class ScenarioForms {
             JComboBox<String> value = commit(expression(block.with().getOrDefault(param, ""), ScenarioScope.names(scenario.get(), path)),
                     next -> replace(path, block(path).withArgs(with(block(path).with(), param, next)), "call." + param, true));
             form.add(param, value);
+            sumHint(form, value);
         }
     }
 
@@ -283,8 +284,29 @@ final class ScenarioForms {
         choice.setSelected(now);
         choice.addChangeListener(value -> replace(path, block(path).withAllow(switch (value) { case ANY -> null; case NONE -> "0"; case SOME -> "1"; }), "call.allow", false));
         form.add("Accepted", choice);
+        if (now != Allowed.ANY || block.endRefused()) {
+            SwitchBox ended = new SwitchBox("An ended session counts as refused", block.endRefused());
+            ended.setToolTipText(Tooltips.text("For a logout or a changed password: the old session has to stop working. Corestra then does not sign in again at this call. The session must have worked earlier in the case."));
+            ended.addActionListener(event -> replace(path, block(path).withEndRefused(ended.isSelected()), "call.ended", false));
+            form.add("", ended);
+        }
         if (now != Allowed.SOME) return;
         form.add("Times", commit(expression(block.allow(), ScenarioScope.names(scenario.get(), path)), next -> replace(path, block(path).withAllow(next.strip()), "call.allow.times", true)));
+    }
+
+    /** Says under the field that {@code {{amount}} + 1} is not calculated. */
+    private static void sumHint(Form form, JComboBox<String> value) {
+        WrappedText hint = new WrappedText("", 300);
+        hint.setForeground(UiPalette.Tone.WARN.foreground());
+        Runnable show = () -> {
+            String now = value.getEditor().getEditorComponent() instanceof JTextField field ? field.getText() : String.valueOf(value.getSelectedItem());
+            String says = dev.nquangit.corestra.scenario.ScenarioPlanner.sum(now);
+            hint.setText(says);
+            hint.setVisible(!says.isEmpty());
+        };
+        if (value.getEditor().getEditorComponent() instanceof JTextField field) field.getDocument().addDocumentListener(new Documents(show));
+        form.add("", hint);
+        show.run();
     }
 
     private static JLabel hint(String text) {
@@ -305,6 +327,7 @@ final class ScenarioForms {
             JComboBox<String> value = commit(expression(block.with().getOrDefault(param, ""), ScenarioScope.names(scenario.get(), path)),
                     next -> replace(path, block(path).withArgs(with(block(path).with(), param, next)), "mutate." + param, true));
             form.add(param, value);
+            sumHint(form, value);
         }
         ChipField changes = ChipField.toggle(CHANGES.stream().map(ScenarioForms::change).toList());
         changes.setValues(block.changes().stream().map(ScenarioForms::change).toList());

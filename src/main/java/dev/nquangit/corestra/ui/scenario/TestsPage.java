@@ -739,7 +739,7 @@ final class TestsPage extends JPanel {
         limits.add(together(decidingLabel, maxDeciding, new JLabel("times (blank = as planned),")));
         limits.add(together(new JLabel("and wait"), waitMillis, new JLabel("ms before values are read again")));
         decidingLabel.setLabelFor(maxDeciding);
-        maxDeciding.setToolTipText(Tooltips.text("The step that decides is the last one that changes something, for example the payment. The run stops before it would be sent once more than this."));
+        maxDeciding.setToolTipText(Tooltips.text("The step that decides is the last one that changes something, for example the payment, or the one chosen in the function. The run stops before it would be sent once more than this."));
         for (JTextField field : limitFields()) takesOver(field, this::limitsChanged);
         JPanel reset = ScenariosPanel.wrap();
         reset.add(before);
@@ -928,13 +928,13 @@ final class TestsPage extends JPanel {
             ProjectFunction before = project.function(function.id()).orElse(null);
             if (before == null) { storeAndBind(required, function); return; }
             List<String> others = tests().stream().filter(each -> !each.id().equals(test.id()) && uses(each, function.id())).map(this::nameOf).toList();
-            boolean same = before.flowId().equals(function.flowId()) && function.params().entrySet().containsAll(before.params().entrySet()) && function.returns().entrySet().containsAll(before.returns().entrySet());
+            boolean same = before.flowId().equals(function.flowId()) && before.decides().equals(function.decides()) && function.params().entrySet().containsAll(before.params().entrySet()) && function.returns().entrySet().containsAll(before.returns().entrySet());
             if (others.isEmpty() || same) { storeAndBind(required, function); return; }
             String all = others.size() == 1 ? "Both tests" : "All " + (others.size() + 1) + " tests";
-            int answer = MessageDialogs.showOptionDialog(this, "“" + function.name() + "” is also used by " + String.join(", ", others) + ".\nWhich tests should use the new places?", "Where its values go",
+            int answer = MessageDialogs.showOptionDialog(this, "“" + function.name() + "” is also used by " + String.join(", ", others) + ".\nWhich tests should use the change?", "Function used by other tests",
                     javax.swing.JOptionPane.DEFAULT_OPTION, javax.swing.JOptionPane.QUESTION_MESSAGE, null, new Object[]{"Only this test", all, "Cancel"}, "Only this test");
             if (answer == 0) storeAndBind(required, new ProjectFunction(UUID.randomUUID().toString(), dev.nquangit.corestra.util.Duplicates.copyName(function.name(), project.functions().stream().map(ProjectFunction::name).toList()),
-                    function.flowId(), function.params(), function.returns()));
+                    function.flowId(), function.params(), function.returns(), function.decides()));
             else if (answer == 1) storeAndBind(required, function);
         });
     }
@@ -1335,7 +1335,7 @@ final class TestsPage extends JPanel {
         if (!running && ready && (estimate.requests() > setup.maxRequests() || overDeciding())) status.setIcon(new ScenariosPanel.ToneDot(UiPalette.Tone.WARN));
         status.setText(text);
         status.setToolTipText(Tooltips.text(!estimate.problems().isEmpty() ? String.join("\n", estimate.problems()) : estimate.deciding().isEmpty() || running ? text
-                : text + "\nAfter a sign-in in the middle, the request that found the session ended is sent once more"
+                : text + "\nAfter a sign-in in the middle, the request that found the session ended is sent once more" + (estimate.cases() > 1 ? "\nIncludes one more run in the end, which shows whether something was used up; it is left out when a later case went through" : "")
                 + (estimate.again().isEmpty() ? "" : "\n“Or more”: an If/Then rule can send it again, or an answer says how often to repeat")));
     }
 

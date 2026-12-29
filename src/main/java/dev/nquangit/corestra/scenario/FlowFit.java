@@ -185,7 +185,7 @@ public final class FlowFit {
         Map<String, ProjectFunction.Slot> params = new LinkedHashMap<>(base.params()), returns = new LinkedHashMap<>(base.returns());
         add(params, fn.params(), () -> FunctionSlots.params(flow, planner.manual(flow.id())));
         add(returns, fn.returns(), () -> FunctionSlots.returns(flow));
-        ProjectFunction function = new ProjectFunction(base.id(), base.name(), base.flowId(), params, returns);
+        ProjectFunction function = new ProjectFunction(base.id(), base.name(), base.flowId(), params, returns, base.decides());
         if (!known.contains(function)) made.add(function);
         return function;
     }

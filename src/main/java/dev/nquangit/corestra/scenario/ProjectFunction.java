@@ -8,9 +8,14 @@ import java.util.Map;
  *
  * @param params  parameter name → where its value goes in the flow
  * @param returns result name → where it is read
+ * @param decides id of the step whose answer says whether a call was accepted; blank = the last step that changes something
  */
-public record ProjectFunction(String id, String name, String flowId, Map<String, Slot> params, Map<String, Slot> returns) {
+public record ProjectFunction(String id, String name, String flowId, Map<String, Slot> params, Map<String, Slot> returns,
+                              @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY) String decides) {
+    public ProjectFunction(String id, String name, String flowId, Map<String, Slot> params, Map<String, Slot> returns) { this(id, name, flowId, params, returns, ""); }
+    public ProjectFunction withDecides(String stepId) { return new ProjectFunction(id, name, flowId, params, returns, stepId); }
     public ProjectFunction {
+        decides = decides == null ? "" : decides;
         params = params == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(params));
         returns = returns == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(returns));
     }

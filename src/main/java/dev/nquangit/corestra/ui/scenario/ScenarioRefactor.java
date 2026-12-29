@@ -36,7 +36,7 @@ final class ScenarioRefactor {
                 name(block.call(), oldName, newName), name(block.mutate(), oldName, newName),
                 text(block.repeat(), oldName, newName), block.vary(), text(block.values(), oldName, newName), block.as(),
                 texts(block.with(), oldName, newName), block.changes(), blocks(block.blocks(), oldName, newName),
-                block.together(), text(block.orders(), oldName, newName), text(block.allow(), oldName, newName), block.prepareOnce())).toList();
+                block.together(), text(block.orders(), oldName, newName), text(block.allow(), oldName, newName), block.prepareOnce(), block.endRefused())).toList();
     }
 
     private static List<Scenario.Rule> rules(List<Scenario.Rule> rules, String oldName, String newName) {

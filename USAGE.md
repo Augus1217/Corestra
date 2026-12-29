@@ -433,7 +433,7 @@ A refusal without a session cookie, or with a CSRF token this person never recei
 
 **Files and sharing.** Scenarios are `.yaml` files in `Corestra/scenarios` in your home folder; a sub-folder is a group. **Scenario folder…** picks another folder, such as a shared Git repository; **Export file…** and **Import file…** move one scenario. Tests, functions and answer rules belong to the Burp project and travel with project export. The last run of each test is stored in the project, with request text only for cases that are not OK, and is not exported.
 
-Limits: 5,000 cases, 30 calls at the same time, 256 KB per file. A burst leaves as one packet on HTTP/2 only. OK means that the cases that ran showed no problem, not that there is none. See [Scenarios](guides/SCENARIOS.md).
+Limits: 5,000 cases, 30 calls at the same time, 256 KB per file. A burst is sent as close together as Burp can: it holds back the end of every request and releases them together, usually about a millisecond apart. No tool can promise the very same moment. OK means that the cases that ran showed no problem, not that there is none. See [Scenarios](guides/SCENARIOS.md).
 
 ### Answer rules (servers that answer 200 to everything)
 

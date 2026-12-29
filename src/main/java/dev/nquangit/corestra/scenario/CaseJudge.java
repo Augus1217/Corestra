@@ -107,6 +107,7 @@ final class CaseJudge {
             allRefused &= call.decision().is(REFUSED);
             unclear |= !call.decision().is(ACCEPTED) && !call.decision().is(REFUSED);
             if (call.mutation() == null) said(call); else changed(call);
+            if (call.decision().is(REFUSED) && state.afterSignIn.contains(call.at())) unknown.add(call.label() + " was refused with " + call.decision().shown() + " after a sign-in in the middle of this case; the new session has not done what the old one did before, and that may be why. Run this case again on its own");
         }
         for (int i = 0; i < run.scenario.rules().size(); i++) {
             Scenario.Rule rule = run.scenario.rules().get(i);
@@ -118,6 +119,28 @@ final class CaseJudge {
         change(through);
         atOnce();
     }
+
+    /** What an accepted request proves; only a hint when another step may be the one that decides, and nothing about a session that was replaced meanwhile. */
+    private void proved(Call call, String text) {
+        String doubt = doubt(state, call);
+        if (doubt == null) proofs.add(text);
+        else if (state.afterSignIn.contains(call.at())) unknown.add(text + doubt);
+        else checks.add(text + doubt);
+    }
+
+    /** Why the answer to a call may not be what it looks like, or null. */
+    private static String doubt(CaseState state, Call call) {
+        if (state.afterSignIn.contains(call.at())) return ". But that was after a sign-in in the middle of this case" + SIGNED_IN;
+        if (call.decides().chosen()) return null;
+        for (StepSent each : call.sent()) {
+            if (each == call.at()) break;
+            FlowStep step = call.steps().stream().filter(one -> one.id().equals(base(each.record().stepId()))).findFirst().orElse(null);
+            if (step != null && ScenarioPlanner.changesState(step) && !base(call.at().record().stepId()).equals(step.id()) && effective(state.run, each).is(REFUSED))
+                return ". But before it, " + each.label() + " was refused with " + effective(state.run, each).shown() + ": if that is the request that counts, choose it as the “Step that decides” of the function";
+        }
+        return null;
+    }
+    private static final String SIGNED_IN = ". If the end of the session is what you test, turn on “An ended session counts as refused” at that call; if not, run this case again on its own";
 
     /** What an ordinary call says; the calls of one burst are counted together. */
     private void said(Call call) {
@@ -158,7 +181,7 @@ final class CaseJudge {
         else if (call.copy() != null && !effective(run, call.copy()).is(ACCEPTED)) {
             Answer copy = effective(run, call.copy());
             if (copy.is(REFUSED)) held.add("The second " + call.copy().label().replaceFirst("^\\d+ ", "") + " was refused with " + copy.shown());
-            else unclear(new Call(call.name(), call.who(), call.steps(), call.sent(), call.mutation(), call.copy(), copy, null, null, false, 0, null, Map.of()));
+            else unclear(new Call(call.name(), call.who(), call.steps(), call.sent(), call.mutation(), call.copy(), copy, null, null, false, 0, null, Map.of(), call.decides()));
         } else if (call.copy() == null && call.repeats() && state.problems.isEmpty()) unknown.add("The second request was not sent");
     }
 
@@ -280,7 +303,7 @@ final class CaseJudge {
             if (most < 0) { unknown.add("How many calls of " + each.block().call() + " may be accepted is not a whole number"); continue; }
             List<Call> calls = state.calls.stream().filter(call -> call.block() == each.block()).toList(), accepted = calls.stream().filter(call -> call.decision().is(ACCEPTED)).toList();
             if (most == 0) {
-                if (!accepted.isEmpty()) proofs.add(acceptedAnyway(accepted.getFirst()));
+                if (!accepted.isEmpty()) { Call shown = accepted.stream().filter(call -> doubt(state, call) == null).findFirst().orElse(accepted.getFirst()); proved(shown, acceptedAnyway(shown)); }
                 continue;
             }
             String count = accepted.size() + " of " + calls.size() + (calls.size() == 1 ? " call of " : " calls of ") + each.block().call() + (accepted.size() == 1 ? " was" : " were") + " accepted, at most " + most + " may be";
@@ -300,7 +323,7 @@ final class CaseJudge {
     private boolean refusedAsItMust(Call call) { return call.decision().is(REFUSED) && mustRefuse(state, call); }
 
     /** What a case that was cut short has proved already, or null: a call that must be refused was accepted. */
-    static String alreadyProved(CaseState state) { return state.calls.stream().filter(call -> call.decision().is(ACCEPTED) && mustRefuse(state, call)).findFirst().map(CaseJudge::acceptedAnyway).orElse(null); }
+    static String alreadyProved(CaseState state) { return state.calls.stream().filter(call -> call.decision().is(ACCEPTED) && mustRefuse(state, call) && doubt(state, call) == null).findFirst().map(CaseJudge::acceptedAnyway).orElse(null); }
 
     /** Different ids are different objects; one id again is what a safe reply to a repeated request looks like. */
     private static String ids(List<Call> calls) {
@@ -350,6 +373,7 @@ final class CaseJudge {
             return;
         }
         if (!moved && state.cutShort != null) { checks.add(finding + ". It was not watched to the end (" + state.cutShort + "), so its change may still come: run this case again"); return; }
+        if (state.afterSignIn.stream().anyMatch(each -> each.answer().is(ACCEPTED))) { checks.add(finding + ". But I signed in again in the middle of this case" + SIGNED_IN); return; }
         proofs.add(finding);
         state.notes.add("Seen once. If someone else uses these accounts, run this case again before you report it");
     }
@@ -382,7 +406,7 @@ final class CaseJudge {
     private void otherAccepted(Call call) {
         var mine = run.normalSteps.get(base(call.at().record().stepId()));
         String text = "other got " + call.decision().shown() + " on " + call.label() + "; " + comparedWithMine(mine == null ? null : mine.response(), call.at().record().receivedResponse());
-        if (mustBeRefused()) proofs.add(text + ". You said this must be refused"); else checks.add(text);
+        if (mustBeRefused()) proved(call, text + ". You said this must be refused"); else checks.add(text);
     }
 
     /**
@@ -398,7 +422,7 @@ final class CaseJudge {
         if (state.cut && (at < 0 || atEnd)) unknown.add("The last call was not made, so nothing shows whether I would be refused there");
         if (at < 0 || state.cut && atEnd) return;
         String said = mine.get(at).label() + " answered " + mine.get(at).decision().shown();
-        if (atEnd) proofs.add("I was not refused: " + said);
+        if (atEnd) proved(mine.get(at), "I was not refused: " + said);
         else checks.add("The last call was " + (last.decision().is(REFUSED) ? "refused" : "not accepted") + ", but the same call was accepted before: " + said + ". If no such call may be accepted, this breaks the rule");
     }
 
@@ -409,7 +433,7 @@ final class CaseJudge {
         Call call = state.calls.stream().filter(each -> each.mutation() != null).findFirst().orElse(null);
         if (call == null) {
             boolean other = run.scenario.rules().stream().anyMatch(rule -> rule.refuse() == Scenario.Who.OTHER) && state.calls.stream().anyMatch(each -> each.who() == Scenario.Who.OTHER);
-            if (through && !other && mustBeRefused()) proofs.add("It was accepted, and you said this must be refused");
+            if (through && !other && mustBeRefused()) proved(state.calls.stream().filter(each -> each.decision().is(ACCEPTED)).min(java.util.Comparator.comparing(each -> doubt(state, each) != null)).orElseThrow(), "It was accepted, and you said this must be refused");
             return;
         }
         Mutation mutation = call.mutation();
@@ -435,7 +459,7 @@ final class CaseJudge {
             case REPEAT, AGAIN_LATER -> firstNotAccepted(call) || call.copy() == null || !effective(run, call.copy()).is(ACCEPTED) ? null : step.name() + " was accepted twice";
         };
         if (text == null) return;
-        if (mustBeRefused()) { proofs.add(text + ". You said this must be refused"); return; }
+        if (mustBeRefused()) { if (call.at() == null) proofs.add(text + ". You said this must be refused"); else proved(call, text + ". You said this must be refused"); return; }
         boolean harmless = switch (mutation.change()) {
             case SKIP -> !ScenarioPlanner.changesState(step) && mutation.lost().isEmpty(); // a server that takes the request without its value never looks at it
             case SWAP -> !mutation.bothChange();

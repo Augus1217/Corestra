@@ -137,11 +137,16 @@ final class ResultsView extends JPanel {
 
     void add(List<ScenarioResult> rows) {
         if (rows.isEmpty()) return;
-        all.addAll(rows);
+        boolean again = false; // a case that was judged once more replaces its row
+        for (ScenarioResult row : rows) {
+            int at = -1;
+            for (int i = all.size() - 1; i >= 0 && at < 0; i--) if (all.get(i).number() == row.number()) at = i;
+            if (at < 0) all.add(row); else { all.set(at, row); again |= Objects.equals(selectedNumber, row.number()); }
+        }
         Integer previous = selectedNumber;
         selectedNumber = ResultOrder.selection(all, selectedNumber, userPicked);
         refreshRows(false);
-        if (!Objects.equals(previous, selectedNumber)) showDetail();
+        if (again || !Objects.equals(previous, selectedNumber)) showDetail();
     }
 
     ScenarioRunner.Summary summary() { return summary; }

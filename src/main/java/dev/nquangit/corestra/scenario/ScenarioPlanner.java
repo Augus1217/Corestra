@@ -171,20 +171,22 @@ public final class ScenarioPlanner {
         }
         long each = mutationCases > 0 ? mutationCases + 1 : Math.max(1, orderCases); // a normal run for every value
         long cases = saturatingMultiply(combinations, each);
-        ToLongFunction<String> steps = function -> enabledSteps(function, setup), prepared = function -> { List<FlowStep> own = steps(function, setup); FlowStep decider = decider(own); return Math.max(0, decider == null ? own.size() - 1 : own.indexOf(decider)); };
+        ToLongFunction<String> steps = function -> enabledSteps(function, setup), prepared = function -> { List<FlowStep> own = steps(function, setup); FlowStep decider = decider(function, setup); return Math.max(0, decider == null ? own.size() - 1 : own.indexOf(decider)); };
+        long confirms = mutationCases > 0 ? combinations : cases > 1 ? 1 : 0, runs = cases + confirms; // one case once more in the end, when refusals are left to be checked
         long requests = overValues(scenario, inputs, combinations, values -> sent(scenario, setup, values, steps, prepared, cell -> mutationDelta(cell, mutation(scenario).mutate(), setup)))
                 + saturatingMultiply(cases, valueReads(scenario, steps));
         Map<String, Long> deciding = new LinkedHashMap<>(); Set<String> again = new LinkedHashSet<>(), counted = new HashSet<>();
         ProjectFunction reset = setup.before().isBlank() ? null : functions.apply(setup.before()).orElse(null);
         List<FlowStep> resetSteps = reset == null ? List.of() : flows.apply(reset.flowId()).map(FlowDefinition::steps).orElse(List.of());
         for (String function : flatten(scenario.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull).distinct().toList()) {
-            List<FlowStep> own = steps(function, setup); FlowStep decider = decider(own);
+            List<FlowStep> own = steps(function, setup); FlowStep decider = decider(function, setup);
             if (decider == null) continue;
             long times = overValues(scenario, inputs, combinations, values -> sent(scenario, setup, values, name -> name.equals(function) ? 1 : 0, name -> 0,
                     cell -> function.equals(mutation(scenario).mutate()) ? more(cell, own, decider) : NOTHING_MORE));
+            times += mutationCases > 0 ? overValues(scenario, inputs, combinations, values -> countCalls(scenario.run(), values, name -> name.equals(function) ? 1 : 0, name -> 0)) : confirms * Math.ceilDiv(times, cases);
             if (counted.add(decider.id())) { // the same step also counts where it reads a value or puts things back
-                times += saturatingMultiply(cases + 1, resetSteps.stream().filter(step -> step.enabled() && step.id().equals(decider.id())).count());
-                times += saturatingMultiply(cases, valueReads(scenario, name -> steps(name, setup).stream().filter(step -> step.id().equals(decider.id())).count()));
+                times += saturatingMultiply(runs + 1, resetSteps.stream().filter(step -> step.enabled() && step.id().equals(decider.id())).count());
+                times += saturatingMultiply(runs, valueReads(scenario, name -> steps(name, setup).stream().filter(step -> step.id().equals(decider.id())).count()));
             }
             deciding.merge(decider.name(), times, Long::sum);
             String repeats = sendsAgain(own, decider);
@@ -220,6 +222,7 @@ public final class ScenarioPlanner {
             for (String result : fn.returns()) if (!project.returns().containsKey(passed.name(result)))
                 out.add("Choose where " + result + " is read (" + fn.name() + ")");
             Set<String> on = flow.steps().stream().filter(FlowStep::enabled).map(FlowStep::id).collect(java.util.stream.Collectors.toSet());
+            if (!project.decides().isEmpty() && !on.contains(project.decides())) out.add(fn.name() + ": its “Step that decides” is no longer sent; choose another in the function");
             List<String> unfilled = unfilled(flow, fn.params().stream().map(param -> project.params().get(passed.name(param))));
             if (!unfilled.isEmpty()) out.add(fn.name() + ": " + unfilled(unfilled));
             fn.params().forEach(param -> slotProblem(fn, param, project.params().get(passed.name(param)), on, out));
@@ -257,8 +260,13 @@ public final class ScenarioPlanner {
         return project == null ? List.of() : flows.apply(project.flowId()).map(flow -> FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of());
     }
 
-    /** The last step that changes something; null when all only read. */
-    static FlowStep decider(List<FlowStep> steps) { return steps.stream().filter(ScenarioPlanner::changesState).reduce((first, second) -> second).orElse(null); }
+    /** The step whose answer counts: the one chosen for the function, else the last step that changes something; null when all only read. */
+    FlowStep decider(String function, ScenarioSetup setup) {
+        List<FlowStep> steps = steps(function, setup); ScenarioSetup.Passed passed = setup.functions().get(function);
+        String chosen = passed == null ? "" : functions.apply(passed.functionId()).map(ProjectFunction::decides).orElse("");
+        return steps.stream().filter(step -> step.id().equals(chosen)).findFirst().orElseGet(() -> decider(steps));
+    }
+    public static FlowStep decider(List<FlowStep> steps) { return steps.stream().filter(ScenarioPlanner::changesState).reduce((first, second) -> second).orElse(null); }
 
     /** The step whose If/Then rule may send {@code decider} once more; null = none. */
     private static String sendsAgain(List<FlowStep> steps, FlowStep decider) {
@@ -534,6 +542,7 @@ public final class ScenarioPlanner {
                     for (String arg : fn.params()) if (!block.with().containsKey(arg)) out.add(block.function() + ": add argument " + arg);
                     block.with().values().forEach(value -> templates(value, supplied, out));
                     templates(block.allow(), supplied, out);
+                    numeric(block.allow(), out);
                     if (kind == Scenario.Block.Kind.CALL) fn.returns().forEach(result -> supplied.add(fn.name() + "." + result));
                 }
             }
@@ -545,6 +554,7 @@ public final class ScenarioPlanner {
             } else if (kind == Scenario.Block.Kind.REPEAT) {
                 if (block.blocks().isEmpty()) out.add("Repeat needs blocks to run");
                 templates(block.repeat(), supplied, out);
+                numeric(block.repeat(), out);
                 if (!hasTemplate(block.repeat())) {
                     BigDecimal count = decimal(block.repeat());
                     if (count == null || count.scale() > 0 && count.stripTrailingZeros().scale() > 0
@@ -612,7 +622,18 @@ public final class ScenarioPlanner {
         else if (!rule.againstNormal() && !hasTemplate(rule.than()) && decimal(rule.than()) == null)
             out.add("Rule limit must be a number, template, or normal");
         templates(rule.than(), supplied, out);
+        if (!rule.must().text()) numeric(rule.than(), out);
+        numeric(rule.fee(), out);
+        rule.value().forEach(term -> numeric(term.times(), out));
     }
+
+    private static final String OPERAND = "(?:\\{\\{[^{}]+}}|\\d+(?:[.,]\\d+)?)";
+    private static final Pattern SUM = Pattern.compile("\\s*" + OPERAND + "(?:(?:\\s*[*/]\\s*|\\s+[+-]\\s+|(?<=}})\\+(?=\\d))" + OPERAND + ")+\\s*");
+    /** What to say when a text looks like a sum, which is sent, or read as a number, as it stands; else blank. */
+    public static String sum(String text) {
+        return hasTemplate(text) && SUM.matcher(text).matches() ? "“" + text.strip() + "” stays a text: Corestra does not calculate. Use an input with the finished number" : "";
+    }
+    private static void numeric(String text, List<String> out) { if (text != null && !sum(text).isEmpty()) out.add(sum(text)); }
 
     private static void names(List<String> names, String kind, List<String> out) {
         Set<String> seen = new HashSet<>();
