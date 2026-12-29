@@ -1877,6 +1877,7 @@ class ScenarioVerdictTest {
             assertTrue(bad.getMessage().startsWith("“{{a}} + 1” cannot be calculated: {{a}} is "), bad.getMessage());
         }
         assertThrows(Calculation.Bad.class, () -> calculated("1 / {{a}}", "a", "0.00"));
+        assertEquals(List.of("14.29", "5", "a, b"), ScenarioPlanner.values("round({{a}} / 7, 2), 5, \"a, b\"", Map.of("a", "100")), "a comma inside round() parts no values");
         var none = assertThrows(IllegalArgumentException.class, () -> calculated("{{a}} + 1"));
         assertEquals("{{a}} has no value", none.getMessage());
     }
