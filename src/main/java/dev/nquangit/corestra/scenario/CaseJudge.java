@@ -321,8 +321,8 @@ final class CaseJudge {
             if (each.block() == null || each.block().allow() == null || !blocks.add(each.block())) continue;
             int most;
             try { most = ScenarioPlanner.whole(ScenarioPlanner.render(each.block().allow(), state.context)); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
-            if (most < 0) { unknown.add("How many calls of " + each.block().call() + " may be accepted is not a whole number"); continue; }
-            counted(most, state.calls.stream().filter(call -> call.block() == each.block()).toList(), "of " + each.block().call());
+            if (most < 0) { unknown.add("How many calls of " + each.block().shown() + " may be accepted is not a whole number"); continue; }
+            counted(most, state.calls.stream().filter(call -> call.block() == each.block()).toList(), "of " + each.block().shown());
         }
         for (Burst burst : state.bursts) if (burst.block().allow() != null) {
             int most;
@@ -330,7 +330,7 @@ final class CaseJudge {
             if (most < 0) unknown.add("How many of the calls at once may be accepted is not a whole number"); else counted(most, burst.calls(), "at once");
         }
         for (Scenario.Block block : ScenarioPlanner.flatten(state.planned()))
-            if (block.call() != null && block.allow() != null && !blocks.contains(block)) unknown.add(block.function() + " was not called, so nothing shows whether it would be accepted");
+            if (block.call() != null && block.allow() != null && !blocks.contains(block)) unknown.add(block.shown() + " was not called, so nothing shows whether it would be accepted");
             else if (block.together() && block.allow() != null && state.bursts.stream().noneMatch(burst -> burst.block() == block) && state.problems.isEmpty()) unknown.add("The calls at once were not made, so nothing shows how many would be accepted");
     }
 

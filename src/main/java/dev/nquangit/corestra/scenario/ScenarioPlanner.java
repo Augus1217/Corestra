@@ -75,6 +75,10 @@ public final class ScenarioPlanner {
         names(scenario.inputs().stream().map(Scenario.Input::name).toList(), "input", out);
         names(flatten(scenario.run()).stream().filter(block -> block.kind() == Scenario.Block.Kind.VARY)
                 .map(Scenario.Block::vary).toList(), "Try values", out);
+        List<Scenario.Block> named = flatten(scenario.run()).stream().filter(block -> block.name() != null).toList();
+        if (named.stream().anyMatch(block -> block.kind() != Scenario.Block.Kind.CALL)) out.add("Only a call can have a name");
+        names(named.stream().map(Scenario.Block::name).toList(), "call", out);
+        for (Scenario.Block block : named) if (!taken(scenario, block.name()).isEmpty()) out.add("The call name " + block.name() + " is " + taken(scenario, block.name()) + "; choose another");
         Set<String> supplied = new LinkedHashSet<>();
         scenario.inputs().forEach(input -> supplied.add(input.name()));
         Set<String> declaredResults = new LinkedHashSet<>();
@@ -83,6 +87,8 @@ public final class ScenarioPlanner {
             names(fn.returns(), fn.name() + " result", out);
             fn.returns().forEach(result -> declaredResults.add(fn.name() + "." + result));
         }
+        for (Scenario.Block block : named) if (block.call() != null && scenario.function(block.call()) != null) scenario.function(block.call()).returns().forEach(result -> declaredResults.add(block.name() + "." + result));
+        Map<String, String> renamed = onlyNamed(scenario); declaredResults.removeAll(renamed.keySet());
         supplied.addAll(declaredResults);
         int[] mutations = {0};
         validateBlocks(scenario, scenario.run(), 1, new LinkedHashSet<>(supplied), mutations, out);
@@ -97,7 +103,48 @@ public final class ScenarioPlanner {
         for (Scenario.Fn fn : scenario.functions()) if (fn.optional() && !onlyForRules(scenario, fn.name())) out.add(fn.name() + " is used by a step, so it cannot be optional");
         boolean hasMutation = mutations[0] == 1;
         for (Scenario.Rule rule : scenario.rules()) validateRule(scenario, rule, supplied, hasMutation, out);
+        out.replaceAll(line -> { for (var each : renamed.entrySet()) if (line.equals("{{" + each.getKey() + "}} has no value")) return line + ": every call of it has a name, so write " + each.getValue(); return line; });
         return distinct(out);
+    }
+
+    /** What already goes by this name, or blank: {@code {{a}}} and {@code {{a.id}}} must never mean two things. */
+    private static String taken(Scenario scenario, String name) {
+        return scenario.function(name) != null ? "a function already" : scenario.inputs().stream().anyMatch(input -> input.name().equals(name)) ? "an input already"
+                : varies(scenario).contains(name) ? "a value to try already" : RESERVED.contains(name) ? "a word Corestra uses itself" : "";
+    }
+    private static Set<String> varies(Scenario scenario) { return flatten(scenario.run()).stream().map(Scenario.Block::vary).filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet()); }
+    /** {@code {{auth.token}}} and the like are values of a session everywhere else in Corestra. */
+    private static final Set<String> RESERVED = Set.of(Scenario.Rule.NORMAL, "auth", "credentials", "data", "profile", "request", "response", "runtime", "session", "totp");
+
+    /** Results nothing gives under the function's own name, because each of its calls has a name, and what to write instead. */
+    private static Map<String, String> onlyNamed(Scenario scenario) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Scenario.Fn fn : scenario.functions()) {
+            List<Scenario.Block> calls = flatten(scenario.run()).stream().filter(block -> fn.name().equals(block.function())).toList();
+            if (calls.isEmpty() || calls.stream().anyMatch(block -> block.name() == null)) continue;
+            fn.returns().forEach(result -> out.put(fn.name() + "." + result, calls.stream().map(block -> "{{" + block.name() + "." + result + "}}").distinct().collect(java.util.stream.Collectors.joining(" or "))));
+        }
+        return out;
+    }
+
+    /** What {@code {{name.result}}} stands for at this place of the scenario; blank when the call has no name. */
+    public static String nameMeans(Scenario scenario, Scenario.Block call) {
+        Scenario.Fn fn = call.name() == null ? null : scenario.function(call.call());
+        if (fn == null) return "";
+        if (fn.returns().isEmpty()) return fn.name() + " gives no results, so the name only shows in the results of a test";
+        String value = "{{" + call.name() + "." + fn.returns().getFirst() + "}}", other = "{{" + fn.name() + "." + fn.returns().getFirst() + "}}";
+        List<Scenario.Block> around = around(scenario.run(), call);
+        String last = around.stream().anyMatch(Scenario.Block::together) ? ": of the calls at the same time, what the last accepted one gave"
+                : around.stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.REPEAT) ? ": in a repeat, what the last round gave"
+                : around.stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.ORDERS) ? ": in Every order, what its last use before that step gave" : "";
+        return "Later steps read what this call gives as " + value + last + ". It does not change " + other;
+    }
+    /** The blocks around {@code target}, outermost first; empty when it stands on its own. */
+    private static List<Scenario.Block> around(List<Scenario.Block> blocks, Scenario.Block target) {
+        for (Scenario.Block block : blocks) if (flatten(block.blocks()).stream().anyMatch(each -> each == target)) {
+            List<Scenario.Block> out = new ArrayList<>(List.of(block)); out.addAll(around(block.blocks(), target)); return out;
+        }
+        return List.of();
     }
 
     /**
@@ -465,7 +512,7 @@ public final class ScenarioPlanner {
             for (String text : texts) TEMPLATE.matcher(text).results().map(match -> match.group(1).strip())
                     .filter(name -> !gives.contains(name)).forEach(needs::add);
             Scenario.Fn fn = block.call() == null ? null : scenario.function(block.call());
-            if (fn != null) fn.returns().forEach(result -> gives.add(fn.name() + "." + result));
+            if (fn != null) fn.returns().forEach(result -> gives.add(block.result() + "." + result));
             walk(scenario, block.blocks(), gives, needs);
         }
     }
@@ -566,7 +613,7 @@ public final class ScenarioPlanner {
                     block.with().values().forEach(value -> templates(value, supplied, out));
                     templates(block.allow(), supplied, out);
                     numeric(block.allow(), out);
-                    if (kind == Scenario.Block.Kind.CALL) fn.returns().forEach(result -> supplied.add(fn.name() + "." + result));
+                    if (kind == Scenario.Block.Kind.CALL) fn.returns().forEach(result -> supplied.add(block.result() + "." + result));
                 }
             }
             boolean burst = kind == Scenario.Block.Kind.REPEAT && block.together();
@@ -636,6 +683,7 @@ public final class ScenarioPlanner {
         for (String arg : rule.with().keySet()) if (!params.contains(arg)) out.add("Rule has unknown argument " + arg);
         rule.with().values().forEach(value -> templates(value, supplied, out));
         Set<String> made = scenario.functions().stream().flatMap(fn -> fn.returns().stream().map(result -> fn.name() + "." + result)).collect(java.util.stream.Collectors.toSet());
+        for (Scenario.Block block : flatten(scenario.run())) if (block.name() != null && block.call() != null && scenario.function(block.call()) != null) scenario.function(block.call()).returns().forEach(result -> made.add(block.name() + "." + result));
         if (rule.changes()) rule.with().values().stream().flatMap(value -> TEMPLATE.matcher(value).results()).map(match -> match.group(1).strip()).filter(made::contains).findFirst()
                 .ifPresent(name -> out.add("A value read with {{" + name + "}} does not exist before the case, so it has no change: use “ends at”"));
         templates(rule.fee(), supplied, out);

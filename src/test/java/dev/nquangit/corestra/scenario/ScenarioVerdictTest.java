@@ -1851,6 +1851,55 @@ class ScenarioVerdictTest {
         for (String text : List.of("{{amount}} + 1", "{{amount}}*2", "2 * {{rate}}", "{{a}} - {{b}}")) assertTrue(ScenarioPlanner.sum(text).contains("does not calculate"), text);
     }
 
+    // --- calls with a name
+
+    private static final Scenario.Fn PAY = new Scenario.Fn("pay", List.of(), List.of("id"), ""), MIX = new Scenario.Fn("mix", List.of("one", "two"), List.of(), "");
+    private static Scenario.Block mix(String one, String two) { return Scenario.Block.call("mix", null, new TreeMap<>(Map.of("one", one, "two", two))); }
+    /** "pay" gives order ids 1, 2, 3…; "mix" takes two values. */
+    private Scenario orders(Scenario.Block... blocks) {
+        flow("pay", step("Submit", "POST")); flow("mix", step("Mix", "POST"));
+        functions.put("mix", new ProjectFunction("mix", "mix", "mix", Map.of("one", ProjectFunction.Slot.variable("one"), "two", ProjectFunction.Slot.variable("two")), Map.of()));
+        return scenario(List.of(blocks)).withFunctions(List.of(PAY, MIX));
+    }
+    private static Scenario.Block pay() { return Scenario.Block.call("pay", null, Map.of()); }
+    private static List<String> problems(Scenario scenario) { return ScenarioPlanner.problems(scenario); }
+
+    @Test void twoCallsOfOneFunctionKeepTheirOwnResults() {
+        Scenario scenario = orders(pay().withName("a"), pay().withName("b"), pay(), mix("{{a.id}}", "{{b.id}}").withAllow("0"), mix("{{ pay.id }}", "{{a.id}}"));
+        int[] id = {0}; List<String> mixed = new ArrayList<>();
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Submit")) values.put("id", "" + ++id[0]); else mixed.add(values.get("one") + "+" + values.get("two")); return step.equals("Mix") && mixed.size() == 1 ? 403 : 200; });
+        assertEquals(List.of("1+2", "3+1"), mixed, rows.toString());
+        is(OK, "Whole scenario", "It was refused with 403 on 1 Mix");
+        assertEquals(List.of("1 Submit (a)", "1 Submit (b)", "1 Submit", "1 Mix", "1 Mix"), rows.getFirst().sent().stream().map(ScenarioResult.Sent::step).toList());
+    }
+
+    @Test void aNamedCallGivesWhatItsLastRoundOrItsLastAcceptedCallGave() {
+        for (boolean together : List.of(false, true)) {
+            Scenario scenario = orders(Scenario.Block.repeat("3", List.of(pay().withName("a"))).withTogether(together), mix("{{a.id}}", "x").withAllow("0"));
+            int[] id = {0}; List<String> mixed = new ArrayList<>(); rows.clear();
+            run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Submit")) { values.put("id", "" + ++id[0]); return !together || id[0] == 1 ? 200 : 409; } mixed.add(values.get("one")); return 403; });
+            assertEquals(List.of(together ? "1" : "3"), mixed, rows.toString());
+            assertTrue(ScenarioPlanner.nameMeans(scenario, scenario.run().getFirst().blocks().getFirst()).contains(together ? "the last accepted one" : "the last round"));
+        }
+    }
+
+    @Test void aNameMeansOneThingOnly() {
+        assertEquals(List.of(), problems(orders(pay().withName("a"), mix("{{a.id}}", "1").withAllow("0"))));
+        for (String taken : List.of("pay", "mix", "normal", "session")) assertTrue(problems(orders(pay().withName(taken), mix("1", "1").withAllow("0"))).stream().anyMatch(line -> line.startsWith("The call name " + taken + " is ")), taken);
+        assertTrue(problems(orders(pay().withName("a"), pay().withName("a"), mix("1", "1").withAllow("0"))).contains("Duplicate call name a"));
+        assertTrue(problems(orders(pay().withName("a b"), mix("1", "1").withAllow("0"))).contains("Invalid call name"));
+        assertTrue(problems(orders(Scenario.Block.vary("a", "1, 2", List.of(pay().withName("a"), mix("1", "1").withAllow("0"))))).stream().anyMatch(line -> line.contains("a value to try already")));
+        assertTrue(problems(orders(Scenario.Block.repeat("2", List.of(pay(), mix("1", "1").withAllow("0"))).withName("a"))).contains("Only a call can have a name"));
+        assertEquals(List.of("{{pay.id}} has no value: every call of it has a name, so write {{a.id}} or {{b.id}}"), problems(orders(pay().withName("a"), pay().withName("b"), mix("{{pay.id}}", "1").withAllow("0"))));
+        assertEquals(List.of("{{b.id}} has no value"), problems(orders(pay().withName("a"), mix("{{b.id}}", "1").withAllow("0"))));
+    }
+
+    @Test void everyOrderWaitsForTheNamedCall() {
+        Scenario scenario = orders(Scenario.Block.orders("2", List.of(pay().withName("a"), mix("{{a.id}}", "1")))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.ME)));
+        run(scenario, setup(scenario), (step, who, values) -> { values.put("id", "1"); return 403; });
+        assertEquals(List.of("pay (a)", "pay (a) → pay (a)", "pay (a) → mix"), rows.stream().map(ScenarioResult::label).toList());
+    }
+
     // --- found by the second round of checks
 
     /** Two equal calls at once: the second one's 200 was not looked at, and an accepted payment was sent again. */
