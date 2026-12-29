@@ -92,9 +92,11 @@ public final class ScenarioPlanner {
         int[] mutations = {0};
         validateBlocks(scenario, scenario.run(), 1, new LinkedHashSet<>(supplied), mutations, out);
         if (mutations[0] > 1) out.add("Use Change the flow at most once");
+        blocks(scenario.run(), 1, false, "", Map.of(), out);
         List<Scenario.Block> all = flatten(scenario.run());
         long orders = all.stream().filter(block -> block.kind() == Scenario.Block.Kind.ORDERS).count();
         if (orders > 1) out.add("Use Every order at most once");
+        if (mutations[0] > 0 && all.stream().anyMatch(block -> block.blockedAfter() != null)) out.add("“Must be blocked after” cannot be used with Change the flow: the changed cases would meet the block of the normal run");
         if (orders > 0 && mutations[0] > 0) out.add("Every order cannot be used with Change the flow");
         // The unchanged run must be accepted everywhere; of simultaneous calls some are rightly refused.
         if (mutations[0] > 0 && all.stream().anyMatch(Scenario.Block::together)) out.add("At the same time cannot be used with Change the flow");
@@ -159,7 +161,7 @@ public final class ScenarioPlanner {
     /** Whether no step calls the function or uses what it returns. */
     private static boolean onlyForRules(Scenario scenario, String function) {
         return flatten(scenario.run()).stream().noneMatch(block -> function.equals(block.function())
-                || java.util.stream.Stream.concat(block.with().values().stream(), java.util.stream.Stream.of(block.repeat(), block.values(), block.orders(), block.allow())).anyMatch(text -> reads(text, function)));
+                || java.util.stream.Stream.concat(block.with().values().stream(), java.util.stream.Stream.of(block.repeat(), block.values(), block.orders(), block.allow(), block.blockedAfter(), block.blockedText())).anyMatch(text -> reads(text, function)));
     }
     private static boolean reads(String text, String function) { return text != null && TEMPLATE.matcher(text).results().anyMatch(match -> match.group(1).strip().startsWith(function + ".")); }
     private static boolean reads(Scenario.Rule rule, String function) {
@@ -201,6 +203,7 @@ public final class ScenarioPlanner {
         List<String> spare = leftOut(whole, setup), old = noLongerAsked(whole, setup);
         if (!spare.isEmpty() && !old.isEmpty()) out.add("Choose a flow for " + spare.getFirst() + ", or “Do not use”: the scenario does not ask for " + String.join(" and ", old) + " any more"); // renamed, probably: its rules would go unchecked
         Map<String, String> inputs = inputValues(scenario, setup);
+        blocks(scenario.run(), 1, false, "", inputs, out);
         long combinations = countVary(scenario.run(), inputs, out);
         long mutationCases = 0, orderCases = 0;
         for (Scenario.Block block : flatten(scenario.run())) {
@@ -614,6 +617,8 @@ public final class ScenarioPlanner {
                     block.with().values().forEach(value -> templates(value, supplied, out));
                     templates(block.allow(), supplied, out);
                     numeric(block.allow(), out);
+                    templates(block.blockedAfter(), supplied, out); templates(block.blockedText(), supplied, out);
+                    numeric(block.blockedAfter(), out);
                     if (kind == Scenario.Block.Kind.CALL) fn.returns().forEach(result -> supplied.add(block.result() + "." + result));
                 }
             }
@@ -663,6 +668,31 @@ public final class ScenarioPlanner {
                 Set<String> nested = new LinkedHashSet<>(supplied); nested.add(block.vary());
                 validateBlocks(scenario, block.blocks(), depth + 1, nested, mutations, out);
             }
+        }
+    }
+
+    /**
+     * Whether “must be blocked after N refused tries” can be answered at all: that takes more than N tries in one case, one after the other.
+     *
+     * @param tries  how often one case makes the calls of these blocks, 0 = only an answer tells
+     * @param no     why no call here can say it, or blank
+     * @param inputs what is known by now; a number that needs more is looked at when the case runs
+     */
+    private static void blocks(List<Scenario.Block> blocks, long tries, boolean repeated, String no, Map<String, String> inputs, List<String> out) {
+        for (Scenario.Block block : blocks) {
+            if (block == null || block.kind() == null) continue;
+            if (block.blockedAfter() == null) { if (block.blockedText() != null) out.add(block.shown() + ": “Or it contains” needs the number of refused tries after which it must be blocked"); }
+            else if (block.kind() != Scenario.Block.Kind.CALL) out.add("Only a call can say after how many refused tries it must be blocked");
+            else if (!no.isEmpty()) out.add(block.shown() + ": “must be blocked after” " + no);
+            else if (!repeated) out.add(block.shown() + ": “must be blocked after” counts the tries of one case, so put the call into a Repeat. For each value makes a case of its own, with one try, for every value");
+            else if (TEMPLATE.matcher(block.blockedAfter()).results().allMatch(match -> inputs.containsKey(match.group(1).strip()))) {
+                int most = number(block.blockedAfter(), inputs);
+                if (most < 1) out.add(block.shown() + ": the number of refused tries after which it must be blocked must be a whole number, 1 or more");
+                else if (tries > 0 && most >= tries) out.add(block.shown() + " is called " + tries + (tries == 1 ? " time" : " times") + " in one case, so nobody can see whether it is blocked after " + most + " refused tries. Repeat it more than " + most + " times, better " + 2L * most);
+            }
+            boolean repeat = block.kind() == Scenario.Block.Kind.REPEAT; int times = repeat ? Math.max(0, number(block.repeat(), inputs)) : 1;
+            blocks(block.blocks(), saturatingMultiply(tries, times), repeated || repeat, !no.isEmpty() ? no : block.together() ? "needs tries one after another: calls at the same time have no order"
+                    : block.kind() == Scenario.Block.Kind.ORDERS ? "cannot be used inside Every order, where the number of tries changes from case to case" : "", inputs, out);
         }
     }
 
@@ -729,7 +759,7 @@ public final class ScenarioPlanner {
     public static boolean judgedWithoutRule(Scenario scenario) { return judged(scenario.run(), false); }
     /** One call that may be accepted once can never be wrong; only one made again, or one that must be refused, says something. */
     private static boolean judged(List<Scenario.Block> blocks, boolean again) {
-        return blocks.stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.MUTATE || block.allow() != null && (again || block.together() || block.allow().strip().equals("0"))
+        return blocks.stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.MUTATE || block.blockedAfter() != null || block.allow() != null && (again || block.together() || block.allow().strip().equals("0"))
                 || judged(block.blocks(), again || block.kind() == Scenario.Block.Kind.REPEAT || block.kind() == Scenario.Block.Kind.ORDERS));
     }
 

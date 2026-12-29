@@ -29,7 +29,7 @@ class ScenarioVerdictTest {
     private final List<ScenarioResult> rows = new ArrayList<>();
     private Function<String, String> renew = who -> "no login";
     private ScenarioRunner.Answers answers = (who, record) -> Answer.byStatus(record.responseStatusCode());
-    private String location = "", csrf = "";
+    private String location = "", csrf = "", body = "";
     private List<String> notes = List.of();
     private long late;
 
@@ -59,7 +59,7 @@ class ScenarioVerdictTest {
                     int status = 200; Map<String, String> old = Map.copyOf(values);
                     if (step.name().equals("Balance")) { status = server.answer("Balance", who, values); if (status == 200) values.putIfAbsent("money", "" + money[0]); }
                     else { sent.add(step.name() + "/" + who); synchronized (sent) { status = server.answer(step.name(), who, values); } }
-                    records.add(new StepExecutionRecord(step.id(), "request", "HTTP/1.1 " + status + " X\r\nLocation: " + location + csrf + "\r\n\r\n", status, status > 0, "", 1, 1, status == 200 ? found(old, values) : Map.of(), status > 0 ? ExecutionFailureType.NONE : ExecutionFailureType.NO_RESPONSE).withSkippedRules(notes));
+                    records.add(new StepExecutionRecord(step.id(), "request", "HTTP/1.1 " + status + " X\r\nLocation: " + location + csrf + "\r\n\r\n" + body, status, status > 0, "", 1, 1, status == 200 ? found(old, values) : Map.of(), status > 0 ? ExecutionFailureType.NONE : ExecutionFailureType.NO_RESPONSE).withSkippedRules(notes));
                     if (status == 0) return new Called(records, values, "no answer");
                 }
                 return new Called(records, values, "");
@@ -1898,6 +1898,116 @@ class ScenarioVerdictTest {
         Scenario scenario = orders(Scenario.Block.orders("2", List.of(pay().withName("a"), mix("{{a.id}}", "1")))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.ME)));
         run(scenario, setup(scenario), (step, who, values) -> { values.put("id", "1"); return 403; });
         assertEquals(List.of("pay (a)", "pay (a) → pay (a)", "pay (a) → mix"), rows.stream().map(ScenarioResult::label).toList());
+    }
+
+    // --- blocked after refused tries
+
+    /** {@code times} tries of "pay", which must be blocked after {@code most} refused ones. */
+    private Scenario guess(String times, String most, String text) {
+        flow("pay", step("Submit", "POST")); rows.clear(); sent.clear(); renewed.clear();
+        return scenario(List.of(Scenario.Block.repeat(times, List.of(pay().withBlocked(most, text)))));
+    }
+    /** Answers the tries one after the other; the last status goes on. */
+    private ScenarioRunner.Summary tries(Scenario scenario, Integer... statuses) {
+        int[] n = {0};
+        return run(scenario, setup(scenario), (step, who, values) -> statuses[Math.min(n[0]++, statuses.length - 1)]);
+    }
+
+    @Test void aBlockInTimeIsOkAndNamesTheTry() {
+        var summary = tries(guess("8", "3", null), 400, 400, 400, 429);
+        is(OK, "Whole scenario", "pay was blocked at try 4 of 8 (429), after 3 refused tries; at most 3 may come before the block");
+        assertEquals("blocked", rows.getFirst().sent().get(3).answer());
+        assertEquals(List.of(), summary.warnings(), "a block shows that the tries were looked at");
+        tries(guess("8", "3", null), 400, 423); is(OK, "Whole scenario", "blocked at try 2 of 8 (423)");
+        tries(guess("8", "3", null), 200, 200, 429); is(OK, "Whole scenario", "blocked at try 3 of 8 (429)");
+        assertTrue(rows.getFirst().reasons().stream().anyMatch(line -> line.startsWith("Try 1 of 8 was accepted (200)")), rows.toString());
+        tries(guess("9", "3", null), 400, 400, 200, 400, 400, 429); is(OK, "Whole scenario", "blocked at try 6 of 9 (429), after 2 refused tries in a row");
+    }
+
+    @Test void noBlockOrALateOneIsACheckAndNeverABrokenRule() {
+        tries(guess("8", "3", null), 400); is(CHECK, "Whole scenario", "pay: 8 refused tries, never blocked; it must be blocked after 3");
+        tries(guess("8", "3", null), 400, 400, 400, 400, 400, 429); is(CHECK, "Whole scenario", "pay was blocked only at try 6 of 8 (429), after 5 refused tries; it must be blocked after 3");
+        tries(guess("8", "3", null), 400, 400, 429, 400); is(CHECK, "Whole scenario", "blocked at try 3 of 8 (429), after 2 refused tries, but try 4 was answered as usual again (400)");
+    }
+
+    @Test void whatShowsNoRowOfRefusedTriesIsNoVerdict() {
+        tries(guess("8", "3", null), 429); is(NO_ANSWER, "Whole scenario", "at try 1 of 8 (429), so this case does not show how many tries");
+        tries(guess("6", "3", null), 400, 400, 200, 400); is(NO_ANSWER, "Whole scenario", "only 3 refused tries in a row, because try 3 was accepted");
+        tries(guess("8", "3", null), 400, 400, 503, 400); is(NO_ANSWER, "Whole scenario", "try 3 of 8 answered 503, and that may be the block");
+        tries(guess("8", "3", null), 400, 400, 0); is(NO_ANSWER, "Whole scenario", "try 3 of 3 got no answer");
+        tries(guess("8", "3", null), 400, 503, 503, 503, 429); is(NO_ANSWER, "Whole scenario", "not every try before it has a clear answer");
+        tries(guess("8", "3", null), 400, 401); is(NO_ANSWER, "Whole scenario", "The session of me looks lost");
+    }
+
+    @Test void aNewSessionStartsTheCountAgain() {
+        renew = who -> "";
+        tries(guess("5", "3", null), 400, 400, 401, 400); is(NO_ANSWER, "Whole scenario", "in one session, because of a sign-in in between");
+        assertEquals(1, renewed.size());
+        tries(guess("8", "3", null), 400, 400, 401, 400); is(CHECK, "Whole scenario", "6 refused tries in a row, never blocked");
+    }
+
+    @Test void theBlockMayBeATextInTheAnswer() {
+        body = "{\"message\":\"B\\u1ea1n \u0111\u00e3 th\u1eed QU\u00c1 nhi\u1ec1u l\u1ea7n\"}"; body = new String(body.getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.ISO_8859_1); // as Burp hands it over
+        tries(guess("5", "3", "b\u1ea1n \u0111\u00e3 th\u1eed qu\u00e1 nhi\u1ec1u"), 200); is(NO_ANSWER, "Whole scenario", "or every answer contains that text");
+        body = ""; Scenario scenario = guess("5", "3", "too many"); int[] n = {0};
+        run(scenario, setup(scenario), (step, who, values) -> { body = ++n[0] > 3 ? "Too many tries" : "wrong"; return n[0] > 3 ? 401 : 400; });
+        is(OK, "Whole scenario", "blocked at try 4 of 5 (401, “too many”)");
+        assertEquals(List.of(), renewed, "a block is no lost session");
+        assertEquals("blocked: “too many”", rows.getFirst().sent().getLast().answer());
+    }
+
+    @Test void anAcceptedTryIsWhatAcceptedJudges() {
+        Scenario scenario = guess("6", "3", null);
+        tries(scenario.withRun(List.of(Scenario.Block.repeat("6", List.of(pay().withBlocked("3", null).withAllow("0"))))), 400, 200, 429);
+        is(PROVEN, "Whole scenario", "1 Submit was accepted (200), and it must be refused");
+        tries(scenario.withRun(List.of(Scenario.Block.repeat("6", List.of(pay().withBlocked("3", null).withAllow("0"))))), 400, 400, 429);
+        is(OK, "Whole scenario", "All 6 calls of pay were refused, as they must be");
+    }
+
+    @Test void afterABlockARefusalProvesNothing() {
+        guess("4", "2", null); Scenario.Block tries = Scenario.Block.repeat("4", List.of(pay().withBlocked("2", null)));
+        Scenario same = scenario(List.of(call("approve").getFirst().withAllow("0"), tries, call("approve").getFirst().withAllow("0")));
+        tries(same, 403, 400, 429, 429, 429, 403);
+        is(NO_ANSWER, "Whole scenario", "1 Approve was refused with 403, but that proves nothing: pay was blocked with 429 in “Whole scenario”, and that block may still hold");
+        rows.clear(); tries(scenario(List.of(tries, call("approve").getFirst().withAllow("1"), call("approve").getFirst().withAllow("0"))), 400, 429, 429, 429, 200, 403);
+        is(OK, "Whole scenario", "blocked at try 2 of 4");
+        rows.clear(); int[] n = {0}; Scenario cases = scenario(List.of(Scenario.Block.vary("n", "1, 2", List.of(tries, call("approve").getFirst().withAllow("0")))));
+        run(cases, setup(cases), (step, who, values) -> step.equals("Approve") ? 403 : ++n[0] < 3 ? 400 : 429);
+        is(NO_ANSWER, "n = 2", "at try 1 of 4 (429)"); is(NO_ANSWER, "n = 2", "pay was blocked with 429 in “n = 2”");
+    }
+
+    @Test void theOkOfABlockIsNotTakenBackAtTheEnd() {
+        guess("4", "2", null);
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("n", "1, 2", List.of(call("approve").getFirst(), Scenario.Block.repeat("4", List.of(pay().withBlocked("2", null)))))));
+        int[] n = {0}; run(scenario, setup(scenario), (step, who, values) -> step.equals("Approve") ? 200 : ++n[0] % 4 == 1 ? 400 : 429);
+        is(OK, "n = 1", "blocked at try 2 of 4"); is(OK, "n = 2", "blocked at try 2 of 4");
+        assertEquals(2, rows.size(), rows.toString());
+    }
+
+    @Test void aBlockNeedsMoreTriesThanItAllowsAndAnOrder() {
+        assertEquals(List.of(), problems(guess("4", "3", null)));
+        for (var each : Map.of(guess("3", "3", null), "pay is called 3 times in one case, so nobody can see whether it is blocked after 3 refused tries",
+                guess("9", "0", null), "a whole number, 1 or more", guess("9", "x", null), "a whole number, 1 or more", guess("9", null, "locked"), "“Or it contains” needs the number",
+                scenario(List.of(pay().withBlocked("3", null))), "put the call into a Repeat",
+                scenario(List.of(Scenario.Block.vary("n", "1..9", List.of(pay().withBlocked("3", null))))), "with one try, for every value",
+                scenario(List.of(together("9", pay().withBlocked("3", null)))), "calls at the same time have no order",
+                scenario(List.of(Scenario.Block.repeat("9", List.of(Scenario.Block.orders("2", List.of(pay().withBlocked("3", null))))))), "cannot be used inside Every order",
+                scenario(List.of(change(Scenario.Change.SKIP).getFirst(), Scenario.Block.repeat("9", List.of(pay().withBlocked("3", null))))), "cannot be used with Change the flow").entrySet())
+            assertTrue(problems(each.getKey()).stream().anyMatch(line -> line.contains(each.getValue())), each.getValue() + " in " + problems(each.getKey()));
+        assertEquals(List.of(), problems(scenario(List.of(Scenario.Block.repeat("2", List.of(Scenario.Block.repeat("2", List.of(pay().withBlocked("3", null)))))))));
+        Scenario open = guess("{{times}}", "{{most}}", null).withInputs(List.of(new Scenario.Input("times", "5", ""), new Scenario.Input("most", "5", "")));
+        assertEquals(List.of(), problems(open));
+        assertTrue(planner().estimate(open, setup(open)).problems().getFirst().contains("called 5 times in one case"), "the numbers of a test count too");
+    }
+
+    @Test void theTemplateGuessACodeAnswersTheQuestion() {
+        flow("pay", needs(step("Submit", "POST"), "code")); functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of("code", ProjectFunction.Slot.variable("code")), Map.of())); int[] n = {0};
+        ask("guess-a-code", (step, who, values) -> !"000000".equals(values.get("code")) ? 500 : ++n[0] > 5 ? 429 : 400);
+        is(OK, "Whole scenario", "guess was blocked at try 6 of 10 (429), after 5 refused tries");
+        ask("guess-a-code", (step, who, values) -> 400);
+        is(CHECK, "Whole scenario", "guess: 10 refused tries, never blocked; it must be blocked after 5");
+        ask("guess-a-code", (step, who, values) -> 200);
+        is(PROVEN, "Whole scenario", "it must be refused");
     }
 
     // --- found by the second round of checks

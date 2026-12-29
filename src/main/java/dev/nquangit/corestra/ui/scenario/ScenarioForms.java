@@ -303,7 +303,28 @@ final class ScenarioForms {
             form.add(param, value);
             sumHint(form, value);
         }
+        blocked(form, block, path);
         nameField(form, block, path);
+    }
+
+    /** After how many refused tries of one case the server must block; offered where a case makes several tries one after another. */
+    private void blocked(Form form, Scenario.Block block, List<Integer> path) {
+        List<Scenario.Block> around = new ArrayList<>();
+        for (int depth = 1; depth < path.size(); depth++) around.add(block(path.subList(0, depth)));
+        boolean tries = around.stream().anyMatch(each -> each.kind() == Scenario.Block.Kind.REPEAT) && around.stream().noneMatch(each -> each.together() || each.kind() == Scenario.Block.Kind.ORDERS);
+        boolean set = block.blockedAfter() != null || block.blockedText() != null;
+        if (!tries && !set) return;
+        SwitchBox must = new SwitchBox("Must be blocked after refused tries", set);
+        must.setToolTipText(Tooltips.text("For guessing a code, a coupon or a password. OK = the server blocked in time (429, 423, or the text below); never blocked = Check, because a server may block without saying so."));
+        must.addActionListener(event -> replace(path, block(path).withBlocked(must.isSelected() ? "5" : null, null), "call.blocked", false));
+        form.add("", must);
+        if (!set) return;
+        List<String> names = ScenarioScope.names(scenario.get(), path);
+        form.add("Refused tries", commit(expression(Objects.requireNonNullElse(block.blockedAfter(), ""), names), next -> replace(path, block(path).withBlocked(next, block(path).blockedText()), "call.blocked.after", true)));
+        form.add("Or it contains", commit(expression(Objects.requireNonNullElse(block.blockedText(), ""), names), next -> replace(path, block(path).withBlocked(block(path).blockedAfter(), next), "call.blocked.text", true)));
+        WrappedText help = new WrappedText("Blocked = the answer is 429 or 423, or it contains this text (optional). An accepted try is judged by “Accepted” above. For a limit on requests that are accepted until then, such as sending an SMS, use “At most…” there.", 300);
+        help.setForeground(UiPalette.muted());
+        form.add("", help);
     }
 
     /** The name is saved on Enter or when the field is left: every place that reads the call follows it, which half a name must not do. */

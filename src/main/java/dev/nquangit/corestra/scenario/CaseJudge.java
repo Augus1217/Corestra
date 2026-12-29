@@ -108,7 +108,7 @@ final class CaseJudge {
             allRefused &= call.decision().is(REFUSED);
             unclear |= !call.decision().is(ACCEPTED) && !call.decision().is(REFUSED);
             if (call.mutation() == null) said(call); else changed(call);
-            if (call.decision().is(REFUSED) && state.afterSignIn.contains(call.at())) unknown.add(call.label() + " was refused with " + call.decision().shown() + " after a sign-in in the middle of this case; the new session has not done what the old one did before, and that may be why. Run this case again on its own");
+            if (call.decision().is(REFUSED) && state.afterSignIn.contains(call.at()) && !countsTries(call)) unknown.add(call.label() + " was refused with " + call.decision().shown() + " after a sign-in in the middle of this case; the new session has not done what the old one did before, and that may be why. Run this case again on its own");
         }
         for (int i = 0; i < run.scenario.rules().size(); i++) {
             Scenario.Rule rule = run.scenario.rules().get(i);
@@ -117,6 +117,7 @@ final class CaseJudge {
             else meRefused();
         }
         allowed();
+        blockedAfter();
         change(through);
         atOnce();
     }
@@ -150,7 +151,7 @@ final class CaseJudge {
 
     /** What an ordinary call says; the calls of one burst are counted together. */
     private void said(Call call) {
-        if (call.atOnce() > 1) return;
+        if (call.atOnce() > 1 || countsTries(call) && (call.decision().is(REFUSED) || call.block().allow() == null)) return;
         if (call.decision().is(REFUSED)) held.add("It was refused with " + call.decision().shown() + " on " + call.label());
         else if (!call.decision().is(ACCEPTED)) unclear(call);
     }
@@ -332,6 +333,57 @@ final class CaseJudge {
         for (Scenario.Block block : ScenarioPlanner.flatten(state.planned()))
             if (block.call() != null && block.allow() != null && !blocks.contains(block)) unknown.add(block.shown() + " was not called, so nothing shows whether it would be accepted");
             else if (block.together() && block.allow() != null && state.bursts.stream().noneMatch(burst -> burst.block() == block) && state.problems.isEmpty()) unknown.add("The calls at once were not made, so nothing shows how many would be accepted");
+    }
+
+    /** Whether the call must be blocked after refused tries: {@link #blockedAfter()} then says what its answers mean. */
+    private static boolean countsTries(Call call) { return call.block() != null && call.block().blockedAfter() != null; }
+
+    private void blockedAfter() {
+        for (Scenario.Block block : ScenarioPlanner.flatten(state.planned())) if (block.blockedAfter() != null) {
+            int most;
+            try { most = ScenarioPlanner.whole(ScenarioPlanner.render(block.blockedAfter(), state.context)); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
+            List<Integer> tries = java.util.stream.IntStream.range(0, state.calls.size()).filter(i -> state.calls.get(i).block() == block).boxed().toList();
+            if (most < 1) unknown.add("After how many refused tries " + block.shown() + " must be blocked is not a whole number, 1 or more");
+            else if (!tries.isEmpty()) blockedAfter(block, most, tries);
+            else if (block.allow() == null) unknown.add(block.shown() + " was not called, so nothing shows whether it would be blocked");
+        }
+    }
+
+    /**
+     * Whether the server blocked after {@code most} refused tries. An accepted try and a new session both start the count again, so what
+     * counts is the longest row of refused tries; an answer nobody can read may have been one of them, or the block itself.
+     *
+     * @param tries positions of the calls in the case
+     */
+    private void blockedAfter(Scenario.Block block, int most, List<Integer> tries) {
+        int row = 0, open = 0, longest = 0, longestOpen = 0, blockedAt = -1, again = -1, acceptedAt = -1, unclearAt = -1; boolean renewed = false;
+        for (int k = 0; k < tries.size(); k++) {
+            Call call = state.calls.get(tries.get(k)); int from = k == 0 ? tries.get(0) : tries.get(k - 1), to = tries.get(k);
+            boolean accepted = call.decision().is(ACCEPTED), refused = call.decision().is(REFUSED);
+            if (accepted && acceptedAt < 0) acceptedAt = k;
+            if (blockedAt >= 0) { if (again < 0 && call.blocked() == null && (accepted || refused)) again = k; continue; }
+            if (state.signIns.stream().anyMatch(at -> at > from && at <= to)) { renewed = true; row = open = 0; }
+            if (call.blocked() != null) { blockedAt = k; continue; }
+            if (accepted) row = open = 0; else { open++; if (refused) row++; else if (unclearAt < 0) unclearAt = k; }
+            longest = Math.max(longest, row); longestOpen = Math.max(longestOpen, open);
+        }
+        String name = block.shown(), all = " of " + tries.size(), refused = longest == 0 ? "with no refused try before it" : "after " + longest + (longest == 1 ? " refused try" : " refused tries") + (acceptedAt >= 0 || renewed ? " in a row" : "");
+        if (acceptedAt >= 0 && block.allow() == null) state.notes.add("Try " + (acceptedAt + 1) + all + " was accepted (" + state.calls.get(tries.get(acceptedAt)).decision().shown() + "). Whether it may be is judged by “Accepted” at that call, which says “Not judged”");
+        if (blockedAt >= 0) {
+            String shown = state.calls.get(tries.get(blockedAt)).blocked().shown(), at = name + " was blocked at try " + (blockedAt + 1) + all + " (" + shown + ")";
+            if (blockedAt == 0) unknown.add(at + ", so this case does not show how many tries that takes: a run before it may have left the block" + (shown.contains(", ") ? ", or every answer contains that text" : "") + ". Run it again once the block is over");
+            else if (again >= 0) checks.add(at + ", " + refused + ", but try " + (again + 1) + " was answered as usual again (" + state.calls.get(tries.get(again)).decision().shown() + "), so the block did not hold");
+            else if (blockedAt <= most || longest > 0 && longestOpen <= most) held.add(at + ", " + refused + "; at most " + most + " may come before the block");
+            else if (longest == 0 || longest > most) checks.add(name + " was blocked only at try " + (blockedAt + 1) + all + " (" + shown + "), " + refused + "; it must be blocked after " + most);
+            else unknown.add(at + ", but not every try before it has a clear answer, so nothing shows whether more than " + most + " were refused");
+        } else if (unclearAt >= 0) {
+            Call call = state.calls.get(tries.get(unclearAt)); Answer answer = call.decision();
+            unknown.add(name + " was not seen blocked, but try " + (unclearAt + 1) + all + (answer.is(NO_ANSWER) ? " got no answer" : answer.is(NOT_SENT) ? " was not sent" : " answered " + answer.shown())
+                    + (answer.is(NO_ANSWER) ? ", and that may be the block" : answer.is(UNCLEAR) ? ", and that may be the block. If it is, write a part of that answer under “Or it contains”" : ""));
+            if (block.allow() == null) unclear(call);
+        } else if (longest > most && state.problems.isEmpty()) checks.add(name + ": " + longest + " refused tries" + (longest < tries.size() ? " in a row" : "") + ", never blocked; it must be blocked after " + most + ". A server may block without saying so: see whether the right value still works now");
+        else if (longest > most) unknown.add(name + " was never blocked in " + tries.size() + " tries, but what is said here about them leaves it open whether the server counted them");
+        else unknown.add(name + ": only " + longest + (longest == 1 ? " refused try" : " refused tries") + (acceptedAt >= 0 ? " in a row, because try " + (acceptedAt + 1) + " was accepted" : renewed ? " in one session, because of a sign-in in between" : "") + ", and the block is due after " + most + ", so nothing shows whether it comes");
     }
 
     private void counted(int most, List<Call> calls, String what) {

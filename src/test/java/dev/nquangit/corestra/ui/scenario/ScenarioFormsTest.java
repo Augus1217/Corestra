@@ -2,6 +2,7 @@ package dev.nquangit.corestra.ui.scenario;
 
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.scenario.ProjectFunction;
+import dev.nquangit.corestra.scenario.BlockTree;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.ui.component.SwitchBox;
@@ -132,6 +133,27 @@ class ScenarioFormsTest {
     }
 
     @Test
+    void onlyACallInARepeatCanSayWhenItMustBeBlocked() throws Exception {
+        Scenario.Fn guess = new Scenario.Fn("guess", List.of(), List.of(), "");
+        Scenario.Block call = Scenario.Block.call("guess", null, java.util.Map.of());
+        AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withFunctions(List.of(guess)).withRun(List.of(call, Scenario.Block.repeat("10", List.of(call)), Scenario.Block.repeat("10", List.of(call)).withTogether(true))));
+        SwingUtilities.invokeAndWait(() -> {
+            java.util.function.Function<List<Integer>, SwitchBox> box = path -> ScenariosPanelTest.find(forms(scenario).form(new ScenarioCanvas.Selection(false, path)), SwitchBox.class, any -> any.getText().startsWith("Must be blocked"));
+            assertNull(box.apply(List.of(0)));
+            assertNull(box.apply(List.of(2, 0)), "calls at the same time have no order");
+            box.apply(List.of(1, 0)).doClick();
+            Scenario.Block now = scenario.get().run().get(1).blocks().getFirst();
+            assertEquals("5", now.blockedAfter());
+            assertEquals("As me, must be blocked after 5 refused tries", ScenarioSentences.block(now).detail());
+            JComboBox<?> text = ScenariosPanelTest.find(forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(1, 0))), JComboBox.class, combo -> "field:Or it contains".equals(combo.getName()));
+            text.setSelectedItem("too many");
+            assertEquals("too many", scenario.get().run().get(1).blocks().getFirst().blockedText());
+            box.apply(List.of(1, 0)).doClick();
+            assertEquals(call, scenario.get().run().get(1).blocks().getFirst(), "off = nothing is left behind");
+        });
+    }
+
+    @Test
     void readySetsAreValuesTheScenarioCanRead() throws Exception {
         for (String set : List.of(ScenarioForms.BROKEN_NUMBERS, ScenarioForms.BROKEN_IDS, ScenarioForms.BROKEN_DATES, ScenarioForms.OTHER_TYPES))
             assertTrue(dev.nquangit.corestra.scenario.ScenarioPlanner.valuesHint(set).matches("\\d+ values"), set);
@@ -208,9 +230,7 @@ class ScenarioFormsTest {
         return new ScenarioForms(new javax.swing.JPanel(), scenario::get, new ScenarioForms.Actions() {
             @Override public void scenario(Scenario next, String field, boolean typing) { scenario.set(next); }
             @Override public void block(List<Integer> path, Scenario.Block next, String field, boolean typing) {
-                List<Scenario.Block> run = new java.util.ArrayList<>(scenario.get().run());
-                run.set(path.getFirst(), next);
-                scenario.set(scenario.get().withRun(run));
+                scenario.set(scenario.get().withRun(BlockTree.replace(scenario.get().run(), path, next)));
             }
             @Override public void rule(int index, Scenario.Rule next, String field, boolean typing) { scenario.set(scenario.get().withRules(List.of(next))); }
             @Override public void nameCall(List<Integer> path, String name) { scenario.set(ScenarioRefactor.call(scenario.get(), path, name)); }

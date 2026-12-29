@@ -28,13 +28,23 @@ class ScenarioRunnerTest {
 
     @Test void bundledTemplatesReadAndValidate() throws Exception {
         for (String name : List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "broken-values.yaml", "currency-rounding.yaml",
-                "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml")) {
+                "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml", "guess-a-code.yaml")) {
             try (InputStream in = getClass().getResourceAsStream("/scenarios/" + name)) {
                 assertNotNull(in, name);
                 Scenario scenario = ScenarioFolder.read(new String(in.readAllBytes(), StandardCharsets.UTF_8));
                 assertEquals(List.of(), ScenarioPlanner.problems(scenario), name);
             }
         }
+    }
+
+    @Test void aNameAndABlockAreWrittenOnlyWhereTheyAreSet() throws Exception {
+        Scenario.Block call = Scenario.Block.call("guess", null, Map.of());
+        Scenario scenario = Scenario.create("s", "S").withFunctions(List.of(new Scenario.Fn("guess", List.of(), List.of(), ""))).withRun(List.of(Scenario.Block.repeat("9", List.of(call.withName("a").withBlocked("5", "too many"), call.withBlocked("", " ").withName(" ")))));
+        String yaml = ScenarioFolder.write(scenario);
+        assertEquals(scenario, ScenarioFolder.read(yaml));
+        assertTrue(yaml.contains("name: a") && yaml.contains("blocked-after: 5") || yaml.contains("blocked-after: \"5\""), yaml);
+        assertEquals(1, yaml.split("blocked-after|blocked-text: ", -1).length - 2, yaml);
+        assertEquals(call, scenario.run().getFirst().blocks().get(1), "blank = not set");
     }
 
     @Test void togetherReleasesTargetsAtOnceAndKeepsHttpRefusalsUsable() {
