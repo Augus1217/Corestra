@@ -81,14 +81,14 @@ Content-Type: application/json
 
 ## Quick list: một phím cho mọi thứ
 
-Nhấn **Ctrl+Alt+A** ở bất kỳ cửa sổ nào của Burp. Danh sách mở ngay tại con trỏ; mở nó không gửi request và không đăng nhập ai.
+Nhấn **Ctrl+Alt+Q** ở bất kỳ cửa sổ nào của Burp. Danh sách mở ngay tại con trỏ; mở nó không gửi request và không đăng nhập ai.
 
 - **Dòng đầu** cho biết request này của ai và vì sao, theo đúng cách live traffic chọn session: `Alice (from X-Corestra-User)`, `Alice (scope: …)`, `No session matches: everyone`, hoặc `Would be stopped as it is` kèm lý do.
 - **Thứ tự**: username, password, mã TOTP hiện tại và các biến `{{…}}` của người đó → việc làm với request (gọi function trước/sau khi ở request của Repeater, gửi sang flow Flowise/Manual Testing với flow đang mở đứng đầu, đổi sang user khác) → những người khác → `{{runtime.*}}`.
 - **Gõ để tìm trong tất cả**, từ nào cũng phải khớp, không phân biệt dấu: `pas` + Enter = password của người này, `bob pas` = của Bob. Phím gõ trong lúc danh sách đang mở không bị mất.
 - **Enter** chèn tại con trỏ (hoặc thay đoạn bôi đen) nếu request sửa được, còn lại thì copy; **Ctrl+C** luôn copy. Dòng cuối ghi rõ Enter sẽ làm gì.
 - Username, password được chèn nguyên văn (không escape cho JSON hay URL) nên luôn dùng được, kể cả khi request không có session. Biến `{{…}}` nào sẽ bị gửi đi như chữ thường thì ghi `stays text: …` kèm lý do, và nhắc lại khi chèn.
-- Nhấn lại phím đó hoặc Esc để đóng. Đổi phím ở **Project > Hotkeys** (dòng *Quick list*). Các phím cũ (Ctrl+Alt+O, V, S, H, F, J) vẫn giữ nguyên.
+- Nhấn lại phím đó hoặc Esc để đóng. Đổi phím ở **Project > Hotkeys** (dòng *Quick list*). Nhấn mà không thấy gì: có thể một chương trình khác (Zalo, phần mềm chụp màn hình…) đang giữ phím đó, hãy đổi sang phím khác. Các phím cũ (Ctrl+Alt+O, V, S, H, F, J) vẫn giữ nguyên.
 
 ## Session nào xuất hiện trong popup?
 

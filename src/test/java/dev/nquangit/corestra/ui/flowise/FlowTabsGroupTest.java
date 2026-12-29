@@ -342,6 +342,17 @@ class FlowTabsGroupTest {
         return new FlowDefinition(flow.id(), name, flow.description(), enabled, steps, flow.rules(), flow.aggregation(), flow.triggerConfig());
     }
 
+    /** The key must also work right after a click on a tab title above the workspace, where the focus is outside it. */
+    @Test void theFlowListKeyListensToTheWholeWindowWhileItsWorkspaceIsShown() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            controller.addFlow(FlowisePerformanceTest.flow("A"));
+            var tabs = new FlowTabsPanel(controller, FlowisePerformanceTest.api(FlowisePerformanceTest.persistence()), null, new FlowExecutionLog());
+            assertEquals("corestra.flowList", tabs.getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW)
+                    .get(dev.nquangit.corestra.actions.Hotkeys.stroke(dev.nquangit.corestra.actions.HotkeyAction.MANUAL_QUICK_SWITCH)));
+            org.junit.jupiter.api.Assertions.assertFalse(tabs.getActionMap().get("corestra.flowList").isEnabled(), "not on screen");
+        });
+    }
+
     private static List<java.awt.Component> components(FlowTabsPanel tabs) {
         return java.util.stream.IntStream.range(0, tabs.getTabCount()).mapToObj(tabs::getTabComponentAt).toList();
     }

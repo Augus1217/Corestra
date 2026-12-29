@@ -136,9 +136,9 @@ class QuickListActionTest {
         assertEquals("Alice (from X-Corestra-User)", listing.title());
         List<String> labels = labels(listing.rows());
         assertEquals(List.of("username", "password", "otp · code now"), labels.subList(0, 3));
-        assertTrue(labels.containsAll(List.of("{{credentials.password}}", "{{auth.token}}", CallDialog.BEFORE, CallDialog.AFTER, "Become another user", "Bob (USER)", "Runtime values")), labels.toString());
+        assertTrue(labels.containsAll(List.of("{{credentials.password}}", "{{auth.token}}", CallDialog.BEFORE, CallDialog.AFTER, "Become someone else", "Bob (USER)", "Runtime values")), labels.toString());
         assertFalse(labels.contains("Alice (USER)"));
-        assertTrue(labels.indexOf("{{auth.token}}") < labels.indexOf(CallDialog.BEFORE) && labels.indexOf("Become another user") < labels.indexOf("Bob (USER)"));
+        assertTrue(labels.indexOf("{{auth.token}}") < labels.indexOf(CallDialog.BEFORE) && labels.indexOf("Become someone else") < labels.indexOf("Bob (USER)"));
         assertEquals("the code when it is sent", row(listing.rows(), "{{totp:credentials.otp}}").detail());
         assertEquals("Enter inserts at the caret · Ctrl+C copies", ((Action) listing.rows().getFirst().onPick()).says());
     }
@@ -177,7 +177,7 @@ class QuickListActionTest {
         assertEquals("Enter copies", ((Action) password.onPick()).says());
         password.onPick().run();
         assertEquals(List.of("alice-pw"), copied);
-        assertNull(row(listing.rows(), "Become another user").onPick());
+        assertNull(row(listing.rows(), "Become someone else").onPick());
         assertFalse(labels(listing.rows()).contains(CallDialog.BEFORE));
         var none = list.listing(new QuickListAction.Place(new JPanel(), null, List.of(), "", null, false));
         assertEquals("No request here: everyone", none.title());
@@ -189,7 +189,7 @@ class QuickListActionTest {
         var listing = list.listing(new QuickListAction.Place(live.anchor(), live.editor(), live.requests(), live.tool(), live.target(), true));
         assertEquals("The lane or run decides who sends this: everyone", listing.title());
         assertTrue(listing.subtitle().endsWith("not in Access Testing"), listing.subtitle());
-        assertFalse(labels(listing.rows()).contains("Become another user"));
+        assertFalse(labels(listing.rows()).contains("Become someone else"));
     }
 
     @Test void codesFollowTheClock() {

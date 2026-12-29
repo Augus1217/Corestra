@@ -36,7 +36,7 @@ public record CorestraHotkeys(String addToFlow, String sendToManual, String sess
     /**
      * Ctrl+Alt+F (Flowise), Ctrl+Alt+J (Manual Testing; Ctrl+Alt+M is often taken by other Windows apps),
      * Ctrl+Alt+H (session Header), Ctrl+Alt+S (Select session), Ctrl+Alt+O (One-time codes; Ctrl+Alt+T opens a
-     * terminal on many Linux desktops), Ctrl+Alt+V (insert Variable), Ctrl+Alt+A (the quick list with All of it).
+     * terminal on many Linux desktops), Ctrl+Alt+V (insert Variable), Ctrl+Alt+Q (the Quick list; Zalo and QQ take Ctrl+Alt+A for screenshots).
      */
     public static CorestraHotkeys defaults() {
         return new CorestraHotkeys(HotkeyAction.ADD_TO_FLOW.defaultCombo(), HotkeyAction.SEND_TO_MANUAL.defaultCombo(),

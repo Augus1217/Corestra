@@ -1401,6 +1401,7 @@ final class TestsPage extends JPanel {
         boolean ready = estimate.problems().isEmpty();
         run.setEnabled(running || ready);
         run.setToolTipText(Tooltips.text(running ? "Stop this run" : ready ? "Sends the requests of this test" : String.join("\n", estimate.problems())));
+        java.awt.Component focused = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
         list.list.setEnabled(!running);
         create.setEnabled(!running);
         create.setToolTipText(running ? "A test is running. Stop it or wait" : null);
@@ -1412,6 +1413,8 @@ final class TestsPage extends JPanel {
         changedSettings.setVisible(!running && test != null && settingsChangedSinceRun(test));
         decidingLabel.setText("or when " + (estimate.deciding().size() == 1 ? estimate.deciding().keySet().iterator().next() : "a step that decides") + " was sent");
         setupControls.forEach(component -> component.setEnabled(!running));
+        if (running && focused != null && !focused.isEnabled() && SwingUtilities.isDescendingFrom(focused, shell))
+            SwingUtilities.invokeLater(results.table::requestFocusInWindow); // else Swing gives it to "Open in Library"
         updateStatus();
     }
 

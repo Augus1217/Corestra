@@ -11,7 +11,7 @@ public enum HotkeyAction {
     SESSION_HEADER("sessionHeader", "Add session header (editor)", "Burp-wide", Kind.BURP, "Ctrl+Alt+H"),
     SELECT_SESSION("selectSession", "Select session (editor)", "Burp-wide", Kind.BURP, "Ctrl+Alt+S"),
     INSERT_VARIABLE("insertVariable", "Insert session variable (editor)", "Burp-wide", Kind.BURP, "Ctrl+Alt+V"),
-    QUICK_LIST("quickList", "Quick list: passwords, codes, variables, send, become (any Burp window)", "Burp-wide", Kind.GLOBAL, "Ctrl+Alt+A"),
+    QUICK_LIST("quickList", "Quick list: passwords, codes, variables, send, become (any Burp window)", "Burp-wide", Kind.GLOBAL, "Ctrl+Alt+Q"),
     COPY_CREDENTIAL("totpCodes", "Copy credential / TOTP (any Burp window)", "Burp-wide", Kind.GLOBAL, "Ctrl+Alt+O"),
     MANUAL_RUN_SELECTED("manual.runSelected", "Run selected request", "Manual Testing", Kind.LOCAL, "Ctrl+Enter"),
     MANUAL_RUN_FROM("manual.runFrom", "Run from selected to end", "Manual Testing", Kind.LOCAL, "Ctrl+Shift+Enter"),

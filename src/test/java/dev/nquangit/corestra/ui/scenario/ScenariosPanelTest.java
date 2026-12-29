@@ -216,6 +216,51 @@ class ScenariosPanelTest {
         panel.close();
     }
 
+    /** A new scenario starts in its name; a run that switches the test list off leaves the focus on the results, not on "Open in Library". */
+    @Test
+    void theFocusStartsInTheNameAndStaysWithTheResults() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
+        new ScenarioFolder(folder).save(null, calling("one", "One"), false);
+        var step = new dev.nquangit.corestra.flow.FlowStep("s1", "Act", true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "example.test", 443, "/", List.of(), ""),
+                List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("f", "Act", "", true, List.of(step), null, null, null);
+        MemoryProject project = new MemoryProject();
+        project.put("one", readyToRun());
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.of(new ProjectFunction("fn", "Act", "f", Map.of(), Map.of())), id -> Optional.of(flow));
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        javax.swing.JFrame[] frame = new javax.swing.JFrame[1];
+        java.util.function.Supplier<java.awt.Component> owner = () -> java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        SwingUtilities.invokeAndWait(() -> {
+            ref.set(new ScenariosPanel(project, planner, new ScenarioRunner(planner, (sent, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "no answer")),
+                    new ScenarioFlows(() -> List.of(flow), List::of, List::of), () -> List.of(new ScenariosPanel.Person("bob", "Bob")), () -> folder, ignored -> { }, null));
+            javax.swing.JTabbedPane tabs = new javax.swing.JTabbedPane();
+            tabs.addTab("Scenarios", ref.get());
+            dev.nquangit.corestra.ui.component.OverlayHost host = new dev.nquangit.corestra.ui.component.OverlayHost(tabs);
+            host.setTabs(tabs);
+            frame[0] = new javax.swing.JFrame();
+            frame[0].add(host);
+            frame[0].setSize(1200, 700);
+            frame[0].setVisible(true);
+        });
+        ScenariosPanel panel = ref.get();
+        try {
+            until(() -> panel.libraryLoaded() && panel.testsPage.rows().size() == 1);
+            javax.swing.JList<?> list = find(panel, javax.swing.JList.class, javax.swing.JList::isShowing);
+            SwingUtilities.invokeAndWait(list::requestFocusInWindow);
+            until(() -> owner.get() == list);
+            SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(panel.testsPage.rows()));
+            until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
+            until(() -> owner.get() == panel.testsPage.results.table);
+
+            SwingUtilities.invokeAndWait(() -> panel.showLibrary("one"));
+            SwingUtilities.invokeAndWait(() -> find(panel, javax.swing.AbstractButton.class, button -> "+ New scenario".equals(button.getText())).doClick());
+            until(() -> owner.get() instanceof JTextField name && LibraryPage.UNTITLED.equals(name.getSelectedText()));
+        } finally {
+            SwingUtilities.invokeAndWait(frame[0]::dispose);
+            panel.close();
+        }
+    }
+
     /** Marks of single cases are kept with the test and judge the rows on screen at once; several cases run again in one run. */
     @Test
     void findingsAreAllowedAndSeveralCasesRunAgain() throws Exception {

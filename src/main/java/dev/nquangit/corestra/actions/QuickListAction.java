@@ -209,9 +209,9 @@ public final class QuickListAction {
             List<SessionTargeting.Candidate> candidates = place.target() == null ? List.of()
                     : SessionSelectAction.candidates(sessionProfiles.get(), request, place.tool());
             List<String> anonymous = authProfiles.get().stream().filter(AuthProfile::anonymous).map(AuthProfile::id).toList();
-            rows.add(place.target() == null ? new Option("Become another user", "this request cannot be edited, send it to Repeater first", false, false, null)
-                    : candidates.isEmpty() ? new Option("Become another user", "no Session Handler profile yet", false, false, null)
-                    : Option.folder("Become another user", "sets the headers of the session", does("Enter changes the headers of this request",
+            rows.add(place.target() == null ? new Option("Become someone else", "this request cannot be edited, send it to Repeater first", false, false, null)
+                    : candidates.isEmpty() ? new Option("Become someone else", "no Session Handler profile yet", false, false, null)
+                    : Option.folder("Become someone else", "sets the headers of the session", does("Enter changes the headers of this request",
                     SessionSelectAction.options(candidates, profile -> anonymous.contains(profile.linkedAuthProfileId()), place.editor(), place.anchor()))));
         }
         return rows;

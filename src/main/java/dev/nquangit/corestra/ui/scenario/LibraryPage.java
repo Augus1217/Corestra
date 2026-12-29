@@ -592,6 +592,7 @@ final class LibraryPage extends JPanel {
             open(untouched, untouched == null ? fresh : untouched.scenario());
             if (untouched == null) autosave.restart();
             openEditor(null);
+            SwingUtilities.invokeLater(forms::startWithName); // after the editor's own focus request
         });
     }
 

@@ -380,12 +380,13 @@ public final class FlowTabsPanel extends JTabbedPane {
         refresh();
     }
 
-    /** Opens the flow list with its key anywhere inside {@code scope}. */
+    /** Opens the flow list with its key while {@code scope} is on screen, also right after a click on a tab title above it. */
     public void bindFlowList(JComponent scope) {
         scope.getActionMap().put("corestra.flowList", new javax.swing.AbstractAction() {
             @Override public void actionPerformed(java.awt.event.ActionEvent event) { chooseFlow(); }
+            @Override public boolean isEnabled() { return scope.isShowing(); }
         });
-        HotkeyBinder.bind(scope, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, HotkeyAction.MANUAL_QUICK_SWITCH, "corestra.flowList");
+        HotkeyBinder.bind(scope, WHEN_IN_FOCUSED_WINDOW, HotkeyAction.MANUAL_QUICK_SWITCH, "corestra.flowList");
     }
 
     /** The list of all flows, also those a folded group or the width of the strip hides. */

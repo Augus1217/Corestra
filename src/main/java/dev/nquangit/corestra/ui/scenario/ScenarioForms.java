@@ -60,6 +60,7 @@ final class ScenarioForms {
     private final Actions actions;
     private final Component parent;
     private final List<Pending> pending = new ArrayList<>();
+    private JTextField scenarioName;
 
     /** @param parent where dialogs open */
     ScenarioForms(Component parent, Supplier<Scenario> scenario, Actions actions) {
@@ -127,6 +128,13 @@ final class ScenarioForms {
         return next;
     }
 
+    /** The caret in the name of a new scenario, all of it selected: typing replaces "Untitled scenario". */
+    void startWithName() {
+        if (scenarioName == null) return;
+        scenarioName.requestFocusInWindow();
+        scenarioName.selectAll();
+    }
+
     /** What the scenario is and what it needs from a project. */
     JComponent intro() {
         Scenario current = scenario.get();
@@ -143,6 +151,7 @@ final class ScenarioForms {
             name[0].putClientProperty("JComponent.outline", blank ? "error" : null);
             if (!blank) actions.scenario(scenario.get().withIdentity(current.id(), value.strip()), "name", true);
         }, "Scenario name");
+        scenarioName = name[0];
         form.add("Name", name[0]);
         form.add("", nameless);
         JTextArea about = area(current.about(), value -> actions.scenario(scenario.get().withAbout(value), "about", true));
