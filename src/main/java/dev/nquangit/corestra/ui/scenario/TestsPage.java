@@ -666,8 +666,9 @@ final class TestsPage extends JPanel {
         });
         offerAnswerQuestion();
         results.sent.meaning = sent -> {
+            String id = test == null ? "" : test.id();
             if (dev.nquangit.corestra.ui.retry.AnswerRuleDialog.ask(this, rules, sent.request(), sent.status(), sent.response()))
-                Toast.show(this, UiPalette.Tone.INFO, "Answers are read this way from now on. The results on screen were judged before", "Run this case again", results::runAgain);
+                Toast.show(this, UiPalette.Tone.INFO, "Answers are read this way from now on. The results on screen were judged before", "Run this case again", () -> { if (sameTest(id)) results.runAgain(); });
         };
         functionsView.sent.meaning = sent -> dev.nquangit.corestra.ui.retry.AnswerRuleDialog.ask(functionsView, rules, sent.request(), sent.status(), sent.response());
     }
@@ -678,13 +679,21 @@ final class TestsPage extends JPanel {
         List<String> next = new ArrayList<>(setup.mustRefuse());
         next.removeAll(keys);
         if (on) next.addAll(keys);
-        int allowed = setup.allowed().size();
+        int allowed = setup.allowed().size(); String id = test.id();
         ScenarioSetup changed = setup.withMustRefuse(next);
         if (on) changed = changed.withAllowed(setup.allowed().stream().filter(each -> !keys.contains(each.key())).toList());
         changeSetup(changed);
         judgeAgain();
         Toast.show(this, UiPalette.Tone.INFO, (on ? "From now on accepting this breaks a rule" : "Accepting this no longer breaks a rule") + (setup.allowed().size() < allowed ? ". It is not allowed any more" : ""),
-                rows.size() == 1 ? "Run this case again" : "Run them again", () -> runAgain(rows.stream().map(ScenarioRun::label).distinct().toList()));
+                rows.size() == 1 ? "Run this case again" : "Run them again", () -> {
+                    if (sameTest(id)) runAgain(rows.stream().map(ScenarioRun::label).distinct().toList());
+                });
+    }
+    /** A toast outlives the choice of a test: its button never runs another one. */
+    private boolean sameTest(String id) {
+        boolean same = test != null && test.id().equals(id);
+        if (!same) Toast.warn(this, "Open that test again to run its case");
+        return same;
     }
     private static final String WAIT = "Wait for this test, or stop it first";
 
@@ -706,7 +715,10 @@ final class TestsPage extends JPanel {
     private void noLongerAllowed(List<ScenarioResult> rows) {
         if (running) { Toast.warn(this, WAIT); return; }
         List<Allowed> next = new ArrayList<>(setup.allowed());
-        for (ScenarioResult row : rows) Allowed.of(row, next).ifPresentOrElse(next::remove, () -> next.removeIf(each -> each.key().equals(Allowed.key(row))));
+        for (ScenarioResult row : rows) {
+            if (Allowed.of(row, next).isEmpty()) next.removeIf(each -> each.key().equals(Allowed.key(row)));
+            for (var one = Allowed.of(row, next); one.isPresent(); one = Allowed.of(row, next)) next.remove(one.get()); // an Undo may have brought a second one back
+        }
         judgeWith(setup.withAllowed(next), "No longer allowed in this test: " + (rows.size() == 1 ? "“" + ChooserPopup.clip(ScenarioRun.label(rows.getFirst()), 60) + "”" : rows.size() + " cases"));
     }
 

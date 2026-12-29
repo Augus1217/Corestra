@@ -75,7 +75,7 @@ public final class RecordTabs extends JPanel {
             }
         };
         addComponentListener(new java.awt.event.ComponentAdapter() {
-            @Override public void componentResized(java.awt.event.ComponentEvent event) { scroll.revalidate(); }
+            @Override public void componentResized(java.awt.event.ComponentEvent event) { revalidate(); } // a scroll pane keeps its own revalidate() to itself
         });
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.setOpaque(false);
@@ -218,6 +218,7 @@ public final class RecordTabs extends JPanel {
         });
         row.add(plus);
         row.revalidate();
+        revalidate(); // the bar may come or go
         row.repaint();
     }
 

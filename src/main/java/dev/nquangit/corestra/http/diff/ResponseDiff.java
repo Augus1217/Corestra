@@ -193,7 +193,7 @@ public final class ResponseDiff {
 
     /** {@code $.a.b}, or {@code $['odd key']} when the key is not a plain identifier. */
     public static String childPath(String path, String key) {
-        return key.matches("[A-Za-z_$][A-Za-z0-9_$-]*") ? path + "." + key : path + "['" + key.replace("'", "\\'") + "']";
+        return key.matches("[A-Za-z_$][A-Za-z0-9_$-]*") ? path + "." + key : path + "['" + key.replace("\\", "\\\\").replace("'", "\\'") + "']";
     }
 
     private static String text(JsonNode node) {

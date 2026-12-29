@@ -89,6 +89,11 @@ class IgnoredEverywhereTest {
         assertEquals("$['[id=3]'].x", DiffIgnoreRules.forPath("$['[id=3]'].x").pattern());
         assertTrue(assertThrows(IllegalArgumentException.class, () -> new Rule(Where.BODY_REGEX, "(a", false).validated()).getMessage().contains("“(a” is no valid regex"));
         assertThrows(IllegalArgumentException.class, () -> DiffIgnoreRules.forPath("$"));
+        for (String key : List.of("it's", "a\\b", "x]y", "a.b")) {
+            String one = "{\"x y\":{\"" + key.replace("\\", "\\\\") + "\":[1,2],\"z\":1}}", two = one.replace("2]", "3]");
+            String field = diff("application/json", one, two, DiffIgnoreRules.builtIn()).fields().stream().filter(each -> each.change() != ResponseDiff.Change.SAME).findFirst().orElseThrow().path();
+            assertTrue(diff("application/json", one, two, new DiffIgnoreRules(List.of(DiffIgnoreRules.forPath(field)))).fields().stream().allMatch(each -> each.ignored() || each.change() == ResponseDiff.Change.SAME), field);
+        }
     }
 
     @Test void theListIsStoredUnderItsOwnKeyAndTellsTheViews() {

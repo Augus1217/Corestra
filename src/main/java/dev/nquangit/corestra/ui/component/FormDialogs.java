@@ -150,9 +150,14 @@ public final class FormDialogs {
             @Override public boolean isEnabled() { // buttons, lists and tables keep their own Enter
                 return java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() instanceof javax.swing.JTextField;
             }
-            @Override public void actionPerformed(java.awt.event.ActionEvent event) { pane.setValue(JOptionPane.OK_OPTION); }
+            @Override public void actionPerformed(java.awt.event.ActionEvent event) {
+                if (accepts(java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner())) pane.setValue(JOptionPane.OK_OPTION);
+            }
         });
     }
+
+    /** Not in a filter: what it hides may be ticked, and Enter there means "find". Taken all the same, or the option pane would press its button. */
+    static boolean accepts(Component focused) { return !(focused instanceof FilterField); }
 
     private static final String OK_BLOCKED = "corestra.form.okBlocked";
 

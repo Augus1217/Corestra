@@ -404,9 +404,9 @@ final class CaseJudge {
         int row = 0, open = 0, longest = 0, longestOpen = 0, blockedAt = -1, again = -1, acceptedAt = -1, unclearAt = -1, murky = -1, total = 0; boolean renewed = false; StepSent other = null;
         for (int k = 0; k < tries.size(); k++) {
             Call call = state.calls.get(tries.get(k)); int from = k == 0 ? tries.get(0) : tries.get(k - 1), to = tries.get(k);
-            boolean accepted = call.decision().is(ACCEPTED), refused = call.decision().is(REFUSED);
+            boolean accepted = call.decision().is(ACCEPTED), refused = call.decision().is(REFUSED) && call.decided();
             if (accepted && acceptedAt < 0) acceptedAt = k;
-            if (blockedAt >= 0) { if (call.blocked() == null) { if (accepted || refused) { if (again < 0) again = k; } else if (murky < 0) murky = k; } continue; }
+            if (blockedAt >= 0) { if (call.turnedAway() == null) { if (accepted || refused) { if (again < 0) again = k; } else if (murky < 0) murky = k; } continue; }
             if (state.signIns.stream().anyMatch(at -> at > from && at <= to)) { renewed = true; row = open = 0; }
             if (call.blocked() != null) { blockedAt = k; continue; }
             if (other == null) other = call.otherBlock();
@@ -429,8 +429,8 @@ final class CaseJudge {
             else unknown.add(at + ", but not every try before it has a clear answer, so nothing shows whether more than " + most + " were refused");
         } else if (unclearAt >= 0) {
             Call call = state.calls.get(tries.get(unclearAt)); Answer answer = call.decision();
-            unknown.add(name + " was not seen blocked, but try " + (unclearAt + 1) + all + (answer.is(NO_ANSWER) ? " got no answer" : answer.is(NOT_SENT) ? " was not sent" : " answered " + answer.shown())
-                    + (answer.why().equals(MAYBE_BLOCKED) ? ": " + TEXT_BUT_ACCEPTED : answer.is(NO_ANSWER) ? ", and that may be the block" : answer.is(UNCLEAR) ? ", and that may be the block. If it is, write a part of that answer under “Or it contains”" : ""));
+            unknown.add(name + " was not seen blocked, but try " + (unclearAt + 1) + all + (answer.is(NO_ANSWER) ? " got no answer" : answer.is(NOT_SENT) ? " was not sent" : call.decided() ? " answered " + answer.shown() : " ended at " + call.at().label() + " (" + answer.shown() + "), so " + call.decides().label() + " was not sent and nobody judged that try. To try only that request, let the function start there: Steps from … to …")
+                    + (!call.decided() ? "" : answer.why().equals(MAYBE_BLOCKED) ? ": " + TEXT_BUT_ACCEPTED : answer.is(NO_ANSWER) ? ", and that may be the block" : answer.is(UNCLEAR) ? ", and that may be the block. If it is, write a part of that answer under “Or it contains”" : ""));
             if (block.allow() == null) unclear(call);
         } else if (longest > most && state.problems.isEmpty()) { String text = name + ": " + longest + " refused tries" + (longest < tries.size() ? " in a row" : "") + ", never blocked; it must be blocked after " + most + ". A server may block without saying so: see whether the right value still works now"; about(name + " was never blocked after more than " + most + " refused tries", () -> checks.add(text)); }
         else if (longest > most) unknown.add(name + " was never blocked in " + tries.size() + " tries, but what is said here about them leaves it open whether the server counted them");

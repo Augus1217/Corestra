@@ -105,7 +105,7 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
         void add(Step each, String person) {
             Map<String, String> names = texts.computeIfAbsent(each.call, call -> new HashMap<>());
             if (names.isEmpty()) each.variables.forEach((name, value) -> { if (!(name.startsWith(ARG) && value.isBlank())) names.put(name, text(name, value)); });
-            FlowStep step = each.step;
+            FlowStep step = each.step; Map<String, String> sends = new HashMap<>(names); // what this step reads itself is there only after it was sent
             for (ExtractRule rule : step.extractRules()) {
                 String name = rule.targetVariableName();
                 if (name.startsWith(OUT)) {
@@ -116,13 +116,13 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
                 if (rule.enabled() && step.enabled()) readBy.put(plain(names.get(name)), each.call);
             }
             Map<String, String> renamed = new HashMap<>();
-            names.forEach((name, text) -> { String now = plain(text); if (now != null && !now.equals(name)) renamed.put(name, now); });
+            sends.forEach((name, text) -> { String now = plain(text); if (now != null && !now.equals(name)) renamed.put(name, now); });
             StoredRequestTemplate request = step.requestTemplate();
             if (manual.test(each.flow.id())) request = texts(request, text -> InjectValueTemplate.rename(text, renamed).replace("{{", OPEN));
             step = step.withRequestTemplate(request)
                     .withExtractRules(step.extractRules().stream().map(rule -> new ExtractRule(rule.id(), rule.name(), rule.enabled(), rule.sourceSide(), rule.extractorType(), rule.sourceSelector(),
                             plain(names.get(rule.targetVariableName())), rule.transformChain(), rule.regexSource(), rule.regexGroupIndex(), rule.ruleType(), rule.jsonResultMode())).toList())
-                    .withInjectRules(step.injectRules().stream().map(rule -> renamed(rule, names, renamed)).toList());
+                    .withInjectRules(step.injectRules().stream().map(rule -> renamed(rule, sends, renamed)).toList());
             for (String name : names.keySet()) if (!name.startsWith(ARG) && !name.startsWith(OUT) && !("{{" + name + "}}").equals(names.get(name)) && readElsewhere(each.step, name))
                 left.add("“" + name + "” is " + names.get(name) + " in step " + each.step.name() + ", but an If/Then rule or a transform there still reads “" + name + "”. Change it by hand");
             String id = "c" + each.call + "/" + each.step.id();
@@ -137,7 +137,7 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
         /** Whether a call after this one still uses what another call read into {@code here}. */
         private boolean needed(String here, String name, int call) {
             Integer by = readBy.get(here);
-            return by != null && by != call && neededBy.getOrDefault(by + " " + name, 0) > call;
+            return by != null && by != call && neededBy.getOrDefault(by + " " + name, 0) >= call;
         }
 
         /** What gives the value of a variable a call starts with: a default variable, or what an earlier call read. */

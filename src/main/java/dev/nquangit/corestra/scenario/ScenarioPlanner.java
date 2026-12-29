@@ -579,9 +579,11 @@ public final class ScenarioPlanner {
 
     static List<Item> items(String source, Map<String, String> context) {
         List<String> parts = splitValues(source);
-        if (parts.stream().noneMatch(Calculation::is)) return written(source, context);
+        if (parts.stream().noneMatch(part -> Calculation.is(part) || almost(part))) return written(source, context);
         List<Item> result = new ArrayList<>();
-        for (String part : parts) if (Calculation.is(part)) result.add(Item.calculated(part.strip(), context)); else if (!part.isBlank()) result.addAll(written(part, context));
+        for (String part : parts) if (Calculation.is(part)) result.add(Item.calculated(part.strip(), context));
+            else if (nearly(part, context)) written(part, context).forEach(item -> result.add(new Item(item.value(), item.text(), Map.of(Calculation.NEAR, ""))));
+            else if (!part.isBlank()) result.addAll(written(part, context));
         if (result.size() > 1_000) throw new IllegalArgumentException("Try values may contain at most 1000 values");
         return List.copyOf(result);
     }
@@ -734,7 +736,7 @@ public final class ScenarioPlanner {
                 templates(block.values(), supplied, out);
                 Set<String> early = scenario.inputs().stream().map(Scenario.Input::name).collect(java.util.stream.Collectors.toSet());
                 varies(scenario).forEach(early::add);
-                names(block.values()).stream().filter(name -> supplied.contains(name) && !early.contains(name)).distinct().forEach(name -> out.add("For each value: {{" + name + "}} is not known yet when the cases are made. Only inputs work in this list; put a calculation with it into the call instead"));
+                names(block.values()).stream().filter(name -> supplied.contains(name) && !early.contains(name)).distinct().forEach(name -> out.add("For each value: {{" + name + "}} is not known yet when the cases are made. Only inputs and the values of a list around this one work here; put a calculation with it into the call instead"));
                 splitValues(block.values()).stream().filter(Calculation::is).forEach(value -> numeric(value, out));
                 try {
                     Map<String, String> known = inputValues(scenario, ScenarioSetup.empty());
@@ -778,12 +780,12 @@ public final class ScenarioPlanner {
     private static void validateRule(Scenario scenario, Scenario.Rule rule, Set<String> supplied, boolean mutate, List<String> out) {
         if (rule.refuse() != null) return;
         if (rule.value().isEmpty()) { out.add("A value rule needs at least one term"); return; }
-        Set<String> params = new HashSet<>();
+        Set<String> params = new HashSet<>(); Map<String, Scenario.Term> asks = new HashMap<>();
         for (Scenario.Term term : rule.value()) {
             Scenario.Fn fn = scenario.function(term.call());
             if (fn == null) out.add("Unknown function " + term.call());
             else {
-                params.addAll(fn.params());
+                params.addAll(fn.params()); fn.params().forEach(param -> asks.putIfAbsent(param, term));
                 if (!fn.returns().contains(term.get())) out.add(term.call() + ": unknown result " + term.get());
             }
             if (!term.times().isBlank() && !hasTemplate(term.times()) && decimal(term.times()) == null)
@@ -791,7 +793,7 @@ public final class ScenarioPlanner {
             templates(term.times(), supplied, out);
         }
         for (String arg : rule.with().keySet()) if (!params.contains(arg)) out.add("Rule has unknown argument " + arg);
-        params.stream().filter(arg -> !rule.with().containsKey(arg)).sorted().forEach(arg -> out.add("The check of " + rule.value().getFirst().call() + "." + rule.value().getFirst().get() + ": add argument " + arg));
+        params.stream().filter(arg -> !rule.with().containsKey(arg)).sorted().forEach(arg -> out.add("The check of " + asks.get(arg).call() + "." + asks.get(arg).get() + ": add argument " + arg));
         rule.with().values().forEach(value -> { templates(value, supplied, out); if (Calculation.is(value)) numeric(value, out); });
         Set<String> made = scenario.functions().stream().flatMap(fn -> fn.returns().stream().map(result -> fn.name() + "." + result)).collect(java.util.stream.Collectors.toSet());
         for (Scenario.Block block : flatten(scenario.run())) if (block.name() != null && block.call() != null && scenario.function(block.call()) != null) scenario.function(block.call()).returns().forEach(result -> made.add(block.name() + "." + result));
@@ -817,11 +819,16 @@ public final class ScenarioPlanner {
     private static final Pattern SUM = Pattern.compile("\\s*" + OPERAND + "(?:(?:\\s*[*/]\\s*|\\s+[+-]\\s+|(?<=}})\\+(?=\\d))" + OPERAND + ")+\\s*");
     /** Nothing but values, numbers, operators and brackets, and something no id, date or phone number has. */
     private static final Pattern ALMOST = Pattern.compile("(?i)(?=.*(?:\\*|round\\(|\\s[-+/]\\s|}}\\s*[+%^]))(?:\\{\\{[^{}]+}}|round|[-\\d.,+*/%^()\\s])+");
-    private static final Pattern NEAR = Pattern.compile("\\s*" + OPERAND + "(?:(?:\\s*[+*]\\s*|\\s+[-/]\\s+)" + OPERAND + ")+\\s*");
+    private static final Pattern NEAR = Pattern.compile("\\s*-?\\(*" + OPERAND + "\\)*(?:(?:\\s*[+*]\\s*|\\s+[-\u2013\u2212/]\\s*|[-\u2013\u2212/]\\s+)\\(*" + OPERAND + "\\)*)+\\s*");
     /** {{a}}-1: a calculation, or an id. */
     static final Pattern MINUS = Pattern.compile("\\s*\\{\\{[^{}]+}}-\\d+(?:[.,]\\d+)?\\s*");
-    /** Whether a text that is sent as it stands was most likely meant to be calculated. */
-    static boolean almost(String text) { return hasTemplate(text) && text.length() <= 2_000 && NEAR.matcher(text).matches(); }
+    private static boolean almost(String text) { return hasTemplate(text) && text.length() <= 2_000 && !Calculation.is(text) && NEAR.matcher(text).matches(); }
+    /** Whether a text that is sent as it stands was most likely meant to be calculated: its values are numbers, or one of them is such a text itself. */
+    static boolean nearly(String text, Map<String, String> context) {
+        List<String> names = names(text);
+        return almost(text) && names.stream().map(context::get).allMatch(value -> value != null && (hasTemplate(value) || value.strip().matches("[\\d.,]+") || ScenarioRunner.number(value) != null))
+                || names.stream().anyMatch(name -> context.containsKey(Calculation.NEAR + name) || context.containsKey(name) && almost(context.get(name)) && !context.containsKey(ScenarioRunner.QUOTED + name));
+    }
     /** What to say when a text looks like a calculation but is sent, or read as a number, as it stands, or cannot be calculated; else blank. */
     public static String calculation(String text) {
         return Calculation.is(text) ? Calculation.problem(text) : hasTemplate(text) && text.length() <= 2_000 && (SUM.matcher(text).matches() || ALMOST.matcher(text).matches())

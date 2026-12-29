@@ -102,6 +102,20 @@ class FunctionDialogPartTest {
         }
     }
 
+    @Test void aParameterOfAnotherNameIsGivenBackToo() throws Exception {
+        ProjectFunction part = new ProjectFunction("p", "Pay", "f", Map.of("basket", ProjectFunction.Slot.variable("cartId")), Map.of()).withSteps("coupon", "pay");
+        FunctionDialog.Editor editor = onEdt(() -> new FunctionDialog.Editor(part, new dev.nquangit.corestra.scenario.Scenario.Fn("pay", List.of("basket"), List.of(), ""), List.of(SHOP), new ScenarioFlows(() -> List.of(SHOP), List::of, List::of)));
+        settle(editor);
+        onEdt(() -> { tick(editor).doClick(); return null; });
+        assertEquals("Connect parameter \u201cbasket\u201d.", onEdt(editor::problem));
+        choose(editor, 2, 2);
+        assertEquals(1, editor.params.size(), "no second parameter for a value the user took away");
+        choose(editor, 1, 2);
+        onEdt(() -> { tick(editor).doClick(); return null; });
+        assertEquals(1, editor.params.size());
+        assertEquals(ProjectFunction.Slot.variable("cartId"), onEdt(() -> editor.value().params().get("basket")));
+    }
+
     @Test void choicesThatDoNotFitAreNamedAndTheOthersStay() throws Exception {
         ProjectFunction.Slot coupon = new ProjectFunction.Slot("coupon", "JSON", "couponAmount"), pay = new ProjectFunction.Slot("pay", "JSON", "payAmount");
         FunctionDialog.Editor probe = open(null);

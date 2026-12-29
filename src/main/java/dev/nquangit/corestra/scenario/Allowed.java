@@ -66,8 +66,8 @@ public record Allowed(String key, List<String> what, String seen, String reason)
     private boolean covers(List<String> found) {
         Set<String> seen = new LinkedHashSet<>(what);
         what.stream().filter(each -> each.startsWith(BROKEN)).map(each -> each.substring(BROKEN.length())).forEach(seen::add);
-        return seen.containsAll(found) && moves(what).equals(moves(found));
+        return seen.containsAll(found) && of(MOVED, what).equals(of(MOVED, found)) && of(WITH, what).equals(of(WITH, found));
     }
 
-    private static Set<String> moves(List<String> findings) { return findings.stream().filter(each -> each.startsWith(MOVED)).collect(Collectors.toSet()); }
+    private static Set<String> of(String start, List<String> findings) { return findings.stream().filter(each -> each.startsWith(start)).collect(Collectors.toSet()); }
 }

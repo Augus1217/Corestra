@@ -119,8 +119,9 @@ public class DiffIgnoreRules {
      */
     public static Rule forPath(String path) {
         if (path.equals("$")) throw new IllegalArgumentException("This is the whole body, not a field");
-        return new Rule(Where.JSON_PATH, ELEMENT.matcher(path).replaceAll(part -> part.group().startsWith("['") ? java.util.regex.Matcher.quoteReplacement(part.group()) : "[*]"), false).validated();
+        return new Rule(Where.JSON_PATH, everyElement(path), false).validated();
     }
+    private static String everyElement(String path) { return ELEMENT.matcher(path).replaceAll(part -> part.group().startsWith("['") ? java.util.regex.Matcher.quoteReplacement(part.group()) : "[*]"); }
 
     /** Every rule, built-ins first; hit-count arrays use these indices. */
     public List<Rule> rules() { return rules; }
@@ -138,11 +139,11 @@ public class DiffIgnoreRules {
 
     /** Index of the first rule ignoring this JSON field, or -1. {@code key} is the field's own name ("" for array elements). */
     public int jsonRule(String path, String key) {
-        String wildcard = path.replaceAll("\\[[^\\]]*]", "[*]");
+        String wildcard = path.replaceAll("\\[[^\\]]*]", "[*]"), own = path.contains("['") ? everyElement(path) : wildcard; // own = as forPath writes it
         for (int i = 0; i < rules.size(); i++) {
             Rule rule = rules.get(i);
             if (rule.where() == Where.JSON_KEY && !key.isEmpty() && Regexes.find(compiled.get(i), key, true, LOG_AREA, LOG_SOURCE)) return i;
-            if (rule.where() == Where.JSON_PATH && (rule.pattern().equals(path) || rule.pattern().equals(wildcard)
+            if (rule.where() == Where.JSON_PATH && (rule.pattern().equals(path) || rule.pattern().equals(wildcard) || rule.pattern().equals(own) || own.startsWith(rule.pattern() + ".") || own.startsWith(rule.pattern() + "[")
                     || path.startsWith(rule.pattern() + ".") || path.startsWith(rule.pattern() + "[")
                     || wildcard.startsWith(rule.pattern() + ".") || wildcard.startsWith(rule.pattern() + "["))) return i;
         }

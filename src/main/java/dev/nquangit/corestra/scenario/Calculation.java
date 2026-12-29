@@ -19,6 +19,8 @@ final class Calculation {
     static final String DOTS = ".";
     /** Before the name of a value to try: how it was calculated, or why it could not be. */
     static final String HOW = "#", BAD = "!";
+    /** Before the name of a value to try: it is sent as a text, but was most likely meant to be calculated. */
+    static final String NEAR = "~";
     /** Digits after the dot of a result; a division inside is more exact, or 100 / 3 * 3 would not be 100. */
     private static final int DIGITS = 10, INSIDE = 40;
     /** Inputs calculated from inputs; more than that is a circle. */

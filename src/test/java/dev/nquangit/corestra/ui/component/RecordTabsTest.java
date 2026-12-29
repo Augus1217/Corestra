@@ -53,6 +53,32 @@ class RecordTabsTest {
     }
 
     @Test
+    void theStripIsLaidOutAgainWhenItsBarComesAndGoes() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless());
+        JFrame[] frame = {null}; RecordTabs[] tabs = {null};
+        SwingUtilities.invokeAndWait(() -> {
+            tabs[0] = tabs(new ArrayList<>());
+            tabs[0].setTabs(java.util.stream.IntStream.range(0, 6).mapToObj(n -> new RecordTabs.Tab("Record " + n, null, null)).toList());
+            frame[0] = new JFrame(); JPanel page = new JPanel(new BorderLayout()); page.add(tabs[0], BorderLayout.NORTH);
+            frame[0].setContentPane(page); frame[0].setSize(900, 300); frame[0].setVisible(true);
+        });
+        try {
+            int[] heights = new int[4];
+            for (int i = 0; i < 4; i++) {
+                int step = i;
+                SwingUtilities.invokeAndWait(() -> {
+                    if (step == 1) frame[0].setSize(200, 300);
+                    if (step == 2) frame[0].setSize(900, 300);
+                    if (step == 3) tabs[0].setTabs(java.util.stream.IntStream.range(0, 40).mapToObj(n -> new RecordTabs.Tab("Record " + n, null, null)).toList());
+                });
+                Thread.sleep(300);
+                SwingUtilities.invokeAndWait(() -> { assertEquals(tabs[0].getPreferredSize().height, tabs[0].getHeight(), "step " + step); heights[step] = tabs[0].getHeight(); });
+            }
+            assertTrue(heights[1] > heights[0] && heights[2] == heights[0] && heights[3] == heights[1], Arrays.toString(heights));
+        } finally { SwingUtilities.invokeAndWait(frame[0]::dispose); }
+    }
+
+    @Test
     void userActionsGoToCallbacksAndSelectionStaysWithTheOwner() throws Exception {
         List<String> events = new ArrayList<>();
         SwingUtilities.invokeAndWait(() -> {

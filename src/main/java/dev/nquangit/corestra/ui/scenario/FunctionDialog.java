@@ -339,7 +339,7 @@ final class FunctionDialog {
             }
             rebuildRows();
             if (!narrowed) return;
-            for (FunctionSlots.LeftOut value : read.leftOut) if (value.given().isBlank() && given(value) == null) params.add(offered(value));
+            for (FunctionSlots.LeftOut value : read.leftOut) if (value.given().isBlank() && given(value) == null && params.stream().noneMatch(row -> value.variable().equals(row.cleared))) params.add(offered(value));
             rebuildRows();
             List<String> gone = new ArrayList<>(lost == null ? List.of() : List.of("the step that decides (" + lost.label + ")"));
             for (List<Row> rows : List.of(params, returns)) for (Row row : rows) if (row.choice() == null && row.place != null) gone.add(row.name + " (" + row.place + ")"); // also those an earlier change took
@@ -382,10 +382,10 @@ final class FunctionDialog {
                 parameter.addActionListener(event -> {
                     Row row = given(value);
                     if (parameter.isSelected()) {
-                        Row open = params.stream().filter(each -> each.choice() == null && each.name.equals(value.variable())).findFirst().orElse(null);
+                        Row open = params.stream().filter(each -> each.choice() == null && value.variable().equals(each.cleared == null ? each.name : each.cleared)).findFirst().orElse(null);
                         if (open == null) params.add(offered(value));
-                        else { open.picked = ProjectFunction.Slot.variable(value.variable()); open.gone = open.cleared = false; }
-                    } else if (row != null && row.required) row.cleared = true;
+                        else { open.picked = ProjectFunction.Slot.variable(value.variable()); open.gone = false; open.cleared = null; }
+                    } else if (row != null && row.required) row.cleared = value.variable();
                     else params.remove(row);
                     rebuildRows();
                     for (Component each : leftOut.getComponents()) if (parameter.getName().equals(each.getName())) each.requestFocusInWindow(); // it was built again
@@ -506,8 +506,8 @@ final class FunctionDialog {
             ProjectFunction.Slot picked;
             /** Its place is not among the chosen steps, so nothing is chosen until the user does; no other place of the same name instead. */
             boolean gone;
-            /** The user took its place away. */
-            boolean cleared;
+            /** The value of a step left out that it gave until the user unticked it, or null. */
+            String cleared;
             /** Its place when it last had one. */
             String place;
             /** Added for a value of a step that is left out. */
@@ -545,16 +545,16 @@ final class FunctionDialog {
                         : options.stream().filter(choice -> choice.slot().equals(stored)).findFirst().orElse(null);
                 FunctionSlots.Choice kept = picked == null ? null : options.stream().filter(choice -> choice.slot().equals(picked)).findFirst().orElse(null);
                 if (kept != null) best = kept;
-                if (gone || cleared) best = null;
+                if (gone || cleared != null) best = null;
                 combo.setSelectedItem(best);
-                preview = new WrappedText(best != null ? best.preview() : !options.isEmpty() ? !cleared && (gone || stored != null) ? "Not connected: its place is in a step that is off, deleted or left out" : "Not connected"
+                preview = new WrappedText(best != null ? best.preview() : !options.isEmpty() ? cleared == null && (gone || stored != null) ? "Not connected: its place is in a step that is off, deleted or left out" : "Not connected"
                         : owner == returns ? "Nothing to choose from: the flow has no saved response and extracts no variable. Run it once, or add an extract rule."
                         : "Nothing to choose from: the flow has no field or variable to fill in.", 200);
                 preview.setForeground(best == null ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
                 combo.addActionListener(event -> {
                     FunctionSlots.Choice choice = choice();
                     picked = choice == null ? null : choice.slot();
-                    gone = cleared = false;
+                    gone = false; cleared = null;
                     preview.setText(choice == null ? "Not connected" : choice.preview());
                     preview.setForeground(choice == null ? UiPalette.Tone.BAD.foreground() : UiPalette.muted());
                     showNeeds();

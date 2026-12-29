@@ -29,8 +29,8 @@ class ProjectExtrasExportTest {
 
     @Test void aListOfRulesThisVersionCannotReadLeavesTheLocalOneAlone() {
         String key = dev.nquangit.corestra.http.diff.IgnoredEverywhere.STORAGE_KEY, mine = "[{\"where\":\"JSON_PATH\",\"pattern\":\"$.a\",\"builtIn\":false}]";
-        for (String theirs : List.of("[{\"where\":\"XPATH\",\"pattern\":\"//a\"}]", "{\"rules\":[]}")) {
-            var plan = new ProjectImportService(serializer).plan(serializer.readProject("{\"schemaVersion\":1,\"extras\":{\"" + key + "\":" + theirs + "}}"), doc(Map.of(key, mine), ProjectSettings.defaults()), Map.of());
+        for (var mode : ProjectImportService.Mode.values()) if (mode != ProjectImportService.Mode.KEEP) for (String theirs : List.of("[{\"where\":\"XPATH\",\"pattern\":\"//a\"}]", "{\"rules\":[]}")) {
+            var plan = new ProjectImportService(serializer).plan(serializer.readProject("{\"schemaVersion\":1,\"extras\":{\"" + key + "\":" + theirs + "}}"), doc(Map.of(key, mine), ProjectSettings.defaults()), Map.of(ProjectSection.EXTRAS, mode));
             assertTrue(plan.merged().extras().get(key).contains("$.a"), plan.merged().extras().toString());
             assertTrue(plan.results().get(ProjectSection.EXTRAS).warnings().getFirst().contains("cannot be read by this version"));
         }
