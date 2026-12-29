@@ -160,6 +160,8 @@ class FunctionCallsTest {
         CallValues values = values();
         values.results("order", Map.of("id", "42"));
         assertEquals("{{config.items}} 42 \\{{7*7}} \\{{a.b('x')}} \\42", values.request("\\{{config.items}} {{order.id}} \\{{7*7}} \\{{a.b('x')}} \\{{order.id}}", null));
+        assertEquals("{{request.application.x}}", values.request("\\{{request.application.x}}", null));
+        assertProblem("cannot read itself. Use this in the arguments of a call. To send this text itself, write \\{{request.application.x}}", "{{request.application.x}}", before("order = create_order {\"amount\": 1}"));
         assertEquals("%7B%7Bconfig.items%7D%7D", values.request("\\%7B%7Bconfig.items%7D%7D", true));
         assertEquals("{{config.items}}", values.argument("\\{{config.items}}"));
         values.request(List.of(), "{\"x\": \"{{config.items}}\"}");

@@ -37,14 +37,15 @@ public final class CallPlaceholders {
      */
     record Found(String shown, String written, String key, List<String> transforms, String malformed, boolean encoded, boolean escaped) {
         String head() { return key.substring(0, Math.max(0, key.indexOf('.'))); }
+        String asText() { return ". To send this text itself, write \\" + written; }
         String rest() { return key.substring(key.indexOf('.') + 1); }
 
         Kind kind(Set<String> calls) {
             if (calls.contains(key) || calls.contains(head())) return Kind.CALL;
             if (key.startsWith("totp:")) return Kind.SESSION;
             return switch (head()) {
-                case "request" -> Kind.REQUEST;
-                case "response" -> Kind.RESPONSE;
+                case "request" -> escaped ? Kind.LITERAL : Kind.REQUEST; // {{request.application.__globals__}} is a common payload
+                case "response" -> escaped ? Kind.LITERAL : Kind.RESPONSE;
                 default -> CallHeaders.RESERVED.contains(head()) ? Kind.SESSION : !DOTTED.matcher(key).matches() ? Kind.TEXT : escaped ? Kind.LITERAL : Kind.UNKNOWN;
             };
         }

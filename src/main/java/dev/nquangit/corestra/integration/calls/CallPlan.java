@@ -75,10 +75,10 @@ public record CallPlan(List<Step> before, List<Step> after) {
         String problem = switch (found.kind(names)) {
             case TEXT, LITERAL -> null;
             case SESSION -> where == Where.REQUEST ? null : "not available in an argument. A function sends its own session";
-            case UNKNOWN -> "there is no call named “" + found.head() + "”" + (names.isEmpty() ? "" : ". The calls are: " + list(names, "")) + ". To send this text itself, write \\" + found.written();
+            case UNKNOWN -> "there is no call named “" + found.head() + "”" + (names.isEmpty() ? "" : ". The calls are: " + list(names, "")) + found.asText();
             case CALL -> result(found, known);
-            case REQUEST -> where == Where.REQUEST ? "the request cannot read itself. Use this in the arguments of a call" : part(found, false);
-            case RESPONSE -> where != Where.AFTER ? "the response is known only after the request was sent. Use this in an " + CallHeaders.AFTER + " call" : part(found, true);
+            case REQUEST -> where == Where.REQUEST ? "the request cannot read itself. Use this in the arguments of a call" + found.asText() : part(found, false);
+            case RESPONSE -> where != Where.AFTER ? "the response is known only after the request was sent. Use this in an " + CallHeaders.AFTER + " call" + (where == Where.REQUEST ? found.asText() : "") : part(found, true);
         };
         CallPlaceholders.Kind kind = found.kind(names);
         if (problem != null || kind == CallPlaceholders.Kind.TEXT || kind == CallPlaceholders.Kind.LITERAL || kind == CallPlaceholders.Kind.SESSION) return problem;
