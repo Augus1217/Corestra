@@ -768,7 +768,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   (re-binds on save) or `RowActions.item/add(label, HotkeyAction, …)`; tooltips use `Hotkeys.hint`. Navigation keys
   (Enter/Delete/Esc/arrows, table Ctrl+C) stay fixed. Editor: `ui.project.HotkeySettingsPanel` (Project > Hotkeys, records key presses).
 - Quick list (Ctrl+Alt+Q, `actions.QuickListAction`): one `ChooserPopup` (`everywhere` search, `ChooserPopup.Action` = footer text + Ctrl+C) over the values, calls, flows and sessions of the keys below;
-  whose request = `CorestraSessionHttpHandler.personOf`, "stays text" = `whyNotFilled` (same decisions as live traffic); the press is watched by `GlobalHotkey.observe` and opened by Burp's event, or without a request after 100 ms.
+  whose request = `CorestraSessionHttpHandler.personOf`, "stays text" = `whyNotFilled` (same decisions as live traffic); the press is watched by `GlobalHotkey.observe` and opened by Burp's event, or without a request after 100 ms. Its key again closes it, as for the flow list (`ChooserPopup.close(list)`; FlatLaf closes every popup on Alt alone, hence `closedByAlt`). A new Repeater tab hands out a request whose path cannot be read: `FlowSender.readable`.
 - Hotkeys (`actions.CorestraHotkeys`/`CorestraHotkeyRegistrar`, user prefs, Project > Hotkeys): Ctrl+Alt+F/J send
   selection via `actions.FlowSender` (shared with the context menu); Ctrl+Alt+H inserts a session header from
   `session.SessionHeaderChoices`; Ctrl+Alt+O (`actions.CredentialCopyAction`, AWT-wide via `actions.GlobalHotkey`, not Burp's hotkey API) copies any

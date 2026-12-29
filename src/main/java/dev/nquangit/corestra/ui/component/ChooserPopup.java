@@ -30,6 +30,8 @@ import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
+import java.awt.KeyEventDispatcher;
+import java.awt.KeyboardFocusManager;
 import java.awt.MouseInfo;
 import java.awt.Point;
 import java.awt.PointerInfo;
@@ -369,7 +371,7 @@ public final class ChooserPopup {
         };
         refill.run();
 
-        Component before = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        Component before = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
         Runnable back = () -> {
             if (path.isEmpty()) return;
             path.removeLast();
@@ -421,6 +423,7 @@ public final class ChooserPopup {
         });
         search.addKeyListener(new KeyAdapter() {
             @Override public void keyPressed(KeyEvent e) {
+                if (e.getKeyCode() == KeyEvent.VK_ALT) heldAltIn(popup);
                 if (!search.getText().isEmpty()) return; // arrows and Backspace edit the filter text
                 Row selected = list.getSelectedValue();
                 if (e.getKeyCode() == KeyEvent.VK_RIGHT && selected != null && selected.header() == null
@@ -487,11 +490,46 @@ public final class ChooserPopup {
     /** The chooser on screen, or null. */
     private static JPopupMenu open;
 
-    /** Closes the chooser on screen; false when there is none. */
-    public static boolean close() {
-        if (open == null) return false;
-        open.setVisible(false);
-        return true;
+    /** The chooser in which Alt went down and is still held, or null. */
+    private static JPopupMenu altIn;
+
+    /** The chooser on screen, for {@link #close(JPopupMenu)}; null when there is none. */
+    public static JPopupMenu current() {
+        return open;
+    }
+
+    /**
+     * For the second press of the key that opened {@code list}: closes it, false when it was closed before. Burp's look and
+     * feel closes every popup on Alt alone, so a list that the Alt of this same Ctrl+Alt+key closed counts as closed by the key.
+     */
+    public static boolean close(JPopupMenu list) {
+        if (list == null) return false;
+        if (list == open) {
+            list.setVisible(false);
+            return true;
+        }
+        return closedByAlt(list);
+    }
+
+    /** Whether {@code list} is closed and the Alt that went down in it is still held. */
+    public static boolean closedByAlt(JPopupMenu list) {
+        return list != null && list == altIn && list != open;
+    }
+
+    /** Remembers {@code popup} until Alt is up: seen as its release, or as any key without it when the release went elsewhere. */
+    private static void heldAltIn(JPopupMenu popup) {
+        if (altIn == popup) return; // Alt repeats while it is held
+        altIn = popup;
+        KeyboardFocusManager manager = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        manager.addKeyEventDispatcher(new KeyEventDispatcher() {
+            @Override public boolean dispatchKeyEvent(KeyEvent event) {
+                if (!event.isAltDown()) {
+                    SwingUtilities.invokeLater(() -> { if (altIn == popup) altIn = null; }); // after what this press still has queued
+                    manager.removeKeyEventDispatcher(this);
+                }
+                return false;
+            }
+        });
     }
 
     /** Keeps what is typed from now on for the filter of the chooser about to open. Call when its key is pressed. */

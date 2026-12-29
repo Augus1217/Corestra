@@ -58,7 +58,7 @@ public final class InsertVariableAction {
      */
     public static Offer offer(List<SessionProfile> profiles, HttpRequest request,
                               Function<SessionProfile, Map<String, String>> values, long epochMillis) {
-        SessionProfile matched = SessionTargeting.plan(profiles, SessionTrafficContexts.fromRequest(request, "REPEATER"))
+        SessionProfile matched = !FlowSender.readable(request) ? null : SessionTargeting.plan(profiles, SessionTrafficContexts.fromRequest(request, "REPEATER"))
                 .stream().filter(c -> c.selectable() && c.headers().isEmpty() && c.profile().enabled())
                 .map(SessionTargeting.Candidate::profile).findFirst().orElse(null);
         List<Variable> variables = new ArrayList<>(matched != null ? variables(values.apply(matched), epochMillis)
