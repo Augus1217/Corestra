@@ -154,6 +154,7 @@ public final class ProjectImportService {
             mergedTree.set(section.field(), mergeSection(section, localTree.get(section.field()),
                     fileTree.get(section.field()), mode, counters.get(section)));
         }
+        if (!parsed.unknown().isEmpty()) counters.get(ProjectSection.EXTRAS).notes.add("Warning: a newer Corestra wrote this file. Not imported, because this version does not know it: " + String.join(", ", parsed.unknown()));
         ProjectSerializer.ParsedProject merged = serializer.readProject(mergedTree);
         if (!merged.errors().isEmpty()) {
             throw new IllegalStateException("The merged project could not be read: " + merged.errors());

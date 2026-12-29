@@ -21,6 +21,12 @@ class ProjectExtrasExportTest {
                 Map.of(), List.of()).withExtras(extras);
     }
 
+    @Test void aDocumentOfANewerVersionIsNamedInThePreview() {
+        ProjectSerializer.ParsedProject file = serializer.readProject("{\"schemaVersion\":1,\"extras\":{\"corestra.of.tomorrow\":{}}}");
+        var plan = new ProjectImportService(serializer).plan(file, doc(Map.of(), ProjectSettings.defaults()), Map.of());
+        assertTrue(plan.results().get(ProjectSection.EXTRAS).warnings().stream().anyMatch(note -> note.contains("corestra.of.tomorrow")), plan.toString());
+    }
+
     @Test void extrasRoundTripAndOnlyKnownKeysAreRead() throws Exception {
         Map<String, String> extras = Map.of(
                 OwnerDiff.STORAGE_KEY, "[{\"where\":\"HEADER\",\"pattern\":\"Date\"}]",

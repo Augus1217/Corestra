@@ -30,7 +30,7 @@ import static dev.nquangit.corestra.scenario.ScenarioRunner.*;
  * with the reason.
  */
 final class CaseJudge {
-    private static final String ASK_RULE = "right-click that request and choose “What does this answer mean?”";
+    private static final String ASK_RULE = "right-click that request and choose “What does this answer mean?”", TEXT_BUT_ACCEPTED = "the text that means blocked is in it, but the status says accepted. To say which it is, " + ASK_RULE;
     private final RunState run;
     private final CaseState state;
     private final Readings before, after;
@@ -43,6 +43,8 @@ final class CaseJudge {
     private final LinkedHashSet<String> findings = new LinkedHashSet<>();
     /** What the next finding is about, where its sentence says more than that; null = the sentence itself. */
     private String about;
+    /** That a call was blocked in time, said even when something else leaves the case without a verdict. */
+    private String inTime;
 
     private final class Findings extends ArrayList<String> {
         private final String kind;
@@ -73,8 +75,15 @@ final class CaseJudge {
         reasons.addAll(judge.checks); reasons.addAll(judge.unknown);
         if (verdict == ScenarioResult.Verdict.OK) reasons.addAll(normal ? List.of("The unchanged flow works; the other cases are compared with it") : judge.held);
         reasons.addAll(state.notes); reasons.addAll(state.how());
-        if (!judge.findings.isEmpty()) judge.whatMoved();
+        if (judge.inTime != null && !reasons.contains(judge.inTime)) reasons.add(judge.inTime);
+        if (!judge.findings.isEmpty()) { judge.whatMoved(); judge.givenInputs(); }
         return new Judged(verdict, List.copyOf(reasons), List.copyOf(new LinkedHashSet<>(judge.shown)), judge.measures, unchanged, List.copyOf(judge.findings), judge.unknown.isEmpty() ? "" : judge.unknown.getFirst());
+    }
+
+    /** The inputs of the test: what was allowed with an amount of 1 is another finding with 1000000. */
+    private void givenInputs() {
+        Map<String, String> inputs = ScenarioPlanner.inputValues(run.scenario, run.setup);
+        run.scenario.inputs().forEach(input -> { if (!inputs.getOrDefault(input.name(), "").isBlank()) findings.add(Allowed.WITH + input.name() + " = " + inputs.get(input.name())); });
     }
 
     /** What the values did in a case with a finding: the same answer that moves another amount is not the same finding. */
@@ -194,7 +203,7 @@ final class CaseJudge {
         String at = call.label();
         switch (call.decision().meaning()) {
             case SESSION_LOST -> unknown.add(at + " answered " + call.decision().shown() + ". " + sessionGone(call.at().who()));
-            case UNCLEAR -> { if (!tried(call).isEmpty()) checks.add(notHandled(call)); else unknown.add(at + " answered " + call.decision().shown() + ": " + (call.decision().ruled() ? "the " + call.decision().why() : "that status says neither accepted nor refused") + "; to teach Corestra, " + ASK_RULE); }
+            case UNCLEAR -> { if (call.limited() && run.block != null && state.problems.stream().anyMatch(problem -> problem.startsWith(at + " answered "))) return; if (call.decision().why().equals(MAYBE_BLOCKED)) unknown.add(at + " answered " + call.decision().shown() + ": " + TEXT_BUT_ACCEPTED); else if (!tried(call).isEmpty()) checks.add(notHandled(call)); else unknown.add(at + " answered " + call.decision().shown() + ": " + (call.decision().ruled() ? "the " + call.decision().why() : "that status says neither accepted nor refused") + "; to teach Corestra, " + ASK_RULE); }
             case NO_ANSWER -> { if (state.problems.isEmpty()) unknown.add(at + " got no answer"); }
             case NOT_SENT -> { if (state.problems.isEmpty()) unknown.add(at + " was not sent"); }
             default -> { }
@@ -386,35 +395,42 @@ final class CaseJudge {
 
     /**
      * Whether the server blocked after {@code most} refused tries. An accepted try and a new session both start the count again, so what
-     * counts is the longest row of refused tries; an answer nobody can read may have been one of them, or the block itself.
+     * counts is the longest row of refused tries; an answer nobody can read may have been one of them, or the block itself. A server that
+     * counts for the account goes on after a new session, so that one never makes a block come in time.
      *
      * @param tries positions of the calls in the case
      */
     private void blockedAfter(Scenario.Block block, int most, List<Integer> tries) {
-        int row = 0, open = 0, longest = 0, longestOpen = 0, blockedAt = -1, again = -1, acceptedAt = -1, unclearAt = -1; boolean renewed = false;
+        int row = 0, open = 0, longest = 0, longestOpen = 0, blockedAt = -1, again = -1, acceptedAt = -1, unclearAt = -1, murky = -1, total = 0; boolean renewed = false; StepSent other = null;
         for (int k = 0; k < tries.size(); k++) {
             Call call = state.calls.get(tries.get(k)); int from = k == 0 ? tries.get(0) : tries.get(k - 1), to = tries.get(k);
             boolean accepted = call.decision().is(ACCEPTED), refused = call.decision().is(REFUSED);
             if (accepted && acceptedAt < 0) acceptedAt = k;
-            if (blockedAt >= 0) { if (again < 0 && call.blocked() == null && (accepted || refused)) again = k; continue; }
+            if (blockedAt >= 0) { if (call.blocked() == null) { if (accepted || refused) { if (again < 0) again = k; } else if (murky < 0) murky = k; } continue; }
             if (state.signIns.stream().anyMatch(at -> at > from && at <= to)) { renewed = true; row = open = 0; }
             if (call.blocked() != null) { blockedAt = k; continue; }
-            if (accepted) row = open = 0; else { open++; if (refused) row++; else if (unclearAt < 0) unclearAt = k; }
+            if (other == null) other = call.otherBlock();
+            if (block.allow() == null && call.decision().why().equals(MAYBE_BLOCKED)) unclear(call); // may be the right value
+            if (accepted) row = open = total = 0; else { total++; open++; if (refused) row++; else if (unclearAt < 0) unclearAt = k; }
             longest = Math.max(longest, row); longestOpen = Math.max(longestOpen, open);
         }
         String name = block.shown(), all = " of " + tries.size(), refused = longest == 0 ? "with no refused try before it" : "after " + longest + (longest == 1 ? " refused try" : " refused tries") + (acceptedAt >= 0 || renewed ? " in a row" : "");
+        if (other != null) state.notes.add(other.label() + " answered " + other.answer().shown() + ", but " + state.calls.get(tries.getFirst()).label() + " still answered as before: that limit is not the block of these tries");
         if (acceptedAt >= 0 && block.allow() == null) state.notes.add("Try " + (acceptedAt + 1) + all + " was accepted (" + state.calls.get(tries.get(acceptedAt)).decision().shown() + "). Whether it may be is judged by “Accepted” at that call, which says “Not judged”");
         if (blockedAt >= 0) {
             String shown = state.calls.get(tries.get(blockedAt)).blocked().shown(), at = name + " was blocked at try " + (blockedAt + 1) + all + " (" + shown + ")";
+            String lateText = name + " was blocked only at try " + (blockedAt + 1) + all + " (" + shown + "), " + refused + "; it must be blocked after " + most;
             if (blockedAt == 0) unknown.add(at + ", so this case does not show how many tries that takes: a run before it may have left the block" + (shown.contains(", ") ? ", or every answer contains that text" : "") + ". Run it again once the block is over");
-            else if (again >= 0) { String usual = ", but try " + (again + 1) + " was answered as usual again (" + state.calls.get(tries.get(again)).decision().shown() + "), so the block did not hold"; about(name + " was blocked, but the block did not hold", () -> checks.add(at + ", " + refused + usual)); }
-            else if (blockedAt <= most || longest > 0 && longestOpen <= most) held.add(at + ", " + refused + "; at most " + most + " may come before the block");
-            else if (longest == 0 || longest > most) checks.add(name + " was blocked only at try " + (blockedAt + 1) + all + " (" + shown + "), " + refused + "; it must be blocked after " + most);
+            else if (again >= 0) { boolean late = longest > most; String usual = (late ? "; it must be blocked after " + most + ". And try " : ", but try ") + (again + 1) + " was answered as usual again (" + state.calls.get(tries.get(again)).decision().shown() + "), so the block did not hold"; about(name + (late ? " was blocked only after " + longest + " refused tries, not after " + most : " was blocked after at most " + most + " refused tries") + ", and the block did not hold", () -> checks.add(at + ", " + refused + usual)); }
+            else if (longest <= most && murky >= 0) unknown.add(at + ", but try " + (murky + 1) + " has no clear answer (" + state.calls.get(tries.get(murky)).decision().shown() + "), so nothing shows whether the block held");
+            else if (blockedAt <= most || longest > 0 && longestOpen <= most && total <= most) { inTime = at + ", " + refused + "; at most " + most + " may come before the block"; held.add(inTime); }
+            else if (longest == 0 || longest > most) about(name + " was blocked only after " + (longest == 0 ? blockedAt : longest) + " tries, not after " + most, () -> checks.add(lateText));
+            else if (longestOpen <= most) unknown.add(at + ", " + refused + ", but " + total + " were refused with those before the sign-in in between. The server may count these too, and then the block came after more than " + most);
             else unknown.add(at + ", but not every try before it has a clear answer, so nothing shows whether more than " + most + " were refused");
         } else if (unclearAt >= 0) {
             Call call = state.calls.get(tries.get(unclearAt)); Answer answer = call.decision();
             unknown.add(name + " was not seen blocked, but try " + (unclearAt + 1) + all + (answer.is(NO_ANSWER) ? " got no answer" : answer.is(NOT_SENT) ? " was not sent" : " answered " + answer.shown())
-                    + (answer.is(NO_ANSWER) ? ", and that may be the block" : answer.is(UNCLEAR) ? ", and that may be the block. If it is, write a part of that answer under “Or it contains”" : ""));
+                    + (answer.why().equals(MAYBE_BLOCKED) ? ": " + TEXT_BUT_ACCEPTED : answer.is(NO_ANSWER) ? ", and that may be the block" : answer.is(UNCLEAR) ? ", and that may be the block. If it is, write a part of that answer under “Or it contains”" : ""));
             if (block.allow() == null) unclear(call);
         } else if (longest > most && state.problems.isEmpty()) { String text = name + ": " + longest + " refused tries" + (longest < tries.size() ? " in a row" : "") + ", never blocked; it must be blocked after " + most + ". A server may block without saying so: see whether the right value still works now"; about(name + " was never blocked after more than " + most + " refused tries", () -> checks.add(text)); }
         else if (longest > most) unknown.add(name + " was never blocked in " + tries.size() + " tries, but what is said here about them leaves it open whether the server counted them");

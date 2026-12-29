@@ -76,13 +76,35 @@ class CaseFlowTest {
         assertEquals("Typed", flow.steps().getFirst().name(), "one person: no name");
     }
 
-    @Test void aValueThatALaterCallReadsAgainIsSaid() {
+    @Test void aValueThatALaterCallReadsAgainIsKept() {
         Scenario.Fn twice = new Scenario.Fn("again", List.of("amount"), List.of("order"), "");
         Scenario scenario = scenario(call("buy", null, "amount", "1").withAllow("0"), call("again", null, "amount", "2"), call("refund", null, "id", "{{buy.order}}"));
         scenario = scenario.withFunctions(java.util.stream.Stream.concat(scenario.functions().stream(), java.util.stream.Stream.of(twice)).toList());
         Map<String, ScenarioSetup.Passed> passed = new HashMap<>(setup.functions()); passed.put("again", new ScenarioSetup.Passed("buy", Map.of()));
         CaseFlow made = made(scenario, setup.withFunctions(passed), "Whole scenario");
-        assertTrue(made.left().stream().anyMatch(line -> line.startsWith("“order” is read again before a later call uses it")), made.left().toString());
+        FlowDefinition flow = manual(made);
+        assertEquals("/refund?id={{" + flow.steps().get(2).extractRules().getFirst().targetVariableName() + "|urlEncode}}", flow.steps().getLast().requestTemplate().pathAndQuery());
+        assertNotEquals(flow.steps().get(2).extractRules().getFirst().targetVariableName(), flow.steps().get(5).extractRules().getFirst().targetVariableName());
+        assertTrue(made.left().stream().noneMatch(line -> line.contains("read again")), made.left().toString());
+    }
+
+    @Test void aCalculationWithAnAnswerKeepsItsCallAndSaysWhatToWrite() {
+        CaseFlow made = made(scenario(call("buy", null, "amount", "1").withAllow("0"), call("refund", null, "id", "{{buy.order}} + 1"), Scenario.Block.repeat("{{buy.order}}", List.of(call("refund", null, "id", "5")))), setup, "Whole scenario");
+        FlowDefinition flow = manual(made);
+        assertEquals(List.of("Page", "Apply", "Pay", "Refund", "Refund"), names(flow));
+        assertTrue(made.left().contains("id is “{{order}} + 1”, which Manual Testing sends as it stands and does not calculate. Write the number there by hand"), made.left().toString());
+        assertTrue(made.left().stream().anyMatch(line -> line.startsWith("The number of repeats comes from an answer")), made.left().toString());
+        assertFalse(flow.toString().contains("\uE002") || made.left().toString().contains("\uE002"));
+    }
+
+    @Test void twoNamedCallsKeepTheirOwnAnswers() {
+        Scenario scenario = scenario(call("buy", null, "amount", "1").withName("a").withAllow("0"), call("buy", null, "amount", "2").withName("b"), call("refund", null, "id", "{{a.order}}"), call("refund", null, "id", "{{b.order}}"));
+        CaseFlow made = made(scenario, setup, "Whole scenario"); FlowDefinition flow = manual(made);
+        String first = flow.steps().get(2).extractRules().getFirst().targetVariableName(), second = flow.steps().get(5).extractRules().getFirst().targetVariableName();
+        assertNotEquals(first, second);
+        assertEquals("/refund?id={{" + first + "|urlEncode}}", flow.steps().get(6).requestTemplate().pathAndQuery());
+        assertEquals("/refund?id={{" + second + "|urlEncode}}", flow.steps().get(7).requestTemplate().pathAndQuery());
+        assertTrue(made.left().stream().noneMatch(line -> line.contains("read again")), made.left().toString());
     }
 
     @Test void whatOneFlowCannotDoIsSaidAndAMissingCaseIsRefused() {

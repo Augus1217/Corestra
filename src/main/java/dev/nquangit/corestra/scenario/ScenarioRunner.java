@@ -264,6 +264,7 @@ public final class ScenarioRunner {
             } catch (RequestLimit limit) { left.add("Only the requests before the limit of the test are here: " + limit.getMessage()); }
             if (state.answered.isEmpty()) throw new IllegalArgumentException(state.problems.isEmpty() ? "This case sends nothing" : state.problems.getFirst());
             if (state.stop && !state.problems.isEmpty()) left.add("Not every call is here: " + state.problems.getLast());
+            if (state.notes.contains(REPEAT_ONCE)) left.add(REPEAT_ONCE);
             for (Burst burst : state.bursts) left.add(burst.calls.size() + " calls were sent at the same time. Here they are sent one after another");
             if (!setup.before().isBlank()) left.add(planner.projectFunction(setup.before()).map(ProjectFunction::name).orElse("A function") + " ran before the case. It is not part of this flow: run it yourself when it is needed");
             return CaseFlow.of(scenario.name() + " · " + label, "Made from a case of a scenario test.", state.answered, recorder, planner::manual, setup, names, left);
@@ -393,7 +394,8 @@ public final class ScenarioRunner {
             if (number.indexOf('.') < dot || Boolean.TRUE.equals(dots) || NO_DECIMALS.beside(before, after)) number = number.replace(".", "");
             else if (dots == null && !THREE_DECIMALS.beside(before, after) && !text.matches("[+-]?[\\d.]+")) return null;
         }
-        boolean minus = before.matches("(?s)(?:.*[\\s(:=])?-\\s?\\p{Sc}?\\s?") || before.matches("(?s)-\\s?[\\p{L}\\p{Sc}.]{1,4}\\s?");
+        if (before.matches("(?s).*\\p{L}-\\s?")) return null; // "USD-5" or "INV-5"
+        boolean minus = before.matches("(?s)(?:.*[\\s(:=])?(?:\\p{Sc}\\s?)?-\\s?\\p{Sc}?\\s?") || before.matches("(?s)-\\s?[\\p{L}\\p{Sc}.]{1,4}\\s?");
         BigDecimal value = decimal(number + exponent);
         return value == null || !minus ? value : value.negate();
     }
@@ -626,6 +628,8 @@ public final class ScenarioRunner {
         return source == null && extracted ? ": the server answered " + answer.shown() + ", and this value was not in it" : "";
     }
 
+    private static final String REPEAT_ONCE = "The number of repeats comes from an answer of the server, so the calls of that Repeat are here only once. Add the others by hand";
+
     private void executeBlocks(List<Scenario.Block> blocks, CaseState state) {
         for (Scenario.Block block : blocks) {
             if (state.stop) { state.cut = true; return; }
@@ -635,7 +639,7 @@ public final class ScenarioRunner {
                 case MUTATE -> executeCall(block, state, state.mutation);
                 case REPEAT -> {
                     int count; state.calculated("The number of repeats", block.repeat());
-                    try { count = new BigDecimal(ScenarioPlanner.render(block.repeat(), state.context)).intValueExact(); }
+                    try { String times = ScenarioPlanner.render(block.repeat(), state.context); count = Calculation.recorded(times) ? 1 : new BigDecimal(times).intValueExact(); if (Calculation.recorded(times)) state.notes.add(REPEAT_ONCE); }
                     catch (ArithmeticException | NumberFormatException bad) { state.problems.add("Repeat must be a whole number"); state.stop = state.cut = true; return; }
                     catch (IllegalArgumentException missing) { state.problems.add(missing.getMessage()); state.stop = state.cut = true; return; }
                     if (count < 1 || count > 200) { state.problems.add("Repeat must be between 1 and 200"); state.stop = state.cut = true; return; }
@@ -784,6 +788,8 @@ public final class ScenarioRunner {
         try {
             for (var e : block.with().entrySet()) {
                 String text = e.getValue(); args.put(e.getKey(), ScenarioPlanner.render(text, state.context)); state.calculated(e.getKey(), text);
+                if (!Calculation.is(text) && ScenarioPlanner.almost(text)) state.problem(e.getKey() + " was sent as the text “" + args.get(e.getKey()) + "”, not calculated, so what the server says to it may be about that text. For a calculation write a space on both sides of + - * / and a dot for decimals. To send it as a text, put it in quotes under For each value");
+                else if (!ScenarioPlanner.calculation(text).isEmpty() || ScenarioPlanner.MINUS.matcher(text).matches()) state.notes.add(e.getKey() + " was sent as the text “" + args.get(e.getKey()) + "”, not calculated");
                 String whole = text.strip(); // only a value that is the whole argument keeps its quotes
                 if (whole.startsWith("{{") && whole.indexOf("}}") == whole.length() - 2 && state.context.containsKey(QUOTED + whole.substring(2, whole.length() - 2).strip())) args.put(QUOTED + e.getKey(), "");
             }
@@ -1189,14 +1195,15 @@ public final class ScenarioRunner {
 
     private static final String ENDED = "an ended session counts as refused here";
     /** {@link Answer#why()} of an answer that turned a try away before looking at it. */
-    static final String BLOCKED = "it was blocked";
+    static final String BLOCKED = "it was blocked", MAYBE_BLOCKED = "text that means blocked is in it, but the status says accepted";
 
     private Answer read(CaseState state, Scenario.Who who, StepExecutionRecord record) {
         boolean unsent = record.renderedRequest() == null || record.renderedRequest().isBlank() || switch (record.failureType()) { case REQUEST_PREPARATION, INPUT_ERROR, SESSION_BINDING -> true; default -> false; };
         if (record.responseStatusCode() <= 0) return unsent ? Answer.NOT_SENT : Answer.NO_ANSWER;
         String block = state.blocking == null ? "" : state.blocking.in(record);
-        if (!block.isEmpty()) return new Answer(Answer.Meaning.REFUSED, block, BLOCKED, false);
         Answer answer = answers.read(person(state, who), record);
+        if (!block.isEmpty() && !answer.is(Answer.Meaning.ACCEPTED)) return new Answer(Answer.Meaning.REFUSED, block, BLOCKED, false);
+        if (!block.isEmpty() && answer.byStatus()) return new Answer(Answer.Meaning.UNCLEAR, block, MAYBE_BLOCKED, false); // {"token": …, "locked": false} holds the text too
         if (state.endRefused && answer.is(Answer.Meaning.SESSION_LOST)) return new Answer(Answer.Meaning.REFUSED, answer.shown(), ENDED, answer.byStatus());
         return answer.mayBeLost() ? answer.resolved(!state.run.works(who)) : answer;
     }
@@ -1532,7 +1539,11 @@ public final class ScenarioRunner {
      */
     record Call(String name, Scenario.Who who, List<FlowStep> steps, List<StepSent> sent, Mutation mutation, StepSent at, Answer decision, StepSent blocker, StepSent copy, boolean skipped, int atOnce, Scenario.Block block, Map<String, String> outputs, Target decides) {
         /** The answer that turned this call away because of the tries before it, or null. */
-        Answer blocked() { return decision.is(Answer.Meaning.ACCEPTED) ? null : sent.stream().map(StepSent::answer).filter(answer -> answer.why().equals(BLOCKED)).findFirst().orElse(null); }
+        Answer blocked() { return at != null && at.answer.why().equals(BLOCKED) ? at.answer : null; }
+        /** A step that was turned away in the same words while the one that decides still answered: a limit of its own, not this block. */
+        StepSent otherBlock() { return blocked() != null ? null : sent.stream().filter(each -> each != at && each.answer.why().equals(BLOCKED)).findFirst().orElse(null); }
+        /** 429 or 423 where no answer rule says what that means. */
+        boolean limited() { return decision.is(Answer.Meaning.UNCLEAR) && !decision.ruled() && at != null && (at.record.responseStatusCode() == 429 || at.record.responseStatusCode() == 423); }
         /** The person and the function. */
         String key() { return who + " " + function(); }
         Call of(Scenario.Block block, Map<String, String> outputs) { return new Call(name, who, steps, sent, mutation, at, decision, blocker, copy, skipped, atOnce, block, outputs, decides); }
@@ -1707,8 +1718,8 @@ public final class ScenarioRunner {
         void afterBlock(CaseState state, List<Call> made) {
             for (Call call : made) if (call.decision.is(Answer.Meaning.ACCEPTED)) sinceBlock.add(call.key());
             for (Call call : made) if (call.blocked() != null) { block = call.block.shown() + " was blocked with " + call.blocked().shown() + " in “" + state.label + "”"; sinceBlock.clear(); }
-                else if (block != null && call.decision.is(Answer.Meaning.REFUSED) && (call.block == null || call.block.blockedAfter() == null) && !sinceBlock.contains(call.key()))
-                    state.problems.add(call.label() + " was refused with " + call.decision.shown() + ", but that proves nothing: " + block + ", and that block may still hold. Test this on its own, once the block is over");
+                else if (block != null && (call.decision.is(Answer.Meaning.REFUSED) || call.limited()) && (call.block == null || call.block.blockedAfter() == null) && !sinceBlock.contains(call.key()))
+                    state.problems.add(call.label() + (call.limited() ? " answered " : " was refused with ") + call.decision.shown() + ", but that proves nothing: " + block + ", and that block may still hold. Test this on its own, once the block is over");
         }
         /** Person and function of the calls that were accepted in the cases so far. */
         private final Set<String> worked = new HashSet<>();

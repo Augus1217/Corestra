@@ -19,8 +19,8 @@ final class Calculation {
     static final String DOTS = ".";
     /** Before the name of a value to try: how it was calculated, or why it could not be. */
     static final String HOW = "#", BAD = "!";
-    /** Digits after the dot a division is rounded to. */
-    private static final int DIGITS = 10;
+    /** Digits after the dot of a result; a division inside is more exact, or 100 / 3 * 3 would not be 100. */
+    private static final int DIGITS = 10, INSIDE = 40;
     /** Inputs calculated from inputs; more than that is a circle. */
     private static final int MAX_DEPTH = 20;
 
@@ -72,12 +72,13 @@ final class Calculation {
     private Node product(int depth) {
         Node left = one(depth);
         for (char op = operator("*/"); op != 0; op = operator("*/")) {
-            Node a = left, b = one(depth); boolean times = op == '*';
+            int from = at; Node a = left, b = one(depth); boolean times = op == '*', fixed = !text.substring(from, at).contains("{{");
             left = values -> {
                 BigDecimal x = a.value(values), y = b.value(values);
                 if (times) return x.multiply(y);
+                if (y.signum() == 0 && values == ANY && !fixed) return x; // only the values of the run can tell
                 if (y.signum() == 0) throw new Bad("it divides by 0");
-                return x.divide(y, DIGITS, RoundingMode.HALF_UP);
+                return x.divide(y, INSIDE, RoundingMode.HALF_UP);
             };
         }
         return left;
@@ -113,11 +114,14 @@ final class Calculation {
         return found.group();
     }
 
+    /** Stands for the values of a run. */
+    private static final Function<String, BigDecimal> ANY = name -> BigDecimal.ONE;
+
     /** What is wrong with the calculation whatever its values are, or blank. */
     static String problem(String text) {
         Node node = parse(text);
         if (node == null) return "";
-        try { node.value(name -> new BigDecimal("0.7310585786")); return ""; } // a value that makes no divisor 0 which is not always 0
+        try { node.value(ANY); return ""; }
         catch (Bad bad) { return not(text, bad); }
     }
 
@@ -139,6 +143,7 @@ final class Calculation {
                 if (!context.containsKey(INPUT + name) && (same == null || same.compareTo(one) != 0)) odd.put(raw, plain);
                 return one;
             });
+            if (depth == 0 && value.scale() > DIGITS) value = value.setScale(DIGITS, RoundingMode.HALF_UP);
             StringBuilder how = new StringBuilder(text.strip()).append(" (").append(ScenarioPlanner.fill(text.strip(), read));
             odd.forEach((raw, plain) -> how.append("; “").append(raw).append("” read as ").append(plain));
             return new Made(value, how.append(")").toString());
@@ -155,7 +160,7 @@ final class Calculation {
         BigDecimal value = clear(text, dots == null ? null : Boolean.valueOf(dots));
         if (value != null) return value;
         BigDecimal other = clear(text, true);
-        throw new Bad("{{" + name + "}} is “" + short_ + "”, " + (other != null ? "and its dot may group thousands or start the decimals. Let the function read a plain number" : "which is not clearly one number"));
+        throw new Bad("{{" + name + "}} is “" + short_ + "”, " + (other != null ? "and its dot may group thousands or start the decimals. " + (name.contains(".") ? "Let the function read a plain number" : "Write it without that dot, or with another number of decimals") : "which is not clearly one number"));
     }
 
     private static final String UNIT = "(?:\\p{Sc}|[A-Z]{3}|(?iu:đ|đồng|vnđ|rp\\.?))?", GAP = "[\\s\\u00a0\\u202f]*";
@@ -168,6 +173,9 @@ final class Calculation {
         if (text.length() > 200 || !MONEY.matcher(text).matches() || text.matches("[-+]?0\\d.*") || text.matches("[-+]?\\d{1,3},\\d{3}") || dots == null && ScenarioRunner.ONE_DOT.matcher(text).matches()) return null;
         return ScenarioRunner.number(text, dots);
     }
+
+    /** Whether a text holds a value that a {@link CaseFlow.Recorder} gave in place of an answer: there is no number to calculate with. */
+    static boolean recorded(String text) { return text.contains(CaseFlow.MARK); }
 
     /** The numbers of a text whose own calculation this is, or that is one calculated input or value: its dot starts the decimals. */
     static boolean made(String text, Map<String, String> context) {

@@ -17,8 +17,8 @@ import java.util.stream.Collectors;
  * @param reason why it is right; may be blank
  */
 public record Allowed(String key, List<String> what, String seen, String reason) {
-    /** Start of a finding that broke a rule, and of what a value did in a case with a finding. */
-    static final String BROKEN = "broken: ", MOVED = "moved: ";
+    /** Start of a finding that broke a rule, of what a value did in a case with a finding, and of the inputs of the test then. */
+    static final String BROKEN = "broken: ", MOVED = "moved: ", WITH = "with: ";
     private static final String BY_YOU = "Allowed by you";
 
     public Allowed { key = key == null ? "" : key; what = what == null ? List.of() : List.copyOf(what); seen = seen == null ? "" : seen; reason = reason == null ? "" : reason.strip(); }

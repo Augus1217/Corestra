@@ -70,6 +70,11 @@ public final class ScenarioPlanner {
         if (!broken.isEmpty()) return broken;
         List<FunctionSlots.LeftOut> open = FunctionSlots.leftOut(flow, function, manual.test(flow.id())).stream().filter(value -> value.given().isBlank()
                 && given.stream().noneMatch(slot -> slot != null && slot.isVariable() && slot.selector().equals(value.variable()))).toList();
+        for (FlowStep step : function.of(flow).steps()) if (step.enabled()) for (FlowStep.StepPrecondition needs : step.preconditions()) {
+            int at = needs.preconditionType() == FlowStep.PreconditionType.STEP_COMPLETED ? ProjectFunction.at(flow, needs.subjectKey()) : -1;
+            if (at >= 0 && function.of(flow).steps().stream().noneMatch(each -> each.enabled() && each.id().equals(needs.subjectKey())) && flow.steps().get(at).enabled())
+                return label(flow, step) + " only runs after " + label(flow, flow.steps().get(at)) + ", which this part leaves out. Choose a part that holds both, or remove that precondition from the step";
+        }
         return open.isEmpty() ? "" : "it needs " + open.stream().map(value -> value.variable() + " from step " + value.step()).collect(java.util.stream.Collectors.joining(", "))
                 + ", which it leaves out. Give it a value: a parameter that the scenario fills in, or a default in the Flow settings";
     }
@@ -126,7 +131,7 @@ public final class ScenarioPlanner {
 
     /** Why {@code call} cannot have this name, or blank: {@code {{a}}} and {@code {{a.id}}} must never mean two things. */
     public static String nameProblem(Scenario scenario, Scenario.Block call, String name) {
-        if (!NAME.matcher(name).matches()) return "The call name “" + name + "” needs letters, digits, - or _ only, and no digit first";
+        if (!NAME.matcher(name).matches()) return "The call name “" + name + "” needs a-z, digits, - or _ only, and no digit first";
         String taken = scenario.function(name) != null ? "a function" : scenario.inputs().stream().anyMatch(input -> input.name().equals(name)) ? "an input" : varies(scenario).contains(name) ? "a value to try"
                 : flatten(scenario.run()).stream().anyMatch(block -> block != call && name.equals(block.name())) ? "another call" : "";
         return !taken.isEmpty() ? "The call name " + name + " is already the name of " + taken : RESERVED.contains(name) ? "The call name " + name + " is a word Corestra uses itself" : "";
@@ -636,13 +641,20 @@ public final class ScenarioPlanner {
         return List.copyOf(result);
     }
 
+    /** No value can have such a name: {{7*7}} is a payload and is sent as it stands. */
+    private static final Pattern NO_NAME = Pattern.compile("^[^\\p{L}_]|[*()'\"\\[\\]]");
+
     /** The names in the {{…}} of a text. */
     static List<String> names(String text) { return text == null ? List.of() : TEMPLATE.matcher(text).results().map(match -> match.group(1).strip()).toList(); }
     /** Whether a text holds {{name}}. */
     static boolean holds(String text, String name) { return TEMPLATE.matcher(text).results().anyMatch(match -> match.group(1).strip().equals(name)); }
 
     /** The text with its values filled in, or the number it stands for when it is a calculation. */
-    static String render(String text, Map<String, String> context) { return Calculation.is(text) ? plain(Calculation.of(text, context).value()) : fill(text, context); }
+    static String render(String text, Map<String, String> context) {
+        if (!Calculation.is(text)) return fill(text, context);
+        String recorded = context.values().stream().anyMatch(Calculation::recorded) ? fill(text, context) : "";
+        return Calculation.recorded(recorded) ? recorded : plain(Calculation.of(text, context).value());
+    }
 
     /** The same for a comma list of texts, each of which may be a calculation. */
     static String renderList(String text, Map<String, String> context) {
@@ -657,6 +669,7 @@ public final class ScenarioPlanner {
         while (matcher.find()) {
             out.append(text, at, matcher.start());
             String key = matcher.group(1).strip();
+            if (!context.containsKey(key) && NO_NAME.matcher(key).find()) { out.append(matcher.group()); at = matcher.end(); continue; }
             if (!context.containsKey(key)) throw new IllegalArgumentException("{{" + key + "}} has no value");
             out.append(context.containsKey(Calculation.INPUT + key) ? plain(Calculation.of(context.get(key), context).value()) : context.get(key)); at = matcher.end();
         }
@@ -719,6 +732,9 @@ public final class ScenarioPlanner {
                 if (!NAME.matcher(block.vary() == null ? "" : block.vary()).matches()) out.add("Try values name has invalid characters");
                 if (block.blocks().isEmpty()) out.add("Try values needs blocks to run");
                 templates(block.values(), supplied, out);
+                Set<String> early = scenario.inputs().stream().map(Scenario.Input::name).collect(java.util.stream.Collectors.toSet());
+                varies(scenario).forEach(early::add);
+                names(block.values()).stream().filter(name -> supplied.contains(name) && !early.contains(name)).distinct().forEach(name -> out.add("For each value: {{" + name + "}} is not known yet when the cases are made. Only inputs work in this list; put a calculation with it into the call instead"));
                 splitValues(block.values()).stream().filter(Calculation::is).forEach(value -> numeric(value, out));
                 try {
                     Map<String, String> known = inputValues(scenario, ScenarioSetup.empty());
@@ -775,6 +791,7 @@ public final class ScenarioPlanner {
             templates(term.times(), supplied, out);
         }
         for (String arg : rule.with().keySet()) if (!params.contains(arg)) out.add("Rule has unknown argument " + arg);
+        params.stream().filter(arg -> !rule.with().containsKey(arg)).sorted().forEach(arg -> out.add("The check of " + rule.value().getFirst().call() + "." + rule.value().getFirst().get() + ": add argument " + arg));
         rule.with().values().forEach(value -> { templates(value, supplied, out); if (Calculation.is(value)) numeric(value, out); });
         Set<String> made = scenario.functions().stream().flatMap(fn -> fn.returns().stream().map(result -> fn.name() + "." + result)).collect(java.util.stream.Collectors.toSet());
         for (Scenario.Block block : flatten(scenario.run())) if (block.name() != null && block.call() != null && scenario.function(block.call()) != null) scenario.function(block.call()).returns().forEach(result -> made.add(block.name() + "." + result));
@@ -800,6 +817,11 @@ public final class ScenarioPlanner {
     private static final Pattern SUM = Pattern.compile("\\s*" + OPERAND + "(?:(?:\\s*[*/]\\s*|\\s+[+-]\\s+|(?<=}})\\+(?=\\d))" + OPERAND + ")+\\s*");
     /** Nothing but values, numbers, operators and brackets, and something no id, date or phone number has. */
     private static final Pattern ALMOST = Pattern.compile("(?i)(?=.*(?:\\*|round\\(|\\s[-+/]\\s|}}\\s*[+%^]))(?:\\{\\{[^{}]+}}|round|[-\\d.,+*/%^()\\s])+");
+    private static final Pattern NEAR = Pattern.compile("\\s*" + OPERAND + "(?:(?:\\s*[+*]\\s*|\\s+[-/]\\s+)" + OPERAND + ")+\\s*");
+    /** {{a}}-1: a calculation, or an id. */
+    static final Pattern MINUS = Pattern.compile("\\s*\\{\\{[^{}]+}}-\\d+(?:[.,]\\d+)?\\s*");
+    /** Whether a text that is sent as it stands was most likely meant to be calculated. */
+    static boolean almost(String text) { return hasTemplate(text) && text.length() <= 2_000 && NEAR.matcher(text).matches(); }
     /** What to say when a text looks like a calculation but is sent, or read as a number, as it stands, or cannot be calculated; else blank. */
     public static String calculation(String text) {
         return Calculation.is(text) ? Calculation.problem(text) : hasTemplate(text) && text.length() <= 2_000 && (SUM.matcher(text).matches() || ALMOST.matcher(text).matches())
@@ -836,7 +858,7 @@ public final class ScenarioPlanner {
     private static void templates(String text, Set<String> supplied, List<String> out) {
         if (text == null) return;
         Matcher matcher = TEMPLATE.matcher(text);
-        while (matcher.find()) { String key = matcher.group(1).strip(); if (!supplied.contains(key)) out.add("{{" + key + "}} has no value"); }
+        while (matcher.find()) { String key = matcher.group(1).strip(); if (!supplied.contains(key) && !NO_NAME.matcher(key).find()) out.add("{{" + key + "}} has no value"); }
     }
 
     /** A changed flow that still goes through, and more calls accepted than allowed, are reported even when no rule is written. */

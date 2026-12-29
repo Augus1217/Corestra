@@ -72,6 +72,14 @@ class FunctionPartTest {
         });
     }
 
+    @Test void aStepThatWaitsForOneLeftOutIsNamed() {
+        List<FlowStep> steps = new ArrayList<>(shop().steps()); FlowStep pay = steps.get(4);
+        steps.set(4, new FlowStep(pay.id(), pay.name(), true, "", pay.requestTemplate(), pay.extractRules(), pay.injectRules(), List.of(new FlowStep.StepPrecondition(FlowStep.PreconditionType.STEP_COMPLETED, "cart", "")), pay.errorStrategy()));
+        FlowDefinition flow = with(shop(), FlowRuleSet.empty(), steps.toArray(FlowStep[]::new));
+        assertEquals("5 PAY only runs after 2 CART, which this part leaves out. Choose a part that holds both, or remove that precondition from the step", planner(GIVEN, flow).partProblem(GIVEN, flow, GIVEN.params().values()));
+        assertEquals("", planner(WHOLE, flow).partProblem(WHOLE, flow, List.of()));
+    }
+
     @Test void aValueOfAStepLeftOutIsAskedForBeforeAnythingIsSent() {
         String why = "it needs cartId from step 2 CART, which it leaves out";
         FlowDefinition flow = shop();

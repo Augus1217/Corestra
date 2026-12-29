@@ -38,8 +38,10 @@ import java.util.stream.Collectors;
  */
 public record CaseFlow(FlowDefinition flow, List<String> people, List<String> left) {
     static final int MAX_STEPS = 200;
+    /** Starts a {@link #LINK}; no answer of a server holds it. */
+    static final String MARK = "{{\uE002#";
     /** Stands for a value that call {@code n} would have read: {{#n name}}. */
-    private static final Pattern LINK = Pattern.compile("\\{\\{#(\\d+) ([^}]*)}}"), PLAIN = Pattern.compile("\\{\\{([^{}|]*)}}");
+    private static final Pattern LINK = Pattern.compile("\\{\\{\uE002#(\\d+) ([^}]*)}}"), PLAIN = Pattern.compile("\\{\\{([^{}|]*)}}");
     private static final String ARG = "__arg_", OUT = "__out_";
     /** Stands for the {{ of a manual flow while the importer runs: it takes {{ for text of a captured request. */
     private static final String OPEN = "\uE000\uE001";
@@ -61,7 +63,7 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
             for (FlowStep step : flow.steps()) {
                 if (!step.enabled() && !step.id().equals(skipped)) continue;
                 Map<String, String> read = new LinkedHashMap<>();
-                if (step.enabled()) for (ExtractRule rule : step.extractRules()) if (rule.enabled()) read.put(rule.targetVariableName(), "{{#" + call + " " + rule.targetVariableName() + "}}");
+                if (step.enabled()) for (ExtractRule rule : step.extractRules()) if (rule.enabled()) read.put(rule.targetVariableName(), MARK + call + " " + rule.targetVariableName() + "}}");
                 StepExecutionRecord record = new StepExecutionRecord(step.id(), "GET / HTTP/1.1\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n", 200, true, "", 1, 1, read, ExecutionFailureType.NONE);
                 known.putAll(read); records.add(record);
                 steps.put(record, new Step(step, flow, call, given));
@@ -82,11 +84,14 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
         /** Flow and result → name here. */
         private final Map<String, String> results = new HashMap<>();
         private final Map<String, String> ids = new HashMap<>();
+        /** "call name" of a value that was read → the last call that starts with it. */
+        private final Map<String, Integer> neededBy = new HashMap<>();
         private final List<FlowStep> steps = new ArrayList<>();
 
         Maker(Predicate<String> manual, java.util.Collection<Step> all) {
             this.manual = manual;
             for (Step each : all) {
+                each.variables.values().forEach(value -> LINK.matcher(value).results().forEach(link -> neededBy.merge(link.group(1) + " " + link.group(2), each.call, Math::max)));
                 each.variables.keySet().stream().filter(name -> !name.startsWith(ARG)).forEach(taken::add);
                 each.step.extractRules().forEach(rule -> { if (!rule.targetVariableName().startsWith(OUT)) taken.add(rule.targetVariableName()); });
                 each.step.injectRules().forEach(rule -> {
@@ -103,8 +108,11 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
             FlowStep step = each.step;
             for (ExtractRule rule : step.extractRules()) {
                 String name = rule.targetVariableName();
-                if (name.startsWith(OUT)) names.put(name, "{{" + results.computeIfAbsent(each.flow.id() + " " + name, key -> forResult(name.substring(OUT.length()))) + "}}");
-                else if (plain(names.get(name)) == null) names.put(name, "{{" + name + "}}");
+                if (name.startsWith(OUT)) {
+                    String key = each.flow.id() + " " + name, held = results.get(key);
+                    if (held == null || needed(held, name, each.call)) results.put(key, held = forResult(name.substring(OUT.length())));
+                    names.put(name, "{{" + held + "}}");
+                } else if (plain(names.get(name)) == null) names.put(name, "{{" + (needed(name, name, each.call) ? forResult(name) : name) + "}}");
                 if (rule.enabled() && step.enabled()) readBy.put(plain(names.get(name)), each.call);
             }
             Map<String, String> renamed = new HashMap<>();
@@ -126,6 +134,12 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
                     step.errorStrategy(), step.lastResponseRaw(), step.triggerRule(), step.includeInAggregation(), step.conditionActionRules(), step.sendModeOverride(), step.manualInjectRulesEnabled(), null, step.organizerLog()));
         }
 
+        /** Whether a call after this one still uses what another call read into {@code here}. */
+        private boolean needed(String here, String name, int call) {
+            Integer by = readBy.get(here);
+            return by != null && by != call && neededBy.getOrDefault(by + " " + name, 0) > call;
+        }
+
         /** What gives the value of a variable a call starts with: a default variable, or what an earlier call read. */
         private String text(String name, String value) {
             Matcher links = LINK.matcher(value);
@@ -134,12 +148,14 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
                 defaults.put(here, value);
                 return "{{" + here + "}}";
             }
-            return LINK.matcher(value).replaceAll(link -> {
+            String filled = LINK.matcher(value).replaceAll(link -> {
                 int call = Integer.parseInt(link.group(1));
                 String here = plain(texts.get(call).get(link.group(2)));
                 if (readBy.getOrDefault(here, call) != call) left.add("“" + here + "” is read again before a later call uses it, so that call gets the newer value here");
                 return Matcher.quoteReplacement("{{" + here + "}}");
             });
+            if (Calculation.is(filled)) left.add((name.startsWith(ARG) ? name.substring(ARG.length()) : name) + " is “" + filled + "”, which Manual Testing sends as it stands and does not calculate. Write the number there by hand");
+            return filled;
         }
 
         /** The name itself, or with a number when it means something else already. */
