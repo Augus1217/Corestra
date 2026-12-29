@@ -4,6 +4,8 @@ import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.http.answer.Answer;
 import dev.nquangit.corestra.http.answer.AnswerRules;
 import dev.nquangit.corestra.http.csrf.ActorCsrf;
+import dev.nquangit.corestra.http.diff.DiffIgnoreRules;
+import dev.nquangit.corestra.manual.ManualIgnoreRules;
 
 import java.time.Clock;
 import java.util.ArrayList;
@@ -75,6 +77,9 @@ public final class ShadowEngine implements AutoCloseable {
     private final Map<String, Long> nextSendAt = new HashMap<>();
     private final Object pauseLock = new Object();
     private volatile Supplier<AnswerRules> answers = () -> AnswerRules.NONE;
+    private volatile Supplier<List<DiffIgnoreRules.Rule>> ignoredEverywhere = List::of;
+    private volatile ManualIgnoreRules comparedWith;
+    private final AtomicInteger rulesVersion = new AtomicInteger();
     private volatile boolean paused;
     private volatile boolean closed;
 
@@ -141,7 +146,9 @@ public final class ShadowEngine implements AutoCloseable {
         try {
             for (ShadowStore.Result pending : row.results().values()) {
                 if (closed || Thread.currentThread().isInterrupted()) return;
+                int rules = rulesVersion.get();
                 store.update(row.id(), replayAs(pending, original, originalResponse));
+                if (rules != rulesVersion.get()) compareKept(rulesVersion.get()); // compared with the older rules, and maybe missed by the pass over the kept rows
             }
             replayed.incrementAndGet();
             CorestraLog.debug(CorestraLog.Area.SHADOW, "Replay", "Replayed " + original.method() + " " + original.url(),
@@ -178,7 +185,8 @@ public final class ShadowEngine implements AutoCloseable {
         } catch (RuntimeException failure) { // the answer itself is still worth showing
             CorestraLog.warn(CorestraLog.Area.SHADOW, pending.actorName(), "CSRF tokens and cookies of the answer not read: " + failure, "");
         }
-        ShadowStore.Marker marker = ShadowStore.compare(originalResponse, response, config.get().comparison());
+        ShadowStore.Compared compared = ShadowStore.compared(originalResponse, response, rules());
+        ShadowStore.Marker marker = compared.marker();
         int status = ShadowStore.status(response);
         String stale = fitted.csrf().stale(), doubt = fitted.csrf().doubt();
         Answer answer = answer(prepared.raw(), response);
@@ -189,7 +197,29 @@ public final class ShadowEngine implements AutoCloseable {
         String login = preparer.loginRedirect(fitted.csrf(), response);
         if (!login.isEmpty()) csrf = "answered with a redirect to the login page " + login + ": this user's session may be over, which says nothing about access control";
         return new ShadowStore.Result(pending.actorId(), pending.actorName(), marker,
-                ShadowStore.Message.of(prepared.raw(), response), null, csrf, refused && !stale.isEmpty(), answer == null ? "" : answer.words());
+                ShadowStore.Message.of(prepared.raw(), response), null, csrf, refused && !stale.isEmpty(), answer == null ? "" : answer.words(),
+                compared.ignored(), false);
+    }
+
+    /** The ignore rules a comparison uses now. */
+    public ManualIgnoreRules rules() { return config.get().comparison(ignoredEverywhere.get()); }
+
+    /** Fields ignored in every comparison of the project, beside those of the Shadow settings. */
+    public void setIgnoredEverywhere(Supplier<List<DiffIgnoreRules.Rule>> rules) {
+        ignoredEverywhere = Objects.requireNonNull(rules);
+        comparedWith = rules();
+    }
+
+    /** The ignore rules changed: compares the kept answers again on its own thread; a later change takes over. */
+    public void rulesChanged() {
+        ManualIgnoreRules now = rules(), before = comparedWith;
+        comparedWith = now;
+        if (before != null && before.userRules().equals(now.userRules()) && before.everywhereRules().equals(now.everywhereRules())) return;
+        compareKept(rulesVersion.incrementAndGet());
+    }
+
+    private void compareKept(int version) {
+        Thread.ofPlatform().daemon().name("Corestra Shadow compare").start(() -> store.compareAgain(rules(), () -> closed || version != rulesVersion.get()));
     }
 
     /** What the answer rule for this request says, null when none covers it. */

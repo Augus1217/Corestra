@@ -51,6 +51,21 @@ class FormDialogsCloseTest {
     }
 
     @Test
+    void enterInAFilterDoesNotAnswerTheForm() throws Exception {
+        form.add(new FilterField("Filter", form, text -> { }), 0);
+        CompletableFuture<Boolean> result = show(form);
+        JDialog dialog = dialog(1);
+        FilterField filter = (FilterField) form.getComponent(0);
+        for (Component field : new Component[]{filter, name}) {
+            for (int i = 0; i < 100 && !onEdtGet(field::isFocusOwner); i++) { onEdt(field::requestFocusInWindow); Thread.sleep(20); }
+            onEdt(() -> field.dispatchEvent(new java.awt.event.KeyEvent(field, java.awt.event.KeyEvent.KEY_PRESSED, 0, 0, java.awt.event.KeyEvent.VK_ENTER, '\n')));
+            onEdt(() -> { });
+            assertEquals(field == filter, onEdtGet(dialog::isShowing), field.getClass().getSimpleName());
+        }
+        assertTrue(result.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
     void anUntouchedFormClosesAtOnce() throws Exception {
         for (Consumer<JDialog> close : List.<Consumer<JDialog>>of(FormDialogsCloseTest::x, FormDialogsCloseTest::esc)) {
             CompletableFuture<Boolean> result = show(form);
@@ -58,6 +73,27 @@ class FormDialogsCloseTest {
             close.accept(dialog(1));
             assertFalse(result.get(5, TimeUnit.SECONDS));
         }
+    }
+
+    @Test
+    void aFormStartsInItsFirstFieldNotOnOk() throws Exception {
+        CompletableFuture<Boolean> result = show(form);
+        JDialog dialog = dialog(1);
+        for (long until = System.nanoTime() + 5_000_000_000L; dialog.getFocusOwner() != name && System.nanoTime() < until; ) Thread.sleep(20);
+        Component focus = dialog.getFocusOwner();
+        x(dialog);
+        assertSame(name, focus);
+        assertFalse(result.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void whatIsReadAfterTheFormOpenedIsNoEdit() {
+        form.putClientProperty("corestra.form.openedWith", FormDialogs.inputs(form));
+        FormDialogs.keepUnchanged(form, () -> name.setText("read"));
+        assertFalse(FormDialogs.changed(form));
+        name.setText("typed");
+        FormDialogs.keepUnchanged(form, () -> kind.setSelectedIndex(1));
+        assertTrue(FormDialogs.changed(form));
     }
 
     @Test
@@ -188,6 +224,11 @@ class FormDialogsCloseTest {
         return javax.swing.UIManager.getString("OptionPane.cancelButtonText");
     }
 
+    private static boolean onEdtGet(java.util.function.BooleanSupplier read) throws Exception {
+        boolean[] out = new boolean[1];
+        onEdt(() -> out[0] = read.getAsBoolean());
+        return out[0];
+    }
     private static void onEdt(Runnable task) throws Exception {
         SwingUtilities.invokeAndWait(task);
     }

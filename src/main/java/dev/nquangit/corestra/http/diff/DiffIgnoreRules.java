@@ -20,8 +20,8 @@ import java.util.regex.Pattern;
 
 /**
  * Volatile fields a response comparison leaves out (Manual Compare grouping, Access owner diff). Ignored fields stay
- * visible in a pair diff (marked ignored); they only stop counting. Built-in rules are fixed; user rules are stored
- * by the feature that owns them ({@link #load}/{@link #save} with its own key).
+ * visible in a pair diff (marked ignored); they only stop counting. Built-in rules are fixed; a feature's own rules are
+ * stored by it ({@link #load}/{@link #save} with its own key), those of {@link IgnoredEverywhere} serve every comparison.
  */
 public class DiffIgnoreRules {
 
@@ -41,6 +41,9 @@ public class DiffIgnoreRules {
         @Override public String toString() { return label; }
     }
 
+    /** Whose rule it is; when several match, the first of these counts, so EVERYWHERE = only the shared list leaves it out. */
+    public enum Origin { BUILT_IN, HERE, EVERYWHERE }
+
     /** One rule. {@code builtIn} rules are never stored. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Rule(Where where, String pattern, boolean builtIn) {
@@ -52,7 +55,10 @@ public class DiffIgnoreRules {
         /** Throws IllegalArgumentException for an empty pattern or an invalid regex. */
         public Rule validated() {
             if (pattern.isEmpty()) throw new IllegalArgumentException("Pattern is required");
-            if (where == Where.JSON_KEY || where == Where.BODY_REGEX) Pattern.compile(pattern);
+            if (where == Where.JSON_KEY || where == Where.BODY_REGEX) {
+                try { Pattern.compile(pattern); }
+                catch (java.util.regex.PatternSyntaxException invalid) { throw new IllegalArgumentException("“" + pattern + "” is no valid regex: " + invalid.getDescription()); } // the rule may be another one than the user is adding
+            }
             if (where == Where.JSON_PATH && !pattern.startsWith("$")) throw new IllegalArgumentException("A JSON path starts with $, e.g. $.meta.serverTime");
             if (where == Where.JSON_PATH) JsonPathSelector.validate(pattern).ifPresent(error -> { throw new IllegalArgumentException(error); });
             return this;
@@ -72,34 +78,72 @@ public class DiffIgnoreRules {
 
     private final List<Rule> rules;
     private final List<Pattern> compiled = new ArrayList<>();
+    private final int here, everywhere; // where the own and the shared rules start
 
     /** Built-ins followed by the given user rules; user rules that do not validate are skipped. */
-    public DiffIgnoreRules(List<Rule> userRules) {
-        List<Rule> all = new ArrayList<>(BUILT_IN);
-        for (Rule rule : userRules) {
-            try { all.add(new Rule(rule.where(), rule.pattern(), false).validated()); }
-            catch (RuntimeException invalid) { /* stored by hand or by an older version: not applied */ }
-        }
+    public DiffIgnoreRules(List<Rule> userRules) { this(userRules, List.of()); }
+
+    /** Built-ins, the feature's own rules, then the project's {@link IgnoredEverywhere} rules. */
+    public DiffIgnoreRules(List<Rule> userRules, List<Rule> everywhereRules) { this(BUILT_IN, userRules, everywhereRules); }
+
+    private DiffIgnoreRules(List<Rule> builtIn, List<Rule> userRules, List<Rule> everywhereRules) {
+        List<Rule> all = new ArrayList<>(builtIn);
+        here = all.size();
+        addValid(userRules, all);
+        everywhere = all.size();
+        addValid(everywhereRules, all);
         rules = List.copyOf(all);
         for (Rule rule : rules) compiled.add(rule.where() == Where.JSON_KEY || rule.where() == Where.BODY_REGEX ? Regexes.compile(rule.pattern(), 0) : null);
+    }
+
+    /** Stored by hand or by an older version, a rule may be invalid: not applied ({@link #load} says so). */
+    private static void addValid(List<Rule> from, List<Rule> to) {
+        for (Rule rule : from) {
+            try { to.add(new Rule(rule.where(), rule.pattern(), false).validated()); }
+            catch (RuntimeException invalid) { /* see above */ }
+        }
     }
 
     /** Built-ins only. */
     public static DiffIgnoreRules builtIn() { return new DiffIgnoreRules(List.of()); }
 
+    /** The shared rules without the built-ins, for a view that otherwise shows every change (Watch). */
+    public static DiffIgnoreRules onlyEverywhere(List<Rule> everywhereRules) { return new DiffIgnoreRules(List.of(), List.of(), everywhereRules); }
+
+    /** An element of a list, or a quoted key, whose own brackets are no element. */
+    private static final Pattern ELEMENT = Pattern.compile("\\['(?:[^'\\\\]|\\\\.)*']|\\[(?:\\d+|[^'\\]][^\\]]*=[^\\]]*)]");
+
+    /**
+     * The rule for a field of a {@link ResponseDiff}: the same field in every element of a list ({@code [3]} and
+     * {@code [id=7]} become {@code [*]}). Throws IllegalArgumentException when no rule can name it.
+     */
+    public static Rule forPath(String path) {
+        if (path.equals("$")) throw new IllegalArgumentException("This is the whole body, not a field");
+        return new Rule(Where.JSON_PATH, everyElement(path), false).validated();
+    }
+    private static String everyElement(String path) { return ELEMENT.matcher(path).replaceAll(part -> part.group().startsWith("['") ? java.util.regex.Matcher.quoteReplacement(part.group()) : "[*]"); }
+
     /** Every rule, built-ins first; hit-count arrays use these indices. */
     public List<Rule> rules() { return rules; }
 
-    /** User rules only. */
-    public List<Rule> userRules() { return rules.stream().filter(r -> !r.builtIn()).toList(); }
+    /** The feature's own rules only. */
+    public List<Rule> userRules() { return rules.subList(here, everywhere); }
+
+    /** The shared rules only. */
+    public List<Rule> everywhereRules() { return rules.subList(everywhere, rules.size()); }
+
+    /** Whose the rule at this index of {@link #rules()} is; null for -1 (no rule). */
+    public Origin origin(int rule) {
+        return rule < 0 ? null : rule < here ? Origin.BUILT_IN : rule < everywhere ? Origin.HERE : Origin.EVERYWHERE;
+    }
 
     /** Index of the first rule ignoring this JSON field, or -1. {@code key} is the field's own name ("" for array elements). */
     public int jsonRule(String path, String key) {
-        String wildcard = path.replaceAll("\\[[^\\]]*]", "[*]");
+        String wildcard = path.replaceAll("\\[[^\\]]*]", "[*]"), own = path.contains("['") ? everyElement(path) : wildcard; // own = as forPath writes it
         for (int i = 0; i < rules.size(); i++) {
             Rule rule = rules.get(i);
             if (rule.where() == Where.JSON_KEY && !key.isEmpty() && Regexes.find(compiled.get(i), key, true, LOG_AREA, LOG_SOURCE)) return i;
-            if (rule.where() == Where.JSON_PATH && (rule.pattern().equals(path) || rule.pattern().equals(wildcard)
+            if (rule.where() == Where.JSON_PATH && (rule.pattern().equals(path) || rule.pattern().equals(wildcard) || rule.pattern().equals(own) || own.startsWith(rule.pattern() + ".") || own.startsWith(rule.pattern() + "[")
                     || path.startsWith(rule.pattern() + ".") || path.startsWith(rule.pattern() + "[")
                     || wildcard.startsWith(rule.pattern() + ".") || wildcard.startsWith(rule.pattern() + "["))) return i;
         }
@@ -169,11 +213,23 @@ public class DiffIgnoreRules {
         if (raw == null || raw.isBlank()) return List.of();
         try {
             List<Rule> loaded = dev.nquangit.corestra.persistence.StoredJson.mapper(what).readValue(raw, new TypeReference<List<Rule>>() { });
-            return loaded == null ? List.of() : loaded.stream().filter(Objects::nonNull).map(r -> new Rule(r.where(), r.pattern(), false)).toList();
+            if (loaded == null) return List.of();
+            List<Rule> rules = loaded.stream().filter(Objects::nonNull).map(r -> new Rule(r.where(), r.pattern(), false)).toList();
+            for (Rule rule : rules) {
+                try { rule.validated(); }
+                catch (RuntimeException invalid) { CorestraLog.warn(LOG_AREA, what, "Not used: " + rule.where() + " " + rule.pattern(), invalid.getMessage()); }
+            }
+            return rules;
         } catch (Exception malformed) {
             dev.nquangit.corestra.persistence.Quarantine.move(data, what, key, key + ".quarantine", raw, malformed);
             return List.of();
         }
+    }
+
+    /** Whether a stored document is a list of rules this version knows. */
+    public static boolean readable(JsonNode document) {
+        try { RawHttpMessage.JSON.convertValue(document, new TypeReference<List<Rule>>() { }); return true; }
+        catch (IllegalArgumentException unknown) { return false; }
     }
 
     /** Validates and saves user rules (built-ins are dropped); an empty list removes the key. */

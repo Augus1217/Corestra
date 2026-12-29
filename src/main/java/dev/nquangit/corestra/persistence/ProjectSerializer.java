@@ -94,7 +94,8 @@ public final class ProjectSerializer {
      * in {@code document} and named in {@code errors}, so import can skip it instead of falling back to defaults.
      */
     public record ParsedProject(ProjectDocument document, java.util.Set<ProjectSection> present,
-                                Map<ProjectSection, String> errors) {
+                                Map<ProjectSection, String> errors, List<String> unknown) {
+        ParsedProject(ProjectDocument document, java.util.Set<ProjectSection> present, Map<ProjectSection, String> errors) { this(document, present, errors, List.of()); }
         /** Sections that can be imported: in the file and readable. */
         public java.util.Set<ProjectSection> importable() {
             java.util.EnumSet<ProjectSection> usable = java.util.EnumSet.noneOf(ProjectSection.class);
@@ -153,7 +154,7 @@ public final class ProjectSerializer {
         ProjectDocument document = new ProjectDocument(CURRENT_SCHEMA_VERSION, metadata, settings, flows,
                 access.workspace(), access.evidence(), access.latestSummary().orElse(null), access.reportDrafts(), sessions)
                 .withManualFlows(manualFlows).withWatches(watches).withExtras(extras);
-        return new ParsedProject(document, java.util.Set.copyOf(present), Map.copyOf(errors));
+        return new ParsedProject(document, java.util.Set.copyOf(present), Map.copyOf(errors), unknownExtras(root.get(ProjectSection.EXTRAS.field())));
     }
 
     /**
@@ -183,6 +184,11 @@ public final class ProjectSerializer {
     }
 
     /** Only {@link ProjectSection#EXTRA_KEYS} are read: a file must not write other project keys. */
+    /** Documents of a newer Corestra, which are not imported. */
+    private static List<String> unknownExtras(JsonNode node) {
+        return node == null || !node.isObject() ? List.of() : ProjectImportService.fieldNames(node).stream().filter(key -> !ProjectSection.EXTRA_KEYS.contains(key)).toList();
+    }
+
     private static Map<String, String> readExtras(JsonNode node) {
         if (!node.isObject()) throw new IllegalArgumentException("extras must be an object");
         Map<String, String> out = new java.util.LinkedHashMap<>();

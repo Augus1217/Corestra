@@ -19,9 +19,10 @@ Trang **Project › Import / Export** và **Project › Danger Zone**.
 
 - Mỗi dòng ghi rõ số mục mới / cập nhật / không đổi / bị xoá. Settings khi Merge: giữ send mode, proxy và các công tắc của bạn; gộp transform group, flow group và profile Global Retry theo tên/id.
 - Phần không có trong file, hoặc không đọc được, hiện lý do và được giữ nguyên (không còn lặng lẽ dùng giá trị mặc định).
+- File do Corestra mới hơn ghi ra có thể chứa phần mà bản đang dùng không biết. Màn hình xem trước nêu tên các tài liệu không được nhập. Trường mới bên trong một mục (ví dụ tên lệnh gọi trong Scenarios) thì bị bỏ qua, có cảnh báo trong Log: hãy dùng cùng phiên bản ở hai máy.
 - Giá trị được ghi đúng như trong file. Nếu các mục sắp ghi có giá trị `<redacted>` (file sanitized từ phiên bản cũ), màn hình xem trước cảnh báo kèm số lượng.
 - Flow (Flowise hoặc Manual) trùng id nhưng nội dung khác được thêm thành bản sao với id mới; mọi tham chiếu tới nó trong file (action TRIGGER_FLOW, flow group, flow login/refresh/validate của Auth Provider, flow target của Access, flow login của Session Handler) đi theo bản sao. Flow giống hệt thì bỏ qua.
-- Dòng **Scenario tests and functions, answer rules, compare ignore rules and retest baselines** gồm bài test và function của [Scenarios](SCENARIOS.md), answer rules, ignore rule và baseline retest. File scenario (`.yaml`), lần chạy cuối của bài test và lựa chọn **HTTP status is enough** không đi theo.
+- Dòng **Scenario tests and functions, answer rules, compare ignore rules and retest baselines** gồm bài test và function của [Scenarios](SCENARIOS.md), answer rules, ignore rule (của từng công cụ và danh sách chung **Ignored in every comparison**) và baseline retest. File scenario (`.yaml`), lần chạy cuối của bài test và lựa chọn **HTTP status is enough** không đi theo.
 - Không nhập được khi Access Testing plan hoặc Manual Testing đang chạy.
 - Trước khi ghi, Corestra lưu bản sao các phần sắp bị thay đổi: nút **Undo last import** đưa chúng về như trước (thay đổi làm sau đó trong các phần này sẽ mất). Nếu ghi lỗi giữa chừng, dữ liệu cũ được ghi lại ngay.
 

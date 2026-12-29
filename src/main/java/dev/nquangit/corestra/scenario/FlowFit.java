@@ -137,7 +137,7 @@ public final class FlowFit {
     }
     private boolean gives(ScenarioSetup.Passed passed, Scenario.Fn fn) {
         ProjectFunction function = known.stream().filter(each -> each.id().equals(passed.functionId())).findFirst().orElse(null);
-        return function != null && planner.flow(function.flowId()).isPresent() && fn.params().stream().allMatch(name -> function.params().containsKey(passed.name(name)))
+        return function != null && planner.flow(function.flowId()).filter(flow -> function.partProblem(flow).isEmpty()).isPresent() && fn.params().stream().allMatch(name -> function.params().containsKey(passed.name(name)))
                 && fn.returns().stream().allMatch(name -> function.returns().containsKey(passed.name(name)));
     }
 
@@ -164,7 +164,7 @@ public final class FlowFit {
     /** What to say when a value of {@code fn} is set in one step while others send one of the same name; reads every request of the flow. */
     public List<String> elsewhere(Scenario.Fn fn, ScenarioSetup.Passed passed) {
         ProjectFunction function = passed == null ? null : known.stream().filter(each -> each.id().equals(passed.functionId())).findFirst().orElse(null);
-        FlowDefinition flow = function == null ? null : planner.flow(function.flowId()).orElse(null);
+        FlowDefinition flow = function == null ? null : planner.flow(function).orElse(null);
         if (flow == null) return List.of();
         List<String> out = new ArrayList<>();
         for (String param : fn.params()) {
@@ -177,7 +177,7 @@ public final class FlowFit {
     /** A function of the flow with every parameter and result of {@code fn} that has a place of the same name in it; added to {@code made} when it is not stored that way. */
     public ProjectFunction forFlow(Scenario.Fn fn, FlowDefinition flow) { return forFlow(fn, flow, new ArrayList<>()); }
     private ProjectFunction forFlow(Scenario.Fn fn, FlowDefinition flow, List<ProjectFunction> made) {
-        List<ProjectFunction> own = known.stream().filter(function -> flow.id().equals(function.flowId())).toList();
+        List<ProjectFunction> own = known.stream().filter(function -> flow.id().equals(function.flowId()) && function.whole()).toList(); // a part does less than was asked for
         for (ProjectFunction function : own) if (function.params().keySet().containsAll(fn.params()) && function.returns().keySet().containsAll(fn.returns())) return function;
         // One that puts things back before each case must stay without parameters.
         ProjectFunction base = own.stream().filter(function -> fn.params().isEmpty() || tests.stream().noneMatch(test -> test.setup().before().equals(function.id()))).findFirst()

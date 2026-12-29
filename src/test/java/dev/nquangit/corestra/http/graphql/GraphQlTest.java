@@ -181,4 +181,14 @@ class GraphQlTest {
         assertTrue(GraphQl.isGraphQl(null, "{\"query\":\"{ a }\"}"));
         assertFalse(GraphQl.isGraphQl(null, "{\"a\":1}"));
     }
+
+    @Test void aRememberedBodyNeverAnswersForAnotherOneOrAnotherContentType() {
+        String json = "{\"query\":\"mutation Pay { pay }\"}", other = "{\"query\":\"query Me { me }\"}";
+        for (int round = 0; round < 3; round++) {
+            assertEquals(java.util.List.of("mutation Pay"), GraphQl.labels("POST", "/g", "application/json", json));
+            assertEquals(java.util.List.of("query Me"), GraphQl.labels("POST", "/g", "application/json", other));
+            assertEquals(java.util.List.of(), GraphQl.labels("POST", "/g", "application/graphql", "not graphql"));
+            assertEquals(java.util.List.of("query Me"), GraphQl.labels("GET", "/g?query=query%20Me%20%7B%20me%20%7D", null, ""));
+        }
+    }
 }

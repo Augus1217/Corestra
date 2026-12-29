@@ -9,10 +9,13 @@ import com.jayway.jsonpath.Option;
 import com.jayway.jsonpath.spi.json.JacksonJsonNodeJsonProvider;
 import com.jayway.jsonpath.spi.mapper.JacksonMappingProvider;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -47,7 +50,7 @@ public final class JsonPathSelector {
             .jsonProvider(new JacksonJsonNodeJsonProvider(MAPPER))
             .mappingProvider(new JacksonMappingProvider(MAPPER)).build();
     private static final Configuration PATHS = JAYWAY.addOptions(Option.AS_PATH_LIST, Option.SUPPRESS_EXCEPTIONS);
-    private static final Pattern NORMALIZED_STEP = Pattern.compile("\\['((?:[^'\\\\]|\\\\.)*+)'\\]|\\[(\\d+)\\]");
+    private static final Pattern NORMALIZED_STEP = Pattern.compile("\\['((?:[^'\\\\]|\\\\.)*+)'\\]|\\[(-?\\d+)\\]");
 
     /** Where a JSONPath match lives: its container and field name, or array index (field null). */
     public record Location(JsonNode parent, String field, int index) { }
@@ -112,9 +115,34 @@ public final class JsonPathSelector {
             return List.of();
         }
         try {
-            return select(MAPPER.readTree(body), path).stream().map(JsonPathSelector::comparableText).toList();
+            LastBody last = lastBody.get();
+            if (last == null || last.body != body) lastBody = new WeakReference<>(last = new LastBody(body, parsed(body)));
+            List<String> known = last.values.get(path);
+            if (known != null) return known;
+            List<String> values = select(last.root, path).stream().map(JsonPathSelector::comparableText).toList();
+            last.values.put(path, values);
+            return values;
         } catch (Exception notJson) {
             return List.of();
+        }
+    }
+
+    /** Null when it is no JSON, which is remembered too. */
+    private static JsonNode parsed(String body) {
+        try { return MAPPER.readTree(body); } catch (Exception notJson) { return null; }
+    }
+
+    /** The body read last: every profile and trigger asks about the same request. Two threads at once only parse again. */
+    private static volatile WeakReference<LastBody> lastBody = new WeakReference<>(null);
+
+    private static final class LastBody {
+        final String body; // told apart by identity: comparing 500 KB costs too, and a new request is a new String
+        final JsonNode root;
+        final Map<String, List<String>> values = new ConcurrentHashMap<>();
+
+        LastBody(String body, JsonNode root) {
+            this.body = body;
+            this.root = root;
         }
     }
 
@@ -148,7 +176,8 @@ public final class JsonPathSelector {
 
     /**
      * Returns where each JSONPath match sits, so callers can replace or skip it in place.
-     * A match on the document root has a null parent. Invalid paths return no locations.
+     * A match on the document root has a null parent. Invalid paths return no locations, nor does a match below a key whose quotes or
+     * backslashes make its place unreadable: the place of its parent would be another value.
      */
     public static List<Location> locations(JsonNode root, String path) {
         if (root == null || path == null || path.isBlank()) {
@@ -172,13 +201,17 @@ public final class JsonPathSelector {
             String field = null;
             int index = -1;
             Matcher step = NORMALIZED_STEP.matcher(location);
+            int read = 1; // after "$"
             while (step.find() && current != null) {
+                if (step.start() != read) break;
+                read = step.end();
                 parent = current;
                 field = step.group(1) == null ? null : step.group(1).replace("\\'", "'").replace("\\\\", "\\");
                 index = field == null ? Integer.parseInt(step.group(2)) : -1;
+                if (field == null && index < 0) index += current.size(); // counted from the end
                 current = field == null ? current.get(index) : current.get(field);
             }
-            if (current != null && out.size() < MAX_RESULTS) {
+            if (read == location.length() && current != null && out.size() < MAX_RESULTS) {
                 out.add(new Location(parent, field, index));
             }
         }

@@ -4,8 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import dev.nquangit.corestra.http.diff.DiffIgnoreRules;
 import dev.nquangit.corestra.http.diff.RawHttpMessage;
-import dev.nquangit.corestra.manual.ManualIgnoreRules;
 import dev.nquangit.corestra.http.diff.ResponseDiff;
 
 import java.nio.charset.StandardCharsets;
@@ -41,11 +41,19 @@ public final class WatchBodyDiff {
      * @return diff
      */
     public static ResponseDiff.Result json(String a, String b) {
-        return ResponseDiff.diff(message(a), message(b), ManualIgnoreRules.builtIn());
+        return json(a, b, List.of());
     }
 
     /**
-     * Changed fields of a JSON diff (ignore flags are not applied: Watch shows every change).
+     * {@link #json(String, String)} where only the fields ignored in every comparison are marked: Watch counts everything else,
+     * also what the other tools ignore by default.
+     */
+    public static ResponseDiff.Result json(String a, String b, List<DiffIgnoreRules.Rule> everywhere) {
+        return ResponseDiff.diff(message(a), message(b), DiffIgnoreRules.onlyEverywhere(everywhere));
+    }
+
+    /**
+     * Changed fields of a JSON diff, the ignored ones ({@link ResponseDiff.Field#ignored()}) included.
      *
      * @param result diff
      * @return fields whose change is not SAME

@@ -215,6 +215,9 @@ final class AddStepActions {
         form.add(new WrappedText("Newest " + HISTORY_LIMIT + " items. Select one or more (Ctrl/Shift+click); they are added "
                 + "in the order they were captured.", 520), BorderLayout.SOUTH);
         form.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+        Runnable picks = () -> FormDialogs.blockOk(form, table.getSelectedRowCount() == 0 ? "Select a request first" : null); // Enter in the filter would close it and add nothing
+        table.getSelectionModel().addListSelectionListener(event -> picks.run());
+        picks.run();
         new SwingWorker<List<Row>, Void>() {
             @Override protected List<Row> doInBackground() {
                 List<ProxyHttpRequestResponse> history = api.proxy().history();

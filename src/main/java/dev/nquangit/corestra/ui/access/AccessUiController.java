@@ -45,6 +45,8 @@ import dev.nquangit.corestra.access.retest.RetestEntry;
 import dev.nquangit.corestra.access.evaluate.OwnerDiff;
 import dev.nquangit.corestra.http.answer.AnswerRules;
 import dev.nquangit.corestra.http.diff.DiffIgnoreRules;
+import dev.nquangit.corestra.http.diff.IgnoredEverywhere;
+import dev.nquangit.corestra.http.diff.ResponseDiff;
 import dev.nquangit.corestra.http.diff.RawHttpMessage;
 import dev.nquangit.corestra.access.scenario.ScenarioInstance;
 import dev.nquangit.corestra.access.runner.AccessPlanListener;
@@ -112,6 +114,7 @@ public final class AccessUiController {
     private final Consumer<FlowDefinition> flowUpdater;
     private volatile Consumer<List<FlowDefinition>> flowAdder;
     private volatile AnswerRules.Store answerRules;
+    private volatile IgnoredEverywhere ignoredEverywhere = new IgnoredEverywhere(null);
     private volatile java.util.function.Function<String, String> urlFetcher;
     private final FlowTargetHasher flowTargetHasher = new FlowTargetHasher();
     private volatile Consumer<AuthProfile> authProfileCreatedListener = ignored -> { };
@@ -2221,18 +2224,23 @@ public final class AccessUiController {
         String response = evidenceByResultId(result.id()).map(AccessEvidence::responseRaw).orElse("");
         int status = response.isBlank() ? -1 : RawHttpMessage.parse(
                 response.getBytes(StandardCharsets.UTF_8)).status();
-        String owner = row == null || response.isBlank() ? "" : OwnerDiff.ownerRow(row, rows)
+        ResponseDiff.Result diff = row == null || response.isBlank() ? null : OwnerDiff.ownerRow(row, rows)
                 .flatMap(o -> latestResponseEvidence(o.id()))
-                .map(o -> OwnerDiff.summary(
-                        OwnerDiff.diff(o.responseRaw(), response, rules)))
-                .orElse("");
+                .map(o -> OwnerDiff.diff(o.responseRaw(), response, rules))
+                .orElse(null);
         // shortcut: the rule as it is now, only for a result one judged; keep it with the result if edits between run and baseline matter
         String rule = answerRules == null || !result.reason().contains(AnswerRules.WHY) ? "" : evidenceByResultId(result.id()).map(AccessEvidence::renderedRequestRaw)
                 .flatMap(request -> answerRules.rules().covering(AnswerRules.host(request), AnswerRules.path(request)))
                 .map(AnswerRules.Rule::fingerprint).orElse("");
         return new RetestEntry(result.testCaseId(), row == null ? "" : row.name(),
-                result.id(), result.verdict(), status, owner, rule);
+                result.id(), result.verdict(), status, diff == null ? "" : OwnerDiff.summary(diff), rule,
+                diff == null ? "" : diff.leftOut(true).toString());
     }
+
+    /** The project's list "Ignored in every comparison"; empty and unsaved until set. */
+    public void setIgnoredEverywhere(IgnoredEverywhere list) { ignoredEverywhere = list; }
+
+    IgnoredEverywhere ignoredEverywhere() { return ignoredEverywhere; }
 
     /** What the answers of each host mean; Results lets the user add a rule. */
     public void setAnswerRules(AnswerRules.Store store) { answerRules = store; }

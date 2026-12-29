@@ -201,6 +201,10 @@ class ManualTestingPanelTest {
         try{Method m=dev.nquangit.corestra.ui.flowise.FlowTabsPanel.class.getDeclaredMethod("buildTabContextMenu",FlowDefinition.class,FlowGroup.class);m.setAccessible(true);
             return (JPopupMenu)m.invoke(field("flowTabs",dev.nquangit.corestra.ui.flowise.FlowTabsPanel.class),flow,null);}catch(ReflectiveOperationException e){throw new AssertionError(e);}
     }
+    @SuppressWarnings("unchecked") private static List<dev.nquangit.corestra.ui.component.ChooserPopup.Option> flowOptions(dev.nquangit.corestra.ui.flowise.FlowTabsPanel tabs){
+        try{Method m=dev.nquangit.corestra.ui.flowise.FlowTabsPanel.class.getDeclaredMethod("flowOptions");m.setAccessible(true);
+            return (List<dev.nquangit.corestra.ui.component.ChooserPopup.Option>)m.invoke(tabs);}catch(ReflectiveOperationException e){throw new AssertionError(e);}
+    }
     private JComponent tabName(int index){return findNamed(field("flowTabs",dev.nquangit.corestra.ui.flowise.FlowTabsPanel.class).getTabComponentAt(index),"flowTabName");}
     @Test void flowTabsFollowActiveFlowAndSwitchOnTabSelection() throws Exception {
         SwingUtilities.invokeAndWait(()->{
@@ -212,7 +216,7 @@ class ManualTestingPanelTest {
             tabs.setSelectedIndex(0);
             assertEquals(first.id(),manual.activeFlow().id());
             assertEquals("Not run · 2 requests",tabName(0).getToolTipText());
-            assertEquals(List.of(true,false),panel.quickSwitchOptions().stream().filter(o->!o.action()).map(dev.nquangit.corestra.ui.component.ChooserPopup.Option::current).toList());
+            assertEquals(List.of(true,false),flowOptions(tabs).stream().filter(o->!o.action()).map(dev.nquangit.corestra.ui.component.ChooserPopup.Option::current).toList());
         });
     }
     @Test void manualGroupsLabelQuickSwitchAndCopyingAFlowiseGroupDedupesSharedChildren() throws Exception {
@@ -233,9 +237,31 @@ class ManualTestingPanelTest {
             assertEquals("Login (copy)",copied.name()); assertEquals(4,copied.color());
             assertEquals(List.of(group),settings.load().flowGroups()); // Flowise groups untouched
             assertEquals(manual.flows().stream().map(FlowDefinition::id).toList(),copied.flowIds());
-            assertTrue(panel.quickSwitchOptions().getFirst().label().startsWith("Login (copy) → a (manual)"),panel.quickSwitchOptions().getFirst().label());
-            var tabs=field("flowTabs",dev.nquangit.corestra.ui.flowise.FlowTabsPanel.class);
+                        var tabs=field("flowTabs",dev.nquangit.corestra.ui.flowise.FlowTabsPanel.class);
             assertEquals(5,tabs.getTabCount()); // group label, three flows, "+"
+            assertEquals("Login (copy) a (manual)",flowOptions(tabs).getFirst().group()+" "+flowOptions(tabs).getFirst().label());
+            assertEquals(0,sends.get());
+        });
+    }
+    @Test void aCaseOfAScenarioBecomesANewFlowWithItsOwnActors() throws Exception {
+        SwingUtilities.invokeAndWait(()->{
+            copy(); var before=manual.flows();
+            var made=new dev.nquangit.corestra.manual.ManualFlowImporter().copy(validFlow("case"),List.of());
+            panel.openCase(made,List.of(""),List.of());
+            assertEquals(before,manual.flows().subList(0,before.size()));
+            assertEquals(before.size()+1,manual.flows().size()); assertEquals(made.flows().getFirst().id(),manual.activeFlow().id());
+            var actors=panel.lanes(manual.activeFlow().id());
+            assertEquals(List.of("As captured"),actors.stream().map(l->l.name()).toList()); assertEquals(dev.nquangit.corestra.manual.ManualRunOptions.Mode.NONE,actors.getFirst().sessionMode());
+
+            for(var name:List.of("alice","bob"))sessionManager.saveProfile(new SessionProfile("s-"+name,name,false,false,null,"a-"+name,null,null,null,List.of(),List.of()));
+            panel.openCase(new dev.nquangit.corestra.manual.ManualFlowImporter().copy(validFlow("two"),List.of()),List.of("s-alice","s-bob"),List.of());
+            assertEquals(List.of("alice FIXED s-alice true","bob FIXED s-bob true"),panel.lanes(manual.activeFlow().id()).stream().map(l->l.name()+" "+l.sessionMode()+" "+l.sessionProfileId()+" "+l.stripIdentity()).toList());
+            var said=new java.util.ArrayList<String>();
+            assertEquals(List.of("bob"),panel.actorsOf(List.of("gone","s-bob"),said).stream().map(l->l.name()).toList());
+            assertTrue(said.getFirst().startsWith("The Session profile of one person was deleted"),said.toString());
+            sessionManager.bind("s-alice","s-bob"); said.clear();
+            assertEquals(1,panel.actorsOf(List.of("s-alice","s-bob"),said).size());
+            assertTrue(said.getFirst().startsWith("Only the first person is an actor here"),said.toString());
             assertEquals(0,sends.get());
         });
     }

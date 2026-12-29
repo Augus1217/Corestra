@@ -42,7 +42,7 @@ final class ScenarioScope {
     private static void results(Scenario scenario, Scenario.Block block, Set<String> names) {
         if (block.kind() == Scenario.Block.Kind.CALL) {
             Scenario.Fn fn = scenario.function(block.call());
-            if (fn != null) fn.returns().forEach(result -> names.add("{{" + fn.name() + "." + result + "}}"));
+            if (fn != null) fn.returns().forEach(result -> names.add("{{" + block.result() + "." + result + "}}"));
         }
         block.blocks().forEach(child -> results(scenario, child, names));
     }

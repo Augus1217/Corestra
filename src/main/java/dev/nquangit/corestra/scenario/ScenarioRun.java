@@ -23,12 +23,13 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
         for (Scenario.Fn fn : scenario.functions()) {
             ScenarioSetup.Passed passed = setup.functions().get(fn.name());
             ProjectFunction function = passed == null ? null : functions.apply(passed.functionId()).orElse(null);
-            parts.add(fn.name() + "=" + (function == null ? "" : function.flowId() + (function.decides().isEmpty() ? "" : " decides " + function.decides()) // only its places: a shared function may have more, for other tests
+            parts.add(fn.name() + "=" + (function == null ? "" : function.flowId() + part(function) + (function.decides().isEmpty() ? "" : " decides " + function.decides()) // only its places: a shared function may have more, for other tests
                     + fn.params().stream().map(param -> function.params().get(passed.name(param))).toList() + fn.returns().stream().map(result -> function.returns().get(passed.name(result))).toList()));
         }
-        parts.add(setup.before().isBlank() ? "" : functions.apply(setup.before()).map(ProjectFunction::flowId).orElse(""));
+        parts.add(setup.before().isBlank() ? "" : functions.apply(setup.before()).map(function -> function.flowId() + part(function)).orElse(""));
         return String.join("\n", parts);
     }
+    private static String part(ProjectFunction function) { return function.whole() ? "" : " steps " + function.from() + "–" + function.to(); }
 
     /** Starts the label of a case that was run once more by hand. */
     public static final String AGAIN = "Again: ";
@@ -64,7 +65,7 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
             if (finished != null && (finished || row.verdict() == ScenarioResult.Verdict.NO_ANSWER)) continue;
             List<String> reasons = new ArrayList<>(row.reasons());
             if (!earlier(row)) reasons.add((finished == null ? EARLIER : UNFINISHED) + when);
-            all.add(new ScenarioResult(++number, row.label(), row.cell(), row.verdict(), reasons, row.values(), row.sent(), row.focus()));
+            all.add(row.judged(row.verdict(), reasons).named(++number, row.label()));
         }
         return new ScenarioRun(at, summary, all, before, used);
     }
@@ -80,6 +81,13 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
     public static boolean earlier(ScenarioResult row) { return !row.reasons().isEmpty() && (row.reasons().getLast().startsWith(EARLIER) || row.reasons().getLast().startsWith(UNFINISHED)); }
 
     private static boolean partial(ScenarioResult row) { return !row.reasons().isEmpty() && row.reasons().getFirst().contains(ScenarioRunner.MIDDLE); }
+
+    /** The run as the user judges it, for showing and counting; what is stored and compared later stays as the run gave it. */
+    public ScenarioRun judgedBy(List<Allowed> allowed) { 
+        if (allowed.isEmpty()) return this;
+        Map<String, List<Allowed>> byKey = Allowed.byKey(allowed);
+        return new ScenarioRun(at, summary, rows.stream().map(row -> Allowed.judged(row, byKey.getOrDefault(Allowed.key(row), List.of()))).toList(), before, used);
+    }
 
     /** One row per case, for counting: a case run again by hand counts with its newest verdict, not twice. */
     public List<ScenarioResult> judged() {
@@ -107,8 +115,8 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
             if (ok && (listed += row.sent().size()) > STORED_OK_REQUESTS) {
                 List<String> reasons = new ArrayList<>(row.reasons());
                 reasons.add("Its requests were not stored with the project, to save space");
-                out[i] = new ScenarioResult(row.number(), row.label(), row.cell(), verdict, reasons, row.values(), List.of(), 0);
-            } else out[i] = with(row, row.sent().stream().map(sent -> {
+                out[i] = row.judged(verdict, reasons).withSent(List.of());
+            } else out[i] = row.withSent(row.sent().stream().map(sent -> {
                 long size = sent.request().length() + (long) sent.response().length();
                 if (ok || size > left[0]) return bare(sent);
                 left[0] -= size;
@@ -118,12 +126,11 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
         return new ScenarioRun(at, summary, List.of(out), before, used);
     }
 
-    public ScenarioRun withoutTexts() { return new ScenarioRun(at, summary, rows.stream().map(row -> with(row, row.sent().stream().map(ScenarioRun::bare).toList())).toList(), before, used); }
+    public ScenarioRun withoutTexts() { return new ScenarioRun(at, summary, rows.stream().map(row -> row.withSent(row.sent().stream().map(ScenarioRun::bare).toList())).toList(), before, used); }
 
     public long textSize() { return rows.stream().flatMap(row -> row.sent().stream()).mapToLong(sent -> sent.request().length() + (long) sent.response().length()).sum(); }
 
     private static ScenarioResult.Sent bare(ScenarioResult.Sent sent) {
         return sent.request().isEmpty() && sent.response().isEmpty() ? sent : sent.bare();
     }
-    private static ScenarioResult with(ScenarioResult row, List<ScenarioResult.Sent> sent) { return new ScenarioResult(row.number(), row.label(), row.cell(), row.verdict(), row.reasons(), row.values(), sent, row.focus()); }
 }

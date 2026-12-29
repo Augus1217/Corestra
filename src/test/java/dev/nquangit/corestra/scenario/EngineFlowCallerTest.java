@@ -49,7 +49,7 @@ class EngineFlowCallerTest {
         var transport = new ManualSessionHttpClient(EngineFlowCaller.together(request -> { synchronized (sent) { sent.add(request); } return ManualTestMessages.response("{}"); },
                 calls -> obstacle, requests -> { batches.add(requests.size()); sent.addAll(requests); return requests.stream().map(request -> ManualTestMessages.response("{}")).toList(); }), manager,
                 new SessionSelectionService(manager, SessionSelectionConfig::disabled, (c, o, t) -> Optional.empty()), injection);
-        ScenarioFlows flows = new ScenarioFlows(List::of, () -> List.of(PAY), List::of);
+        ScenarioFlows flows = new ScenarioFlows(List::of, () -> List.of(PAY, RETRIES), List::of);
         runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(id.equals("pay") ? PAY_ORDER : null), flows::resolve),
                 new EngineFlowCaller(new FlowEngine(extraction, injection, transport), transport, flows::manual));
         runner.lateMillis = 0;
@@ -62,6 +62,20 @@ class EngineFlowCallerTest {
         assertEquals("", runner.tryFunction(function, Map.of("order", "7", "amount", "-5"), "").problem());
         assertEquals("/orders/7", sent.getFirst().path());
         assertEquals("{\"amount\":-5}", sent.getFirst().bodyToString(), "also when the step's own rules are switched off");
+    }
+
+    private static FlowStep post(String id) {
+        return new FlowStep(id, id, true, "", new StoredRequestTemplate("POST", "https", "api.test", 443, "/" + id, List.of(), "{}"), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
+    }
+    private static final FlowDefinition RETRIES = new FlowDefinition("retries", "Retries", "", true, List.of(post("login"), post("cart"), post("buy").withConditionActionRules(List.of(
+            new dev.nquangit.corestra.flow.control.StepConditionActionRule("r", "Again", true, dev.nquangit.corestra.flow.control.ConditionMatchPolicy.ALL,
+                    List.of(new dev.nquangit.corestra.flow.control.StepCondition("c", "200", true, dev.nquangit.corestra.flow.control.StepConditionSource.RESPONSE_STATUS, "", dev.nquangit.corestra.flow.control.StepConditionOperator.EQUALS,
+                            dev.nquangit.corestra.flow.control.ConditionValueSource.STATIC, "200", true, false)),
+                    List.of(new dev.nquangit.corestra.flow.control.StepAction("a", "Retry", true, dev.nquangit.corestra.flow.control.StepActionType.RETRY_FLOW_FROM_START, Map.of("maxAttempts", "1")))))), post("mail")), null, null, null);
+
+    @Test void aPartSendsOnlyItsStepsAndRetriesFromItsOwnFirstOne() {
+        runner.tryFunction(new ProjectFunction("f", "Buy", "retries", Map.of(), Map.of()).withSteps("cart", "buy"), Map.of(), "");
+        assertEquals(List.of("/cart", "/buy", "/cart", "/buy"), sent.stream().map(HttpRequest::path).toList());
     }
 
     private static final ProjectFunction PAY_ORDER = new ProjectFunction("pay", "Pay", "pay", Map.of("order", ProjectFunction.Slot.variable("orderId")),

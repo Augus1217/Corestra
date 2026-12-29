@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import java.lang.ref.WeakReference;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -52,6 +53,22 @@ public final class GraphQl {
             return List.of();
         }
     }
+
+    /**
+     * The labels of {@link #parseRequest}. The request read last is remembered: every profile and trigger asks about the same one.
+     */
+    public static List<String> labels(String method, String target, String contentType, String body) {
+        if (body == null || body.isBlank()) return parseRequest(method, target, contentType, body).stream().map(GraphQlOperation::label).toList();
+        LastBody last = lastBody.get();
+        if (last == null || last.body != body || !java.util.Objects.equals(last.contentType, contentType))
+            lastBody = new WeakReference<>(last = new LastBody(body, contentType, parse(contentType, body).stream().map(GraphQlOperation::label).toList()));
+        return last.labels;
+    }
+
+    private static volatile WeakReference<LastBody> lastBody = new WeakReference<>(null);
+
+    /** {@code body} is told apart by identity: a new request is a new String. */
+    private record LastBody(String body, String contentType, List<String> labels) { }
 
     /** The first operation, if any. */
     public static Optional<GraphQlOperation> first(String contentType, String body) {

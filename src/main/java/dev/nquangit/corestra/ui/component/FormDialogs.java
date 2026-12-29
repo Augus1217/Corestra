@@ -95,7 +95,12 @@ public final class FormDialogs {
             body = scroll;
         }
         if (content.getClientProperty(OPENED_WITH) == null) content.putClientProperty(OPENED_WITH, inputs(content));
+        JTextComponent start = startsWithText(content);
         JOptionPane pane = new JOptionPane(body, JOptionPane.PLAIN_MESSAGE, JOptionPane.OK_CANCEL_OPTION) {
+            @Override public void selectInitialValue() {
+                super.selectInitialValue();
+                if (start != null) start.requestFocusInWindow(); // on OK, a space typed at once would press it
+            }
             @Override public void setValue(Object value) {
                 boolean closed = value == null || Integer.valueOf(CLOSED_OPTION).equals(value); // ✕ or Esc
                 if (closed && changed(content) && !confirmDiscard(this, title)) return;
@@ -124,6 +129,19 @@ public final class FormDialogs {
         return value instanceof Integer option && option == JOptionPane.OK_OPTION;
     }
 
+    /** The text field a form begins with, or null when something else comes first. */
+    static JTextComponent startsWithText(Component part) {
+        List<Component> first = new ArrayList<>();
+        firstInput(part, first);
+        return !first.isEmpty() && first.getFirst() instanceof JTextComponent text ? text : null;
+    }
+
+    private static void firstInput(Component part, List<Component> found) {
+        if (!found.isEmpty() || !part.isVisible()) return;
+        if (part instanceof JTextComponent text ? text.isEditable() && text.isEnabled() : part instanceof javax.swing.AbstractButton || part instanceof JComboBox<?> || part instanceof JTable || part instanceof ChipField || part instanceof javax.swing.JList<?>) found.add(part);
+        else if (part instanceof Container container) for (Component child : container.getComponents()) firstInput(child, found);
+    }
+
     /** Enter in a text field means OK; left to the option pane it closed the dialog and dropped what was typed. */
     private static void acceptOnEnter(JComponent content, JOptionPane pane) {
         content.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
@@ -132,9 +150,14 @@ public final class FormDialogs {
             @Override public boolean isEnabled() { // buttons, lists and tables keep their own Enter
                 return java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() instanceof javax.swing.JTextField;
             }
-            @Override public void actionPerformed(java.awt.event.ActionEvent event) { pane.setValue(JOptionPane.OK_OPTION); }
+            @Override public void actionPerformed(java.awt.event.ActionEvent event) {
+                if (accepts(java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner())) pane.setValue(JOptionPane.OK_OPTION);
+            }
         });
     }
+
+    /** Not in a filter: what it hides may be ticked, and Enter there means "find". Taken all the same, or the option pane would press its button. */
+    static boolean accepts(Component focused) { return !(focused instanceof FilterField); }
 
     private static final String OK_BLOCKED = "corestra.form.okBlocked";
 
@@ -160,6 +183,13 @@ public final class FormDialogs {
     /** Marks a rebuilt form that already holds the user's edits: Esc and ✕ ask even when nothing changed since it opened. */
     public static void markChanged(JComponent content) {
         content.putClientProperty(OPENED_WITH, List.of("edited before"));
+    }
+
+    /** {@code fill} adds inputs that were read after the form opened: they are no edit, unless the user has edited something already. */
+    public static void keepUnchanged(JComponent content, Runnable fill) {
+        boolean edited = changed(content);
+        fill.run();
+        if (!edited) content.putClientProperty(OPENED_WITH, inputs(content));
     }
 
     /** Whether the inputs below {@code content} differ from those it first opened with. */

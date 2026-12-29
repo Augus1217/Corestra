@@ -154,6 +154,7 @@ public final class ProjectImportService {
             mergedTree.set(section.field(), mergeSection(section, localTree.get(section.field()),
                     fileTree.get(section.field()), mode, counters.get(section)));
         }
+        if (!parsed.unknown().isEmpty()) counters.get(ProjectSection.EXTRAS).notes.add("Warning: a newer Corestra wrote this file. Not imported, because this version does not know it: " + String.join(", ", parsed.unknown()));
         ProjectSerializer.ParsedProject merged = serializer.readProject(mergedTree);
         if (!merged.errors().isEmpty()) {
             throw new IllegalStateException("The merged project could not be read: " + merged.errors());
@@ -416,9 +417,22 @@ public final class ProjectImportService {
             case SESSIONS -> withField(local, file, mode, "profiles", counter);
             case ACCESS -> mergeAccess(local, file, mode, counter);
             case SETTINGS -> mode == Mode.REPLACE ? proxyVariablesOff(shadowOff(counter.take(file), counter), counter) : mergeSettings(local, file, counter);
-            case EXTRAS -> mode == Mode.MERGE ? mergeExtras(local, file, counter) : mergeKeyed(local, file, mode, counter);
+            case EXTRAS -> mode == Mode.MERGE ? mergeExtras(local, readable(local, file, counter), counter) : mergeKeyed(local, readable(local, file, counter), mode, counter);
         };
     }
+
+    /** The file's extra documents, with the local list where an ignore list cannot be read: written as it is, it would be put aside at the next start. */
+    private static JsonNode readable(JsonNode local, JsonNode file, Counter counter) {
+        if (!(file instanceof ObjectNode object)) return file;
+        ObjectNode out = object.deepCopy();
+        for (String key : IGNORE_LISTS) if (out.has(key) && !dev.nquangit.corestra.http.diff.DiffIgnoreRules.readable(out.get(key))) {
+            boolean mine = local != null && local.has(key);
+            counter.notes.add(unreadable(key, mine)); out.remove(key);
+            if (mine) out.set(key, local.get(key));
+        }
+        return out;
+    }
+    private static String unreadable(String key, boolean mine) { return "Warning: " + key + " in the file cannot be read by this version, so it is not imported." + (mine ? " Yours stays as it is." : ""); }
 
     /** Local flows, then the file's (already new, or copies with new ids: counted by {@link #prepareFlowCopies}). */
     private static JsonNode append(JsonNode local, JsonNode file) {
@@ -506,6 +520,9 @@ public final class ProjectImportService {
         return out;
     }
 
+    private static final Set<String> IGNORE_LISTS = Set.of(dev.nquangit.corestra.access.evaluate.OwnerDiff.STORAGE_KEY,
+            dev.nquangit.corestra.http.diff.IgnoredEverywhere.STORAGE_KEY, dev.nquangit.corestra.manual.ManualIgnoreRules.STORAGE_KEY);
+
     /**
      * Merge of the extra documents: each document's list merges item by item (by id, else by equal content), so a
      * local retest baseline or ignore rule is never dropped because the file has the same document.
@@ -516,6 +533,7 @@ public final class ProjectImportService {
         file.properties().forEach(entry -> {
             JsonNode mine = out.get(entry.getKey());
             JsonNode theirs = entry.getValue();
+            if (mine != null && mine.getNodeType() != theirs.getNodeType()) { counter.notes.add(unreadable(entry.getKey(), true)); return; }
             if (mine != null && mine.isArray() && theirs.isArray()) {
                 Map<String, JsonNode> items = new LinkedHashMap<>();
                 mine.forEach(item -> items.put(itemKey(item), item));

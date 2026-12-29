@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.ui.flowise;
 
+import dev.nquangit.corestra.actions.HotkeyAction;
 import dev.nquangit.corestra.auth.AuthProvider;
 import dev.nquangit.corestra.flow.control.StepActionType;
 import dev.nquangit.corestra.ui.component.Tooltips;
@@ -20,17 +21,21 @@ import dev.nquangit.corestra.flow.execution.FlowExecutionLog;
 import dev.nquangit.corestra.ui.access.AccessUiController;
 import dev.nquangit.corestra.persistence.ProjectSettingsRepository;
 import dev.nquangit.corestra.ui.component.ChooserPopup;
+import dev.nquangit.corestra.ui.component.HotkeyBinder;
+import dev.nquangit.corestra.ui.component.IconButton;
 import dev.nquangit.corestra.ui.component.InlineEditor;
 import dev.nquangit.corestra.ui.component.MenuGroup;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.UiTheme;
 import dev.nquangit.corestra.util.Duplicates;
+import dev.nquangit.corestra.util.UniqueLabels;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
 import javax.swing.Icon;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
@@ -39,7 +44,6 @@ import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JTabbedPane;
-import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.event.ChangeListener;
@@ -80,8 +84,8 @@ import java.util.UUID;
  * component state, so there are no repaints or layout cycles beyond a normal
  * repaint.
  *
- * <h3>+ button</h3>
- * Uses {@code JTabbedPane.trailingComponent} — no pseudo-tab needed.
+ * <h3>End of the strip</h3>
+ * A "+" pseudo-tab, then the button of the flow list ({@link #chooseFlow}) as {@code JTabbedPane.trailingComponent}.
  */
 public final class FlowTabsPanel extends JTabbedPane {
 
@@ -96,6 +100,8 @@ public final class FlowTabsPanel extends JTabbedPane {
         void saveGroups(List<FlowGroup> groups);
         /** "+" tab: create a flow (or offer a menu at {@code anchor}). */
         void add(Component anchor);
+        /** "New flow…" of a menu or the flow list, where nothing else is offered. */
+        default void create(Component anchor) { add(anchor); }
         /** Duplicates the flow (already added); returns the copy or null when nothing was created. */
         FlowDefinition duplicate(FlowDefinition flow);
         /** A not-yet-added copy of {@code flow} named {@code name} (Duplicate group). */
@@ -208,14 +214,28 @@ public final class FlowTabsPanel extends JTabbedPane {
         setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT); // one row, never wraps
 
         RecordStrip.style(this);
-        for (String stroke : List.of("shift F10", "CONTEXT_MENU")) getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(stroke), "corestra.tabMenu");
-        getActionMap().put("corestra.tabMenu", new javax.swing.AbstractAction() {
-            @Override public void actionPerformed(java.awt.event.ActionEvent event) {
+        RecordStrip.bindKeys(this, new RecordStrip.Keys() {
+            @Override public void openEnd(boolean last) {
+                List<FlowGroups.Entry> strip = last ? entries.reversed() : entries;
+                for (FlowGroups.Entry entry : strip) if (entry instanceof FlowGroups.Tab tab) { setSelectedIndex(indexOfFlowTab(tab.flow().id())); return; }
+            }
+            @Override public void rename() { if (controller.activeFlow() != null) renameFlow(controller.activeFlow()); }
+            @Override public void delete() { if (controller.activeFlow() != null && host.canEdit()) host.delete(controller.activeFlow()); }
+            @Override public void move(int by) { moveOpenFlow(by); }
+            @Override public void menu() {
                 if (controller.activeFlow() == null || indexOfFlowTab(controller.activeFlow().id()) < 0) return;
                 Rectangle tab = getBoundsAt(getSelectedIndex());
                 tabMenu(controller.activeFlow().id()).show(FlowTabsPanel.this, tab.x, tab.y + tab.height);
             }
         });
+
+        putClientProperty("JTabbedPane.tabsPopupPolicy", "never"); // FlatLaf's own list of hidden tabs has no groups and no filter
+        JPanel end = new JPanel(new BorderLayout()) {
+            @Override public Color getBackground() { return RecordStrip.tray(); }
+        };
+        end.add(new IconButton(IconButton.Glyph.CHEVRON_DOWN, "All flows: find one by its name or group", HotkeyAction.MANUAL_QUICK_SWITCH, this::chooseFlow), BorderLayout.EAST);
+        putClientProperty("JTabbedPane.trailingComponent", end);
+        if (!selectorOnly) bindFlowList(this);
 
         addChangeListener(onTabSelected());
         controller.addFlowChangeListener(this::refresh);
@@ -360,6 +380,46 @@ public final class FlowTabsPanel extends JTabbedPane {
         refresh();
     }
 
+    /** Opens the flow list with its key while {@code scope} is on screen, also right after a click on a tab title above it. */
+    public void bindFlowList(JComponent scope) {
+        scope.getActionMap().put("corestra.flowList", new javax.swing.AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent event) { if (!ChooserPopup.close()) chooseFlow(); }
+            @Override public boolean isEnabled() { return scope.isShowing(); }
+        });
+        HotkeyBinder.bind(scope, WHEN_IN_FOCUSED_WINDOW, HotkeyAction.MANUAL_QUICK_SWITCH, "corestra.flowList");
+    }
+
+    /** The list of all flows, also those a folded group or the width of the strip hides. */
+    void chooseFlow() {
+        ChooserPopup.show(this, "Open a flow", "Type a part of its name or group", flowOptions());
+    }
+
+    /** Flows in no group first, then each group under its heading, both in the order of the strip. */
+    List<ChooserPopup.Option> flowOptions() {
+        List<FlowGroup> groups = groups();
+        List<List<FlowDefinition>> blocks = new ArrayList<>(List.of(new ArrayList<>()));
+        List<String> headings = new ArrayList<>();
+        for (FlowGroups.Entry entry : FlowGroups.layout(controller.flows(), groups.stream().map(g -> g.withCollapsed(false)).toList(), null)) {
+            if (entry instanceof FlowGroups.Label label) { headings.add(label.group().name()); blocks.add(new ArrayList<>()); }
+            else if (entry instanceof FlowGroups.Tab tab) (tab.group() == null ? blocks.getFirst() : blocks.getLast()).add(tab.flow());
+        }
+        headings = new ArrayList<>(UniqueLabels.of(headings));
+        headings.addFirst(null);
+        FlowDefinition active = controller.activeFlow();
+        List<ChooserPopup.Option> options = new ArrayList<>();
+        for (int b = 0; b < blocks.size(); b++) {
+            List<String> names = UniqueLabels.of(blocks.get(b).stream().map(FlowDefinition::name).toList());
+            for (int i = 0; i < names.size(); i++) {
+                FlowDefinition flow = blocks.get(b).get(i);
+                String size = flow.steps().size() == 1 ? "1 step" : flow.steps().size() + " steps";
+                options.add(new ChooserPopup.Option(names.get(i), flow.enabled() ? size : "off · " + size, active != null && active.id().equals(flow.id()), false,
+                        () -> currentFlow(flow).ifPresent(now -> { if (host.canSelect()) controller.setActiveFlow(now); })).inGroup(headings.get(b)));
+            }
+        }
+        options.add(new ChooserPopup.Option("New flow…", "", false, true, () -> host.create(this)));
+        return options;
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Tab component builder
     // ─────────────────────────────────────────────────────────────────────────
@@ -485,7 +545,7 @@ public final class FlowTabsPanel extends JTabbedPane {
     private JPopupMenu buildTabContextMenu(FlowDefinition flow, FlowGroup group) {
         List<MenuGroup.Entry> items = new java.util.ArrayList<>();
         items.add(menuEntry(MenuGroup.EDIT, "Rename…", () -> SwingUtilities.invokeLater(() -> renameFlow(flow))));
-        items.add(menuEntry(MenuGroup.CREATE, "New flow…", () -> SwingUtilities.invokeLater(() -> host.add(this))));
+        items.add(menuEntry(MenuGroup.CREATE, "New flow…", () -> SwingUtilities.invokeLater(() -> host.create(this))));
         items.add(menuEntry(MenuGroup.CREATE, "Duplicate", () -> duplicateFlow(flow)));
         if (testAction != null) items.add(menuEntry(MenuGroup.RUN, "Test this flow…", () -> SwingUtilities.invokeLater(() -> testAction.accept(flow))));
         items.addAll(host.flowMenu(flow));
@@ -787,6 +847,15 @@ public final class FlowTabsPanel extends JTabbedPane {
         } else if (dragged instanceof FlowGroups.Label label) {
             controller.reorderFlows(FlowGroups.moveGroup(controller.flows(), groups, label.group().id(), target, after));
         }
+    }
+
+    /** Moves the open flow one place: inside its group, or past a whole group when it is in none. Joining and leaving a group is for the mouse and the menu. */
+    void moveOpenFlow(int by) {
+        int from = getSelectedIndex(), to = from + by;
+        if (from < 0 || from >= entries.size() || to < 0 || to >= entries.size() || !(entries.get(from) instanceof FlowGroups.Tab own)) return;
+        FlowGroup next = entries.get(to) instanceof FlowGroups.Tab tab ? tab.group() : ((FlowGroups.Label) entries.get(to)).group();
+        if (own.group() == null && next != null) drop(new FlowGroups.Label(next, 0), from, by < 0); // the group goes to the other side
+        else if (entries.get(to) instanceof FlowGroups.Tab && (own.group() == null || own.group().id().equals(next == null ? null : next.id()))) drop(own, to, by > 0);
     }
 
     @Override

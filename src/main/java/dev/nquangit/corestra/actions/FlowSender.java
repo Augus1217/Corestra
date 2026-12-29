@@ -81,20 +81,7 @@ public final class FlowSender {
      */
     public void choose(FlowWorkspaceController target, List<HttpRequestResponse> pairs, Component anchor) {
         String title = target == manual ? "Send to Manual Testing" : "Add to Corestra Flow";
-        String newLabel = target == manual ? "New manual flow…" : "New Flowise flow…";
-        List<FlowDefinition> flows = new ArrayList<>(target.flows());
-        FlowDefinition active = target.activeFlow();
-        if (active != null && flows.removeIf(flow -> flow.id().equals(active.id()))) {
-            flows.addFirst(active);
-        }
-        List<ChooserPopup.Option> options = new ArrayList<>();
-        for (FlowDefinition flow : flows) {
-            boolean current = active != null && flow.id().equals(active.id());
-            options.add(new ChooserPopup.Option(label(target, flow),
-                    flow.steps().size() + (flow.steps().size() == 1 ? " step" : " steps") + (current ? " \u00b7 open" : ""),
-                    current, false, () -> send(target, flow.id(), pairs, anchor)));
-        }
-        options.add(new ChooserPopup.Option(newLabel, "", false, true, () -> send(target, null, pairs, anchor)));
+        List<ChooserPopup.Option> options = destinations(target, pairs, anchor);
         if (target == manual && pairs.size() > 1) {
             options.add(new ChooserPopup.Option(GROUP_LABEL, "", false, true, () -> sendAsGroup(pairs, anchor)));
         }
@@ -105,6 +92,26 @@ public final class FlowSender {
         Object picked = MessageDialogs.showInputDialog(anchor, "Destination", title, JOptionPane.PLAIN_MESSAGE,
                 null, options.stream().map(ChooserPopup.Option::label).toArray(), options.getFirst().label());
         options.stream().filter(o -> o.label().equals(picked)).findFirst().ifPresent(o -> o.onPick().run());
+    }
+
+    /** One row per flow of {@code target}, the open one first and marked, then "New … flow…". */
+    List<ChooserPopup.Option> destinations(FlowWorkspaceController target, List<HttpRequestResponse> pairs, Component anchor) {
+        String newLabel = target == manual ? "New manual flow…" : "New Flowise flow…";
+        List<FlowGroup> groups = target == manual ? manualGroups.get() : FlowGroups.current(); // once, not per flow
+        List<FlowDefinition> flows = new ArrayList<>(target.flows());
+        FlowDefinition active = target.activeFlow();
+        if (active != null && flows.removeIf(flow -> flow.id().equals(active.id()))) {
+            flows.addFirst(active);
+        }
+        List<ChooserPopup.Option> options = new ArrayList<>();
+        for (FlowDefinition flow : flows) {
+            boolean current = active != null && flow.id().equals(active.id());
+            options.add(new ChooserPopup.Option(FlowGroups.displayName(flow, groups),
+                    flow.steps().size() + (flow.steps().size() == 1 ? " step" : " steps") + (current ? " \u00b7 open" : ""),
+                    current, false, () -> send(target, flow.id(), pairs, anchor)));
+        }
+        options.add(new ChooserPopup.Option(newLabel, "", false, true, () -> send(target, null, pairs, anchor)));
+        return options;
     }
 
     /** Menu label of "one flow per request, in a new group". */
@@ -170,7 +177,7 @@ public final class FlowSender {
         return ids;
     }
 
-    private static String describe(HttpRequestResponse pair) {
+    static String describe(HttpRequestResponse pair) {
         return CaptureRequestIntoFlowAction.defaultName(pair.request());
     }
 

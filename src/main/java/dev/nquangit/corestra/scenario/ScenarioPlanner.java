@@ -64,6 +64,27 @@ public final class ScenarioPlanner {
     }
     private static String unfilled(List<String> names) { return "the flow needs " + String.join(", ", names) + ", and nothing gives it a value; set a default in its Flow settings"; }
 
+    /** Why {@code function} cannot run its part of {@code flow} with these places filled in, or blank. Never left to the first request: the ones before it would have been sent. */
+    String partProblem(ProjectFunction function, FlowDefinition flow, java.util.Collection<ProjectFunction.Slot> given) {
+        String broken = function.partProblem(flow);
+        if (!broken.isEmpty()) return broken;
+        List<FunctionSlots.LeftOut> open = FunctionSlots.leftOut(flow, function, manual.test(flow.id())).stream().filter(value -> value.given().isBlank()
+                && given.stream().noneMatch(slot -> slot != null && slot.isVariable() && slot.selector().equals(value.variable()))).toList();
+        for (FlowStep step : function.of(flow).steps()) if (step.enabled()) for (FlowStep.StepPrecondition needs : step.preconditions()) {
+            int at = needs.preconditionType() == FlowStep.PreconditionType.STEP_COMPLETED ? ProjectFunction.at(flow, needs.subjectKey()) : -1;
+            if (at >= 0 && function.of(flow).steps().stream().noneMatch(each -> each.enabled() && each.id().equals(needs.subjectKey())) && flow.steps().get(at).enabled())
+                return label(flow, step) + " only runs after " + label(flow, flow.steps().get(at)) + ", which this part leaves out. Choose a part that holds both, or remove that precondition from the step";
+        }
+        return open.isEmpty() ? "" : "it needs " + open.stream().map(value -> value.variable() + " from step " + value.step()).collect(java.util.stream.Collectors.joining(", "))
+                + ", which it leaves out. Give it a value: a parameter that the scenario fills in, or a default in the Flow settings";
+    }
+
+    /** "4 Pay": a step with its place in its own flow, whatever part or changed order of it runs. */
+    static String label(FlowDefinition flow, FlowStep step) {
+        int at = ProjectFunction.at(flow, CaseJudge.base(step.id()));
+        return at < 0 ? step.name() : (at + 1) + " " + step.name();
+    }
+
     /** Problems of the scenario file itself, without any project; empty = valid. */
     public static List<String> problems(Scenario scenario) {
         List<String> out = new ArrayList<>();
@@ -75,6 +96,9 @@ public final class ScenarioPlanner {
         names(scenario.inputs().stream().map(Scenario.Input::name).toList(), "input", out);
         names(flatten(scenario.run()).stream().filter(block -> block.kind() == Scenario.Block.Kind.VARY)
                 .map(Scenario.Block::vary).toList(), "Try values", out);
+        List<Scenario.Block> named = flatten(scenario.run()).stream().filter(block -> block.name() != null).toList();
+        if (named.stream().anyMatch(block -> block.kind() != Scenario.Block.Kind.CALL)) out.add("Only a call can have a name");
+        named.forEach(block -> { String problem = nameProblem(scenario, block, block.name()); if (!problem.isEmpty()) out.add(problem); });
         Set<String> supplied = new LinkedHashSet<>();
         scenario.inputs().forEach(input -> supplied.add(input.name()));
         Set<String> declaredResults = new LinkedHashSet<>();
@@ -83,13 +107,17 @@ public final class ScenarioPlanner {
             names(fn.returns(), fn.name() + " result", out);
             fn.returns().forEach(result -> declaredResults.add(fn.name() + "." + result));
         }
+        for (Scenario.Block block : named) if (block.call() != null && scenario.function(block.call()) != null) scenario.function(block.call()).returns().forEach(result -> declaredResults.add(block.name() + "." + result));
+        Map<String, String> renamed = onlyNamed(scenario); declaredResults.removeAll(renamed.keySet());
         supplied.addAll(declaredResults);
         int[] mutations = {0};
         validateBlocks(scenario, scenario.run(), 1, new LinkedHashSet<>(supplied), mutations, out);
         if (mutations[0] > 1) out.add("Use Change the flow at most once");
+        blocks(scenario.run(), 1, false, "", Map.of(), out);
         List<Scenario.Block> all = flatten(scenario.run());
         long orders = all.stream().filter(block -> block.kind() == Scenario.Block.Kind.ORDERS).count();
         if (orders > 1) out.add("Use Every order at most once");
+        if (mutations[0] > 0 && all.stream().anyMatch(block -> block.blockedAfter() != null)) out.add("“Must be blocked after” cannot be used with Change the flow: the changed cases would meet the block of the normal run");
         if (orders > 0 && mutations[0] > 0) out.add("Every order cannot be used with Change the flow");
         // The unchanged run must be accepted everywhere; of simultaneous calls some are rightly refused.
         if (mutations[0] > 0 && all.stream().anyMatch(Scenario.Block::together)) out.add("At the same time cannot be used with Change the flow");
@@ -97,7 +125,50 @@ public final class ScenarioPlanner {
         for (Scenario.Fn fn : scenario.functions()) if (fn.optional() && !onlyForRules(scenario, fn.name())) out.add(fn.name() + " is used by a step, so it cannot be optional");
         boolean hasMutation = mutations[0] == 1;
         for (Scenario.Rule rule : scenario.rules()) validateRule(scenario, rule, supplied, hasMutation, out);
+        out.replaceAll(line -> { for (var each : renamed.entrySet()) if (line.equals("{{" + each.getKey() + "}} has no value")) return line + ": every call of it has a name, so write " + each.getValue(); return line; });
         return distinct(out);
+    }
+
+    /** Why {@code call} cannot have this name, or blank: {@code {{a}}} and {@code {{a.id}}} must never mean two things. */
+    public static String nameProblem(Scenario scenario, Scenario.Block call, String name) {
+        if (!NAME.matcher(name).matches()) return "The call name “" + name + "” needs a-z, digits, - or _ only, and no digit first";
+        String taken = scenario.function(name) != null ? "a function" : scenario.inputs().stream().anyMatch(input -> input.name().equals(name)) ? "an input" : varies(scenario).contains(name) ? "a value to try"
+                : flatten(scenario.run()).stream().anyMatch(block -> block != call && name.equals(block.name())) ? "another call" : "";
+        return !taken.isEmpty() ? "The call name " + name + " is already the name of " + taken : RESERVED.contains(name) ? "The call name " + name + " is a word Corestra uses itself" : "";
+    }
+    private static Set<String> varies(Scenario scenario) { return flatten(scenario.run()).stream().map(Scenario.Block::vary).filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet()); }
+    /** {@code {{auth.token}}} and the like are values of a session everywhere else in Corestra. */
+    private static final Set<String> RESERVED = Set.of(Scenario.Rule.NORMAL, "auth", "credentials", "data", "profile", "request", "response", "runtime", "session", "totp");
+
+    /** Results nothing gives under the function's own name, because each of its calls has a name, and what to write instead. */
+    private static Map<String, String> onlyNamed(Scenario scenario) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Scenario.Fn fn : scenario.functions()) {
+            List<Scenario.Block> calls = flatten(scenario.run()).stream().filter(block -> fn.name().equals(block.function())).toList();
+            if (calls.isEmpty() || calls.stream().anyMatch(block -> block.name() == null)) continue;
+            fn.returns().forEach(result -> out.put(fn.name() + "." + result, calls.stream().map(block -> "{{" + block.name() + "." + result + "}}").distinct().collect(java.util.stream.Collectors.joining(" or "))));
+        }
+        return out;
+    }
+
+    /** What {@code {{name.result}}} stands for at this place of the scenario; blank when the call has no name. */
+    public static String nameMeans(Scenario scenario, Scenario.Block call) {
+        Scenario.Fn fn = call.name() == null ? null : scenario.function(call.call());
+        if (fn == null) return "";
+        if (fn.returns().isEmpty()) return fn.name() + " gives no results, so the name only shows in the results of a test";
+        String value = "{{" + call.name() + "." + fn.returns().getFirst() + "}}", other = "{{" + fn.name() + "." + fn.returns().getFirst() + "}}";
+        List<Scenario.Block> around = around(scenario.run(), call);
+        String last = around.stream().anyMatch(Scenario.Block::together) ? ": of the calls at the same time, what the last accepted one gave"
+                : around.stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.REPEAT) ? ": in a repeat, what the last round gave"
+                : around.stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.ORDERS) ? ": in Every order, what its last use before that step gave" : "";
+        return "Later steps read what this call gives as " + value + last + ". It does not change " + other;
+    }
+    /** The blocks around {@code target}, outermost first; empty when it stands on its own. */
+    private static List<Scenario.Block> around(List<Scenario.Block> blocks, Scenario.Block target) {
+        for (Scenario.Block block : blocks) if (flatten(block.blocks()).stream().anyMatch(each -> each == target)) {
+            List<Scenario.Block> out = new ArrayList<>(List.of(block)); out.addAll(around(block.blocks(), target)); return out;
+        }
+        return List.of();
     }
 
     /**
@@ -111,7 +182,7 @@ public final class ScenarioPlanner {
     /** Whether no step calls the function or uses what it returns. */
     private static boolean onlyForRules(Scenario scenario, String function) {
         return flatten(scenario.run()).stream().noneMatch(block -> function.equals(block.function())
-                || java.util.stream.Stream.concat(block.with().values().stream(), java.util.stream.Stream.of(block.repeat(), block.values(), block.orders(), block.allow())).anyMatch(text -> reads(text, function)));
+                || java.util.stream.Stream.concat(block.with().values().stream(), java.util.stream.Stream.of(block.repeat(), block.values(), block.orders(), block.allow(), block.blockedAfter(), block.blockedText())).anyMatch(text -> reads(text, function)));
     }
     private static boolean reads(String text, String function) { return text != null && TEMPLATE.matcher(text).results().anyMatch(match -> match.group(1).strip().startsWith(function + ".")); }
     private static boolean reads(Scenario.Rule rule, String function) {
@@ -153,6 +224,7 @@ public final class ScenarioPlanner {
         List<String> spare = leftOut(whole, setup), old = noLongerAsked(whole, setup);
         if (!spare.isEmpty() && !old.isEmpty()) out.add("Choose a flow for " + spare.getFirst() + ", or “Do not use”: the scenario does not ask for " + String.join(" and ", old) + " any more"); // renamed, probably: its rules would go unchecked
         Map<String, String> inputs = inputValues(scenario, setup);
+        blocks(scenario.run(), 1, false, "", inputs, out);
         long combinations = countVary(scenario.run(), inputs, out);
         long mutationCases = 0, orderCases = 0;
         for (Scenario.Block block : flatten(scenario.run())) {
@@ -177,7 +249,7 @@ public final class ScenarioPlanner {
                 + saturatingMultiply(cases, valueReads(scenario, steps));
         Map<String, Long> deciding = new LinkedHashMap<>(); Set<String> again = new LinkedHashSet<>(), counted = new HashSet<>();
         ProjectFunction reset = setup.before().isBlank() ? null : functions.apply(setup.before()).orElse(null);
-        List<FlowStep> resetSteps = reset == null ? List.of() : flows.apply(reset.flowId()).map(FlowDefinition::steps).orElse(List.of());
+        List<FlowStep> resetSteps = reset == null ? List.of() : flow(reset).map(FlowDefinition::steps).orElse(List.of());
         for (String function : flatten(scenario.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull).distinct().toList()) {
             List<FlowStep> own = steps(function, setup); FlowStep decider = decider(function, setup);
             if (decider == null) continue;
@@ -197,10 +269,12 @@ public final class ScenarioPlanner {
         if (cases > MAX_CASES) out.add("Scenario makes more than 5000 cases");
         if (!setup.before().isBlank()) {
             ProjectFunction before = functions.apply(setup.before()).orElse(null);
-            FlowDefinition flow = before == null ? null : flows.apply(before.flowId()).orElse(null);
+            FlowDefinition flow = before == null ? null : flow(before).orElse(null);
+            String part = flow == null ? "" : partProblem(before, flows.apply(before.flowId()).orElse(flow), List.of());
             if (before == null) out.add("The function to run before each case was deleted; choose another, or Nothing");
             else if (!before.params().isEmpty()) out.add("Before each case: " + before.name() + " has parameters, so it cannot run there");
             else if (flow == null) out.add("Before each case: the flow of " + before.name() + " was deleted; choose another function, or Nothing");
+            else if (!part.isEmpty()) out.add("Before each case: " + before.name() + ": " + part);
             else if (!flow.enabled() || flow.steps().stream().noneMatch(FlowStep::enabled)) out.add("Before each case: the flow of " + before.name() + " is off");
             else if (!unfilled(flow, java.util.stream.Stream.empty()).isEmpty()) out.add("Before each case: " + unfilled(unfilled(flow, java.util.stream.Stream.empty())));
             else requests += saturatingMultiply(cases + 1, flow.steps().stream().filter(FlowStep::enabled).count());
@@ -213,8 +287,11 @@ public final class ScenarioPlanner {
             }
             ProjectFunction project = functions.apply(passed.functionId()).orElse(null);
             if (project == null) { out.add("Choose another flow for " + fn.name() + ": its function was deleted"); continue; }
-            FlowDefinition flow = flows.apply(project.flowId()).orElse(null);
-            if (flow == null) { out.add("Choose another flow for " + fn.name() + ": its flow was deleted"); continue; }
+            FlowDefinition source = flows.apply(project.flowId()).orElse(null);
+            if (source == null) { out.add("Choose another flow for " + fn.name() + ": its flow was deleted"); continue; }
+            FlowDefinition flow = project.of(source);
+            String part = partProblem(project, source, fn.params().stream().map(param -> project.params().get(passed.name(param))).toList());
+            if (!part.isEmpty()) { out.add(fn.name() + ": " + part); if (!project.partProblem(source).isEmpty()) continue; }
             if (!flow.enabled()) out.add(fn.name() + ": flow is disabled");
             if (flow.steps().stream().noneMatch(FlowStep::enabled)) out.add(fn.name() + ": flow has no enabled steps");
             for (String param : fn.params()) if (!project.params().containsKey(passed.name(param)))
@@ -224,10 +301,11 @@ public final class ScenarioPlanner {
             Set<String> on = flow.steps().stream().filter(FlowStep::enabled).map(FlowStep::id).collect(java.util.stream.Collectors.toSet());
             if (!project.decides().isEmpty() && !on.contains(project.decides())) out.add(fn.name() + ": its “Step that decides” is no longer sent; choose another in the function");
             List<String> unfilled = unfilled(flow, fn.params().stream().map(param -> project.params().get(passed.name(param))));
-            if (!unfilled.isEmpty()) out.add(fn.name() + ": " + unfilled(unfilled));
+            if (!unfilled.isEmpty() && part.isEmpty()) out.add(fn.name() + ": " + unfilled(unfilled));
             fn.params().forEach(param -> slotProblem(fn, param, project.params().get(passed.name(param)), on, out));
             fn.returns().forEach(result -> slotProblem(fn, result, project.returns().get(passed.name(result)), on, out));
         }
+        calculations(scenario, inputs, out);
         numbers(scenario, inputs, out);
         boolean other = usesOther(scenario);
         if (other && setup.other().isBlank()) out.add("Choose who the other person is");
@@ -247,17 +325,18 @@ public final class ScenarioPlanner {
         }
     }
     private static void numbers(String text, String use, Map<String, String> inputs, List<String> out) {
+        if (Calculation.is(text)) return; // it says itself what it cannot use
         for (String name : TEMPLATE.matcher(text).results().map(match -> match.group(1).strip()).toList()) {
             String value = inputs.get(name);
             if (value != null && value.isBlank()) out.add("Fill in " + name + ": a rule " + use);
-            else if (value != null && ScenarioRunner.number(value) == null) out.add(name + " must be one number, because a rule " + use);
+            else if (value != null && !inputs.containsKey(Calculation.INPUT + name) && ScenarioRunner.number(value) == null) out.add(name + " must be one number, because a rule " + use);
         }
     }
 
     /** The enabled steps of the flow behind {@code function}, with what they share; empty while it is not bound. */
     List<FlowStep> steps(String function, ScenarioSetup setup) {
         ScenarioSetup.Passed passed = setup.functions().get(function); ProjectFunction project = passed == null ? null : functions.apply(passed.functionId()).orElse(null);
-        return project == null ? List.of() : flows.apply(project.flowId()).map(flow -> FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of());
+        return project == null ? List.of() : flow(project).map(flow -> FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of());
     }
 
     /** The step whose answer counts: the one chosen for the function, else the last step that changes something; null when all only read. */
@@ -349,14 +428,14 @@ public final class ScenarioPlanner {
         if (passed == null) return List.of();
         ProjectFunction project = functions.apply(passed.functionId()).orElse(null);
         if (project == null) return List.of();
-        FlowDefinition found = flows.apply(project.flowId()).orElse(null);
+        FlowDefinition found = flow(project).orElse(null);
         if (found == null) return List.of();
         FlowDefinition flow = FlowStepEffective.materialize(found);
         List<FlowStep> enabled = flow.steps().stream().filter(FlowStep::enabled).toList();
         List<Cell> result = new ArrayList<>();
         for (int i = 0; i < enabled.size(); i++) {
             FlowStep step = enabled.get(i);
-            String label = (i + 1) + " " + step.name();
+            String label = label(flow, step);
             if (enabled.size() > 1) add(result, setup, Scenario.Change.SKIP, step, label);
             if (changesState(step)) add(result, setup, Scenario.Change.REPEAT, step, label);
             if (changesState(step) && i + 1 < enabled.size()) add(result, setup, Scenario.Change.AGAIN_LATER, step, label);
@@ -376,11 +455,17 @@ public final class ScenarioPlanner {
 
     Optional<ProjectFunction> projectFunction(String id) { return functions.apply(id); }
     Optional<FlowDefinition> flow(String id) { return flows.apply(id); }
+    /** The flow as {@code function} runs it: its other steps are off. */
+    Optional<FlowDefinition> flow(ProjectFunction function) { return flows.apply(function.flowId()).map(function::of); }
     boolean manual(String flowId) { return manual.test(flowId); }
 
     static Map<String, String> inputValues(Scenario scenario, ScenarioSetup setup) {
         LinkedHashMap<String, String> values = new LinkedHashMap<>();
-        scenario.inputs().forEach(input -> values.put(input.name(), setup.inputs().getOrDefault(input.name(), input.value())));
+        scenario.inputs().forEach(input -> {
+            String value = setup.inputs().getOrDefault(input.name(), input.value());
+            values.put(input.name(), value);
+            if (Calculation.is(value)) values.put(Calculation.INPUT + input.name(), "");
+        });
         return values;
     }
 
@@ -465,7 +550,7 @@ public final class ScenarioPlanner {
             for (String text : texts) TEMPLATE.matcher(text).results().map(match -> match.group(1).strip())
                     .filter(name -> !gives.contains(name)).forEach(needs::add);
             Scenario.Fn fn = block.call() == null ? null : scenario.function(block.call());
-            if (fn != null) fn.returns().forEach(result -> gives.add(fn.name() + "." + result));
+            if (fn != null) fn.returns().forEach(result -> gives.add(block.result() + "." + result));
             walk(scenario, block.blocks(), gives, needs);
         }
     }
@@ -474,16 +559,38 @@ public final class ScenarioPlanner {
 
     /** "12 values", or why the list cannot be read; blank while it depends on an input. */
     public static String valuesHint(String source) {
-        if (hasTemplate(source)) return "";
+        String odd = splitValues(source).stream().map(ScenarioPlanner::calculation).filter(line -> !line.isEmpty()).findFirst().orElse("");
+        if (hasTemplate(source)) return odd;
         try { int count = items(source, Map.of()).size(); return count + (count == 1 ? " value" : " values"); }
         catch (IllegalArgumentException problem) { return problem.getMessage(); }
     }
 
     /** One value to try; {@code text} = it was in quotes, so {@code "null"} is sent as that text and {@code "5"} not as a number. */
-    record Item(String value, boolean text) { Item(String value) { this(value, false); } }
+    record Item(String value, boolean text, Map<String, String> marks) {
+        Item(String value, boolean text) { this(value, text, Map.of()); }
+        Item(String value) { this(value, false); }
+        /** A number Corestra wrote itself: its dot starts the decimals. */
+        static Item number(BigDecimal value) { return new Item(plain(value), false, Map.of(Calculation.DOTS, "false")); }
+        static Item calculated(String text, Map<String, String> context) {
+            try { Calculation.Made made = Calculation.of(text, context); return new Item(plain(made.value()), false, Map.of(Calculation.DOTS, "false", Calculation.HOW, made.how())); }
+            catch (Calculation.Bad bad) { return new Item(text, true, Map.of(Calculation.BAD, bad.getMessage())); }
+        }
+    }
 
     static List<Item> items(String source, Map<String, String> context) {
-        String rendered = render(source, context);
+        List<String> parts = splitValues(source);
+        if (parts.stream().noneMatch(part -> Calculation.is(part) || almost(part))) return written(source, context);
+        List<Item> result = new ArrayList<>();
+        for (String part : parts) if (Calculation.is(part)) result.add(Item.calculated(part.strip(), context));
+            else if (nearly(part, context)) written(part, context).forEach(item -> result.add(new Item(item.value(), item.text(), Map.of(Calculation.NEAR, ""))));
+            else if (!part.isBlank()) result.addAll(written(part, context));
+        if (result.size() > 1_000) throw new IllegalArgumentException("Try values may contain at most 1000 values");
+        return List.copyOf(result);
+    }
+
+    /** The values of a list without calculations. */
+    private static List<Item> written(String source, Map<String, String> context) {
+        String rendered = fill(source, context);
         List<Item> result = new ArrayList<>();
         for (String raw : splitValues(rendered)) {
             String item = raw.strip();
@@ -511,19 +618,19 @@ public final class ScenarioPlanner {
                     if (half.compareTo(min) >= 0) edge.add(half);
                     if (just.compareTo(min) >= 0) edge.add(just);
                 }
-                edge.stream().map(ScenarioPlanner::plain).map(Item::new).forEach(result::add); continue;
+                edge.stream().map(Item::number).forEach(result::add); continue;
             }
             Matcher range = Pattern.compile("^([^.].*?|\\..+?)\\.\\.([^/.].*?)(?:\\s+step\\s+(.+))?$", Pattern.CASE_INSENSITIVE).matcher(item);
             if (range.matches()) {
                 BigDecimal start = decimal(range.group(1)), end = decimal(range.group(2));
                 BigDecimal step = range.group(3) == null ? BigDecimal.ONE : decimal(range.group(3));
                 if (start == null || end == null || step == null || step.signum() == 0)
-                    throw new IllegalArgumentException("Range needs numeric ends and a non-zero step");
+                    throw new IllegalArgumentException("Range needs numeric ends and a non-zero step. An end is not calculated here: make an input that holds the calculation");
                 if (start.compareTo(end) < 0 && step.signum() < 0 || start.compareTo(end) > 0 && step.signum() > 0)
                     throw new IllegalArgumentException("Range step goes the wrong way");
                 BigDecimal current = start;
                 for (int count = 0; count < 1_000 && (step.signum() > 0 ? current.compareTo(end) <= 0 : current.compareTo(end) >= 0); count++) {
-                    result.add(new Item(plain(current))); current = current.add(step);
+                    result.add(Item.number(current)); current = current.add(step);
                 }
                 if (step.signum() > 0 ? current.compareTo(end) <= 0 : current.compareTo(end) >= 0)
                     throw new IllegalArgumentException("A value range may contain at most 1000 values");
@@ -536,17 +643,37 @@ public final class ScenarioPlanner {
         return List.copyOf(result);
     }
 
+    /** No value can have such a name: {{7*7}} is a payload and is sent as it stands. */
+    private static final Pattern NO_NAME = Pattern.compile("^[^\\p{L}_]|[*()'\"\\[\\]]");
+
+    /** The names in the {{…}} of a text. */
+    static List<String> names(String text) { return text == null ? List.of() : TEMPLATE.matcher(text).results().map(match -> match.group(1).strip()).toList(); }
     /** Whether a text holds {{name}}. */
     static boolean holds(String text, String name) { return TEMPLATE.matcher(text).results().anyMatch(match -> match.group(1).strip().equals(name)); }
 
+    /** The text with its values filled in, or the number it stands for when it is a calculation. */
     static String render(String text, Map<String, String> context) {
+        if (!Calculation.is(text)) return fill(text, context);
+        String recorded = context.values().stream().anyMatch(Calculation::recorded) ? fill(text, context) : "";
+        return Calculation.recorded(recorded) ? recorded : plain(Calculation.of(text, context).value());
+    }
+
+    /** The same for a comma list of texts, each of which may be a calculation. */
+    static String renderList(String text, Map<String, String> context) {
+        List<String> parts = splitValues(text);
+        return parts.stream().noneMatch(Calculation::is) ? fill(text, context) : parts.stream().map(part -> render(part.strip(), context)).collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /** The text with its values filled in; a calculation in it stays a text. */
+    static String fill(String text, Map<String, String> context) {
         if (text == null) return "";
         Matcher matcher = TEMPLATE.matcher(text); StringBuilder out = new StringBuilder(); int at = 0;
         while (matcher.find()) {
             out.append(text, at, matcher.start());
             String key = matcher.group(1).strip();
+            if (!context.containsKey(key) && NO_NAME.matcher(key).find()) { out.append(matcher.group()); at = matcher.end(); continue; }
             if (!context.containsKey(key)) throw new IllegalArgumentException("{{" + key + "}} has no value");
-            out.append(context.get(key)); at = matcher.end();
+            out.append(context.containsKey(Calculation.INPUT + key) ? plain(Calculation.of(context.get(key), context).value()) : context.get(key)); at = matcher.end();
         }
         return out.append(text, at, text.length()).toString();
     }
@@ -563,10 +690,12 @@ public final class ScenarioPlanner {
                 else {
                     for (String arg : block.with().keySet()) if (!fn.params().contains(arg)) out.add(block.function() + ": unknown argument " + arg);
                     for (String arg : fn.params()) if (!block.with().containsKey(arg)) out.add(block.function() + ": add argument " + arg);
-                    block.with().values().forEach(value -> templates(value, supplied, out));
+                    block.with().values().forEach(value -> { templates(value, supplied, out); if (Calculation.is(value)) numeric(value, out); });
                     templates(block.allow(), supplied, out);
                     numeric(block.allow(), out);
-                    if (kind == Scenario.Block.Kind.CALL) fn.returns().forEach(result -> supplied.add(fn.name() + "." + result));
+                    templates(block.blockedAfter(), supplied, out); templates(block.blockedText(), supplied, out);
+                    numeric(block.blockedAfter(), out);
+                    if (kind == Scenario.Block.Kind.CALL) fn.returns().forEach(result -> supplied.add(block.result() + "." + result));
                 }
             }
             boolean burst = kind == Scenario.Block.Kind.REPEAT && block.together();
@@ -605,28 +734,58 @@ public final class ScenarioPlanner {
                 if (!NAME.matcher(block.vary() == null ? "" : block.vary()).matches()) out.add("Try values name has invalid characters");
                 if (block.blocks().isEmpty()) out.add("Try values needs blocks to run");
                 templates(block.values(), supplied, out);
+                Set<String> early = scenario.inputs().stream().map(Scenario.Input::name).collect(java.util.stream.Collectors.toSet());
+                varies(scenario).forEach(early::add);
+                names(block.values()).stream().filter(name -> supplied.contains(name) && !early.contains(name)).distinct().forEach(name -> out.add("For each value: {{" + name + "}} is not known yet when the cases are made. Only inputs and the values of a list around this one work here; put a calculation with it into the call instead"));
+                splitValues(block.values()).stream().filter(Calculation::is).forEach(value -> numeric(value, out));
                 try {
-                    Map<String, String> known = new LinkedHashMap<>();
-                    scenario.inputs().forEach(input -> known.put(input.name(), input.value()));
+                    Map<String, String> known = inputValues(scenario, ScenarioSetup.empty());
                     if (!TEMPLATE.matcher(block.values()).results().map(match -> match.group(1).strip()).allMatch(known::containsKey)) {
                         if (!hasTemplate(block.values())) values(block.values(), Map.of());
                     } else values(block.values(), known);
-                } catch (IllegalArgumentException bad) { out.add(bad.getMessage()); }
+                } catch (Calculation.Bad open) { /* a test may give other inputs: said when it is planned */ }
+                catch (IllegalArgumentException bad) { out.add(bad.getMessage()); }
                 Set<String> nested = new LinkedHashSet<>(supplied); nested.add(block.vary());
                 validateBlocks(scenario, block.blocks(), depth + 1, nested, mutations, out);
             }
         }
     }
 
+    /**
+     * Whether “must be blocked after N refused tries” can be answered at all: that takes more than N tries in one case, one after the other.
+     *
+     * @param tries  how often one case makes the calls of these blocks, 0 = only an answer tells
+     * @param no     why no call here can say it, or blank
+     * @param inputs what is known by now; a number that needs more is looked at when the case runs
+     */
+    private static void blocks(List<Scenario.Block> blocks, long tries, boolean repeated, String no, Map<String, String> inputs, List<String> out) {
+        for (Scenario.Block block : blocks) {
+            if (block == null || block.kind() == null) continue;
+            if (block.blockedAfter() == null) { if (block.blockedText() != null) out.add(block.shown() + ": “Or it contains” needs the number of refused tries after which it must be blocked"); }
+            else if (block.kind() != Scenario.Block.Kind.CALL) out.add("Only a call can say after how many refused tries it must be blocked");
+            else if (!no.isEmpty()) out.add(block.shown() + ": “must be blocked after” " + no);
+            else if (!repeated) out.add(block.shown() + ": “must be blocked after” counts the tries of one case, so put the call into a Repeat. For each value makes a case of its own, with one try, for every value");
+            else if (ScenarioRunner.renders(block.blockedAfter(), inputs)) {
+                int most = number(block.blockedAfter(), inputs);
+                if (most < 1) out.add(block.shown() + ": the number of refused tries after which it must be blocked must be a whole number, 1 or more");
+                else if (tries > 0 && most >= tries) out.add(block.shown() + " is called " + tries + (tries == 1 ? " time" : " times") + " in one case, so nobody can see whether it is blocked after " + most + " refused tries. Repeat it more than " + most + " times, better " + 2L * most);
+            }
+            if (flatten(block.blocks()).stream().allMatch(each -> each.blockedAfter() == null && each.blockedText() == null)) continue; // reading a huge number of repeats is slow
+            boolean repeat = block.kind() == Scenario.Block.Kind.REPEAT; int times = repeat ? Math.max(0, number(block.repeat(), inputs)) : 1;
+            blocks(block.blocks(), saturatingMultiply(tries, times), repeated || repeat, !no.isEmpty() ? no : block.together() ? "needs tries one after another: calls at the same time have no order"
+                    : block.kind() == Scenario.Block.Kind.ORDERS ? "cannot be used inside Every order, where the number of tries changes from case to case" : "", inputs, out);
+        }
+    }
+
     private static void validateRule(Scenario scenario, Scenario.Rule rule, Set<String> supplied, boolean mutate, List<String> out) {
         if (rule.refuse() != null) return;
         if (rule.value().isEmpty()) { out.add("A value rule needs at least one term"); return; }
-        Set<String> params = new HashSet<>();
+        Set<String> params = new HashSet<>(); Map<String, Scenario.Term> asks = new HashMap<>();
         for (Scenario.Term term : rule.value()) {
             Scenario.Fn fn = scenario.function(term.call());
             if (fn == null) out.add("Unknown function " + term.call());
             else {
-                params.addAll(fn.params());
+                params.addAll(fn.params()); fn.params().forEach(param -> asks.putIfAbsent(param, term));
                 if (!fn.returns().contains(term.get())) out.add(term.call() + ": unknown result " + term.get());
             }
             if (!term.times().isBlank() && !hasTemplate(term.times()) && decimal(term.times()) == null)
@@ -634,8 +793,10 @@ public final class ScenarioPlanner {
             templates(term.times(), supplied, out);
         }
         for (String arg : rule.with().keySet()) if (!params.contains(arg)) out.add("Rule has unknown argument " + arg);
-        rule.with().values().forEach(value -> templates(value, supplied, out));
+        params.stream().filter(arg -> !rule.with().containsKey(arg)).sorted().forEach(arg -> out.add("The check of " + asks.get(arg).call() + "." + asks.get(arg).get() + ": add argument " + arg));
+        rule.with().values().forEach(value -> { templates(value, supplied, out); if (Calculation.is(value)) numeric(value, out); });
         Set<String> made = scenario.functions().stream().flatMap(fn -> fn.returns().stream().map(result -> fn.name() + "." + result)).collect(java.util.stream.Collectors.toSet());
+        for (Scenario.Block block : flatten(scenario.run())) if (block.name() != null && block.call() != null && scenario.function(block.call()) != null) scenario.function(block.call()).returns().forEach(result -> made.add(block.name() + "." + result));
         if (rule.changes()) rule.with().values().stream().flatMap(value -> TEMPLATE.matcher(value).results()).map(match -> match.group(1).strip()).filter(made::contains).findFirst()
                 .ifPresent(name -> out.add("A value read with {{" + name + "}} does not exist before the case, so it has no change: use “ends at”"));
         templates(rule.fee(), supplied, out);
@@ -656,11 +817,46 @@ public final class ScenarioPlanner {
 
     private static final String OPERAND = "(?:\\{\\{[^{}]+}}|\\d+(?:[.,]\\d+)?)";
     private static final Pattern SUM = Pattern.compile("\\s*" + OPERAND + "(?:(?:\\s*[*/]\\s*|\\s+[+-]\\s+|(?<=}})\\+(?=\\d))" + OPERAND + ")+\\s*");
-    /** What to say when a text looks like a sum, which is sent, or read as a number, as it stands; else blank. */
-    public static String sum(String text) {
-        return hasTemplate(text) && SUM.matcher(text).matches() ? "“" + text.strip() + "” stays a text: Corestra does not calculate. Use an input with the finished number" : "";
+    /** Nothing but values, numbers, operators and brackets, and something no id, date or phone number has. */
+    private static final Pattern ALMOST = Pattern.compile("(?i)(?=.*(?:\\*|round\\(|\\s[-+/]\\s|}}\\s*[+%^]))(?:\\{\\{[^{}]+}}|round|[-\\d.,+*/%^()\\s])+");
+    /** Also numbers as people write them: "1 000", "1.000.000", "10%", "5 \u0111". */
+    private static final String SIGNED = "-?(?:round)?\\(*-?(?:\\{\\{[^{}]+}}|\\.\\d+|\\d+(?:[.,'\\h]\\d{3})*(?:[.,]\\d+)?(?:\\h?(?:%|\\p{Sc}|\u0111))?)\\)*";
+    /** A range or a size of two values: "20\u2013100", "100\u00d720". */
+    private static final Pattern PAIR = Pattern.compile("\\s*\\{\\{[^{}]+}}[\u2013\u2212\u00d7]\\{\\{[^{}]+}}\\s*");
+    private static final Pattern NEAR = Pattern.compile("(?i)\\s*" + SIGNED + "(?:(?:\\s*[+*^\u00d7\u00f7\u2013\u2212\u2014]\\s*|\\s+x\\s+|\\s+[-/]\\s*|[-/]\\s+|-(?=\\())" + SIGNED + ")++(?:\\s*,\\s*\\d+\\s*\\)+)?\\s*");
+    /** {{a}}-1: a calculation, or an id. */
+    static final Pattern MINUS = Pattern.compile("\\s*\\{\\{[^{}]+}}-\\d+(?:[.,]\\d+)?\\s*");
+    private static boolean almost(String text) { return hasTemplate(text) && text.length() <= 2_000 && !Calculation.is(text) && !PAIR.matcher(text).matches() && NEAR.matcher(text).matches(); }
+    /** Whether a text that is sent as it stands was most likely meant to be calculated: its values are numbers, or one of them is such a text itself. */
+    static boolean nearly(String text, Map<String, String> context) {
+        List<String> names = names(text);
+        return almost(text) && names.stream().map(context::get).allMatch(value -> value != null && (hasTemplate(value) || value.strip().matches("[\\d.,]+") || ScenarioRunner.number(value) != null))
+                || names.stream().anyMatch(name -> context.containsKey(Calculation.NEAR + name) || context.containsKey(name) && almost(context.get(name)) && !context.containsKey(ScenarioRunner.QUOTED + name));
     }
-    private static void numeric(String text, List<String> out) { if (text != null && !sum(text).isEmpty()) out.add(sum(text)); }
+    /** What to say when a text looks like a calculation but is sent, or read as a number, as it stands, or cannot be calculated; else blank. */
+    public static String calculation(String text) {
+        return Calculation.is(text) ? Calculation.problem(text) : hasTemplate(text) && text.length() <= 2_000 && (SUM.matcher(text).matches() || ALMOST.matcher(text).matches() || almost(text))
+                ? "“" + text.strip() + "” stays a text. A calculation needs at least one + - * / with a space on both sides, a dot for decimals, and nothing else but numbers, {{values}}, ( ) and round(…, digits)" : "";
+    }
+    private static void numeric(String text, List<String> out) { if (text != null && !calculation(text).isEmpty()) out.add(calculation(text)); }
+
+    /** What can be said about the calculations of a test before it runs: a value that is known by now and cannot be calculated with. */
+    private static void calculations(Scenario scenario, Map<String, String> inputs, List<String> out) {
+        Set<String> given = new HashSet<>(inputs.keySet()); given.addAll(varies(scenario));
+        for (Scenario.Fn fn : scenario.functions()) for (Scenario.Block block : flatten(scenario.run())) if (fn.name().equals(block.function())) fn.returns().forEach(result -> given.add(block.result() + "." + result));
+        for (Scenario.Input input : scenario.inputs()) if (inputs.containsKey(Calculation.INPUT + input.name())) templates(inputs.get(input.name()), given, out);
+        List<String> texts = new ArrayList<>();
+        scenario.inputs().forEach(input -> texts.add("{{" + input.name() + "}}"));
+        for (Scenario.Block block : flatten(scenario.run())) {
+            texts.addAll(block.with().values()); java.util.stream.Stream.of(block.repeat(), block.orders(), block.allow(), block.blockedAfter()).filter(Objects::nonNull).forEach(texts::add);
+            // a value to try that cannot be calculated is one case without a verdict: the other values can still be tried
+        }
+        for (Scenario.Rule rule : scenario.rules()) if (rule.refuse() == null) {
+            texts.addAll(rule.with().values()); texts.addAll(rule.must().text() ? splitValues(rule.than()) : List.of(rule.than())); texts.add(rule.fee());
+            rule.value().forEach(term -> texts.add(term.times()));
+        }
+        for (String text : texts) if (hasTemplate(text)) try { render(text, inputs); } catch (Calculation.Bad bad) { out.add(bad.getMessage()); } catch (IllegalArgumentException later) { /* a value only the case gives */ }
+    }
 
     private static void names(List<String> names, String kind, List<String> out) {
         Set<String> seen = new HashSet<>();
@@ -673,14 +869,14 @@ public final class ScenarioPlanner {
     private static void templates(String text, Set<String> supplied, List<String> out) {
         if (text == null) return;
         Matcher matcher = TEMPLATE.matcher(text);
-        while (matcher.find()) { String key = matcher.group(1).strip(); if (!supplied.contains(key)) out.add("{{" + key + "}} has no value"); }
+        while (matcher.find()) { String key = matcher.group(1).strip(); if (!supplied.contains(key) && !NO_NAME.matcher(key).find()) out.add("{{" + key + "}} has no value"); }
     }
 
     /** A changed flow that still goes through, and more calls accepted than allowed, are reported even when no rule is written. */
     public static boolean judgedWithoutRule(Scenario scenario) { return judged(scenario.run(), false); }
     /** One call that may be accepted once can never be wrong; only one made again, or one that must be refused, says something. */
     private static boolean judged(List<Scenario.Block> blocks, boolean again) {
-        return blocks.stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.MUTATE || block.allow() != null && (again || block.together() || block.allow().strip().equals("0"))
+        return blocks.stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.MUTATE || block.blockedAfter() != null || block.allow() != null && (again || block.together() || block.allow().strip().equals("0"))
                 || judged(block.blocks(), again || block.kind() == Scenario.Block.Kind.REPEAT || block.kind() == Scenario.Block.Kind.ORDERS));
     }
 
@@ -737,7 +933,7 @@ public final class ScenarioPlanner {
     private long enabledSteps(String function, ScenarioSetup setup) {
         ScenarioSetup.Passed passed = setup.functions().get(function); if (passed == null) return 0;
         ProjectFunction project = functions.apply(passed.functionId()).orElse(null); if (project == null) return 0;
-        return flows.apply(project.flowId()).map(flow -> flow.steps().stream().filter(FlowStep::enabled).count()).orElse(0L);
+        return flow(project).map(flow -> flow.steps().stream().filter(FlowStep::enabled).count()).orElse(0L);
     }
 
     private long mutationMultiplicity(Cell cell, String function, ScenarioSetup setup) {
@@ -745,7 +941,7 @@ public final class ScenarioPlanner {
         List<FlowStep> steps = steps(function, setup);
         for (int i = 0; i < steps.size(); i++) if (steps.get(i).id().equals(cell.stepId())) {
             if (cell.change() == Scenario.Change.AGAIN_LATER) return Math.max(1, steps.size() - i - 1);
-            Set<String> lost = LostValue.of(flows.apply(functions.apply(setup.functions().get(function).functionId()).orElseThrow().flowId()).orElseThrow(), steps, i);
+            Set<String> lost = LostValue.of(flow(functions.apply(setup.functions().get(function).functionId()).orElseThrow()).orElseThrow(), steps, i);
             return !lost.isEmpty() && LostValue.canLeaveOut(steps, i, lost) ? 2 : 1;
         }
         return 1;

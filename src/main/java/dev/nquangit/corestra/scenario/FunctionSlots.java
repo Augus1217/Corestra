@@ -42,6 +42,90 @@ public final class FunctionSlots {
         return List.copyOf(missing);
     }
 
+    /**
+     * A value a part of a flow reads that a step before it sets.
+     *
+     * @param step  number and name of the step that is left out
+     * @param given the flow's default variable, sent instead; blank = nothing gives it a value
+     */
+    public record LeftOut(String variable, String step, String given) { }
+
+    /** What {@code function} reads and only a step before its first one sets: by a rule, a target, an If/Then condition or, in a {@code manual} flow, a request. */
+    public static List<LeftOut> leftOut(FlowDefinition source, ProjectFunction function, boolean manual) {
+        if (function.whole()) return List.of();
+        FlowDefinition flow = FlowStepEffective.materialize(source), part = function.of(flow);
+        java.util.Map<String, String> before = new java.util.HashMap<>(); List<LeftOut> out = new ArrayList<>(); Set<String> known = new java.util.HashSet<>();
+        boolean started = false;
+        for (int i = 0; i < flow.steps().size(); i++) {
+            FlowStep step = flow.steps().get(i);
+            if (!step.enabled()) continue;
+            List<String> gives = step.extractRules().stream().filter(ExtractRule::enabled).map(ExtractRule::targetVariableName).toList();
+            if (!part.steps().get(i).enabled()) {
+                if (started) break;
+                for (String name : gives) before.put(name, (i + 1) + " " + step.name());
+                continue;
+            }
+            started = true;
+            Set<String> reads = reads(step, manual), conditions = conditions(step);
+            conditions.removeAll(gives); // they are looked at after the step's own answer
+            reads.addAll(conditions);
+            for (String name : reads) if (before.containsKey(name) && known.add(name)) out.add(new LeftOut(name, before.get(name), flow.rules().defaultVariables().getOrDefault(name, "")));
+            known.addAll(gives);
+        }
+        return List.copyOf(out);
+    }
+    /** Steps of a part with a “Retry flow from start”: it goes back to the first step of the part, not of the flow. */
+    public static List<String> startAgain(FlowDefinition source, ProjectFunction function) {
+        FlowDefinition part = function.of(FlowStepEffective.materialize(source));
+        return function.whole() ? List.of() : part.steps().stream().filter(step -> step.enabled() && step.conditionActionRules().stream().anyMatch(rule -> rule.enabled() && rule.actions().stream()
+                .anyMatch(action -> action.enabled() && action.type() == dev.nquangit.corestra.flow.control.StepActionType.RETRY_FLOW_FROM_START))).map(step -> ScenarioPlanner.label(part, step)).toList();
+    }
+    private static Set<String> reads(FlowStep step, boolean manual) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (InjectRule rule : step.injectRules()) if (rule.enabled() && step.manualInjectRulesEnabled()) {
+            keys.addAll(rule.referencedVariableKeys());
+            for (String transform : rule.transformChain()) try { keys.addAll(dev.nquangit.corestra.flow.rule.InjectValueTemplate.variableKeys(transform)); }
+            catch (IllegalArgumentException malformed) { } // the rule's own check reports it
+        }
+        if (step.targetRule() != null && step.targetRule().enabled()) keys.addAll(step.targetRule().variableKeys());
+        if (manual) keys.addAll(dev.nquangit.corestra.flow.ManualRequestTemplate.variableKeys(step.requestTemplate()));
+        return keys;
+    }
+    private static Set<String> conditions(FlowStep step) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (var rule : step.conditionActionRules()) if (rule.enabled()) for (var condition : rule.conditions()) if (condition.enabled()) {
+            if (condition.source() == dev.nquangit.corestra.flow.control.StepConditionSource.VARIABLE) keys.add(condition.selector());
+            if (condition.expectedValueSource() == dev.nquangit.corestra.flow.control.ConditionValueSource.VARIABLE) keys.add(condition.expectedValue());
+        }
+        return keys;
+    }
+
+    /**
+     * Values the requests of a part send as they were captured, although a step that is left out gave them: "token in 3 Pay (header X-Token), from 1 Login".
+     * Reads every saved answer before each step, which can take seconds; an interrupt ends it with a {@link java.util.concurrent.CancellationException}.
+     */
+    public static List<String> captured(FlowDefinition source, ProjectFunction function) {
+        if (function.whole()) return List.of();
+        FlowDefinition flow = FlowStepEffective.materialize(source), part = function.of(flow);
+        var correlation = new dev.nquangit.corestra.intel.flow.ValueCorrelationService(); List<String> out = new ArrayList<>();
+        for (int i = 0; i < flow.steps().size(); i++) if (part.steps().get(i).enabled()) for (var found : correlation.suggest(flow, flow.steps().get(i))) {
+            int from = ProjectFunction.at(flow, found.producerStepId());
+            if (from < 0 || part.steps().get(from).enabled() || found.confidence() == dev.nquangit.corestra.intel.SuggestionConfidence.LOW
+                    || found.newExtractRule() != null && found.newExtractRule().sourceSide() == ExtractRule.SourceSide.REQUEST) continue; // typed twice, not given by an answer
+            out.add(found.location() + " in " + (i + 1) + " " + flow.steps().get(i).name() + ", from " + (from + 1) + " " + flow.steps().get(from).name());
+        }
+        return List.copyOf(out);
+    }
+
+    /** The places of the part {@code function} runs, first the variables a step that is left out sets. */
+    public static List<Choice> params(FlowDefinition source, ProjectFunction function, boolean manual) {
+        List<Choice> out = new ArrayList<>(), own = params(function.of(source), manual);
+        for (LeftOut value : leftOut(source, function, manual)) if (own.stream().noneMatch(choice -> choice.slot().isVariable() && choice.slot().selector().equals(value.variable())))
+            out.add(new Choice(ProjectFunction.Slot.variable(value.variable()), "Variable " + value.variable(), preview(value.given()), value.variable()));
+        out.addAll(own);
+        return List.copyOf(out);
+    }
+
     /** Flow variables the flow reads, then query, form, JSON, path-independent header fields of each request. */
     public static List<Choice> params(FlowDefinition source, boolean manual) {
         FlowDefinition flow = FlowStepEffective.materialize(source);
@@ -54,6 +138,7 @@ public final class FunctionSlots {
         List<FlowStep> steps = flow.steps();
         for (int i = 0; i < steps.size() && out.size() < MAX; i++) {
             FlowStep step = steps.get(i); String prefix = "Step " + (i + 1) + " " + step.name() + " · ";
+            if (!step.enabled()) continue; // never sent
             String path = step.requestTemplate().pathAndQuery(); int query = path.indexOf('?');
             if (query >= 0) for (Pair pair : pairs(path.substring(query + 1)))
                 add(out, seen, choice(step, InjectRule.Target.REQUEST_QUERY_PARAMETER, pair.name, prefix + "query " + pair.name, pair.value));
@@ -79,14 +164,14 @@ public final class FunctionSlots {
     public static List<Choice> returns(FlowDefinition flow) {
         flow = FlowStepEffective.materialize(flow);
         List<Choice> out = new ArrayList<>(); Set<String> seen = new LinkedHashSet<>();
-        for (FlowStep step : flow.steps()) for (ExtractRule rule : step.extractRules()) if (rule.enabled())
+        for (FlowStep step : flow.steps()) if (step.enabled()) for (ExtractRule rule : step.extractRules()) if (rule.enabled())
             add(out, seen, new Choice(ProjectFunction.Slot.variable(rule.targetVariableName()),
                     "Variable " + rule.targetVariableName(), "", rule.targetVariableName()));
         var suggestions = new ResponseExtractionSuggestionService();
         List<FlowStep> steps = flow.steps();
         for (int i = 0; i < steps.size() && out.size() < MAX; i++) {
             FlowStep step = steps.get(i); var snapshot = RawHttpMessages.responseFromBase64(step.lastResponseRaw()).orElse(null);
-            if (snapshot == null) continue;
+            if (snapshot == null || !step.enabled()) continue;
             String prefix = "Step " + (i + 1) + " " + step.name() + " · ";
             var candidates = suggestions.analyze(snapshot, List.of()).candidates().stream()
                     .filter(c -> !c.selector().equals("pointer:")) // the whole body, listed as "body"

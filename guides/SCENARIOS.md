@@ -53,6 +53,14 @@ Danh sách bài test xếp theo flow. Dòng thứ hai nói bài test còn thiế
 
 **Function.** View **Functions** trên thanh icon bên phải (khi tab Scenarios đang mở) liệt kê các flow đã được đặt tên và chỗ giá trị của chúng. **▶ Try once** chạy thử một lần, cũng gửi request thật. Xoá function không xoá flow; bài test dùng nó báo *its function was deleted* và chờ bạn chọn cái khác. Trước khi xoá một flow, Corestra nêu các bài test đang dùng flow đó.
 
+**Function chỉ là một phần của flow.** Trong hộp thoại function, **Steps from … to …** chọn bước đầu và bước cuối; mặc định là cả flow. Nhờ vậy có thể áp mã giảm giá ba lần, hoặc nhảy thẳng tới bước cuối, mà không phải chép flow. Chỉ các bước đó được gửi, được thay đổi và được tính vào số request; số thứ tự của bước vẫn là số trong flow. Quy tắc và giá trị mặc định ở Flow settings vẫn áp dụng.
+
+- **From the steps left out** liệt kê giá trị mà một bước bị bỏ ra đáng lẽ tạo ra, ví dụ *cartId, set by 1 Create cart*. Dấu tick biến nó thành tham số của function; khi bạn đổi khoảng bước, dấu tick có sẵn. Giá trị đã có mặc định trong Flow settings thì được gửi bằng mặc định đó. Không có gì điền vào thì bài test ghi **Not ready** và không gửi gì.
+- **Sent as captured** là giá trị nằm sẵn trong request (token, id) mà Corestra nhận ra là do bước bị bỏ ra trả về. Nó được gửi nguyên như lúc capture nên có thể đã hết hạn: server từ chối vì vậy không có nghĩa là server kiểm tra đúng. Danh sách này dựa trên các response đã lưu, nên có thể thiếu.
+- Lựa chọn không còn nằm trong khoảng bước (tham số, kết quả, bước quyết định) được nêu tên và chờ bạn chọn lại.
+- Nếu bước đầu hoặc bước cuối bị xoá khỏi flow, hay bị kéo sang sai thứ tự, function dừng và nói cần chọn lại; Corestra không tự chạy cả flow thay vào đó.
+- **Retry flow from start** quay về bước đầu của phần đã chọn. **Run flow** vẫn chạy trọn flow kia.
+
 ## 3. Mẫu có sẵn trong Library
 
 Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **+ New scenario** tạo kịch bản trống.
@@ -67,12 +75,15 @@ Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **
 | **Odd amounts** | Số tiền âm, rất nhỏ, rất lớn, `null`, dạng mũ, rỗng |
 | **Currency rounding** | Làm tròn khi đổi tiền: lặp lại nhiều lần có sinh ra tiền không |
 | **Find a loop that pays** | Thứ tự thao tác làm số dư tăng lên |
+| **Guess a code** | Gửi một mã sai (OTP, coupon, mật khẩu) nhiều lần: sau vài lần bị từ chối, server có chặn không. Tài khoản đang thử có thể bị khoá một lúc |
 
 ## 4. Chạy
 
 - **Plan**: các bước và các điều phải đúng, lấy từ kịch bản và chỉ để xem.
 - **Steps**: bảng bước × kiểu thay đổi. Bấm một ô để bật/tắt, chỉ cho bài test này. Sau khi chạy, bấm ô để mở kết quả; bật/tắt bằng chuột phải. Bằng bàn phím: các phím mũi tên để chọn ô, **Space** để bật/tắt, **Enter** để mở kết quả.
 - **Results**: danh sách case.
+
+Khi bài test đã đủ thông tin và có kết quả, phần cài đặt gập thành một dòng, ví dụ `▸ Alice, other person Bob · 2 functions · stops after 500 requests · Change`. Bấm vào dòng đó để mở lại; thiếu mục nào thì nó tự mở.
 
 **▶ Test** bắt đầu, cũng nút đó thành **■ Stop**. Mỗi lúc chỉ một lần chạy. **Test several…** trong menu của danh sách chạy nhiều bài test lần lượt; **Stop** dừng tất cả.
 
@@ -97,14 +108,52 @@ Session mới không chắc giống session cũ: nó chưa đi qua các bước 
 
 | Bước | Tạo case |
 | --- | --- |
-| **Call a function** | Gọi dưới tên bạn hoặc người kia; có thể đặt **Must be refused** hoặc **At most…** lần được chấp nhận |
+| **Call a function** | Gọi dưới tên bạn hoặc người kia; có thể đặt **Must be refused** hoặc **At most…** lần được chấp nhận, một [tên riêng](#đặt-tên-cho-một-lệnh-gọi), và trong **Repeat** là [phải bị chặn sau mấy lần](#phải-bị-chặn-sau-mấy-lần-thử) |
 | **Repeat** / **Repeat at the same time** | Gọi lần lượt (tối đa 200) hoặc cùng lúc (tối đa 30) |
 | **Different calls at the same time** | Nhiều lệnh *khác nhau* đi cùng lúc, ví dụ rút tiền và chuyển tiền trên cùng một số dư; mỗi lệnh có người gửi và giá trị riêng. Ghi **At most…** bao nhiêu lệnh được chấp nhận, hoặc thêm một điều phải đúng về giá trị: hai request khác nhau cùng được nhận chưa chắc đã sai |
 | **For each value** | Mỗi giá trị một case: danh sách, khoảng `1000..1400 step 25`, `rounding(1000, 25200, 0.01)`, hoặc bộ có sẵn. Xem [Bộ giá trị](#bộ-giá-trị) |
 | **Every order** | Mỗi thứ tự của các bước bên trong một case, dài tối đa 6 |
 | **Change the flow of …** | Mỗi thay đổi một case: **Skip**, **Repeat**, **Again later**, **Swap**, **Borrow** (dùng giá trị của lần chạy khác), **Other person** |
 
-Corestra không tính toán: `{{amount}} + 1` được gửi đúng như chữ đó. Dưới ô nhập có dòng nhắc, và ô cần một con số thì báo lỗi. Hãy tạo một input chứa sẵn kết quả.
+### Đặt tên cho một lệnh gọi
+
+Bình thường `{{create_order.id}}` là kết quả của lần gọi `create_order` gần nhất. Cần hai đơn cùng lúc thì điền **Name** ở từng lệnh gọi, ví dụ `a` và `b`: các bước sau đọc `{{a.id}}` và `{{b.id}}`, ví dụ để trộn id của đơn này với mã của đơn kia. Lệnh gọi có tên không ghi vào `{{create_order.id}}`.
+
+- Trong **Repeat**, tên giữ kết quả của vòng cuối. Trong **At the same time**: của lệnh được chấp nhận sau cùng. Trong **Every order**: của lần dùng gần nhất trước bước đó. Dòng dưới ô **Name** nói rõ điều này.
+- Đổi tên thì mọi chỗ đang đọc nó đổi theo. Tên trùng với function, input, giá trị đang thử hoặc lệnh gọi khác thì không được lưu.
+- Tên gồm chữ cái a-z, số, `-`, `_`, không bắt đầu bằng số. Không dùng được: `normal`, `auth`, `credentials`, `data`, `profile`, `request`, `response`, `runtime`, `session`, `totp`.
+
+### Giá trị được tính
+
+`{{balance.value}} + 1` được tính rồi mới gửi. Dùng được ở giá trị của lệnh gọi, danh sách **For each value**, input, số lần lặp và giới hạn. `balance` phải được gọi trước đó trong cùng case.
+
+Danh sách **For each value** được đọc trước khi gửi bất cứ gì, nên chỉ dùng được input và giá trị của danh sách bên ngoài, không dùng được kết quả của một lệnh gọi. Muốn thử "hơn số dư 1 đồng" thì ghi `{{balance.value}} + 1` thẳng vào giá trị của lệnh gọi.
+
+- Cả ô phải là phép tính: số, `{{…}}`, `+ - * /`, ngoặc đơn, `round(phép tính, số chữ số)`. Cần ít nhất một `{{…}}` và ít nhất một dấu có khoảng trắng ở **hai bên**. Vì vậy `{{a}}-{{b}}`, ngày tháng, số điện thoại vẫn là chữ. Trong ngoặc kép ở danh sách **For each value** cũng là chữ. Đó là cách gửi nguyên văn một câu như `{{ho}} - {{ten}}`: tạo danh sách một giá trị `"{{ho}} - {{ten}}"` rồi dùng giá trị đó trong lệnh gọi.
+- `+ - *` chính xác tuyệt đối; kết quả của phép tính có `/` được làm tròn tới 10 chữ số sau dấu chấm. Số thập phân viết bằng dấu chấm.
+- Giá trị không chắc chắn là một con số (`1,234`, `950.000` không có đơn vị, `007`, chữ, rỗng), hoặc chia cho 0: Corestra không đoán. Request không được gửi, case là **No verdict** và lý do nêu tên giá trị đó. Nếu giá trị ấy là input thì bài test báo trước khi chạy.
+- Kết quả ghi số đã gửi và cách tính: `amount = 101, calculated as {{balance.value}} + 1 (100 + 1)`.
+- Ô trông như phép tính nhưng không được tính (`{{amount}}*2`) có dòng nhắc màu cam: nó được gửi đúng như chữ đó. Kết quả của case cũng ghi điều đó. Nếu mọi `{{…}}` trong đó là số (`{{a}}+1`, `{{a}} + 0,01`, `{{a}}*-1`, kể cả khi nó nằm trong input hoặc danh sách) thì case là **No verdict**, trừ khi có rule bị phá: server có thể chỉ chê chữ đó, hoặc đọc nó thành số khác. Hai đầu của một khoảng `1..10` không tính được: hãy tạo một input chứa phép tính.
+
+### Phải bị chặn sau mấy lần thử
+
+Để thử đoán OTP, coupon, mật khẩu: đặt lệnh gọi trong **Repeat**, bật **Must be blocked after refused tries**, ghi số lần bị từ chối được phép (N). **Bị chặn** là status 429 hoặc 423, hoặc câu trả lời của request quyết định có chứa chữ bạn ghi ở **Or it contains** (không phân biệt hoa thường).
+
+| Điều xảy ra trong một case | Kết quả |
+| --- | --- |
+| Bị chặn sau nhiều nhất N lần bị từ chối | **OK**, nêu lần thử thứ mấy |
+| Hơn N lần bị từ chối mà không bị chặn, chặn muộn hơn, hoặc chặn rồi lại nhận tiếp | **Check**: server có thể chặn mà không nói. Thử xem mã đúng còn dùng được không |
+| Bị chặn ngay lần đầu, không đủ số lần thử, mất session, câu trả lời không rõ (ví dụ 503), kể cả sau khi đã bị chặn | **No verdict** kèm lý do |
+| Một lần thử được chấp nhận | Do **Accepted** của lệnh gọi đó đánh giá. Đếm lại từ đầu |
+
+- Phải lặp nhiều hơn N lần. **For each value** không tính: mỗi giá trị là một case, chỉ có một lần thử. Không dùng được với **At the same time**, **Every order**, **Change the flow**.
+- Sau khi đã bị chặn, việc các lệnh gọi *khác* bị từ chối không chứng minh gì nữa, vì có thể vẫn là lệnh chặn đó: **No verdict**, cho tới khi lệnh đó được chấp nhận lại. Vì vậy nên để riêng một scenario.
+- Nếu server trả 401 cho mã sai, hãy tạo Answer rule nói 401 đó là từ chối; nếu không Corestra hiểu là mất session và đăng nhập lại.
+- Nếu server trả 200 cho mã sai (lỗi chỉ nằm trong body), cũng cần Answer rule trước; nếu không mọi lần thử đều tính là được chấp nhận.
+- Chỉ request quyết định của lệnh gọi mới tính là bị chặn. Một bước khác trả 429 (ví dụ bước gửi lại SMS) được ghi chú, không tính là lệnh chặn. Nếu vì vậy mà request quyết định không được gửi thì case là **No verdict**. Nếu chính bước bị dừng đó mới là bước kiểm tra mã, hãy chọn nó ở **Step that decides**. Nếu chỉ muốn thử request quyết định, hãy cho function bắt đầu từ đó (**Steps from … to …**).
+- Đăng nhập lại giữa chừng thì đếm lại từ đầu. Nếu cộng cả các lần trước đó mà vượt N thì là **No verdict**: server có thể đếm theo tài khoản.
+- Câu trả lời 2xx chứa chữ ở **Or it contains** (ví dụ `"locked": false`) không tính là bị chặn: case là **No verdict** cho tới khi bạn nói nó nghĩa là gì.
+- Giới hạn số SMS là chuyện khác: request được *chấp nhận* cho tới giới hạn, nên dùng **At most…**.
 
 ### Bộ giá trị
 
@@ -131,7 +180,7 @@ Server trả `500` cho một giá trị đang thử thì case là **Check** (ser
 | Kết quả | Nghĩa |
 | --- | --- |
 | **Rule broken** | Một điều phải đúng đã sai. Có lý do và giá trị trước/sau |
-| **Check** | Server chấp nhận một việc mà chỉ bạn biết có được phép hay không. Bấm **This must be refused** thì từ lần sau, chấp nhận việc đó là **Rule broken** trong bài test này |
+| **Check** | Server chấp nhận một việc mà chỉ bạn biết có được phép hay không. Bấm **This must be refused** thì từ lần sau, chấp nhận việc đó là **Rule broken** trong bài test này. Nếu app được phép làm vậy thì bấm **Allowed here…** |
 | **No verdict** | Không đủ bằng chứng. Lý do nói thiếu gì. Không bao giờ được tính là OK |
 | **OK** | Server từ chối, hoặc các giá trị cho thấy không có gì sai |
 
@@ -144,11 +193,27 @@ Server trả `500` cho một giá trị đang thử thì case là **Check** (ser
 - gửi cùng lúc khi session hết hạn mà chỉ đăng nhập lại được một trong hai người: các request không được gửi lại, lý do ghi rõ ai không đăng nhập được;
 - gửi cùng lúc mà bước chuẩn bị của một số lệnh (ví dụ tạo đơn) đã bị từ chối: các lệnh đó không có cơ hội lọt, nên không kết luận được gì về race;
 - gửi cùng lúc mà tất cả đều bị từ chối: chưa thấy được có thể lọt hơn một request hay không (trừ khi chính scenario yêu cầu phải bị từ chối);
-- số có dấu chấm không rõ nghĩa (mục 7).
+- số có dấu chấm không rõ nghĩa (mục 7), hoặc một phép tính cần một giá trị không chắc chắn là số;
+- một lệnh gọi bị từ chối sau khi một lệnh khác đã bị chặn vì thử quá nhiều lần.
 
 Trong danh sách bài test, **Partly checked** nghĩa là các case đều OK nhưng có điều phải đúng không được kiểm tra vì một function đang để **Not used**.
 
-Bộ lọc: **All | Findings | Changed** (khác lần chạy trước). **Findings** là mọi case không OK. Chuột phải một case: chạy lại, **This must be refused**, **Send to Repeater**, **Add to Organizer**, **Create Burp issue…** (bản Professional), chép báo cáo Markdown. **Save report…** ghi mọi case ra file Markdown. Corestra không tự tạo Burp issue.
+Bộ lọc: **All | Findings | Changed | Allowed**. **Findings** là mọi case không OK, **Changed** là khác lần chạy trước, **Allowed** là các case bạn đã cho phép. Chuột phải một case: chạy lại, **This must be refused**, **Allowed here…**, **Open in Manual Testing…**, **Send to Repeater**, **Add to Organizer**, **Create Burp issue…** (bản Professional), chép báo cáo Markdown. **Save report…** ghi mọi case ra file Markdown. Corestra không tự tạo Burp issue.
+
+**Allowed here…** dành cho một **Check** hoặc **Rule broken** mà bạn đã xem và thấy đúng với app này. Bạn có thể ghi lý do. Từ đó, đúng phát hiện ấy là **OK · allowed**, kèm "Allowed by you: lý do".
+
+- Case đó mà tìm ra điều khác (điều kiện khác bị phá, số tiền thay đổi khác đi, người kia đọc được thêm trường) thì vẫn được báo như cũ, kèm câu "You allowed …".
+- **No verdict** không cho phép được. Nếu bỏ phát hiện đi mà case vẫn thiếu bằng chứng thì nó thành **No verdict**, không thành OK.
+- Số case được cho phép luôn hiện cạnh ngày chạy và có trong báo cáo. **No longer allowed** bỏ cho phép.
+- Đổi giá trị của một input thì phát hiện được coi là khác: cho phép với số tiền 1 không có nghĩa là cho phép với 1.000.000.
+- Việc cho phép chỉ lưu trong bài test này, không ghi vào file scenario. Với **For each value**, một lần cho phép áp dụng cho mọi giá trị có cùng phát hiện.
+- Kết quả của phiên bản cũ phải chạy lại trước khi cho phép.
+
+**Chọn nhiều case** bằng Ctrl, Shift hoặc Ctrl+A rồi chuột phải: chạy lại các case đã chọn (một lần chạy, theo thứ tự của Plan, có **Normal run** để so sánh), cho phép, chép. Lệnh nào chỉ làm được với từng case thì menu ghi rõ.
+
+**Vs normal run** (cạnh **Request** và **Response**) so câu trả lời của bước đang chọn với chính bước đó ở lần chạy bình thường có cùng giá trị. Các trường luôn thay đổi được bỏ qua theo ignore rules của **Manual Testing › Compare** và danh sách **Project › Ignored fields**. Câu trả lời dài chỉ được so 2.000 trường đầu, và tab nói rõ điều đó. Nếu không có gì để so (ví dụ mở lại project: chỉ request của case không OK được lưu), tab nói lý do; hãy chạy lại case.
+
+**Open in Manual Testing…** tạo một flow mới gồm các bước đúng như case đã gửi: bước bị bỏ vẫn còn nhưng đang tắt, bước lặp có hai lần, thứ tự đã đổi. Giá trị của case nằm trong **Variables**, mỗi người là một actor, các rule extract/inject và If/Then được giữ. Không có gì được gửi và không flow nào bị ghi đè. Một cửa sổ nói những gì flow này không làm giống case, ví dụ gửi cùng lúc hoặc function **Reset**. Flow được tạo từ kịch bản và cài đặt hiện tại; nếu chúng đã đổi sau lần chạy thì cửa sổ đó cũng nói.
 
 ## 7. Cách đọc số tiền
 
@@ -223,5 +288,6 @@ Nếu request có thứ giống chữ ký, Corestra cảnh báo: đổi id có t
 - **Gửi cùng lúc** nghĩa là gần nhau hết mức Burp làm được: Burp giữ đoạn cuối của mọi request rồi thả cùng lúc, nên chúng thường tới server cách nhau khoảng một phần nghìn giây (HTTP/2 gửi trên một kết nối, HTTP/1 mỗi request một kết nối). Không ai bảo đảm được đúng cùng một thời điểm. Khi không gửi được thành một loạt, các request đi sát nhau từng cái một và kết quả ghi cảnh báo.
 - **Change the flow** chỉ dùng một lần trong một scenario, không cùng lúc với **At the same time** hay **Every order**.
 - Corestra không tự đoán nghiệp vụ: bạn phải nói điều gì luôn đúng. OK chỉ có nghĩa là các case đã chạy không cho thấy vi phạm.
+- Khi server trả lời người kia, lý do của case so câu trả lời đó với câu của bạn trong lần chạy bình thường. Field trong **Project > Ignored fields** không tính khi so, và lý do ghi rõ, ví dụ `2 fields ignored (1 everywhere): serverTime, node`. Danh sách này không bao giờ đổi kết luận của case.
 - Corestra không dọn dữ liệu sau khi chạy. Dùng **Reset** nếu case trước làm ảnh hưởng case sau.
 - Người khác dùng chung tài khoản có thể làm giá trị thay đổi. Chạy lại case trước khi báo cáo.

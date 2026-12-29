@@ -103,6 +103,37 @@ class ManualCompareViewTest {
         });
     }
 
+    @Test void aFieldIgnoredEverywhereCountsNowhereButIsSaid() throws Exception {
+        onEdt(() -> {
+            var everywhere = new dev.nquangit.corestra.http.diff.IgnoredEverywhere(null);
+            var view = new ManualCompareView(x -> { }, step -> { }, null);
+            view.worker = Runnable::run; view.edt = Runnable::run;
+            view.setIgnoredEverywhere(everywhere);
+            view.setData("Flow", List.of(STEP), List.of(lane("alice", "{\"id\":1,\"serverTime\":1,\"n\":1}", 1, Map.of()),
+                    lane("bob", "{\"id\":1,\"serverTime\":2,\"n\":2}", 2, Map.of())), new HashMap<>(), () -> { });
+            view.applyRules(List.of(new ManualIgnoreRules.Rule(ManualIgnoreRules.Where.JSON_PATH, "$.n", false)));
+            findTable(view).changeSelection(0, 3, false, false);
+            var leftOut = (javax.swing.JButton) named(view, "manualCompareLeftOut");
+            assertEquals("1 field ignored", leftOut.getText());
+            everywhere.save(List.of(new ManualIgnoreRules.Rule(ManualIgnoreRules.Where.JSON_PATH, "$.serverTime", false)));
+            assertEquals("A*", view.result().rows().getFirst().cells().get("bob").groupLabel());
+            assertEquals("2 fields ignored (1 everywhere)", leftOut.getText());
+            assertTrue(findTable(view).isCellSelected(0, 3), "the chosen cell stays");
+            ((javax.swing.JToggleButton) named(view, "manualCompareHideEqual")).doClick();
+            assertTrue(hasLabel(view, "1 hidden step is equal only after the ignore rules"));
+            everywhere.save(List.of());
+            assertEquals("B", view.result().rows().getFirst().cells().get("bob").group());
+            view.close();
+            return null;
+        });
+    }
+
+    private static boolean hasLabel(java.awt.Container root, String start) {
+        for (var child : root.getComponents())
+            if (child instanceof javax.swing.JLabel label && label.getText() != null && label.getText().startsWith(start) || child instanceof java.awt.Container inner && hasLabel(inner, start)) return true;
+        return false;
+    }
+
     @Test void anEmptyViewSaysWhyAndOffersTheOneActionThatHelps() throws Exception {
         onEdt(() -> {
             List<String> calls = new ArrayList<>();

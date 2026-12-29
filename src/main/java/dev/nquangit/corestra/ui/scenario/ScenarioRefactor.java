@@ -3,9 +3,12 @@ package dev.nquangit.corestra.ui.scenario;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioSetup;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Refactorings that must update the whole immutable scenario snapshot. */
 final class ScenarioRefactor {
@@ -36,12 +39,15 @@ final class ScenarioRefactor {
                 name(block.call(), oldName, newName), name(block.mutate(), oldName, newName),
                 text(block.repeat(), oldName, newName), block.vary(), text(block.values(), oldName, newName), block.as(),
                 texts(block.with(), oldName, newName), block.changes(), blocks(block.blocks(), oldName, newName),
-                block.together(), text(block.orders(), oldName, newName), text(block.allow(), oldName, newName), block.prepareOnce(), block.endRefused())).toList();
+                block.together(), text(block.orders(), oldName, newName), text(block.allow(), oldName, newName), block.prepareOnce(), block.endRefused(),
+                block.name(), text(block.blockedAfter(), oldName, newName), text(block.blockedText(), oldName, newName))).toList();
     }
 
-    private static List<Scenario.Rule> rules(List<Scenario.Rule> rules, String oldName, String newName) {
+    private static List<Scenario.Rule> rules(List<Scenario.Rule> rules, String oldName, String newName) { return rules(rules, oldName, newName, true); }
+    /** @param terms the function itself is renamed, so the values the rules read are too */
+    private static List<Scenario.Rule> rules(List<Scenario.Rule> rules, String oldName, String newName, boolean terms) {
         return rules.stream().map(rule -> new Scenario.Rule(rule.value().stream().map(term -> new Scenario.Term(
-                        term.call().equals(oldName) ? newName : term.call(), term.get(), text(term.times(), oldName, newName), term.of())).toList(),
+                        terms && term.call().equals(oldName) ? newName : term.call(), term.get(), text(term.times(), oldName, newName), term.of())).toList(),
                 rule.of(), texts(rule.with(), oldName, newName), rule.measure(), rule.must(),
                 text(rule.than(), oldName, newName), rule.when(), rule.refuse(), text(rule.fee(), oldName, newName))).toList();
     }
@@ -57,6 +63,52 @@ final class ScenarioRefactor {
     }
 
     private static String text(String value, String oldName, String newName) {
-        return value == null ? null : value.replace("{{" + oldName + ".", "{{" + newName + ".");
+        return value == null ? null : value.replaceAll("(\\{\\{\\s*)" + Pattern.quote(oldName) + "\\.", "$1" + Matcher.quoteReplacement(newName) + ".");
+    }
+
+    /**
+     * Gives the call at {@code path} another name, or none, and lets every place that reads its results follow. A place that reads
+     * another call of the same function stays as it is.
+     */
+    static Scenario call(Scenario scenario, List<Integer> path, String name) {
+        Scenario.Block target = null; List<Scenario.Block> level = scenario.run();
+        for (int at : path) { target = level.get(at); level = target.blocks(); }
+        String now = name == null || name.isBlank() ? null : name.strip(), from = target.result(), to = now == null ? target.function() : now;
+        Follow follow = new Follow(target, now, from, to);
+        // A name is one call's own; under the function's name the last call before a place is the one it reads.
+        follow.always = target.name() != null && now != null || others(scenario.run(), target) == 0;
+        List<Scenario.Block> run = follow.blocks(scenario.run());
+        return scenario.withRun(run).withRules(follow.always || follow.mine ? rules(scenario.rules(), from, to, false) : scenario.rules());
+    }
+    /** How many other calls give their results under the function's own name. */
+    private static long others(List<Scenario.Block> blocks, Scenario.Block target) {
+        return blocks.stream().mapToLong(block -> (block != target && block.name() == null && target.function().equals(block.function()) ? 1 : 0) + others(block.blocks(), target)).sum();
+    }
+
+    private static final class Follow {
+        private final Scenario.Block target; private final String name, from, to;
+        /** Every place that names it means this call; else only while it was the last one that gave its results. */
+        boolean always, mine;
+        Follow(Scenario.Block target, String name, String from, String to) { this.target = target; this.name = name; this.from = from; this.to = to; }
+
+        List<Scenario.Block> blocks(List<Scenario.Block> blocks) { List<Scenario.Block> out = new ArrayList<>(); for (Scenario.Block block : blocks) out.add(block(block)); return out; }
+        private Scenario.Block block(Scenario.Block block) {
+            boolean follows = always || mine;
+            if (block.together()) { // all of them were filled in before the first one is sent
+                List<Scenario.Block> inside = new ArrayList<>(); boolean before = mine, after = mine;
+                for (Scenario.Block child : block.blocks()) { mine = before; inside.add(block(child)); if (writes(child)) after = child == target; }
+                mine = after;
+                return texts(block, follows).withBlocks(inside);
+            }
+            Scenario.Block out = texts(block, follows);
+            if (writes(block)) mine = block == target;
+            return (block == target ? out.withName(name) : out).withBlocks(blocks(block.blocks()));
+        }
+        private boolean writes(Scenario.Block block) { return block == target || block.name() == null && target.function().equals(block.function()); }
+        private Scenario.Block texts(Scenario.Block block, boolean follows) {
+            return !follows ? block : new Scenario.Block(block.call(), block.mutate(), text(block.repeat(), from, to), block.vary(), text(block.values(), from, to), block.as(),
+                    ScenarioRefactor.texts(block.with(), from, to), block.changes(), block.blocks(), block.together(), text(block.orders(), from, to), text(block.allow(), from, to),
+                    block.prepareOnce(), block.endRefused(), block.name(), text(block.blockedAfter(), from, to), text(block.blockedText(), from, to));
+        }
     }
 }

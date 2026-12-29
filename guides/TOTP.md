@@ -61,9 +61,11 @@ Nhấn **Ctrl+Alt+O** ở bất kỳ cửa sổ nào của Burp (Repeater, Proxy
 
 Trong 5 phút sau lần copy gần nhất, Ctrl+Alt+O mở thẳng vào user vừa dùng, nên đăng nhập web chỉ cần: Ctrl+Alt+O → chọn user → username, dán; Ctrl+Alt+O → password, dán; Ctrl+Alt+O → OTP, dán. Nếu chỉ có một Auth Profile thì popup mở thẳng vào profile đó.
 
-- Gõ để lọc ngay ở danh sách user: tìm xuyên mọi user (mỗi từ phải khớp user, key hoặc giá trị, ví dụ `alice pass`). ↑↓, PgUp/PgDn để chọn, **Enter** hoặc click: mã được tính lại đúng lúc chọn và copy vào clipboard; thông báo nhỏ cho biết còn bao nhiêu giây (≤3 giây thì vẫn copy kèm cảnh báo).
+- Gõ để lọc: tìm xuyên mọi user, kể cả khi đang ở trong một user (user đó đứng trước); mỗi từ phải khớp user, key hoặc giá trị, ví dụ `alice pass`; không phân biệt dấu. ↑↓, PgUp/PgDn để chọn, **Enter** hoặc click: mã được tính lại đúng lúc chọn và copy vào clipboard; thông báo nhỏ cho biết còn bao nhiêu giây (≤3 giây thì vẫn copy kèm cảnh báo).
 - Menu chuột phải có một submenu cho mỗi user; submenu hiển thị mã tại lúc mở menu (khi click vẫn tính lại), cuối menu có **Live picker…** mở popup tự cập nhật.
 - Đổi phím tắt ở **Project > Hotkeys** (dòng *Copy credential / TOTP*), để trống để tắt. Phím này hoạt động trong mọi cửa sổ Burp, không chỉ message editor.
+
+**Quick list (Ctrl+Alt+Q)** gộp phím này với các phím chèn biến, chọn session và gửi sang flow trong một danh sách mở ngay tại con trỏ: gõ `otp` + Enter là chèn mã hiện tại của user đang gửi request (chỗ không sửa được thì copy). Xem [Send with session](SEND_WITH_SESSION.md#quick-list-một-phím-cho-mọi-thứ).
 
 Muốn gửi mã trong request ở Repeater mà không copy tay: viết `{{totp:credentials.otp}}` vào request và gửi qua session (xem [Send with session](SEND_WITH_SESSION.md), mục *Viết template ngay trong Repeater*).
 

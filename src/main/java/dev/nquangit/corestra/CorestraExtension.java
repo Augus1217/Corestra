@@ -3,6 +3,7 @@ package dev.nquangit.corestra;
 import burp.api.montoya.BurpExtension;
 import burp.api.montoya.MontoyaApi;
 import dev.nquangit.corestra.bootstrap.CorestraBootstrap;
+import dev.nquangit.corestra.bootstrap.JacksonBuffers;
 import dev.nquangit.corestra.bootstrap.ServiceRegistry;
 
 import java.util.Objects;
@@ -12,6 +13,10 @@ import java.util.Objects;
  */
 public final class CorestraExtension implements BurpExtension {
     private static final String EXTENSION_NAME = "Corestra";
+
+    static {
+        JacksonBuffers.track(); // before the first class that uses Jackson
+    }
 
     private final BootstrapDelegate bootstrapDelegate;
     private ServiceRegistry serviceRegistry;

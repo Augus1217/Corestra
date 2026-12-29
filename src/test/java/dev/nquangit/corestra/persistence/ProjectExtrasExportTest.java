@@ -21,10 +21,26 @@ class ProjectExtrasExportTest {
                 Map.of(), List.of()).withExtras(extras);
     }
 
+    @Test void aDocumentOfANewerVersionIsNamedInThePreview() {
+        ProjectSerializer.ParsedProject file = serializer.readProject("{\"schemaVersion\":1,\"extras\":{\"corestra.of.tomorrow\":{}}}");
+        var plan = new ProjectImportService(serializer).plan(file, doc(Map.of(), ProjectSettings.defaults()), Map.of());
+        assertTrue(plan.results().get(ProjectSection.EXTRAS).warnings().stream().anyMatch(note -> note.contains("corestra.of.tomorrow")), plan.toString());
+    }
+
+    @Test void aListOfRulesThisVersionCannotReadLeavesTheLocalOneAlone() {
+        String key = dev.nquangit.corestra.http.diff.IgnoredEverywhere.STORAGE_KEY, mine = "[{\"where\":\"JSON_PATH\",\"pattern\":\"$.a\",\"builtIn\":false}]";
+        for (var mode : ProjectImportService.Mode.values()) if (mode != ProjectImportService.Mode.KEEP) for (String theirs : List.of("[{\"where\":\"XPATH\",\"pattern\":\"//a\"}]", "{\"rules\":[]}")) {
+            var plan = new ProjectImportService(serializer).plan(serializer.readProject("{\"schemaVersion\":1,\"extras\":{\"" + key + "\":" + theirs + "}}"), doc(Map.of(key, mine), ProjectSettings.defaults()), Map.of(ProjectSection.EXTRAS, mode));
+            assertTrue(plan.merged().extras().get(key).contains("$.a"), plan.merged().extras().toString());
+            assertTrue(plan.results().get(ProjectSection.EXTRAS).warnings().getFirst().contains("cannot be read by this version"));
+        }
+    }
+
     @Test void extrasRoundTripAndOnlyKnownKeysAreRead() throws Exception {
         Map<String, String> extras = Map.of(
                 OwnerDiff.STORAGE_KEY, "[{\"where\":\"HEADER\",\"pattern\":\"Date\"}]",
                 RetestBaselineStore.STORAGE_KEY, "[{\"name\":\"b1\"}]",
+                dev.nquangit.corestra.http.diff.IgnoredEverywhere.STORAGE_KEY, "[{\"where\":\"JSON_PATH\",\"pattern\":\"$.t\"}]",
                 ManualIgnoreRules.STORAGE_KEY, "[{\"where\":\"JSON_KEY\",\"pattern\":\"ts\"}]");
         String json = serializer.serializeProject(doc(extras, ProjectSettings.defaults()));
         var parsed = serializer.readProject(json);
@@ -103,6 +119,21 @@ class ProjectExtrasExportTest {
         assertEquals(List.of("t1", "s1", "t2", "s2"), stored.get("tests").findValuesAsText("id"), "setups of an older version are tests by now");
         assertEquals("x", stored.at("/tests/1/setup/me").asText());
         assertEquals("y", stored.at("/tests/3/setup/me").asText());
+    }
+
+    @Test void aPartOfAFlowStaysAPartWhenItsFlowIsImportedAsACopy() throws Exception {
+        String key = dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY;
+        java.util.function.Function<String, dev.nquangit.corestra.flow.FlowDefinition> flow = name -> new dev.nquangit.corestra.flow.FlowDefinition("f", name, "", true, java.util.stream.Stream.of("s1", "s2", "s3").map(id ->
+                new dev.nquangit.corestra.flow.FlowStep(id, name + id, true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "shop.test", 443, "/", List.of(), ""), List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW)).toList(), null, null, null);
+        java.util.function.Function<String, ProjectDocument> project = name -> new ProjectDocument(1, ProjectMetadata.createNew(), ProjectSettings.defaults(), List.of(flow.apply(name)),
+                dev.nquangit.corestra.access.workspace.AccessWorkspace.empty(), List.of(), null, Map.of(), List.of());
+        var file = serializer.readProject(serializer.serializeProject(project.apply("theirs").withExtras(Map.of(key, "{\"functions\":[{\"id\":\"b\",\"name\":\"Pay\",\"flowId\":\"f\",\"from\":\"s2\",\"to\":\"s3\"}]}"))));
+        var merged = new ProjectImportService(serializer).plan(file, project.apply("mine"), Map.of(ProjectSection.FLOWS, ProjectImportService.Mode.MERGE, ProjectSection.EXTRAS, ProjectImportService.Mode.MERGE)).merged();
+        var function = new ObjectMapper().treeToValue(new ObjectMapper().readTree(merged.extras().get(key)).at("/functions/0"), dev.nquangit.corestra.scenario.ProjectFunction.class);
+        var copy = merged.flows().stream().filter(each -> each.id().equals(function.flowId())).findFirst().orElseThrow();
+        assertNotEquals("f", copy.id());
+        assertEquals("", function.partProblem(copy));
+        assertEquals(" · steps 2–3", function.part(copy));
     }
 
     /** The project was opened with this version and saved since; the file is from the one before. */

@@ -5,6 +5,7 @@ import dev.nquangit.corestra.flow.execution.ExecutionFailureType;
 import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
+import dev.nquangit.corestra.http.diff.DiffIgnoreRules;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStream;
@@ -28,13 +29,23 @@ class ScenarioRunnerTest {
 
     @Test void bundledTemplatesReadAndValidate() throws Exception {
         for (String name : List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "broken-values.yaml", "currency-rounding.yaml",
-                "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml")) {
+                "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml", "guess-a-code.yaml")) {
             try (InputStream in = getClass().getResourceAsStream("/scenarios/" + name)) {
                 assertNotNull(in, name);
                 Scenario scenario = ScenarioFolder.read(new String(in.readAllBytes(), StandardCharsets.UTF_8));
                 assertEquals(List.of(), ScenarioPlanner.problems(scenario), name);
             }
         }
+    }
+
+    @Test void aNameAndABlockAreWrittenOnlyWhereTheyAreSet() throws Exception {
+        Scenario.Block call = Scenario.Block.call("guess", null, Map.of());
+        Scenario scenario = Scenario.create("s", "S").withFunctions(List.of(new Scenario.Fn("guess", List.of(), List.of(), ""))).withRun(List.of(Scenario.Block.repeat("9", List.of(call.withName("a").withBlocked("5", "too many"), call.withBlocked("", " ").withName(" ")))));
+        String yaml = ScenarioFolder.write(scenario);
+        assertEquals(scenario, ScenarioFolder.read(yaml));
+        assertTrue(yaml.contains("name: a") && yaml.contains("blocked-after: 5") || yaml.contains("blocked-after: \"5\""), yaml);
+        assertEquals(1, yaml.split("blocked-after|blocked-text: ", -1).length - 2, yaml);
+        assertEquals(call, scenario.run().getFirst().blocks().get(1), "blank = not set");
     }
 
     @Test void togetherReleasesTargetsAtOnceAndKeepsHttpRefusalsUsable() {
@@ -91,7 +102,7 @@ class ScenarioRunnerTest {
         runner.settleMillis = 0;
         ScenarioSetup setup = new ScenarioSetup(Map.of("action", new ScenarioSetup.Passed("action", Map.of()), "balance", new ScenarioSetup.Passed("balance", Map.of())),
                 Map.of(), "", "", List.of(), maxRequests, 0, "");
-        return runner.run(scenario, setup, only, results::add, ignored -> { });
+        return runner.run(scenario, setup, only == null ? null : List.of(only.split("\\|")), results::add, ignored -> { });
     }
 
     /** Repeats "action" for n = 1, 2, 3; the balance may not change when it was accepted. */
@@ -114,12 +125,16 @@ class ScenarioRunnerTest {
 
     @Test void theOtherPersonsAnswerIsComparedWithMine() {
         String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n", mine = head + "{\"id\":1,\"total\":5,\"by\":\"alice\"}";
-        assertEquals("the answer is the same as mine in the normal run", CaseJudge.comparedWithMine(mine, mine));
-        assertEquals("the answer has the same fields as mine in the normal run; other values in total", CaseJudge.comparedWithMine(mine, mine.replace("5", "9")));
-        assertTrue(CaseJudge.comparedWithMine(mine, head + "{\"error\":\"no\"}").contains("only error: this may be a refusal"));
-        assertEquals("the answer differs from mine in the normal run: without total", CaseJudge.comparedWithMine(mine, head + "{\"id\":1,\"by\":\"alice\"}"));
-        assertTrue(CaseJudge.comparedWithMine("HTTP/1.1 200 OK\r\n\r\n<p>a</p>", "HTTP/1.1 200 OK\r\n\r\n<p>other</p>").contains("12 bytes, mine 8"));
-        assertEquals("compare the response", CaseJudge.comparedWithMine(null, mine));
+        assertEquals("the answer is the same as mine in the normal run", CaseJudge.comparedWithMine(mine, mine, DiffIgnoreRules.builtIn()));
+        assertEquals("the answer has the same fields as mine in the normal run; other values in total", CaseJudge.comparedWithMine(mine, mine.replace("5", "9"), DiffIgnoreRules.builtIn()));
+        assertTrue(CaseJudge.comparedWithMine(mine, head + "{\"error\":\"no\"}", DiffIgnoreRules.builtIn()).contains("only error: this may be a refusal"));
+        assertEquals("the answer differs from mine in the normal run: without total", CaseJudge.comparedWithMine(mine, head + "{\"id\":1,\"by\":\"alice\"}", DiffIgnoreRules.builtIn()));
+        assertTrue(CaseJudge.comparedWithMine("HTTP/1.1 200 OK\r\n\r\n<p>a</p>", "HTTP/1.1 200 OK\r\n\r\n<p>other</p>", DiffIgnoreRules.builtIn()).contains("12 bytes, mine 8"));
+        assertEquals("compare the response", CaseJudge.comparedWithMine(null, mine, DiffIgnoreRules.builtIn()));
+        DiffIgnoreRules everywhere = new DiffIgnoreRules(List.of(), List.of(DiffIgnoreRules.forPath("$.total"), DiffIgnoreRules.forPath("$.by")));
+        assertEquals("the answer has the same fields as mine in the normal run; 1 field ignored (1 everywhere): total", CaseJudge.comparedWithMine(mine, mine.replace("5", "9"), everywhere));
+        assertEquals("the answer has none of the fields I got in the normal run except ignored ones, only error: this may be a refusal sent as a success; 1 field ignored (1 everywhere): total",
+                CaseJudge.comparedWithMine(mine, head + "{\"by\":\"alice\",\"error\":\"no\"}", everywhere));
     }
 
     @Test void refusingEverythingIsSaidSoInsteadOfAPlainOk() {
@@ -205,6 +220,16 @@ class ScenarioRunnerTest {
         assertEquals(ScenarioRunner.End.FAILED, summary.end());
         assertEquals(10, results.size());
         assertTrue(summary.note().contains("went nowhere, so nothing more was sent. The last one: connection refused"), summary.note());
+    }
+
+    @Test void someCasesRunInTheOrderOfThePlanAndAMissingOneIsSaid() {
+        List<ScenarioResult> results = new ArrayList<>();
+        Scenario many = counted(Scenario.When.ALWAYS);
+        many = many.withRun(List.of(Scenario.Block.vary("n", "1..5", many.run().getFirst().blocks())));
+        var summary = runWith(many, 100, answering(n -> 200, () -> "5"), results, "n = 4|n = 2|n = 9");
+        assertEquals(ScenarioRunner.End.DONE, summary.end());
+        assertEquals(List.of("n = 2", "n = 4"), results.stream().map(ScenarioResult::label).toList());
+        assertTrue(summary.warnings().contains("This scenario no longer has the case n = 9"), summary.toString());
     }
 
     @Test void oneCaseCanRunAlone() {

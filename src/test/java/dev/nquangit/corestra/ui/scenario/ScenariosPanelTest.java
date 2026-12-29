@@ -216,6 +216,93 @@ class ScenariosPanelTest {
         panel.close();
     }
 
+    /** A new scenario starts in its name; a run that switches the test list off leaves the focus on the results, not on "Open in Library". */
+    @Test
+    void theFocusStartsInTheNameAndStaysWithTheResults() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
+        new ScenarioFolder(folder).save(null, calling("one", "One"), false);
+        var step = new dev.nquangit.corestra.flow.FlowStep("s1", "Act", true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "example.test", 443, "/", List.of(), ""),
+                List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("f", "Act", "", true, List.of(step), null, null, null);
+        MemoryProject project = new MemoryProject();
+        project.put("one", readyToRun());
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.of(new ProjectFunction("fn", "Act", "f", Map.of(), Map.of())), id -> Optional.of(flow));
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        javax.swing.JFrame[] frame = new javax.swing.JFrame[1];
+        java.util.function.Supplier<java.awt.Component> owner = () -> java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        SwingUtilities.invokeAndWait(() -> {
+            ref.set(new ScenariosPanel(project, planner, new ScenarioRunner(planner, (sent, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "no answer")),
+                    new ScenarioFlows(() -> List.of(flow), List::of, List::of), () -> List.of(new ScenariosPanel.Person("bob", "Bob")), () -> folder, ignored -> { }, null));
+            javax.swing.JTabbedPane tabs = new javax.swing.JTabbedPane();
+            tabs.addTab("Scenarios", ref.get());
+            dev.nquangit.corestra.ui.component.OverlayHost host = new dev.nquangit.corestra.ui.component.OverlayHost(tabs);
+            host.setTabs(tabs);
+            frame[0] = new javax.swing.JFrame();
+            frame[0].add(host);
+            frame[0].setSize(1200, 700);
+            frame[0].setVisible(true);
+        });
+        ScenariosPanel panel = ref.get();
+        try {
+            until(() -> panel.libraryLoaded() && panel.testsPage.rows().size() == 1);
+            javax.swing.JList<?> list = find(panel, javax.swing.JList.class, javax.swing.JList::isShowing);
+            SwingUtilities.invokeAndWait(list::requestFocusInWindow);
+            until(() -> owner.get() == list);
+            SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(panel.testsPage.rows()));
+            until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
+            until(() -> owner.get() == panel.testsPage.results.table);
+
+            SwingUtilities.invokeAndWait(() -> panel.showLibrary("one"));
+            SwingUtilities.invokeAndWait(() -> find(panel, javax.swing.AbstractButton.class, button -> "+ New scenario".equals(button.getText())).doClick());
+            until(() -> owner.get() instanceof JTextField name && LibraryPage.UNTITLED.equals(name.getSelectedText()));
+        } finally {
+            SwingUtilities.invokeAndWait(frame[0]::dispose);
+            panel.close();
+        }
+    }
+
+    /** Marks of single cases are kept with the test and judge the rows on screen at once; several cases run again in one run. */
+    @Test
+    void findingsAreAllowedAndSeveralCasesRunAgain() throws Exception {
+        Scenario three = calling("one", "One").withRun(List.of(Scenario.Block.vary("n", "1, 2, 3", List.of(Scenario.Block.call("act", Scenario.Who.OTHER, Map.of())))));
+        new ScenarioFolder(folder).save(null, three, false);
+        var step = new dev.nquangit.corestra.flow.FlowStep("s1", "Act", true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "example.test", 443, "/", List.of(), ""),
+                List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("f", "Act", "", true, List.of(step), null, null, null);
+        MemoryProject project = new MemoryProject();
+        project.put("one", readyToRun());
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.of(new ProjectFunction("fn", "Act", "f", Map.of(), Map.of())), id -> Optional.of(flow));
+        FlowCaller caller = (sent, profile, variables) -> new FlowCaller.Called(List.of(new dev.nquangit.corestra.flow.execution.StepExecutionRecord("s1", "POST / HTTP/1.1\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n", 200, true, "", 1, 1, Map.of(),
+                dev.nquangit.corestra.flow.execution.ExecutionFailureType.NONE)), Map.of(), "");
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> ref.set(new ScenariosPanel(project, planner, new ScenarioRunner(planner, caller),
+                new ScenarioFlows(() -> List.of(flow), List::of, List::of), () -> List.of(new ScenariosPanel.Person("bob", "Bob")), () -> folder, ignored -> { }, null)));
+        ScenariosPanel panel = ref.get();
+        until(() -> panel.libraryLoaded() && panel.testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(panel.testsPage.rows()));
+        until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
+        java.util.function.Supplier<String> says = () -> panel.testsPage.rows().getFirst().pill().text();
+        until(() -> "3 to check".equals(says.get()));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.allow(panel.testsPage.results.rows(), "Bob is staff"));
+        until(() -> "OK, 3 allowed".equals(says.get()) && project.setup("one").allowed().size() == 3);
+        assertEquals(dev.nquangit.corestra.scenario.ScenarioResult.Verdict.CHECK, project.runs.get("one").rows().getFirst().verdict(), "stored as the run gave it");
+
+        SwingUtilities.invokeAndWait(() -> { panel.testsPage.results.table.setRowSelectionInterval(0, 1); panel.testsPage.results.runAgain(); });
+        until(() -> project.runs.get("one").rows().size() == 5 && !panel.testsPage.running());
+        assertEquals(List.of("Again: n = 1", "Again: n = 2"), project.runs.get("one").rows().subList(3, 5).stream().map(dev.nquangit.corestra.scenario.ScenarioResult::label).toList());
+        until(() -> "OK, 3 allowed".equals(says.get()));
+        SwingUtilities.invokeAndWait(() -> assertNotNull(find(panel.testsPage, javax.swing.JLabel.class, label -> label.getText() != null && label.getText().startsWith("Ran again · 2 of 2 cases · 2 requests · 0 broken, 0 to check, 2 allowed"))));
+
+        AtomicReference<String> opened = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> {
+            panel.setOpenManual((flows, people, notes) -> opened.set(flows.flows().getFirst().name() + " " + people + " " + notes));
+            panel.testsPage.openInManual(panel.testsPage.results.rows().get(1));
+        });
+        until(() -> opened.get() != null);
+        assertEquals("One · n = 2 [bob] []", opened.get());
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
     /** What an earlier run found is never lost to a run that was stopped, or to Corestra being closed during one. */
     @Test
     void anUnfinishedRunKeepsTheEarlierRowsAndIsStoredWhenThePanelCloses() throws Exception {
@@ -507,15 +594,27 @@ class ScenariosPanelTest {
         until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
         java.util.function.Function<String, javax.swing.AbstractButton> button = text -> find(panel.testsPage, javax.swing.AbstractButton.class, each -> each.getText() != null && each.getText().startsWith(text));
         JTextField limit = find(panel.testsPage, JTextField.class, field -> "500".equals(field.getText()));
-        until(() -> button.apply("▸ Settings") != null);
+        until(() -> button.apply("▸ As captured") != null);
         SwingUtilities.invokeAndWait(() -> {
-            assertEquals("▸ Settings · run as captured ↔ Bob · stops after 500 requests", button.apply("▸ Settings").getText());
-            button.apply("▸ Settings").doClick();
+            assertEquals("▸ As captured, other person Bob · 1 function · stops after 500 requests · Change", button.apply("▸ As captured").getText());
+            assertEquals("act = Pay", button.apply("▸ As captured").getToolTipText());
+            find(panel.testsPage, dev.nquangit.corestra.ui.component.SegmentedControl.class, each -> each.values().size() == 3).setSelected(TestsPage.View.PLAN);
+            assertNotNull(button.apply("▸ As captured"), "on every page, once there is a result");
+            button.apply("▸ As captured").doClick();
             assertNotNull(button.apply("▾ Settings"));
             assertFalse(limit.getParent().getParent().getParent().isVisible());
             button.apply("▸ More").doClick();
             assertTrue(limit.getParent().getParent().getParent().isVisible());
+            panel.testsPage.open("two");
+            panel.testsPage.open("one");
+            assertNotNull(button.apply("▾ Settings"), "opened by the user before");
+            button.apply("▾ Settings").doClick();
+            assertNotNull(button.apply("▸ As captured"));
         });
+        project.functions.clear();
+        project.put("one", project.setup("one").withFunctions(Map.of()));
+        SwingUtilities.invokeAndWait(panel::projectChanged);
+        until(() -> button.apply("▾ Settings") != null); // something is missing now
         SwingUtilities.invokeAndWait(panel::close);
     }
 

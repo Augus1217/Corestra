@@ -10,6 +10,7 @@ import burp.api.montoya.ui.hotkey.HotKeyHandler;
 import dev.nquangit.corestra.auth.AuthProfile;
 import dev.nquangit.corestra.session.SessionHeaderChoice;
 import dev.nquangit.corestra.session.SessionProfile;
+import dev.nquangit.corestra.ui.component.ChooserPopup;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.flowise.FlowWorkspaceController;
 
@@ -38,6 +39,11 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
     private final Consumer<String> log;
     private final List<Registration> registrations = new ArrayList<>();
     private GlobalHotkey totpHotkey;
+    /** How long Burp has to report the request the quick list's key was pressed on; without one the list opens for none. */
+    private static final int BURP_ANSWERS_MILLIS = 100;
+    private GlobalHotkey quickHotkey;
+    private javax.swing.Timer quickAlone;
+    private volatile QuickListAction quickList;
     private volatile CorestraHotkeys current = CorestraHotkeys.none();
 
     public CorestraHotkeyRegistrar(UserInterface userInterface, FlowSender sender,
@@ -76,6 +82,17 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
                 this::selectSession);
         register(HotKeyContext.HTTP_MESSAGE_EDITOR, "Corestra: insert session variable", hotkeys.insertVariable(),
                 this::insertVariable);
+        register(null, "Corestra: quick list", hotkeys.quickList(), event -> {
+            if (event.inputEvent() instanceof java.awt.event.KeyEvent key
+                    && !GlobalHotkey.isHotkeyPress(key.getModifiersEx(), key.getKeyChar())) return; // typed through AltGr
+            if (quickAlone != null) quickAlone.stop();
+            openQuickList(anchor(event), event);
+        });
+        try {
+            quickHotkey = GlobalHotkey.observe(hotkeys.quickList(), this::quickPressed);
+        } catch (RuntimeException exception) {
+            log.accept("Corestra: could not register hotkey " + hotkeys.quickList() + " (Quick list): " + exception.getMessage());
+        }
         // Burp's hotkey API only fires in message contexts; credentials/TOTP codes are wanted from any Burp window.
         try {
             totpHotkey = GlobalHotkey.register(hotkeys.totpCodes(), anchor -> CredentialCopyAction.choose(anchor,
@@ -101,6 +118,28 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
         } catch (RuntimeException exception) {
             log.accept("Corestra: could not register hotkey " + combo + " (" + name + "): " + exception.getMessage());
         }
+    }
+
+    /** What the quick list key opens (bootstrap). */
+    public void setQuickList(QuickListAction action) {
+        quickList = Objects.requireNonNull(action, "action");
+    }
+
+    /** The key again closes the list. Else Burp gets the press; where it has no request to report, the list opens without one. */
+    private boolean quickPressed(Component anchor) {
+        if (ChooserPopup.close()) return true;
+        ChooserPopup.holdKeys();
+        if (quickAlone != null) quickAlone.stop();
+        quickAlone = new javax.swing.Timer(BURP_ANSWERS_MILLIS, event -> openQuickList(anchor, null));
+        quickAlone.setRepeats(false);
+        quickAlone.start();
+        return false;
+    }
+
+    private void openQuickList(Component anchor, HotKeyEvent event) {
+        QuickListAction action = quickList;
+        if (action == null) Toast.show(anchor, "Corestra: still loading, press the key again in a moment");
+        else action.open(anchor, event);
     }
 
     private void chooseFlow(FlowWorkspaceController target, HotKeyEvent event) {
@@ -142,7 +181,9 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
     }
 
     private static Component anchor(HotKeyEvent event) {
-        return event.inputEvent() == null ? null : event.inputEvent().getComponent();
+        if (event.inputEvent() != null && event.inputEvent().getComponent() != null) return event.inputEvent().getComponent();
+        var focus = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager(); // a picker without an anchor would not open
+        return focus.getFocusOwner() != null ? focus.getFocusOwner() : focus.getActiveWindow();
     }
 
     @Override
@@ -158,6 +199,11 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
         if (totpHotkey != null) {
             totpHotkey.close();
             totpHotkey = null;
+        }
+        if (quickAlone != null) quickAlone.stop();
+        if (quickHotkey != null) {
+            quickHotkey.close();
+            quickHotkey = null;
         }
     }
 }

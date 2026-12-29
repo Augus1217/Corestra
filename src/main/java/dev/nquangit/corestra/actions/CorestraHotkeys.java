@@ -14,7 +14,7 @@ import java.util.Set;
  * Ctrl+Shift+key).</p>
  */
 public record CorestraHotkeys(String addToFlow, String sendToManual, String sessionHeader, String selectSession,
-                              String totpCodes, String insertVariable) {
+                              String totpCodes, String insertVariable, String quickList) {
     private static final Set<String> MODIFIERS = Set.of("Ctrl", "Alt", "Shift", "Meta", "Cmd");
 
     /** Normalizes every combo. */
@@ -25,30 +25,32 @@ public record CorestraHotkeys(String addToFlow, String sendToManual, String sess
         selectSession = normalize(selectSession);
         totpCodes = normalize(totpCodes);
         insertVariable = normalize(insertVariable);
+        quickList = normalize(quickList);
     }
 
     /** Hotkeys that disable every action. */
     public static CorestraHotkeys none() {
-        return new CorestraHotkeys("", "", "", "", "", "");
+        return new CorestraHotkeys("", "", "", "", "", "", "");
     }
 
     /**
      * Ctrl+Alt+F (Flowise), Ctrl+Alt+J (Manual Testing; Ctrl+Alt+M is often taken by other Windows apps),
      * Ctrl+Alt+H (session Header), Ctrl+Alt+S (Select session), Ctrl+Alt+O (One-time codes; Ctrl+Alt+T opens a
-     * terminal on many Linux desktops), Ctrl+Alt+V (insert Variable).
+     * terminal on many Linux desktops), Ctrl+Alt+V (insert Variable), Ctrl+Alt+Q (the Quick list; Zalo and QQ take Ctrl+Alt+A for screenshots).
      */
     public static CorestraHotkeys defaults() {
         return new CorestraHotkeys(HotkeyAction.ADD_TO_FLOW.defaultCombo(), HotkeyAction.SEND_TO_MANUAL.defaultCombo(),
                 HotkeyAction.SESSION_HEADER.defaultCombo(), HotkeyAction.SELECT_SESSION.defaultCombo(),
-                HotkeyAction.COPY_CREDENTIAL.defaultCombo(), HotkeyAction.INSERT_VARIABLE.defaultCombo());
+                HotkeyAction.COPY_CREDENTIAL.defaultCombo(), HotkeyAction.INSERT_VARIABLE.defaultCombo(),
+                HotkeyAction.QUICK_LIST.defaultCombo());
     }
 
-    /** Returns the six Burp/global actions from the active registry. */
+    /** Returns the seven Burp/global actions from the active registry. */
     public static CorestraHotkeys current() {
         return new CorestraHotkeys(Hotkeys.combo(HotkeyAction.ADD_TO_FLOW),
                 Hotkeys.combo(HotkeyAction.SEND_TO_MANUAL), Hotkeys.combo(HotkeyAction.SESSION_HEADER),
                 Hotkeys.combo(HotkeyAction.SELECT_SESSION), Hotkeys.combo(HotkeyAction.COPY_CREDENTIAL),
-                Hotkeys.combo(HotkeyAction.INSERT_VARIABLE));
+                Hotkeys.combo(HotkeyAction.INSERT_VARIABLE), Hotkeys.combo(HotkeyAction.QUICK_LIST));
     }
 
     /** Menu-label suffix showing a hotkey, or empty when it is disabled. */

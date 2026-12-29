@@ -30,6 +30,7 @@ import burp.api.montoya.ui.editor.HttpRequestEditor;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.ui.component.ConditionalCells;
 import dev.nquangit.corestra.ui.component.EmptyHint;
+import dev.nquangit.corestra.ui.component.ProportionalSplitPane;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.WrapLayout;
@@ -255,6 +256,9 @@ public final class WatchPanel extends JPanel implements AutoCloseable, UnsavedCh
         }
         syncTabs();
     }
+
+    /** The project's list "Ignored in every comparison", for the console's response diff. */
+    public void setIgnoredEverywhere(dev.nquangit.corestra.http.diff.IgnoredEverywhere list) { console.setIgnoredEverywhere(list); }
 
     private JComponent newWatchButton() {
         StyledButton button = StyledButton.primary("+ New watch");
@@ -573,8 +577,7 @@ public final class WatchPanel extends JPanel implements AutoCloseable, UnsavedCh
         testPanel.add(new JScrollPane(snapshotTable), BorderLayout.CENTER);
 
         Component editor = probeEditor.component();
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editor, testPanel);
-        split.setResizeWeight(0.6);
+        JSplitPane split = new ProportionalSplitPane(JSplitPane.HORIZONTAL_SPLIT, editor, testPanel, 0.6);
         JPanel panel = new JPanel(new BorderLayout(2, 2));
         panel.add(north, BorderLayout.NORTH);
         panel.add(split, BorderLayout.CENTER);

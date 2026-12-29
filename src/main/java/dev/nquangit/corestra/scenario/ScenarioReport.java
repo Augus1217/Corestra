@@ -12,7 +12,7 @@ public final class ScenarioReport {
     /** With the offset from UTC: a server's log is often in another time zone. */
     public static String time(long at) { return TIME.format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault())); }
 
-    /** The whole run: outcome, what makes it doubtful, every case in one table, then the evidence of all but the OK ones. */
+    /** The whole run: outcome, what makes it doubtful, every case in one table, then the evidence of all but the OK ones; allowed findings come last. */
     public static String run(String scenario, String about, ScenarioRunner.Summary summary, List<ScenarioResult> rows) {
         StringBuilder out = new StringBuilder("# ").append(line(scenario)).append("\n\n");
         if (!about.isBlank()) out.append(line(about)).append("\n\n");
@@ -22,17 +22,22 @@ public final class ScenarioReport {
         if (summary.end() == ScenarioRunner.End.FAILED) out.append(' ').append(line(summary.note()));
         out.append("\n\n");
         for (String warning : summary.warnings()) out.append("> **Warning:** ").append(line(warning)).append("\n\n");
+        long allowed = rows.stream().filter(Allowed::is).count();
+        if (allowed > 0) out.append(allowed).append(allowed == 1 ? " finding is" : " findings are").append(" allowed by the tester, and marked so below.\n\n");
         out.append("| # | Case | Result | What happened |\n|---|---|---|---|\n");
-        for (ScenarioResult row : rows) out.append("| ").append(row.number()).append(" | ").append(cell(row.label())).append(" | ").append(row.verdict().words)
+        for (ScenarioResult row : rows) out.append("| ").append(row.number()).append(" | ").append(cell(row.label())).append(" | ").append(words(row))
                 .append(" | ").append(cell(String.join("; ", row.reasons()))).append(" |\n");
-        rows.stream().filter(row -> row.verdict() != ScenarioResult.Verdict.OK).sorted(java.util.Comparator.comparing(ScenarioResult::verdict)) // broken rules first
+        rows.stream().filter(row -> row.verdict() != ScenarioResult.Verdict.OK || Allowed.is(row)).sorted(java.util.Comparator.comparing(ScenarioResult::verdict)) // broken rules first
                 .forEach(row -> out.append('\n').append(result(row)));
         return out.toString();
     }
 
+    /** "OK · allowed" for a finding the user accepts, so that it never reads as a case that found nothing. */
+    public static String words(ScenarioResult row) { return row.verdict().words + (Allowed.is(row) ? " · allowed" : ""); }
+
     /** One case with its values and every request and response of it. */
     public static String result(ScenarioResult row) {
-        StringBuilder out = new StringBuilder("## #").append(row.number()).append(' ').append(line(row.label())).append(": ").append(row.verdict().words).append("\n\n");
+        StringBuilder out = new StringBuilder("## #").append(row.number()).append(' ').append(line(row.label())).append(": ").append(words(row)).append("\n\n");
         row.reasons().forEach(reason -> out.append("- ").append(line(reason)).append('\n'));
         if (!row.values().isEmpty()) {
             out.append("\n| Value | Before | After |\n|---|---|---|\n");

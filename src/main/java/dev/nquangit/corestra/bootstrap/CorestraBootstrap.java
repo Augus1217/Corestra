@@ -194,6 +194,7 @@ public final class CorestraBootstrap {
         accessFlowEngine.addExecutionListener(failedRuns(errorLog, CorestraLog.Area.AUTH, flowLookup));
 
         ServiceRegistry registry = new ServiceRegistry(api, flowRepository, flowEngine);
+        registry.registerCloseable(JacksonBuffers::release); // first registered = last closed: the saves below still write JSON
         registry.registerCloseable(() -> CorestraLog.install(null));
         // Large documents: memory at once, the project file at most 1 s later. Registered early = closed late, so unload
         // writes what is pending after everything that might still save.
@@ -305,6 +306,7 @@ public final class CorestraBootstrap {
                 new ManualAuthApplier(raceTemplateRenderer),
                 requestAdapter);
         var answerRules = new dev.nquangit.corestra.http.answer.AnswerRules.Store(api.persistence().extensionData());
+        var ignoredEverywhere = new dev.nquangit.corestra.http.diff.IgnoredEverywhere(api.persistence().extensionData());
         SingleAccessTestRunner accessRunner = new SingleAccessTestRunner(
                 accessRequestTemplateRenderer,
                 accessStoreFactory,
@@ -351,6 +353,7 @@ public final class CorestraBootstrap {
                 raceRunner,
                 controller::updateFlow);
         accessUiController.setAnswerRules(answerRules);
+        accessUiController.setIgnoredEverywhere(ignoredEverywhere); // before the Results panel is built
         accessUiController.setRequestPreparer(raceRequestPreparer); // Send to Repeater as …: render only, no TOTP wait
         accessUiController.setThrottle(hostThrottle::status, () -> settingsRepo.load().throttle());
         accessUiController.setFlowAdder(controller::addFlows); // Auth Provider templates add their flows to Flowise
@@ -468,6 +471,7 @@ public final class CorestraBootstrap {
                 settingsRepo, accessRepository, sessionProfileRepository, () -> {
                     accessUiController.ensureAnonymousProfiles(); // an imported provider may come without its own
                     sessionManager.enableAnonymousProfiles();
+                    ignoredEverywhere.changed(); // every comparison reads its own list and this one again
                     accessTestingPanel.refreshUi();
                     authenticationPanel.refreshUi();
                     sessionHandlerPanel.refreshProfiles();
@@ -539,18 +543,27 @@ public final class CorestraBootstrap {
                             ? java.nio.file.Path.of(System.getProperty("user.home"), "Corestra", "scenarios") : java.nio.file.Path.of(folder);
                 },
                 folder -> api.persistence().preferences().setString(scenarioFolderPref, folder.toString()), api);
+        scenarioRunner.setIgnoredEverywhere(ignoredEverywhere::rules);
         scenarios.set(scenariosPanel);
         scenariosPanel.setAnswerRules(answerRules);
         flowisePanel.setAnswerRules(answerRules);
         manualPanel.setAnswerRules(answerRules);
+        manualPanel.setIgnoredEverywhere(ignoredEverywhere);
         projectPanel.addProjectPage(dev.nquangit.corestra.ui.retry.AnswerRulesPage.NAME, "What the answers of a server mean: accepted or refused. Used by Scenarios, Access Testing, Shadow replay and the run status of a flow",
                 new dev.nquangit.corestra.ui.retry.AnswerRulesPage(answerRules), true);
+        projectPanel.addProjectPage(dev.nquangit.corestra.ui.manual.IgnoredEverywherePage.NAME, dev.nquangit.corestra.ui.manual.IgnoredEverywherePage.DESCRIPTION,
+                new dev.nquangit.corestra.ui.manual.IgnoredEverywherePage(ignoredEverywhere), true);
         registry.registerCloseable(scenariosPanel);
         rootPanel.installScenarios(scenariosPanel, api);
         java.util.function.Consumer<FlowDefinition> testFlow = flow -> scenariosPanel.testFlow(flow, () -> rootPanel.showTab("Scenarios"));
         flowisePanel.setTestAction(testFlow, scenariosPanel::testsOfFlow);
         manualPanel.setTestAction(testFlow, scenariosPanel::testsOfFlow);
         scenariosPanel.setOpenFlowise(() -> rootPanel.showTab("Flowise"));
+        scenariosPanel.setOpenManual((flows, people, notes) -> {
+            manualPanel.assertIdle();
+            rootPanel.showTab("Manual Testing");
+            manualPanel.openCase(flows, people, notes);
+        });
 
         // Watch: before/after state probes around Repeater requests, configured in its own tab.
         WatchRepository watchRepository = new WatchRepository(api.persistence());
@@ -568,6 +581,7 @@ public final class CorestraBootstrap {
         WatchPanel watchPanel = new WatchPanel(watchRepository, api,
                 definition -> watchProbeContexts.test(watchEngine, definition), watchEngine);
         registry.registerCloseable(watchPanel);
+        watchPanel.setIgnoredEverywhere(ignoredEverywhere);
         watchPanel.setAccounts(() -> dev.nquangit.corestra.auth.AuthProfile.anonymousLast(accessRepository.authProfiles()).stream()
                 .map(profile -> new WatchPanel.Account(profile.id(), profile.name(), accessUiController.archived(profile))).toList());
         // Manual Testing is built earlier; its transport late-binds the Watch hook (off until the user enables it).
@@ -608,10 +622,10 @@ public final class CorestraBootstrap {
         dev.nquangit.corestra.ui.palette.PaletteCommands.install(commandPalette, rootPanel, controller, manualController,
                 manualPanel, sessionManager, accessUiController, projectPanel);
         commandPalette.register(() -> List.of(new dev.nquangit.corestra.ui.palette.CommandRegistry.Command(
-                dev.nquangit.corestra.ui.palette.CommandRegistry.ACTIONS, "Test a template as other actors…",
+                dev.nquangit.corestra.ui.palette.CommandRegistry.RUN, "Test a template as other actors…",
                 accessUiController.templates().isEmpty() ? "No Access templates yet" : "Access Testing", null,
                 accessUiController.templates().stream().map(template -> new dev.nquangit.corestra.ui.palette.CommandRegistry.Command(
-                        dev.nquangit.corestra.ui.palette.CommandRegistry.ACTIONS, template.name(), "Access template",
+                        dev.nquangit.corestra.ui.palette.CommandRegistry.RUN, template.name(), "Access template",
                         () -> actorTests.testTemplate(template.id(), rootPanel))).toList())));
         rootPanel.installCommandPalette(commandPalette);
         dev.nquangit.corestra.ui.onboarding.Onboarding.install(rootPanel, commandPalette, controller, accessUiController,
@@ -733,10 +747,11 @@ public final class CorestraBootstrap {
                 accessUiController::activeAuthProfiles, accessUiController::authProvider, controller::flows,
                 authenticationPanel::authStateChanged));
         java.util.function.Supplier<String> callKey = () -> dev.nquangit.corestra.integration.calls.CallHeaders.projectKey(api.persistence().extensionData());
-        contextMenu.setFunctionCalls(new dev.nquangit.corestra.ui.scenario.CallDialog(scenarioProject::functions, callKey, () -> {
+        var callDialog = new dev.nquangit.corestra.ui.scenario.CallDialog(scenarioProject::functions, callKey, () -> {
             dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel);
             rootPanel.viewRail().show("Functions");
-        }));
+        });
+        contextMenu.setFunctionCalls(callDialog);
         api.userInterface().registerContextMenuItemsProvider(contextMenu);
 
         // Session-handling integration: run opted-in prerequisite flows before Burp's request.
@@ -794,6 +809,11 @@ public final class CorestraBootstrap {
         var functionCalls = new dev.nquangit.corestra.integration.FunctionCallHandlers(trafficOrigin, callKey, scenarioProject::functions,
                 scenarioRunner::tryFunction, sessionHttpHandler::personOf, java.time.Duration.ofSeconds(60));
         registry.registerCloseable(functionCalls);
+        hotkeys.setQuickList(new dev.nquangit.corestra.actions.QuickListAction(flowSender, sessionManager::profilesAnonymousLast,
+                sessionManager::authProfilesInUse, sessionManager::requestTemplateValues,
+                profile -> sessionManager.boundTarget(profile.id()).orElse(profile).linkedAuthProfileId(),
+                sessionHttpHandler::personOf, sessionHttpHandler::whyNotFilled, callDialog,
+                dev.nquangit.corestra.actions.CredentialCopyAction::toClipboard, System::currentTimeMillis));
         api.http().registerHttpHandler(functionCalls.before());
         api.http().registerHttpHandler(sessionHttpHandler);
 
@@ -881,6 +901,7 @@ public final class CorestraBootstrap {
                     }
                 });
         registry.registerCloseable(shadowPanel);
+        shadowPanel.setIgnoredEverywhere(ignoredEverywhere);
         rootPanel.installShadow(shadowPanel, api);
 
         registry.registerCloseable(prompts);

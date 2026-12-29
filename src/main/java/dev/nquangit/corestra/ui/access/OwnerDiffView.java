@@ -8,11 +8,13 @@ import dev.nquangit.corestra.access.result.AccessTestResult;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.http.diff.DiffIgnoreRules;
 import dev.nquangit.corestra.http.diff.ResponseDiff;
-import dev.nquangit.corestra.ui.component.EmptyHint;
+import dev.nquangit.corestra.ui.component.RowActions;
+import dev.nquangit.corestra.ui.component.UndoSlot;
+import dev.nquangit.corestra.ui.component.WrapLayout;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
+import dev.nquangit.corestra.ui.component.ResponseDiffTable;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.Toast;
-import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.manual.ManualIgnoreRulesDialog;
 
 import javax.swing.BorderFactory;
@@ -20,16 +22,9 @@ import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.JTable;
 import javax.swing.SwingWorker;
-import javax.swing.table.AbstractTableModel;
-import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.BorderLayout;
-import dev.nquangit.corestra.ui.component.UiPalette;
-import java.awt.Component;
 import java.awt.FlowLayout;
-import java.awt.font.TextAttribute;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -37,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 /**
@@ -56,8 +52,9 @@ final class OwnerDiffView extends JPanel {
     private final Runnable onSummaries;
     private final Map<String, Compared> compared = new ConcurrentHashMap<>();
     private final Set<String> requested = ConcurrentHashMap.newKeySet();
-    private List<DiffIgnoreRules.Rule> userRules;
-    private volatile DiffIgnoreRules rules;
+    /** Results compared with older rules: shown until the new comparison is there. */
+    private final Set<String> stale = ConcurrentHashMap.newKeySet();
+    private volatile DiffIgnoreRules rules = DiffIgnoreRules.builtIn();
     private int generation;
     private String shown = "";
 
@@ -65,51 +62,82 @@ final class OwnerDiffView extends JPanel {
     private final JButton compare = StyledButton.neutral("Compare with owner");
     private final JButton ignore = StyledButton.neutral("Ignore rules…");
     private final JButton learn = StyledButton.neutral("Learn noisy fields");
-    private final LineModel model = new LineModel();
+    private final JButton leftOut = StyledButton.neutral("");
+    private final UndoSlot undo = new UndoSlot();
+    private boolean onlyIgnored;
+    private final ResponseDiffTable table = new ResponseDiffTable("Owner", "This result");
 
     OwnerDiffView(AccessUiController controller, MontoyaApi api, Runnable onSummaries) {
         super(new BorderLayout(0, 4));
         this.controller = controller;
         this.api = api;
         this.onSummaries = onSummaries;
-        userRules = api == null ? List.of() : DiffIgnoreRules.load(api.persistence().extensionData(),
-                OwnerDiff.STORAGE_KEY, "Access owner diff ignore rules");
-        rules = new DiffIgnoreRules(userRules);
         compare.setToolTipText("Compare this result's response with its owner row's latest response");
         ignore.setToolTipText("Fields and headers the owner diff does not count (project)");
         learn.setToolTipText("Send the owner's request " + LEARN_SENDS + " more times and ignore fields that change between them");
         compare.addActionListener(event -> { requested.add(shown); refresh(); });
         ignore.addActionListener(event -> editRules());
         learn.addActionListener(event -> learnNoise());
-        JTable table = EmptyHint.table(model, "No differences.");
-        table.setDefaultRenderer(Object.class, new LineRenderer());
-        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        leftOut.setName("ownerDiffLeftOut");
+        leftOut.setToolTipText("Show only what the ignore rules leave out, or everything again");
+        leftOut.addActionListener(event -> { onlyIgnored = !onlyIgnored; show(shown); });
+        BooleanSupplier noField = () -> table.selectedRule() == null;
+        RowActions.on(table.table())
+                .item("Ignore here", () -> ManualIgnoreRulesDialog.add(this, undo, table.selectedRule(), "Vs owner", this::ownRules, this::applyRules))
+                .hiddenWhen(noField)
+                .item("Ignore everywhere", () -> ManualIgnoreRulesDialog.add(this, undo, table.selectedRule(), "every comparison",
+                        controller.ignoredEverywhere()::rules, controller.ignoredEverywhere()::save))
+                .hiddenWhen(noField)
+                .item("Edit ignore rules…", this::editRules)
+                .undo(undo)
+                .install();
+        JPanel bar = new JPanel(new WrapLayout(FlowLayout.LEFT, 6, 2));
         bar.add(compare);
         bar.add(ignore);
         bar.add(learn);
+        bar.add(leftOut);
         JPanel top = new JPanel(new BorderLayout());
-        top.add(summary, BorderLayout.CENTER);
-        top.add(bar, BorderLayout.EAST);
+        top.add(summary, BorderLayout.NORTH); // above the buttons: it is long, and they would cut it
+        top.add(bar, BorderLayout.CENTER);
         top.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
         add(top, BorderLayout.NORTH);
-        add(new JScrollPane(table), BorderLayout.CENTER);
+        add(table, BorderLayout.CENTER);
         show("");
+        controller.ignoredEverywhere().onChange(this::rulesChanged);
+        rulesChanged();
     }
 
-    /** The rules comparisons use now (built-ins + the project's). */
+    /** Reads both lists again and compares again, off the EDT; also after a project import. */
+    private void rulesChanged() {
+        List<DiffIgnoreRules.Rule> own = api == null ? rules.userRules()
+                : DiffIgnoreRules.load(api.persistence().extensionData(), OwnerDiff.STORAGE_KEY, "Access owner diff ignore rules");
+        useRules(own);
+    }
+
+    private void useRules(List<DiffIgnoreRules.Rule> own) {
+        DiffIgnoreRules next = new DiffIgnoreRules(own, controller.ignoredEverywhere().rules());
+        if (next.userRules().equals(rules.userRules()) && next.everywhereRules().equals(rules.everywhereRules())) return;
+        rules = next;
+        stale.addAll(compared.keySet());
+        refresh();
+    }
+
+    private List<DiffIgnoreRules.Rule> ownRules() { return rules.userRules(); }
+
+    /** The rules comparisons use now (built-ins, the project's own and those ignored everywhere). */
     DiffIgnoreRules rules() { return rules; }
 
     /** Column text for a result: the summary once compared, else "". */
     String summaryOf(String resultId) {
         Compared c = compared.get(resultId);
-        return c == null ? "" : OwnerDiff.summary(c.diff());
+        return c == null ? "" : OwnerDiff.shown(c.diff());
     }
 
     /** Recomputes, off the EDT, the comparisons that are due (automatic or asked for) and missing or stale. */
     void refresh() {
         int run = ++generation;
         DiffIgnoreRules current = rules;
-        Set<String> asked = new HashSet<>(requested);
+        Set<String> asked = new HashSet<>(requested), old = new HashSet<>(stale);
         new SwingWorker<Map<String, Compared>, Void>() {
             @Override
             protected Map<String, Compared> doInBackground() {
@@ -130,7 +158,7 @@ final class OwnerDiffView extends JPanel {
                     Optional<AccessEvidence> ownerEvidence = owner.flatMap(o -> controller.latestResponseEvidence(o.id()));
                     if (ownerEvidence.isEmpty()) continue;
                     Compared known = compared.get(resultId);
-                    if (known != null && known.ownerResultId().equals(ownerEvidence.get().resultId())) continue;
+                    if (known != null && !old.contains(resultId) && known.ownerResultId().equals(ownerEvidence.get().resultId())) continue;
                     out.put(resultId, new Compared(owner.get().name(), ownerEvidence.get().resultId(),
                             OwnerDiff.diff(ownerEvidence.get().responseRaw(), evidence.responseRaw(), current)));
                 }
@@ -141,7 +169,10 @@ final class OwnerDiffView extends JPanel {
             protected void done() {
                 if (run != generation || current != rules) return;
                 try {
-                    compared.putAll(get());
+                    Map<String, Compared> done = get();
+                    if (!old.isEmpty()) compared.keySet().removeAll(old); // one that could not be compared again has no owner answer any more
+                    compared.putAll(done);
+                    stale.removeAll(old);
                 } catch (Exception failed) {
                     CorestraLog.warn(CorestraLog.Area.ACCESS, "Owner diff", "Comparison failed", CorestraLog.describe(failed));
                 }
@@ -168,14 +199,18 @@ final class OwnerDiffView extends JPanel {
         learn.setEnabled(owner.isPresent());
         if (c != null) {
             ResponseDiff.Result d = c.diff();
+            ResponseDiff.LeftOut ignored = d.leftOut(true);
+            if (ignored.total() == 0) onlyIgnored = false;
             summary.setText("Owner: " + c.ownerName() + " (latest run) · status " + d.refStatus() + " → " + d.otherStatus()
-                    + " · length " + d.refSize() + " → " + d.otherSize() + " · " + OwnerDiff.summary(d)
-                    + (d.ignoredCount() > 0 ? " · " + d.ignoredCount() + " ignored" : "")
+                    + " · length " + d.refSize() + " → " + d.otherSize() + " · " + OwnerDiff.summary(d) + (OwnerDiff.differences(d) == 0 && ignored.total() > 0 ? " only after the ignore rules" : "")
                     + (d.truncated() ? " · first " + ResponseDiff.MAX_FIELDS + " fields" : ""));
-            model.set(lines(d));
+            leftOut.setText(onlyIgnored ? "Show all differences" : ignored.toString());
+            leftOut.setVisible(ignored.total() > 0);
+            table.show(d, onlyIgnored);
             return;
         }
-        model.set(List.of());
+        leftOut.setVisible(false);
+        table.show(null);
         if (shown.isBlank()) summary.setText("Select a result.");
         else if (row == null) summary.setText("The row of this result was deleted.");
         else if (owner.isEmpty()) summary.setText(row.expected() == dev.nquangit.corestra.access.matrix.ExpectedResult.ALLOW
@@ -192,41 +227,17 @@ final class OwnerDiffView extends JPanel {
         return result == null ? null : controller.testCases().stream().filter(r -> r.id().equals(result.testCaseId())).findFirst().orElse(null);
     }
 
-    /** Table lines: status, body (non-JSON), then changed JSON leaves and headers; unchanged ones are left out. */
-    static List<Line> lines(ResponseDiff.Result d) {
-        List<Line> out = new ArrayList<>();
-        if (d.refStatus() != d.otherStatus()) out.add(new Line("Status", "", String.valueOf(d.refStatus()), String.valueOf(d.otherStatus()), "changed", false));
-        if (!d.json() && !d.bodiesIdentical()) out.add(new Line("Body", "sha256 " + d.refHash() + " → " + d.otherHash(),
-                d.refSize() + " bytes", d.otherSize() + " bytes", "changed", false));
-        for (ResponseDiff.Field f : d.fields()) {
-            if (f.change() != ResponseDiff.Change.SAME) out.add(new Line("JSON", f.path(), f.ref(), f.other(), change(f.change()), f.ignored()));
-        }
-        for (ResponseDiff.HeaderRow h : d.headers()) {
-            if (h.change() != ResponseDiff.Change.SAME) out.add(new Line("Header", h.name(), h.ref(), h.other(), change(h.change()), h.ignored()));
-        }
-        return out;
-    }
-
-    private static String change(ResponseDiff.Change change) {
-        return switch (change) {
-            case ADDED -> "only here";
-            case REMOVED -> "only owner";
-            case CHANGED -> "changed";
-            case SAME -> "same";
-        };
-    }
-
     private void editRules() {
-        ManualIgnoreRulesDialog.show(this, rules.rules(), new int[0], "Access · Owner diff ignore rules (project)",
-                "Ignored fields stay listed (struck through); they stop counting in the summary column.").ifPresent(this::applyRules);
+        ManualIgnoreRulesDialog.show(this, rules, new int[0], "Vs owner", "Vs owner · Ignore rules",
+                "Ignored fields stay listed (struck through); they stop counting in the summary column.").ifPresent(lists -> {
+            applyRules(lists.own());
+            controller.ignoredEverywhere().save(lists.everywhere());
+        });
     }
 
     private void applyRules(List<DiffIgnoreRules.Rule> edited) {
         if (api != null) DiffIgnoreRules.save(api.persistence().extensionData(), OwnerDiff.STORAGE_KEY, edited);
-        userRules = List.copyOf(edited);
-        rules = new DiffIgnoreRules(userRules);
-        compared.clear();
-        refresh();
+        useRules(edited);
     }
 
     private void learnNoise() {
@@ -261,7 +272,7 @@ final class OwnerDiffView extends JPanel {
                         CorestraLog.info(CorestraLog.Area.ACCESS, "Owner diff", "Learn noisy fields: nothing changed for " + owner.name(), null);
                         return;
                     }
-                    List<DiffIgnoreRules.Rule> merged = new ArrayList<>(userRules);
+                    List<DiffIgnoreRules.Rule> merged = new ArrayList<>(rules.userRules());
                     merged.addAll(learned.rules());
                     applyRules(merged);
                     String names = learned.rules().stream().map(DiffIgnoreRules.Rule::pattern).collect(Collectors.joining(", "));
@@ -275,45 +286,5 @@ final class OwnerDiffView extends JPanel {
                 }
             }
         }.execute();
-    }
-
-    /** One table line; {@code ignored} lines are struck through. */
-    record Line(String where, String name, String owner, String shown, String change, boolean ignored) { }
-
-    private static final class LineModel extends AbstractTableModel {
-        private static final String[] COLUMNS = {"Where", "Field", "Owner", "This result", "Change"};
-        private List<Line> lines = List.of();
-
-        void set(List<Line> lines) {
-            if (lines.equals(this.lines)) return; // a refresh keeps the scroll position
-            this.lines = lines;
-            fireTableDataChanged();
-        }
-        boolean ignored(int row) { return lines.get(row).ignored(); }
-        @Override public int getRowCount() { return lines.size(); }
-        @Override public int getColumnCount() { return COLUMNS.length; }
-        @Override public String getColumnName(int column) { return COLUMNS[column]; }
-        @Override public Object getValueAt(int row, int column) {
-            Line line = lines.get(row);
-            return switch (column) {
-                case 0 -> line.where();
-                case 1 -> line.name();
-                case 2 -> line.owner();
-                case 3 -> line.shown();
-                default -> line.ignored() ? line.change() + " (ignored)" : line.change();
-            };
-        }
-    }
-
-    private final class LineRenderer extends DefaultTableCellRenderer {
-        @Override
-        public Component getTableCellRendererComponent(JTable table, Object value, boolean selected, boolean focus, int row, int column) {
-            super.getTableCellRendererComponent(table, value == null ? "—" : value, selected, focus, row, column);
-            boolean grey = model.ignored(table.convertRowIndexToModel(row));
-            setFont(grey ? table.getFont().deriveFont(Map.of(TextAttribute.STRIKETHROUGH, TextAttribute.STRIKETHROUGH_ON)) : table.getFont());
-            if (!selected) setForeground(grey ? UiPalette.muted() : table.getForeground());
-            setToolTipText(Tooltips.text(value == null ? null : value.toString()));
-            return this;
-        }
     }
 }

@@ -1,0 +1,30 @@
+corestra: scenario
+version: 1
+id: basic.guess-a-code
+name: Guess a code
+about: Send one wrong code (an OTP, a coupon, a password) again and again. Every try must be refused, and after a few of them the server must block, with 429, 423 or a message you name. The tries count for the account they are sent as, which may stay blocked for a while.
+functions:
+  - name: guess
+    params: [code]
+    about: The flow that sends the code. If it answers a wrong one with 200 or 401, first say under Project > Answer rules that this means refused.
+inputs:
+  - name: code
+    value: '000000'
+    about: A wrong code that looks like a right one
+  - name: tries
+    value: '10'
+    about: How often it is sent; more than the refused tries you allow
+  - name: allowed
+    value: '5'
+    about: Refused tries after which the server must block
+  - name: message
+    about: A part of the answer that means blocked, if that is not 429 or 423
+run:
+  - repeat: '{{tries}}'
+    do:
+      - call: guess
+        with:
+          code: '{{code}}'
+        allow: '0'
+        blocked-after: '{{allowed}}'
+        blocked-text: '{{message}}'

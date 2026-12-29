@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.ui.shadow;
 
 import dev.nquangit.corestra.diagnostics.CorestraLog;
+import dev.nquangit.corestra.http.diff.IgnoredEverywhere;
 import dev.nquangit.corestra.manual.ManualIgnoreRules;
 import dev.nquangit.corestra.shadow.ShadowConfig;
 import dev.nquangit.corestra.ui.component.ActorAvatar;
@@ -65,7 +66,7 @@ public final class ShadowSettingsForm extends JPanel {
     private final JSpinner queue = new JSpinner(new SpinnerNumberModel(200, 1, ShadowConfig.MAX_QUEUE, 50));
     private final JSpinner concurrency = new JSpinner(new SpinnerNumberModel(2, 1, ShadowConfig.MAX_CONCURRENCY, 1));
     private final JSpinner hostDelay = new JSpinner(new SpinnerNumberModel(250, 0, ShadowConfig.MAX_HOST_DELAY_MILLIS, 50));
-    private List<ManualIgnoreRules.Rule> ignoreRules = List.of();
+    private IgnoredEverywhere everywhere = new IgnoredEverywhere(null);
     private List<String> actorOrder = List.of();
     private ShadowConfig shown;
     private final InlineMessage errorMessage = new InlineMessage(UiPalette.Tone.BAD, "", null, null);
@@ -77,7 +78,7 @@ public final class ShadowSettingsForm extends JPanel {
         this.save = save;
         this.actors = actors;
         scope.addChangeListener(value -> hosts.setEnabled(value == ShadowConfig.Scope.HOSTS));
-        toolChips.addChangeListener(values -> saveImmediate(null, selectedTools(), null));
+        toolChips.addChangeListener(values -> saveImmediate(null, selectedTools(), null, null));
         methodChips.addChangeListener(this::methodsChanged);
         actorBoxes.setLayout(new BoxLayout(actorBoxes, BoxLayout.Y_AXIS));
 
@@ -98,14 +99,11 @@ public final class ShadowSettingsForm extends JPanel {
         row = add(form, row, "Skip extensions", skipExtensions, null);
         row = add(form, row, "Skip content types", skipTypes, "Response Content-Type prefixes.");
         JButton editIgnore = StyledButton.neutral("Edit ignore rules…");
-        editIgnore.addActionListener(e -> ManualIgnoreRulesDialog.show(this, new ShadowConfig(false, List.of(), null, null,
-                        null, null, null, null, ignoreRules, 0, 0, 0, 0).comparison().rules(), new int[0],
-                "Shadow · Ignore rules (project)", "Ignored fields do not count when a replay is compared with the original.")
-                .ifPresent(rules -> { ignoreRules = rules; ignoreSummary.setText(ignoreText()); }));
+        editIgnore.addActionListener(e -> editIgnoreRules());
         JPanel ignoreRow = flow(List.of(ignoreSummary, editIgnore));
         row = header(form, row, "Compare and throttle", null);
         row = add(form, row, "Compare", ignoreRow, "Same as original = same status and equal body after these rules "
-                + "(Manual Testing Compare format).");
+                + "(Manual Testing Compare format); =* = only because of them.");
         row = add(form, row, "Dedupe", flow(List.of(new JLabel("Same request once per"), dedupe, new JLabel("s"))), null);
         row = add(form, row, "Queue", flow(List.of(queue, new JLabel("waiting at most ·"), concurrency, new JLabel("at once ·"), hostDelay,
                 new JLabel("ms between sends to a host"))), "A full queue drops new requests and counts them.");
@@ -160,7 +158,6 @@ public final class ShadowSettingsForm extends JPanel {
         hosts.setValues(shown.hosts());
         skipExtensions.setValues(shown.skipExtensions());
         skipTypes.setValues(shown.skipContentTypes());
-        ignoreRules = shown.ignoreRules();
         ignoreSummary.setText(ignoreText());
         UnsavedChanges.show(dedupe, shown.dedupeSeconds());
         UnsavedChanges.show(queue, shown.queueSize());
@@ -179,7 +176,7 @@ public final class ShadowSettingsForm extends JPanel {
         List<String> methods = selectedMethods();
         return new ShadowConfig(load.get().enabled(), chosen, tools, scope.getSelected() == ShadowConfig.Scope.HOSTS
                 ? ShadowConfig.Scope.HOSTS : ShadowConfig.Scope.BURP, hosts.getValues(), methods,
-                skipExtensions.getValues(), skipTypes.getValues(), ignoreRules, (Integer) dedupe.getValue(),
+                skipExtensions.getValues(), skipTypes.getValues(), shown.ignoreRules(), (Integer) dedupe.getValue(),
                 (Integer) queue.getValue(), (Integer) concurrency.getValue(), (Integer) hostDelay.getValue());
     }
 
@@ -193,7 +190,7 @@ public final class ShadowSettingsForm extends JPanel {
     }
 
     private void refreshSaveState() {
-        if (!dirty()) saveBar.saved("Saved · actors, traffic and methods save as you switch them");
+        if (!dirty()) saveBar.saved("Saved · actors, traffic, methods and ignore rules save as you change them");
         else if (errorMessage.isVisible()) saveBar.invalid("Not saved: fix the error above");
         else saveBar.edited("Not saved: replays still use the saved settings");
     }
@@ -249,7 +246,7 @@ public final class ShadowSettingsForm extends JPanel {
             }
         }
         methodsBefore = methodChips.getValues();
-        saveImmediate(null, null, selectedMethods());
+        saveImmediate(null, null, selectedMethods(), null);
     }
 
     /** One actor: avatar, name, role, status, order controls and switch. */
@@ -295,7 +292,7 @@ public final class ShadowSettingsForm extends JPanel {
         updateActorCount();
         showError("");
         renderActors(); // an Anonymous row comes and goes with its switch
-        saveImmediate(selectedActors(), null, null);
+        saveImmediate(selectedActors(), null, null, null);
     }
 
     private void moveActor(String id, int delta) {
@@ -304,7 +301,7 @@ public final class ShadowSettingsForm extends JPanel {
         if (from < 0 || to < 0 || to >= actorOrder.size()) return;
         Collections.swap(actorOrder, from, to);
         renderActors();
-        saveImmediate(selectedActors(), null, null);
+        saveImmediate(selectedActors(), null, null, null);
     }
 
     private void renderActors() {
@@ -351,12 +348,13 @@ public final class ShadowSettingsForm extends JPanel {
         return ShadowConfig.ALL_METHODS.stream().filter(methodChips.getValues()::contains).toList();
     }
 
-    private void saveImmediate(List<String> actorValues, List<String> toolValues, List<String> methodValues) {
+    private void saveImmediate(List<String> actorValues, List<String> toolValues, List<String> methodValues,
+                               List<ManualIgnoreRules.Rule> ignoreValues) {
         ShadowConfig current = load.get();
         ShadowConfig next = new ShadowConfig(current.enabled(), actorValues == null ? current.actors() : actorValues,
                 toolValues == null ? current.tools() : toolValues, current.scope(), current.hosts(),
                 methodValues == null ? current.methods() : methodValues, current.skipExtensions(), current.skipContentTypes(),
-                current.ignoreRules(), current.dedupeSeconds(), current.queueSize(), current.concurrency(), current.hostDelayMillis());
+                ignoreValues == null ? current.ignoreRules() : ignoreValues, current.dedupeSeconds(), current.queueSize(), current.concurrency(), current.hostDelayMillis());
         save.accept(next);
         shown = next;
     }
@@ -379,7 +377,25 @@ public final class ShadowSettingsForm extends JPanel {
     }
 
     private String ignoreText() {
-        return ignoreRules.size() + " project rule" + (ignoreRules.size() == 1 ? "" : "s") + " + built-ins (timestamps, ids, CSRF)";
+        int own = load.get().ignoreRules().size();
+        return own + " only here + " + everywhere.rules().size() + " everywhere + built-ins (timestamps, ids, CSRF)";
+    }
+
+    /** The project's list "Ignored in every comparison". */
+    void setIgnoredEverywhere(IgnoredEverywhere list) {
+        everywhere = list;
+        list.onChange(() -> ignoreSummary.setText(ignoreText()));
+        ignoreSummary.setText(ignoreText());
+    }
+
+    /** Saved at once: a rule moved between the two lists is never in neither. */
+    private void editIgnoreRules() {
+        ManualIgnoreRulesDialog.show(this, load.get().comparison(everywhere.rules()), new int[0], "Shadow", "Shadow · Ignore rules",
+                "Ignored fields do not count when a replay is compared with the original.").ifPresent(lists -> {
+            saveImmediate(null, null, null, lists.own());
+            everywhere.save(lists.everywhere());
+            ignoreSummary.setText(ignoreText());
+        });
     }
 
     private static String toolLabel(String tool) {

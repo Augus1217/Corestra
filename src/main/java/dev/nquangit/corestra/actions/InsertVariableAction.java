@@ -188,31 +188,34 @@ public final class InsertVariableAction {
                 range == null ? caret : range.endIndexExclusive());
     }
 
-    /** Writes {@code placeholder} over the captured selection, or at the captured caret. */
+    /** Writes {@code placeholder} over the captured selection, or at the captured caret, and says so. */
     public static void insert(Target target, String placeholder, Component anchor) {
+        String problem = write(target, placeholder);
+        Toast.show(anchor, "Corestra: " + (problem != null ? problem : "inserted " + placeholder));
+    }
+
+    /** Writes {@code written} over the captured selection, or at the captured caret; returns why it could not, or null. */
+    static String write(Target target, String written) {
         if (target.editor() != null && target.editor().selectionContext() == MessageEditorHttpRequestResponse.SelectionContext.RESPONSE) {
-            Toast.show(anchor, "Corestra: put the caret in the request, not the response");
-            return;
+            return "put the caret in the request, not the response";
         }
         if (target.text() != null) {
             JTextComponent text = target.text();
             int length = text.getDocument().getLength();
             int start = Math.max(0, Math.min(target.start(), length));
             text.select(start, Math.max(start, Math.min(target.end(), length)));
-            text.replaceSelection(placeholder); // same path as typing, so Burp keeps its message in sync
+            text.replaceSelection(written); // same path as typing, so Burp keeps its message in sync
             text.requestFocusInWindow();
-            Toast.show(anchor, "Corestra: inserted " + placeholder);
-            return;
+            return null;
         }
         HttpRequest request = target.editor().requestResponse().request();
-        byte[] updated = splice(request.toByteArray().getBytes(), target.start(), target.end(), placeholder);
+        byte[] updated = splice(request.toByteArray().getBytes(), target.start(), target.end(), written);
         try {
             target.editor().setRequest(HttpRequest.httpRequest(request.httpService(), ByteArray.byteArray(updated)));
         } catch (RuntimeException readOnly) {
-            Toast.show(anchor, "Corestra: this editor is read-only");
-            return;
+            return "this editor is read-only";
         }
-        Toast.show(anchor, "Corestra: inserted " + placeholder);
+        return null;
     }
 
     /** Shows the picker at {@code anchor}. */

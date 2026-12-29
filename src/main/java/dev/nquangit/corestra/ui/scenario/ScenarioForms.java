@@ -47,6 +47,7 @@ final class ScenarioForms {
     interface Actions {
         void scenario(Scenario next, String field, boolean typing);
         void block(List<Integer> path, Scenario.Block next, String field, boolean typing);
+        void nameCall(List<Integer> path, String name);
         void rule(int index, Scenario.Rule next, String field, boolean typing);
         void renameFunction(String oldName, String newName, Scenario.Fn replacement);
         void removeFunction(String name);
@@ -59,6 +60,7 @@ final class ScenarioForms {
     private final Actions actions;
     private final Component parent;
     private final List<Pending> pending = new ArrayList<>();
+    private JTextField scenarioName;
 
     /** @param parent where dialogs open */
     ScenarioForms(Component parent, Supplier<Scenario> scenario, Actions actions) {
@@ -90,6 +92,8 @@ final class ScenarioForms {
         private final Timer timer;
         private final Runnable save;
         private boolean typed;
+        /** Whether a pause in typing saves too. */
+        private boolean pauses = true;
 
         Pending(Runnable save) {
             this.save = save;
@@ -97,7 +101,7 @@ final class ScenarioForms {
             timer.setRepeats(false);
         }
 
-        void typed() { typed = true; timer.restart(); }
+        void typed() { typed = true; if (pauses) timer.restart(); }
         void drop() { typed = false; timer.stop(); }
         void commit() {
             boolean changed = typed;
@@ -124,6 +128,13 @@ final class ScenarioForms {
         return next;
     }
 
+    /** The caret in the name of a new scenario, all of it selected: typing replaces "Untitled scenario". */
+    void startWithName() {
+        if (scenarioName == null) return;
+        scenarioName.requestFocusInWindow();
+        scenarioName.selectAll();
+    }
+
     /** What the scenario is and what it needs from a project. */
     JComponent intro() {
         Scenario current = scenario.get();
@@ -140,6 +151,7 @@ final class ScenarioForms {
             name[0].putClientProperty("JComponent.outline", blank ? "error" : null);
             if (!blank) actions.scenario(scenario.get().withIdentity(current.id(), value.strip()), "name", true);
         }, "Scenario name");
+        scenarioName = name[0];
         form.add("Name", name[0]);
         form.add("", nameless);
         JTextArea about = area(current.about(), value -> actions.scenario(scenario.get().withAbout(value), "about", true));
@@ -253,7 +265,7 @@ final class ScenarioForms {
                 values.getDocument().addDocumentListener(new Documents(counted));
                 counted.run();
                 form.add("", count);
-                WrappedText help = new WrappedText("One case per value. Separate with commas or new lines. null, true, [] and {} go into a JSON body as that type; in quotes they are a text. 1000..1400 step 25 is a range, long(5000) a text of that length, rounding(min, rate, unit) amounts just past a rounding edge. Use {{" + block.vary() + "}} in the steps inside.", 300);
+                WrappedText help = new WrappedText("One case per value. Separate with commas or new lines. null, true, [] and {} go into a JSON body as that type; in quotes they are a text. 1000..1400 step 25 is a range, long(5000) a text of that length, rounding(min, rate, unit) amounts just past a rounding edge, {{price}} * 2 + 1 a calculation (a space on both sides of + - * /). Use {{" + block.vary() + "}} in the steps inside.", 300);
                 help.setForeground(UiPalette.muted());
                 form.add("", help);
             }
@@ -287,7 +299,7 @@ final class ScenarioForms {
             Scenario.Fn fn = scenario.get().function(next);
             Map<String, String> args = new LinkedHashMap<>();
             if (fn != null) fn.params().forEach(param -> args.put(param, block(path).with().getOrDefault(param, "")));
-            replace(path, Scenario.Block.call(next, block(path).as(), args).withAllow(block(path).allow()).withEndRefused(block(path).endRefused()), "call.function", false);
+            replace(path, Scenario.Block.call(next, block(path).as(), args).withAllow(block(path).allow()).withEndRefused(block(path).endRefused()).withName(block(path).name()).withBlocked(block(path).blockedAfter(), block(path).blockedText()), "call.function", false);
         }));
         SegmentedControl<Scenario.Who> who = who(block.as());
         who.addChangeListener(value -> replace(path, block(path).withAs(value), "call.person", false));
@@ -300,6 +312,54 @@ final class ScenarioForms {
             form.add(param, value);
             sumHint(form, value);
         }
+        blocked(form, block, path);
+        nameField(form, block, path);
+    }
+
+    /** After how many refused tries of one case the server must block; offered where a case makes several tries one after another. */
+    private void blocked(Form form, Scenario.Block block, List<Integer> path) {
+        List<Scenario.Block> around = new ArrayList<>();
+        for (int depth = 1; depth < path.size(); depth++) around.add(block(path.subList(0, depth)));
+        boolean tries = around.stream().anyMatch(each -> each.kind() == Scenario.Block.Kind.REPEAT) && around.stream().noneMatch(each -> each.together() || each.kind() == Scenario.Block.Kind.ORDERS);
+        boolean set = block.blockedAfter() != null || block.blockedText() != null;
+        if (!tries && !set) return;
+        SwitchBox must = new SwitchBox("Must be blocked after refused tries", set);
+        must.setToolTipText(Tooltips.text("For guessing a code, a coupon or a password. OK = the server blocked in time (429, 423, or the text below); never blocked = Check, because a server may block without saying so."));
+        must.addActionListener(event -> replace(path, block(path).withBlocked(must.isSelected() ? "5" : null, null), "call.blocked", false));
+        form.add("", must);
+        if (!set) return;
+        List<String> names = ScenarioScope.names(scenario.get(), path);
+        form.add("Refused tries", commit(expression(Objects.requireNonNullElse(block.blockedAfter(), ""), names), next -> replace(path, block(path).withBlocked(next, block(path).blockedText()), "call.blocked.after", true)));
+        form.add("Or it contains", commit(expression(Objects.requireNonNullElse(block.blockedText(), ""), names), next -> replace(path, block(path).withBlocked(block(path).blockedAfter(), next), "call.blocked.text", true)));
+        WrappedText help = new WrappedText("Blocked = the answer is 429 or 423, or it contains this text (optional). An accepted try is judged by “Accepted” above. For a limit on requests that are accepted until then, such as sending an SMS, use “At most…” there.", 300);
+        help.setForeground(UiPalette.muted());
+        form.add("", help);
+    }
+
+    /** The name is saved on Enter or when the field is left: every place that reads the call follows it, which half a name must not do. */
+    private void nameField(Form form, Scenario.Block block, List<Integer> path) {
+        WrappedText means = new WrappedText("", 300);
+        JTextField name = new JTextField(Objects.requireNonNullElse(block.name(), ""));
+        name.setToolTipText(Tooltips.text("Optional. Tells two calls of one function apart: each keeps its own results, and the results of a test show the name."));
+        Consumer<String> say = typed -> {
+            String problem = typed.isBlank() ? "" : dev.nquangit.corestra.scenario.ScenarioPlanner.nameProblem(scenario.get(), block(path), typed.strip());
+            means.setText(!problem.isEmpty() ? problem + ", so it is not saved" : !typed.strip().equals(Objects.requireNonNullElse(block(path).name(), "")) ? "Press Enter to use this name"
+                    : dev.nquangit.corestra.scenario.ScenarioPlanner.nameMeans(scenario.get(), block(path)));
+            means.setForeground(problem.isEmpty() ? UiPalette.muted() : UiPalette.Tone.WARN.foreground());
+            means.setVisible(!means.getText().isEmpty());
+        };
+        Pending entry = pending(name, typed -> {
+            String problem = typed.isBlank() ? "" : dev.nquangit.corestra.scenario.ScenarioPlanner.nameProblem(scenario.get(), block(path), typed.strip());
+            if (problem.isEmpty()) actions.nameCall(path, typed.strip());
+            else dev.nquangit.corestra.ui.component.Toast.warn(name, problem + ", so it was not saved"); // the card may be gone by now
+            say.accept(typed);
+        });
+        entry.pauses = false;
+        name.addActionListener(event -> entry.commit());
+        name.getDocument().addDocumentListener(new Documents(() -> say.accept(name.getText())));
+        form.add("Name", name);
+        form.add("", means);
+        say.accept(name.getText());
     }
 
     private enum Allowed { ANY, NONE, SOME }
@@ -324,13 +384,13 @@ final class ScenarioForms {
         form.add("At most", commit(expression(block.allow(), ScenarioScope.names(scenario.get(), path)), next -> replace(path, block(path).withAllow(next.strip()), "call.allow.times", true)));
     }
 
-    /** Says under the field that {@code {{amount}} + 1} is not calculated. */
+    /** Says under the field why {@code {{amount}}*2} is not calculated. */
     private static void sumHint(Form form, JComboBox<String> value) {
         WrappedText hint = new WrappedText("", 300);
         hint.setForeground(UiPalette.Tone.WARN.foreground());
         Runnable show = () -> {
             String now = value.getEditor().getEditorComponent() instanceof JTextField field ? field.getText() : String.valueOf(value.getSelectedItem());
-            String says = dev.nquangit.corestra.scenario.ScenarioPlanner.sum(now);
+            String says = dev.nquangit.corestra.scenario.ScenarioPlanner.calculation(now);
             hint.setText(says);
             hint.setVisible(!says.isEmpty());
         };
@@ -396,10 +456,7 @@ final class ScenarioForms {
             Scenario.Fn function = scenario.get().function(term.call());
             if (function != null) params.addAll(function.params());
         }
-        List<String> ruleNames = new ArrayList<>();
-        scenario.get().inputs().forEach(input -> ruleNames.add("{{" + input.name() + "}}"));
-        scenario.get().functions().forEach(function -> function.returns().forEach(result ->
-                ruleNames.add("{{" + function.name() + "." + result + "}}")));
+        List<String> ruleNames = ScenarioScope.names(scenario.get(), List.of(scenario.get().run().size())); // a check comes after every step
         for (String param : params) {
             JComboBox<String> argument = expression(rule.with().getOrDefault(param, ""), ruleNames);
             commit(argument, value -> {

@@ -18,6 +18,7 @@ public enum ProjectSection {
             dev.nquangit.corestra.access.evaluate.OwnerDiff.STORAGE_KEY,
             dev.nquangit.corestra.access.retest.RetestBaselineStore.STORAGE_KEY,
             dev.nquangit.corestra.http.answer.AnswerRules.STORAGE_KEY,
+            dev.nquangit.corestra.http.diff.IgnoredEverywhere.STORAGE_KEY,
             dev.nquangit.corestra.manual.ManualIgnoreRules.STORAGE_KEY,
             dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY);
 

@@ -7,9 +7,13 @@ Hướng dẫn ngắn về các thành phần giao diện dùng chung ở mọi 
 **Ctrl+Alt+K** (đổi được trong Project > Hotkeys) hoặc nút kính lúp trên cùng thanh icon bên phải mở ô tìm kiếm ở giữa
 phía trên tab Corestra. Gõ vài chữ để:
 
-- chuyển tới một tab, flow, Auth/Session profile hay trang cài đặt;
-- chạy nhanh: Run flow, Run Auth Now, Validate Access project, Toggle details, Open Watch / Open Global Retry / Open Log;
-- **Getting started** và các lệnh **Help: …** (mở trang wiki tương ứng trong trình duyệt).
+- **Go to**: chuyển tới một tab, flow, Auth/Session profile hay trang cài đặt;
+- **Open view**: mở một view của thanh icon (Watch, Global Retry, Log, If/Then…), Getting started, Toggle details, Validate Access project (chỉ đọc);
+- **Run (sends requests)**: Run flow, Test a template as other actors… Mọi dòng trong nhóm này đều dẫn tới việc gửi request;
+- **Log in**: Run Auth Now của từng profile;
+- **Help**: các lệnh **Help: …** (mở trang wiki tương ứng trong trình duyệt).
+
+Các nhóm luôn theo đúng thứ tự đó: gõ một cái tên rồi Enter là **mở** nó, không bao giờ gửi request. Muốn chạy thì gõ thêm "run".
 
 ## Getting started
 
@@ -18,6 +22,22 @@ re-login tự động cho một actor; ma trận access control. Mỗi bước t
 nhảy tới đúng chỗ làm bước đó. Lần đầu mở tab Corestra trên project trống, view này tự mở.
 
 Enter / → để mở, Esc để đóng. Phím tắt chỉ có hiệu lực khi tab Corestra đang hiện.
+
+## Dải tab của flow, Watch và Global Retry
+
+Dải tab là **một** điểm dừng của phím Tab (viền xanh trên tab đang mở). Khi dải đang có focus:
+
+| Phím | Việc |
+|---|---|
+| ← / → | Mở tab trước / sau |
+| Home / End | Tab đầu / cuối |
+| F2 | Đổi tên tại chỗ (Enter lưu, Esc bỏ) |
+| Delete | Xoá (có hỏi, như trong menu) |
+| Alt+← / Alt+→ | Dời tab. Flow trong group chỉ dời trong group; flow ngoài group nhảy qua cả group |
+| Shift+F10 | Menu của tab |
+
+**Danh sách mọi flow**: nút **▾** ở cuối bên phải dải tab, hoặc **Ctrl+Alt+P** (đổi được trong Project > Hotkeys), có ở cả Flowise và
+Manual Testing. Flow được xếp dưới tên group (cả group đang thu gọn); gõ một phần tên flow hoặc tên group để lọc, Enter để mở.
 
 ## Thanh icon bên phải (view rail)
 
@@ -188,5 +208,6 @@ account đó lỗi, các account khác vẫn có kết quả.
 lại, **Poll** 5 s / 30 s / 1 min. So sánh **vs baseline**, **vs previous** hoặc **pick 2** điểm trên
 timeline (Ctrl+click điểm thứ hai). Bảng Observed keys hiện Baseline / Now / Δ / Expect / Result;
 khung diff (JSON/Raw) liệt kê mọi path đổi, **Watch this JSON path** biến một dòng diff thành
-observation. Probe dùng lại header của request sống gần nhất mà Watch thấy. Kết quả từ Manual
+observation. Chuột phải một dòng → **Ignore everywhere** bỏ field đó khỏi mọi chỗ so sánh của project; nút
+`1 field ignored (1 everywhere)` hiện lại các field bị bỏ qua, **Raw** luôn hiện đủ. Probe dùng lại header của request sống gần nhất mà Watch thấy. Kết quả từ Manual
 Testing hiện ở đây với nguồn `Manual · <actor>`.

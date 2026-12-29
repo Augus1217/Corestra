@@ -22,13 +22,16 @@ public final class FlowGroups {
 
     /** "Group → Flow" for a flow in an installed group, else the flow name. */
     public static String displayName(FlowDefinition flow) {
-        List<FlowGroup> groups;
+        return displayName(flow, current());
+    }
+
+    /** The installed Flowise groups; none when they cannot be read. */
+    public static List<FlowGroup> current() {
         try {
-            groups = installed.get();
+            return installed.get();
         } catch (RuntimeException e) {
-            return flow.name();
+            return List.of();
         }
-        return displayName(flow, groups);
     }
 
     /** "Group → Flow" when the flow is in one of {@code groups} (e.g. Manual Testing groups), else the flow name. */

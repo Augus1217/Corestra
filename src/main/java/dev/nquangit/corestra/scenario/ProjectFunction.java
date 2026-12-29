@@ -1,23 +1,68 @@
 package dev.nquangit.corestra.scenario;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import dev.nquangit.corestra.flow.FlowDefinition;
+import dev.nquangit.corestra.flow.FlowStep;
+
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * A Flowise flow used like a function: defined once per project, reused by every scenario.
+ * A flow, or some steps of it that follow each other, used like a function: defined once per project, reused by every scenario.
  *
  * @param params  parameter name → where its value goes in the flow
  * @param returns result name → where it is read
  * @param decides id of the step whose answer says whether a call was accepted; blank = the last step that changes something
+ * @param from    id of the first step it runs, and {@code to} of the last one; both blank = the whole flow. Read a flow through {@link #of}
  */
 public record ProjectFunction(String id, String name, String flowId, Map<String, Slot> params, Map<String, Slot> returns,
-                              @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY) String decides) {
+                              @JsonInclude(JsonInclude.Include.NON_EMPTY) String decides,
+                              @JsonInclude(JsonInclude.Include.NON_EMPTY) String from, @JsonInclude(JsonInclude.Include.NON_EMPTY) String to) {
     public ProjectFunction(String id, String name, String flowId, Map<String, Slot> params, Map<String, Slot> returns) { this(id, name, flowId, params, returns, ""); }
-    public ProjectFunction withDecides(String stepId) { return new ProjectFunction(id, name, flowId, params, returns, stepId); }
+    public ProjectFunction(String id, String name, String flowId, Map<String, Slot> params, Map<String, Slot> returns, String decides) { this(id, name, flowId, params, returns, decides, "", ""); }
+    public ProjectFunction withDecides(String stepId) { return new ProjectFunction(id, name, flowId, params, returns, stepId, from, to); }
+    public ProjectFunction withSteps(String first, String last) { return new ProjectFunction(id, name, flowId, params, returns, decides, first, last); }
     public ProjectFunction {
+        from = from == null ? "" : from; to = to == null ? "" : to;
         decides = decides == null ? "" : decides;
         params = params == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(params));
         returns = returns == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(returns));
+    }
+
+    public boolean whole() { return from.isEmpty() && to.isEmpty(); }
+
+    /** The flow as this function runs it: every step outside its part is off. When the part no longer fits the flow all are, so that never the whole flow runs instead. */
+    public FlowDefinition of(FlowDefinition flow) {
+        if (whole()) return flow;
+        int first = first(flow), last = last(flow);
+        List<FlowStep> steps = new java.util.ArrayList<>();
+        for (FlowStep step : flow.steps()) { int at = steps.size(); steps.add(first >= 0 && at >= first && at <= last ? step : step.withEnabled(false)); }
+        return new FlowDefinition(flow.id(), flow.name(), flow.description(), flow.enabled(), steps, flow.rules(), flow.aggregation(), flow.triggerConfig());
+    }
+
+    /** Why its part cannot be run any more and what to do, or blank. */
+    public String partProblem(FlowDefinition flow) {
+        if (whole()) return "";
+        int first = first(flow), last = last(flow);
+        String why = first < 0 ? "the first of its steps was deleted from the flow" : last < 0 ? "the last of its steps was deleted from the flow"
+                : first > last ? "its first step, " + flow.steps().get(first).name() + ", now comes after its last one, " + flow.steps().get(last).name() : "";
+        if (!why.isEmpty()) return why + ". Choose its steps again in the function";
+        return flow.steps().subList(first, last + 1).stream().noneMatch(FlowStep::enabled) ? "none of its steps is on. Turn one on in the flow, or choose its steps again in the function" : "";
+    }
+
+    /** " · steps 3–5" to write behind the name of the flow, or blank for the whole flow. */
+    public String part(FlowDefinition flow) {
+        if (whole()) return "";
+        int first = first(flow), last = last(flow);
+        return first < 0 || last < first ? " · its steps have to be chosen again" : first == last ? " · step " + (first + 1) : " · steps " + (first + 1) + "–" + (last + 1);
+    }
+
+    private int first(FlowDefinition flow) { return from.isEmpty() ? 0 : at(flow, from); }
+    private int last(FlowDefinition flow) { return to.isEmpty() ? flow.steps().size() - 1 : at(flow, to); }
+    static int at(FlowDefinition flow, String stepId) {
+        for (int i = 0; i < flow.steps().size(); i++) if (flow.steps().get(i).id().equals(stepId)) return i;
+        return -1;
     }
 
     /**
