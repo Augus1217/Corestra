@@ -9,6 +9,7 @@ import dev.nquangit.corestra.session.SessionToolSources;
 import dev.nquangit.corestra.ui.component.ConditionalCells;
 import dev.nquangit.corestra.ui.component.FormDialogs;
 import dev.nquangit.corestra.ui.component.MenuGroup;
+import dev.nquangit.corestra.ui.component.ProportionalSplitPane;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.UndoSlot;
 
@@ -124,12 +125,18 @@ final class SessionScopeEditorPanel extends JPanel {
         left.add(new JScrollPane(ruleList), BorderLayout.CENTER);
         JPanel right = new JPanel(new BorderLayout(0, 4));
         right.add(heading, BorderLayout.NORTH);
-        right.add(EmptyHint.wrap(table,"No conditions. Right-click to add one."), BorderLayout.CENTER);
+        JPanel conditions = new JPanel(new BorderLayout()) {
+            /** The header and four rows: a lower window scrolls the page instead of squeezing out the conditions. */
+            @Override public Dimension getPreferredSize() {
+                return new Dimension(super.getPreferredSize().width, table.getTableHeader().getPreferredSize().height + 4 * table.getRowHeight() + 2);
+            }
+        };
+        conditions.add(EmptyHint.wrap(table,"No conditions. Right-click to add one."), BorderLayout.CENTER);
+        right.add(conditions, BorderLayout.CENTER);
+        ruleList.setVisibleRowCount(4);
         example.setToolTipText(Tooltips.text(REGEX_TIP));
         right.add(example, BorderLayout.SOUTH);
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, right);
-        split.setResizeWeight(0.2);
-        split.setDividerLocation(190);
+        JSplitPane split = new ProportionalSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, right, 0.2);
         left.setMinimumSize(new Dimension(140, 80));
         right.setMinimumSize(new Dimension(260, 80));
         add(split, BorderLayout.CENTER);
@@ -138,7 +145,13 @@ final class SessionScopeEditorPanel extends JPanel {
         summary.setWrapStyleWord(true);
         summary.setOpaque(false);
         summary.setFont(UIManager.getFont("Label.font"));
-        JScrollPane summaryScroll = new JScrollPane(summary);
+        JScrollPane summaryScroll = new JScrollPane(summary) {
+            /** At most five lines: many scope rules must not take the room of the table that sets them. */
+            @Override public Dimension getPreferredSize() {
+                Dimension size = super.getPreferredSize();
+                return new Dimension(size.width, Math.min(size.height, 5 * summary.getFontMetrics(summary.getFont()).getHeight()));
+            }
+        };
         summaryScroll.setBorder(BorderFactory.createEmptyBorder());
         summaryScroll.setToolTipText("What the scope above means. Check it before you save.");
         JPanel preview = new JPanel(new BorderLayout(0, 2));

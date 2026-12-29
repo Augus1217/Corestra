@@ -9,6 +9,7 @@ import burp.api.montoya.ui.editor.HttpRequestEditor;
 import burp.api.montoya.ui.editor.HttpResponseEditor;
 import dev.nquangit.corestra.integration.SessionDecisions;
 import dev.nquangit.corestra.ui.component.EmptyHint;
+import dev.nquangit.corestra.ui.component.ProportionalSplitPane;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.UiPalette;
 import dev.nquangit.corestra.ui.component.WrappedText;
@@ -85,8 +86,7 @@ public final class SessionDecisionsPanel extends JPanel implements AutoCloseable
         bottom.addTab("Why", new JScrollPane(details));
         if (requestEditor != null) bottom.addTab("Request", requestEditor.uiComponent());
         if (responseEditor != null) bottom.addTab("Response", responseEditor.uiComponent());
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, new JScrollPane(table), bottom);
-        split.setResizeWeight(0.5);
+        JSplitPane split = new ProportionalSplitPane(JSplitPane.VERTICAL_SPLIT, new JScrollPane(table), bottom, 0.5).secondAtLeast(220);
         split.setBorder(BorderFactory.createEmptyBorder());
         add(split, BorderLayout.CENTER);
 

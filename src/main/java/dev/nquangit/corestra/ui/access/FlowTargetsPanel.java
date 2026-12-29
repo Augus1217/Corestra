@@ -17,6 +17,7 @@ import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.flow.FlowStep;
 import dev.nquangit.corestra.ui.component.FormDialogs;
 import dev.nquangit.corestra.ui.component.BulkDelete;
+import dev.nquangit.corestra.ui.component.ProportionalSplitPane;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.Section;
 import dev.nquangit.corestra.ui.component.StatusPill;
@@ -133,13 +134,12 @@ final class FlowTargetsPanel extends JPanel implements AccessTabPanel {
     private JSplitPane content() {
         JComponent previewPanel = Section.of("Executed steps", "* marks the target step; snapshots do not follow later"
                 + " edits of the source flow.", new JScrollPane(preview));
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT,
+        JSplitPane split = new ProportionalSplitPane(JSplitPane.VERTICAL_SPLIT,
                 AccessTables.filteredRows(table, EmptyHint.wrap(table, "No flow targets. A flow target snapshots a Flowise flow for Matrix rows.",
                         EmptyHint.action("+ Add flow target", this::showAddDialog),
                         EmptyHint.action("Create Matrix rows from flow…", this::showCreateRowsFromFlowDialog))),
-                previewPanel);
+                previewPanel, 0.6);
         split.setBorder(BorderFactory.createEmptyBorder());
-        split.setResizeWeight(0.6);
         return split;
     }
 

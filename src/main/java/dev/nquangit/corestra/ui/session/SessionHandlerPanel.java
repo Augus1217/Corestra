@@ -675,7 +675,6 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
         panel.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
         updateScopeRuleChoices();
         panel.add(north, BorderLayout.NORTH);
-        scopeEditor.setPreferredSize(new Dimension(0, 270)); // a low window scrolls instead of squeezing out the conditions
         panel.add(scopeEditor, BorderLayout.CENTER);
         return scrolling(panel);
     }
