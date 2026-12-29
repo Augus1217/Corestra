@@ -26,6 +26,18 @@ class RetestTest {
     }
 
     @Test
+    void ignoredFieldsAreNamedButNeverMoveARow() throws Exception {
+        RetestEntry plain = entry("a", Verdict.SUSPICIOUS, 200, "same as owner");
+        RetestEntry ignored = new RetestEntry("a", "Row a", "r", Verdict.SUSPICIOUS, 200, "same as owner", "", "1 field ignored (1 everywhere)");
+        assertTrue(RetestComparison.compare(List.of(plain), List.of(ignored)).isEmpty());
+        assertTrue(RetestComparison.outcomeMarkdown(plain, ignored, "today").contains("same as owner* · 1 field ignored (1 everywhere)"));
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        assertTrue(!mapper.writeValueAsString(plain).contains("leftOut"), "older jars read what they wrote");
+        assertEquals(ignored, mapper.readValue(mapper.writeValueAsString(ignored), RetestEntry.class));
+        assertEquals("", mapper.readValue("{\"testCaseId\":\"a\",\"rowName\":\"a\",\"resultId\":\"r\",\"verdict\":\"OK\",\"status\":200,\"ownerSummary\":\"\"}", RetestEntry.class).leftOut());
+    }
+
+    @Test
     void listsOnlyRowsWhoseVerdictStatusClassOrOwnerDiffChanged() {
         List<RetestEntry> before = List.of(
                 entry("fixed", Verdict.SUSPICIOUS, 200, "same as owner"),

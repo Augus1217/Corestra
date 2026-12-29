@@ -46,7 +46,7 @@ public final class OwnerDiff {
     public static int differences(ResponseDiff.Result diff) {
         long fields = diff.json()
                 ? diff.fields().stream().filter(f -> !f.ignored() && f.change() != ResponseDiff.Change.SAME).count()
-                : diff.bodiesIdentical() ? 0 : 1;
+                : diff.bodiesIdentical() || diff.bodyBy() != null ? 0 : 1;
         long headers = diff.headers().stream().filter(h -> !h.ignored() && h.change() != ResponseDiff.Change.SAME).count();
         return (int) (fields + headers + (diff.refStatus() == diff.otherStatus() ? 0 : 1));
     }
@@ -55,6 +55,17 @@ public final class OwnerDiff {
     public static String summary(ResponseDiff.Result diff) {
         int n = differences(diff);
         return n == 0 ? "same as owner" : "differs in " + n + (n == 1 ? " field" : " fields");
+    }
+
+    /** The summary as shown: {@code *} = the same only because {@code leftOut} ("3 fields ignored (2 everywhere)", or "") does not count. */
+    public static String shown(String summary, String leftOut) {
+        return leftOut.isEmpty() ? summary : summary + (summary.startsWith("same") ? "*" : "") + " · " + leftOut;
+    }
+
+    /** {@link #summary} with what the ignore rules left out. */
+    public static String shown(ResponseDiff.Result diff) {
+        String shown = shown(summary(diff), diff.leftOut(true).toString());
+        return diff.truncated() && !diff.bodiesIdentical() && !shown.contains(" in the first ") ? shown + " in the first " + ResponseDiff.MAX_FIELDS + " fields" : shown;
     }
 
     /** Ignore rules learned from repeated identical requests; {@code statusVaries} when even the status changed. */
@@ -71,13 +82,13 @@ public final class OwnerDiff {
             ResponseDiff.Result diff = diff(samples.getFirst(), samples.get(i), current);
             statusVaries |= diff.refStatus() != diff.otherStatus();
             diff.fields().stream().filter(f -> !f.ignored() && f.change() != ResponseDiff.Change.SAME)
-                    .forEach(f -> paths.add(f.path().replaceAll("\\[(?:\\d+|[^'\\]][^\\]]*=[^\\]]*)]", "[*]")));
+                    .forEach(f -> paths.add(f.path()));
             diff.headers().stream().filter(h -> !h.ignored() && h.change() != ResponseDiff.Change.SAME)
                     .forEach(h -> headers.add(h.name()));
         }
-        List<DiffIgnoreRules.Rule> rules = new ArrayList<>();
+        Set<DiffIgnoreRules.Rule> rules = new LinkedHashSet<>();
         for (String path : paths) {
-            try { rules.add(new DiffIgnoreRules.Rule(DiffIgnoreRules.Where.JSON_PATH, path, false).validated()); }
+            try { rules.add(DiffIgnoreRules.forPath(path)); }
             catch (IllegalArgumentException notAPath) { /* odd keys such as $['a b'][*] that JSONPath refuses: left to the user */ }
         }
         if (!headers.isEmpty()) rules.add(new DiffIgnoreRules.Rule(DiffIgnoreRules.Where.HEADER, String.join(", ", headers), false));

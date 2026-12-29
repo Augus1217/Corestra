@@ -1227,6 +1227,10 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     private final dev.nquangit.corestra.ui.retry.AnswerQuestion answerQuestion = new dev.nquangit.corestra.ui.retry.AnswerQuestion();
     private volatile dev.nquangit.corestra.http.answer.AnswerRules.Store answerRules;
 
+    /** Fields ignored in every comparison, for Compare. */
+    public void setIgnoredEverywhere(dev.nquangit.corestra.http.diff.IgnoredEverywhere list) { compareView.setIgnoredEverywhere(list); }
+
+
     /** Adds "Test this flow" to each flow tab's context menu. */
     public void setTestAction(java.util.function.Consumer<FlowDefinition> action, java.util.function.Function<String, List<String>> tests) { flowTabs.setTestAction(action, tests); }
 

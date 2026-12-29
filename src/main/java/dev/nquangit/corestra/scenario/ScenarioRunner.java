@@ -8,6 +8,7 @@ import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.http.answer.Answer;
 import dev.nquangit.corestra.http.csrf.ActorCsrf;
+import dev.nquangit.corestra.http.diff.DiffIgnoreRules;
 import dev.nquangit.corestra.http.inject.RequestMutationResult;
 import dev.nquangit.corestra.http.json.JsonPathSelector;
 import dev.nquangit.corestra.http.transform.JsonCast;
@@ -50,6 +51,9 @@ public final class ScenarioRunner {
     /** @param names name of a session by its id, for the report */
     public ScenarioRunner(ScenarioPlanner planner, FlowCaller caller, Answers answers, java.util.function.UnaryOperator<String> names) { this.planner = planner; this.caller = caller; this.answers = answers; this.names = names; }
     private final java.util.function.UnaryOperator<String> names;
+    private volatile java.util.function.Supplier<List<DiffIgnoreRules.Rule>> ignoredEverywhere = List::of;
+    /** Fields ignored in every comparison: they are left out, and named, where the other person's answer is compared with mine. */
+    public void setIgnoredEverywhere(java.util.function.Supplier<List<DiffIgnoreRules.Rule>> rules) { ignoredEverywhere = Objects.requireNonNull(rules); }
     private static final String NOT_CHECKED = "Not checked: ";
     public enum End { DONE, STOPPED, REQUEST_LIMIT, FAILED }
     /** @param warnings what makes the results as a whole doubtful, e.g. every call was refused; one plain sentence each */
@@ -71,7 +75,7 @@ public final class ScenarioRunner {
     public Summary run(Scenario scenario, ScenarioSetup setup, String only, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
         Objects.requireNonNull(results); Objects.requireNonNull(progress);
         ScenarioRunner once = new ScenarioRunner(planner.frozen(), caller, answers, names);
-        once.settleMillis = settleMillis; once.lateMillis = lateMillis;
+        once.settleMillis = settleMillis; once.lateMillis = lateMillis; once.ignoredEverywhere = ignoredEverywhere;
         ScenarioSetup filled = setup == null ? ScenarioSetup.empty() : setup;
         Summary done = once.runFrozen(scenario, filled, only, results, progress);
         List<String> left = ScenarioPlanner.leftOut(scenario, filled);
@@ -86,6 +90,7 @@ public final class ScenarioRunner {
         Scenario scenario = ScenarioPlanner.used(whole, setup);
         String only = wanting != null && wanting.startsWith(AT_END) ? wanting.substring(AT_END.length()) : wanting;
         RunState run = new RunState(scenario, setup, results, progress, names);
+        run.ignore = new DiffIgnoreRules(List.of(), ignoredEverywhere.get());
         for (Scenario.Block block : ScenarioPlanner.flatten(scenario.run())) if (block.function() != null) {
             FlowStep decider = planner.decider(block.function(), setup);
             if (decider != null) run.deciders.put(decider.id(), decider.name());
@@ -1472,6 +1477,7 @@ public final class ScenarioRunner {
     }
     static final class RunState {
         final Scenario scenario; final ScenarioSetup setup; final Consumer<ScenarioResult> results; final Consumer<Progress> progress; final Memory memory = new Memory(); int cases; int requests; int runtimeFailures, blind, failedNormal; Map<Integer, BigDecimal> normal = Map.of(); Map<String, NormalStep> normalSteps = Map.of(); Readings after; CaseState current;
+        DiffIgnoreRules ignore = DiffIgnoreRules.builtIn();
         final List<String> warnings = new ArrayList<>(); final Map<String, Integer> refusals = new TreeMap<>(); int accepted; boolean steady;
         /** Why a person could not be signed in again. */
         final Map<Scenario.Who, String> renewalFailed = new EnumMap<>(Scenario.Who.class);

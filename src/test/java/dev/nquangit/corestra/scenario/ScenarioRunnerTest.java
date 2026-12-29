@@ -5,6 +5,7 @@ import dev.nquangit.corestra.flow.execution.ExecutionFailureType;
 import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
+import dev.nquangit.corestra.http.diff.DiffIgnoreRules;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStream;
@@ -114,12 +115,16 @@ class ScenarioRunnerTest {
 
     @Test void theOtherPersonsAnswerIsComparedWithMine() {
         String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n", mine = head + "{\"id\":1,\"total\":5,\"by\":\"alice\"}";
-        assertEquals("the answer is the same as mine in the normal run", CaseJudge.comparedWithMine(mine, mine));
-        assertEquals("the answer has the same fields as mine in the normal run; other values in total", CaseJudge.comparedWithMine(mine, mine.replace("5", "9")));
-        assertTrue(CaseJudge.comparedWithMine(mine, head + "{\"error\":\"no\"}").contains("only error: this may be a refusal"));
-        assertEquals("the answer differs from mine in the normal run: without total", CaseJudge.comparedWithMine(mine, head + "{\"id\":1,\"by\":\"alice\"}"));
-        assertTrue(CaseJudge.comparedWithMine("HTTP/1.1 200 OK\r\n\r\n<p>a</p>", "HTTP/1.1 200 OK\r\n\r\n<p>other</p>").contains("12 bytes, mine 8"));
-        assertEquals("compare the response", CaseJudge.comparedWithMine(null, mine));
+        assertEquals("the answer is the same as mine in the normal run", CaseJudge.comparedWithMine(mine, mine, DiffIgnoreRules.builtIn()));
+        assertEquals("the answer has the same fields as mine in the normal run; other values in total", CaseJudge.comparedWithMine(mine, mine.replace("5", "9"), DiffIgnoreRules.builtIn()));
+        assertTrue(CaseJudge.comparedWithMine(mine, head + "{\"error\":\"no\"}", DiffIgnoreRules.builtIn()).contains("only error: this may be a refusal"));
+        assertEquals("the answer differs from mine in the normal run: without total", CaseJudge.comparedWithMine(mine, head + "{\"id\":1,\"by\":\"alice\"}", DiffIgnoreRules.builtIn()));
+        assertTrue(CaseJudge.comparedWithMine("HTTP/1.1 200 OK\r\n\r\n<p>a</p>", "HTTP/1.1 200 OK\r\n\r\n<p>other</p>", DiffIgnoreRules.builtIn()).contains("12 bytes, mine 8"));
+        assertEquals("compare the response", CaseJudge.comparedWithMine(null, mine, DiffIgnoreRules.builtIn()));
+        DiffIgnoreRules everywhere = new DiffIgnoreRules(List.of(), List.of(DiffIgnoreRules.forPath("$.total"), DiffIgnoreRules.forPath("$.by")));
+        assertEquals("the answer has the same fields as mine in the normal run; 1 field ignored (1 everywhere): total", CaseJudge.comparedWithMine(mine, mine.replace("5", "9"), everywhere));
+        assertEquals("the answer has none of the fields I got in the normal run except ignored ones, only error: this may be a refusal sent as a success; 1 field ignored (1 everywhere): total",
+                CaseJudge.comparedWithMine(mine, head + "{\"by\":\"alice\",\"error\":\"no\"}", everywhere));
     }
 
     @Test void refusingEverythingIsSaidSoInsteadOfAPlainOk() {

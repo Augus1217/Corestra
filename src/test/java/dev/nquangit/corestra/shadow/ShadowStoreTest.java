@@ -35,6 +35,44 @@ class ShadowStoreTest {
     }
 
     @Test
+    void anIgnoredFieldBehindTheListedOnesStillMarksTheAnswer() {
+        String many = "{\"a\":[" + "1,".repeat(2_100) + "1],\"updatedAt\":";
+        byte[] mine = ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + many + "1}").getBytes(StandardCharsets.UTF_8);
+        byte[] theirs = ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + many + "2}").getBytes(StandardCharsets.UTF_8);
+        assertEquals(new ShadowStore.Compared(ShadowStore.Marker.SAME, "fields after the first 2000 not listed"), ShadowStore.compared(mine, theirs, ManualIgnoreRules.builtIn()));
+        assertEquals("", ShadowStore.compared(mine, mine, ManualIgnoreRules.builtIn()).ignored());
+    }
+
+    @Test
+    void sameOnlyAfterIgnoreRulesIsMarkedAndComparedAgainWhenTheyChange() {
+        ShadowStore store = new ShadowStore();
+        byte[] original = response(200, "{\"id\":1,\"t\":1}"), answer = response(200, "{\"id\":1,\"t\":2}");
+        ManualIgnoreRules none = ManualIgnoreRules.builtIn(), t = new ManualIgnoreRules(List.of(), List.of(new ManualIgnoreRules.Rule(ManualIgnoreRules.Where.JSON_PATH, "$.t", false)));
+        ShadowStore.Row small = store.add(1, get("/a"), original, List.of("a", "b"), List.of("Alice", "Bob"));
+        store.update(small.id(), new ShadowStore.Result("a", "Alice", ShadowStore.compare(original, answer, none), ShadowStore.Message.of(new byte[1], answer), null));
+        byte[] big = response(200, "{\"t\":1,\"x\":\"" + "x".repeat(ShadowStore.BODY_CAP) + "\"}");
+        ShadowStore.Row cut = store.add(1, get("/b"), big, List.of("a"), List.of("Alice"));
+        store.update(cut.id(), new ShadowStore.Result("a", "Alice", ShadowStore.Marker.SAME, ShadowStore.Message.of(new byte[1], big), null));
+        long bytes = store.bytes();
+        assertEquals("≈", store.row(small.id()).results().get("a").symbol());
+
+        store.compareAgain(t, () -> true);
+        assertEquals("≈", store.row(small.id()).results().get("a").symbol(), "a newer change took over");
+        store.compareAgain(t, () -> false);
+        ShadowStore.Result after = store.row(small.id()).results().get("a");
+        assertEquals("=*", after.symbol());
+        assertEquals("1 field ignored (1 everywhere)", after.ignored());
+        assertTrue(after.meaning().endsWith("only after the ignore rules"), after.meaning());
+        assertEquals(ShadowStore.Marker.PENDING, store.row(small.id()).results().get("b").marker());
+        assertTrue(store.row(cut.id()).results().get("a").oldRules(), "half a body is not compared again");
+        assertEquals(ShadowStore.Marker.SAME, store.row(cut.id()).results().get("a").marker());
+        assertEquals(bytes, store.bytes());
+        store.compareAgain(none, () -> false);
+        assertEquals("≈", store.row(small.id()).results().get("a").symbol());
+        assertEquals("", store.row(small.id()).results().get("a").ignored());
+    }
+
+    @Test
     void rowsStartPendingAndTakeEachActorsResult() {
         ShadowStore store = new ShadowStore();
         AtomicInteger changes = new AtomicInteger();

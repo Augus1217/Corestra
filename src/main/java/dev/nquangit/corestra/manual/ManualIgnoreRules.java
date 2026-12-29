@@ -16,6 +16,9 @@ public final class ManualIgnoreRules extends DiffIgnoreRules {
     /** Built-ins followed by the given user rules; user rules that do not validate are skipped. */
     public ManualIgnoreRules(List<Rule> userRules) { super(userRules); }
 
+    /** Built-ins, these rules, then those ignored in every comparison. */
+    public ManualIgnoreRules(List<Rule> userRules, List<Rule> everywhereRules) { super(userRules, everywhereRules); }
+
     /** Built-ins only. */
     public static ManualIgnoreRules builtIn() { return new ManualIgnoreRules(List.of()); }
 

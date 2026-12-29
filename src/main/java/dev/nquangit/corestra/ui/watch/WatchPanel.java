@@ -256,6 +256,9 @@ public final class WatchPanel extends JPanel implements AutoCloseable, UnsavedCh
         syncTabs();
     }
 
+    /** The project's list "Ignored in every comparison", for the console's response diff. */
+    public void setIgnoredEverywhere(dev.nquangit.corestra.http.diff.IgnoredEverywhere list) { console.setIgnoredEverywhere(list); }
+
     private JComponent newWatchButton() {
         StyledButton button = StyledButton.primary("+ New watch");
         button.setName("watchNew");

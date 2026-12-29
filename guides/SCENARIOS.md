@@ -231,5 +231,6 @@ Nếu request có thứ giống chữ ký, Corestra cảnh báo: đổi id có t
 - **Gửi cùng lúc** nghĩa là gần nhau hết mức Burp làm được: Burp giữ đoạn cuối của mọi request rồi thả cùng lúc, nên chúng thường tới server cách nhau khoảng một phần nghìn giây (HTTP/2 gửi trên một kết nối, HTTP/1 mỗi request một kết nối). Không ai bảo đảm được đúng cùng một thời điểm. Khi không gửi được thành một loạt, các request đi sát nhau từng cái một và kết quả ghi cảnh báo.
 - **Change the flow** chỉ dùng một lần trong một scenario, không cùng lúc với **At the same time** hay **Every order**.
 - Corestra không tự đoán nghiệp vụ: bạn phải nói điều gì luôn đúng. OK chỉ có nghĩa là các case đã chạy không cho thấy vi phạm.
+- Khi server trả lời người kia, lý do của case so câu trả lời đó với câu của bạn trong lần chạy bình thường. Field trong **Project > Ignored fields** không tính khi so, và lý do ghi rõ, ví dụ `2 fields ignored (1 everywhere): serverTime, node`. Danh sách này không bao giờ đổi kết luận của case.
 - Corestra không dọn dữ liệu sau khi chạy. Dùng **Reset** nếu case trước làm ảnh hưởng case sau.
 - Người khác dùng chung tài khoản có thể làm giá trị thay đổi. Chạy lại case trước khi báo cáo.

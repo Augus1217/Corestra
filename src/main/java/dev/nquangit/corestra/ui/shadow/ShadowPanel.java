@@ -22,7 +22,12 @@ import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.SwitchBox;
 import dev.nquangit.corestra.ui.component.UiPalette;
 import dev.nquangit.corestra.ui.component.UnsavedChanges;
+import dev.nquangit.corestra.http.diff.RawHttpMessage;
+import dev.nquangit.corestra.http.diff.ResponseDiff;
+import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.WrapLayout;
+import dev.nquangit.corestra.ui.component.Tooltips;
+import dev.nquangit.corestra.ui.manual.ManualIgnoreRulesDialog;
 import dev.nquangit.corestra.ui.component.WrappedText;
 
 import javax.swing.*;
@@ -94,6 +99,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
     private final MessageView actorResponse;
     private final JComboBox<String> detailActor = new JComboBox<>();
     private final JLabel detailNote = new JLabel(" ");
+    private final JButton detailIgnored = StyledButton.neutral("");
     private final WrappedText detailReason = new WrappedText("");
     private final AtomicBoolean refreshQueued = new AtomicBoolean();
     private final Timer statsTimer = new Timer(1_000, e -> refreshStats());
@@ -186,7 +192,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         table.setAutoCreateRowSorter(false);
         table.setDefaultRenderer(Object.class, new MarkerRenderer());
         table.getSelectionModel().addListSelectionListener(e -> { if (!e.getValueIsAdjusting()) showDetail(); });
-        table.getTableHeader().setToolTipText("= same as original · ≈ same status class, other body · ≠ other status class · ! not sent");
+        table.getTableHeader().setToolTipText("= same as original · =* same only after the ignore rules · ≈ same status class, other body · ≠ other status class · ! not sent");
         RowActions.on(table)
                 .item("Send to Repeater…", this::sendToRepeater)
                 .item("Send to Manual Testing…", () -> {
@@ -208,10 +214,16 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
 
         detailActor.addActionListener(e -> showActorDetail());
         JPanel actorSide = new JPanel(new BorderLayout());
-        JPanel actorBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
-        actorBar.add(new JLabel("As"));
-        actorBar.add(detailActor);
-        actorBar.add(detailNote);
+        JPanel actorPick = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        actorPick.add(new JLabel("As"));
+        actorPick.add(detailActor);
+        JPanel actorBar = new JPanel(new BorderLayout()); // a long note is cut with "…" (tooltip), it never drops out of sight
+        actorBar.add(actorPick, BorderLayout.WEST);
+        actorBar.add(detailNote, BorderLayout.CENTER);
+        detailIgnored.setName("shadowIgnored");
+        detailIgnored.setToolTipText("List the fields that differ but do not count");
+        detailIgnored.setVisible(false);
+        detailIgnored.addActionListener(e -> showIgnored());
         actorSide.add(actorBar, BorderLayout.NORTH);
         actorSide.add(tabs(actorRequest, actorResponse), BorderLayout.CENTER);
         JPanel originalSide = new JPanel(new BorderLayout());
@@ -226,7 +238,10 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         detailReason.setBorder(BorderFactory.createEmptyBorder(4, 6, 2, 6));
         detailReason.setVisible(false);
         JPanel detail = new JPanel(new BorderLayout());
-        detail.add(detailReason, BorderLayout.NORTH); // over both sides: they stay level, and a long reason moves no divider
+        JPanel above = new JPanel(new BorderLayout(6, 0)); // over both sides: they stay level, and a long reason moves no divider
+        above.add(detailReason, BorderLayout.CENTER);
+        above.add(detailIgnored, BorderLayout.EAST);
+        detail.add(above, BorderLayout.NORTH);
         detail.add(sideBySide, BorderLayout.CENTER);
         JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, top, detail);
         split.setResizeWeight(0.45);
@@ -261,8 +276,32 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         refreshStats();
     }
 
+    /** The project's list "Ignored in every comparison"; call once, after construction. */
+    public void setIgnoredEverywhere(dev.nquangit.corestra.http.diff.IgnoredEverywhere list) {
+        engine.setIgnoredEverywhere(list::rules);
+        list.onChange(engine::rulesChanged);
+        settings.setIgnoredEverywhere(list);
+    }
+
+    /** The ignored fields of the shown actor's answer, compared again off the EDT. */
+    private void showIgnored() {
+        ShadowStore.Row row = selected();
+        if (row == null || detailActor.getSelectedIndex() < 0) return;
+        ShadowStore.Result result = new ArrayList<>(row.results().values()).get(detailActor.getSelectedIndex());
+        new SwingWorker<ResponseDiff.Result, Void>() {
+            @Override protected ResponseDiff.Result doInBackground() {
+                return ResponseDiff.diff(RawHttpMessage.parse(row.original().response()), RawHttpMessage.parse(result.message().response()), engine.rules());
+            }
+            @Override protected void done() {
+                try { ManualIgnoreRulesDialog.showLeftOut(ShadowPanel.this, "Shadow · Ignored fields", get(), "Original", result.actorName()); }
+                catch (Exception failed) { Toast.error(ShadowPanel.this, "The answers could not be compared: " + failed.getMessage()); }
+            }
+        }.execute();
+    }
+
     private void saveSettings(ShadowConfig config) {
         save.accept(config);
+        engine.rulesChanged();
         refresh();
     }
 
@@ -379,8 +418,11 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
         String reason = result == null ? null : result.error() != null ? result.error() : result.csrf();
         detailReason.setText(reason == null ? "" : result.actorName() + ": " + reason);
         detailReason.setVisible(reason != null);
-        detailNote.setText(result == null ? " " : result.marker() + (message != null && message.cut() ? " · body cut at 256 KB" : "")
+        detailNote.setText(result == null ? " " : result.meaning() + (message != null && message.cut() ? " · body cut at 256 KB" : "")
                 + (result.answer().isEmpty() ? "" : " · " + result.answer()));
+        detailNote.setToolTipText(result == null ? null : Tooltips.text(detailNote.getText()));
+        detailIgnored.setText(result == null ? "" : result.ignored());
+        detailIgnored.setVisible(result != null && !result.ignored().isEmpty());
     }
 
     private void sendToRepeater() {
@@ -391,7 +433,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
                 () -> destinations.repeater(row, row.original().request(), "Shadow · original")));
         for (ShadowStore.Result result : row.results().values()) {
             if (result.message() == null) continue;
-            options.add(new ChooserPopup.Option("As " + result.actorName(), result.marker().toString(), false, false,
+            options.add(new ChooserPopup.Option("As " + result.actorName(), result.meaning(), false, false,
                     () -> destinations.repeater(row, result.message().request(), "Shadow · " + result.actorName())));
         }
         if (!ChooserPopup.show(table, "Send to Repeater", ChooserPopup.clip(row.url(), 80), options)) {
@@ -453,7 +495,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
                 int[] wanted = {font.stringWidth("0000"), font.stringWidth("OPTIONS"), 170, font.stringWidth("403 · 00000")};
                 for (int column = 0; column < table.getColumnModel().getColumnCount(); column++) { // never cut what is compared
                     TableColumn shown = table.getColumnModel().getColumn(column);
-                    int width = (column < FIXED_COLUMNS ? wanted[column] : Math.max(font.stringWidth("≠ 403 · 00000"), font.stringWidth("≠ 403 · CSRF?")) + 18) + 12;
+                    int width = (column < FIXED_COLUMNS ? wanted[column] : Math.max(font.stringWidth("=* 403 · 00000"), font.stringWidth("≠ 403 · CSRF?")) + 18) + 12;
                     shown.setMinWidth(width);
                     shown.setPreferredWidth(width);
                 }
@@ -503,7 +545,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
             pill.setText(text(result));
             pill.setTone(tone(result.marker()));
             pill.setToolTipText(dev.nquangit.corestra.ui.component.Tooltips.text(result.actorName() + ": "
-                    + result.marker() + (result.error() == null ? "" : " (" + result.error() + ")")
+                    + result.meaning() + (result.ignored().isEmpty() ? "" : " · " + result.ignored()) + (result.error() == null ? "" : " (" + result.error() + ")")
                     + (result.csrf() == null ? "" : ". " + result.csrf())
                     + (result.answer().isEmpty() ? "" : " · " + result.answer())));
             return pill;
@@ -515,7 +557,7 @@ public final class ShadowPanel extends JPanel implements UnsavedChanges, AutoClo
             return switch (result.marker()) {
                 case PENDING -> "… Pending";
                 case FAILED -> "! Not sent";
-                default -> result.marker().symbol() + " " + message.status() + " · " + (result.unproven() ? "CSRF?" : message.length())
+                default -> result.symbol() + " " + message.status() + " · " + (result.unproven() ? "CSRF?" : message.length())
                         + (result.answer().isEmpty() ? "" : " · " + result.answer().split(":", 2)[0]);
             };
         }
