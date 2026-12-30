@@ -99,7 +99,7 @@ Mọi lời gọi được kiểm tra **trước khi gửi bất cứ thứ gì*
 | Header của project khác | 503. Mở lại lời gọi bằng menu và ghi lại |
 | Gửi từ Intruder, Proxy, Scanner… | 503: chỉ Repeater gọi được hàm. Header mang khoá của project khác thì chỉ bị gỡ bỏ, kèm cảnh báo trong Log |
 
-Các header này không bao giờ tới target. Mỗi lời gọi có một dòng trong view **Log** (khu vực Scenarios): ai, tham số, kết quả, các request đã gửi.
+Các header này không bao giờ tới target. Mỗi lời gọi có một dòng trong view **Log** (khu vực Functions): ai, tham số, kết quả, các request đã gửi.
 
 ## Giới hạn
 

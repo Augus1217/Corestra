@@ -160,7 +160,7 @@ public final class CorestraBootstrap {
         SessionAwareHttpClient sessionAwareHttpClient = new SessionAwareHttpClient(
                 routingHttpClient, sessionManagerRef::get, injectionService, bindingRef::get);
         HttpClient actorIsolatedHttpClient = new ActorIsolatedHttpClient(routingHttpClient);
-        // Per-host request throttle (Project > Sending & evidence): Access rows, races (no delay) and Manual Testing sends.
+        // Per-host request throttle (Project > Sending & evidence): Access rows, races (no delay), Manual Testing, Scenarios and function calls.
         dev.nquangit.corestra.http.HostThrottle hostThrottle = new dev.nquangit.corestra.http.HostThrottle(() -> settingsRepo.load().throttle());
         HttpClient throttledAccessHttpClient = new ActorIsolatedHttpClient(
                 new dev.nquangit.corestra.integration.ThrottledHttpClient(routingHttpClient, hostThrottle, true));
@@ -486,7 +486,7 @@ public final class CorestraBootstrap {
                     manualPanel.assertIdle();
                     scenarios.get().assertIdle();
                     sessionHandlerPanel.requireSaved();
-                }, sessionSchedulerService);
+                });
         projectPanel.configureCleanup(sessionManager::clearAllProfiles, () -> {
             manualPanel.clearWorkspace();
             scenarios.get().clearProject();
@@ -515,27 +515,33 @@ public final class CorestraBootstrap {
         rootPanel.installManualTesting(manualPanel, api);
 
         // Scenarios: Flowise and Manual Testing flows used as functions. Own engine and transport, so runs never touch Manual Testing's state.
-        var scenarioTransport = new dev.nquangit.corestra.manual.ManualSessionHttpClient(
-                dev.nquangit.corestra.scenario.EngineFlowCaller.together(
-                        new dev.nquangit.corestra.integration.ThrottledHttpClient(routingHttpClient, hostThrottle, true),
-                        calls -> {
-                            int most = hostThrottle.limits().maxConcurrent();
-                            return most > 0 && most < calls ? "the project's request throttle allows " + most + " at a time per host"
-                                    : batchSender.unavailableReason().orElse("");
-                        }, batchSender::sendAll), sessionManager,
-                new SessionSelectionService(sessionManager, () -> settingsRepo.load().sessionSelection(), prompts), injectionService);
         var scenarioFlows = new dev.nquangit.corestra.scenario.ScenarioFlows(controller::flows, manualController::flows,
                 () -> settingsRepo.load().manualFlowGroups());
-        FlowEngine scenarioEngine = new FlowEngine(extractionService, injectionService, scenarioTransport, scenarioFlows::resolve, new ThreadSleeper());
-        scenarioEngine.setProfileVariables(true);
-        scenarioEngine.setLogArea(CorestraLog.Area.SCENARIOS);
         var scenarioProject = new dev.nquangit.corestra.scenario.StoredScenarioProject(api.persistence());
         var scenarioPlanner = new dev.nquangit.corestra.scenario.ScenarioPlanner(scenarioProject::function, scenarioFlows::resolve, scenarioFlows::manual);
         String scenarioFolderPref = "corestra.scenarios.folder";
-        var scenarioRunner = new dev.nquangit.corestra.scenario.ScenarioRunner(scenarioPlanner,
-                new dev.nquangit.corestra.scenario.EngineFlowCaller(scenarioEngine, scenarioTransport, scenarioFlows::manual, sessionManager::signInAgain),
-                (profileId, record) -> sessionManager.answer(profileId, answerRules.rules(), record.renderedRequest(), record.responseStatusCode(), record.receivedResponse()),
-                profileId -> sessionManager.profiles().stream().filter(profile -> profile.id().equals(profileId)).map(dev.nquangit.corestra.session.SessionProfile::displayName).findFirst().orElse(""));
+        // One runner for tests and one for single function calls (Repeater, "Try once"): the same, but each logs under its own area.
+        java.util.function.Function<CorestraLog.Area, dev.nquangit.corestra.scenario.ScenarioRunner> runnerFor = area -> {
+            var transport = new dev.nquangit.corestra.manual.ManualSessionHttpClient(
+                    dev.nquangit.corestra.scenario.EngineFlowCaller.together(
+                            new dev.nquangit.corestra.integration.ThrottledHttpClient(routingHttpClient, hostThrottle, true),
+                            calls -> {
+                                int most = hostThrottle.limits().maxConcurrent();
+                                return most > 0 && most < calls ? "the project's request throttle allows " + most + " at a time per host"
+                                        : batchSender.unavailableReason().orElse("");
+                            }, batchSender::sendAll), sessionManager,
+                    new SessionSelectionService(sessionManager, () -> settingsRepo.load().sessionSelection(), prompts), injectionService);
+            transport.setLogArea(area);
+            FlowEngine engine = new FlowEngine(extractionService, injectionService, transport, scenarioFlows::resolve, new ThreadSleeper());
+            engine.setProfileVariables(true);
+            engine.setLogArea(area);
+            return new dev.nquangit.corestra.scenario.ScenarioRunner(scenarioPlanner,
+                    new dev.nquangit.corestra.scenario.EngineFlowCaller(engine, transport, scenarioFlows::manual, sessionManager::signInAgain),
+                    (profileId, record) -> sessionManager.answer(profileId, answerRules.rules(), record.renderedRequest(), record.responseStatusCode(), record.receivedResponse()),
+                    profileId -> sessionManager.profiles().stream().filter(profile -> profile.id().equals(profileId)).map(dev.nquangit.corestra.session.SessionProfile::displayName).findFirst().orElse(""));
+        };
+        var scenarioRunner = runnerFor.apply(CorestraLog.Area.SCENARIOS);
+        var functionRunner = runnerFor.apply(CorestraLog.Area.FUNCTIONS);
         var scenariosPanel = new dev.nquangit.corestra.ui.scenario.ScenariosPanel(scenarioProject, scenarioPlanner, scenarioRunner, scenarioFlows,
                 () -> sessionManager.profilesAnonymousLast().stream()
                         .map(profile -> new dev.nquangit.corestra.ui.scenario.ScenariosPanel.Person(profile.id(), profile.displayName())).toList(),
@@ -546,6 +552,7 @@ public final class CorestraBootstrap {
                 },
                 folder -> api.persistence().preferences().setString(scenarioFolderPref, folder.toString()), api);
         scenarioRunner.setIgnoredEverywhere(ignoredEverywhere::rules);
+        scenariosPanel.setFunctionRunner(functionRunner);
         scenarios.set(scenariosPanel);
         scenariosPanel.setAnswerRules(answerRules);
         flowisePanel.setAnswerRules(answerRules);
@@ -620,7 +627,15 @@ public final class CorestraBootstrap {
         });
         // "Why this session": the last live requests' session decisions (runtime only), filled by the live handler below.
         var sessionDecisions = new dev.nquangit.corestra.integration.SessionDecisions();
-        sessionsPanel.addDecisionsView(new dev.nquangit.corestra.ui.session.SessionDecisionsPanel(sessionDecisions, api));
+        sessionsPanel.addPage("Why this session", "The last live requests: which session each got, why, and what happened",
+                new dev.nquangit.corestra.ui.session.SessionDecisionsPanel(sessionDecisions, api));
+        sessionsPanel.addPage("Scheduled logins", "When the scheduler logs in or keeps each session alive, and how the last run ended",
+                new dev.nquangit.corestra.ui.session.ScheduledLoginsPanel(sessionSchedulerService::snapshot, controller::flows, id -> {
+                    dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel);
+                    if (rootPanel.viewRail().shown("Sessions")) rootPanel.viewRail().toggle("Sessions");
+                    rootPanel.showTab("Session Handler");
+                    sessionHandlerPanel.showSchedule(id);
+                }));
         registry.registerCloseable(sessionsPanel);
         rootPanel.installSessions(sessionsPanel, api);
         rootPanel.viewRail().usePreferences(api.persistence().preferences()::getString,
@@ -840,7 +855,7 @@ public final class CorestraBootstrap {
         // Functions called around a Repeater request: before() ahead of the Session Handler, so the session is read after
         // the calls and signs what they filled in; after() is registered last, below.
         var functionCalls = new dev.nquangit.corestra.integration.FunctionCallHandlers(trafficOrigin, callKey, scenarioProject::functions,
-                scenarioRunner::tryFunction, sessionHttpHandler::personOf, java.time.Duration.ofSeconds(60));
+                functionRunner::tryFunction, sessionHttpHandler::personOf, java.time.Duration.ofSeconds(60));
         registry.registerCloseable(functionCalls);
         hotkeys.setQuickList(new dev.nquangit.corestra.actions.QuickListAction(flowSender, sessionManager::profilesAnonymousLast,
                 sessionManager::authProfilesInUse, sessionManager::requestTemplateValues,

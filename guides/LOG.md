@@ -15,6 +15,9 @@ Corestra đã tự làm. Không còn gì ghi ra Extensions > Output/Errors của
 **Record:** chọn mức thấp nhất được ghi (lưu trong preference của Burp, mặc định **Info**). Bật
 **Debug** khi cần tái hiện lỗi rồi tắt đi, vì nó ghi mọi request.
 
+**Area:** lọc theo tính năng. Lời gọi hàm từ Repeater và **Try once** nằm ở **Functions**, cùng các bước của flow mà hàm chạy; bài test
+kịch bản nằm ở **Scenarios**.
+
 ## Khi giao diện Burp bị đứng
 
 Nếu luồng giao diện bị giữ quá 0,5 giây, Log ghi một dòng (area Extension, nguồn **Burp UI**) khi Burp chạy lại:

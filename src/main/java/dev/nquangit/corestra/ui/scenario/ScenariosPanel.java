@@ -101,6 +101,9 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         });
     }
 
+    /** Runs "Try once" of the Functions view: like the runner of the tests, but logged as Functions. */
+    public void setFunctionRunner(ScenarioRunner runner) { testsPage.functionsView.setRunner(runner); }
+
     private void turned(Page page) {
         if (page == Page.TESTS) libraryPage.leave();
         ((CardLayout) sides.getLayout()).show(sides, page.name());

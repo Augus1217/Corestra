@@ -103,7 +103,8 @@ Corestra is shown, opens top-centre; also the search button at the top of the ra
   `HEALTH_CHANGED`): failed on-demand/live/scheduled logins, a resent request that still matches a failure rule
   (`checkResentResponse`) or ≥5 re-logins/min back off 30 s doubling to 5 min, paused after 5 in a row; pill
   `healthStatus` + "Retry now"; rail note via `setAlertListener` (installed by `CorestraRootPanel.installSessions`).
-  "Why this session" page (`SessionQuickPanel.addDecisionsView` → `ui.session.SessionDecisionsPanel`, switch Sessions | Why this session):
+  Pages: `SessionQuickPanel.addPage` (switch Sessions | Why this session | Scheduled logins). "Scheduled logins" = `ui.session.ScheduledLoginsPanel` over
+  `SessionSchedulerService.snapshot` (profiles with a schedule or that ran, not archived; Edit schedule → `SessionHandlerPanel.showSchedule`). "Why this session" = `ui.session.SessionDecisionsPanel`:
   `integration.SessionDecisions` (200 entries, runtime only, messages kept as byte copies ≤64 KB each, ≤8 MB total; `update` = O(1) lookup by messageId) filled by `CorestraSessionHttpHandler` (`setDecisions`; one
   `Pending` per request: why via `SessionScope.matchReason`, outcome, rules, problems, spoofed 503; response side adds
   relogin note + final response); Corestra-origin/closed requests are not recorded.
@@ -155,7 +156,7 @@ everything and registers tabs, context menus, the session-handling action and HT
 
 - Transport: `SessionAwareHttpClient → RoutingHttpClient → MontoyaHttpClient | ProxyPipelineHttpClient`
   (send mode from `ProjectSettings`, overridable per step).
-- **Four `FlowEngine` instances** (the fourth: `scenarioEngine`, see Scenarios): main (session-aware), `accessFlowEngine` (uses
+- **Five `FlowEngine` instances** (the last two: `runnerFor` in bootstrap, one for scenario tests and one for function calls, see Scenarios): main (session-aware), `accessFlowEngine` (uses
   `ActorIsolatedHttpClient` so project sessions never overwrite the tested actor), and the Manual
   Testing engine (own repository document). Manual actor lanes: `manual.ManualLaneRunner` runs one range per
   lane through `ManualTestRunner.run(runId, …)` (whole range per lane, sequential or parallel); `ManualLane`/
@@ -226,7 +227,7 @@ everything and registers tabs, context menus, the session-handling action and HT
   `executeTogether`: one `Lane` per call inside, one `Unit` per request; sent again after a sign-in only when every lane was turned away; `allow` on the burst counts all of them, different calls without it need a check of a value. `AtOnce` holds the finished requests of a burst and sends one batch (`batchSender`), else one by one + warning (throttle below the burst, proxy pipeline). `LostValue` = extra cases of Skip. **A test never writes a scenario and never creates one** (owner decision 2026-12-28): only `LibraryPage` writes the folder. `FlowFit` ("Test this flow…", + New test) = READY | NEEDS | NO with the reason, fills in only what is no guess, `prepare` → tests + functions; a NO read from the requests (`whyNot`) keeps a setup and can be ticked by hand, never by Select all; optional functions (`Scenario.Fn.optional`) left out = their rules are not checked: `Summary.partly()` → "Partly checked", never OK.
   `ScenarioRun.used` (`settings(…)`: people, values, flows and places of the run; blank = older run) → "settings changed since"; limits, switched off changes and edits of the flow's own steps do not count. `ScenarioPlanner.noLongerAsked` = a choice under a function name the scenario lost, not ready while an optional function has none.
   Deleting a function keeps the tests' choice (planner: "its function was deleted"); deleting a scenario file first gives its newest version to its tests (`TestsPage.keepCopy`); changing where a shared function's values go asks "Only this test" (a copy) or all.
-  Transport: own `FlowEngine` `scenarioEngine` (`setProfileVariables(true)`, log area `SCENARIOS`) over `ManualSessionHttpClient` → `ThrottledHttpClient`; called through `EngineFlowCaller`.
+  Transport: bootstrap `runnerFor.apply(area)` = one `ScenarioRunner` for tests (log area `SCENARIOS`) and one for single calls (Repeater, Try once: `FUNCTIONS`), each with its own `FlowEngine` (`setProfileVariables(true)`) over `ManualSessionHttpClient` → `ThrottledHttpClient`; called through `EngineFlowCaller`.
   Threads `corestra-scenario-run/-try/-together-N/-io`; one run at a time. `ScenarioFolder`: `*.yaml` ≤ 256 KB, ≤ 3 levels (sub-folder = group), no anchors, unknown fields refused, asks when the file changed on disk;
   bundled templates in resources `scenarios/`. Keys: `corestra.scenarios` (functions + tests; old `setups` become tests with id = scenario id), `corestra.scenarios.run.<testId>` (`ScenarioRun`, last run, not exported), prefs `corestra.scenarios.folder/.collapsed`.
   UI: `ScenariosPanel` = shell, `SegmentedControl` Tests | Library, one background thread. `TestsPage` (list `TestList` grouped by flow, setup rows, Plan `ScenarioCanvas` read-only | Steps `MutationMatrix` | Results `ResultsView`), `LibraryPage` (list `ScenarioLibrary`, files, editor drawer `ScenarioForms`, saved automatically, `ScenarioHistory` undo); lists share `GroupedList`, pickers `PickList` (`TestPicker`, `BatchPicker`); global rail view `FunctionsView` (group Building blocks; also flow menu "Make a function of this flow…", palette).
@@ -293,7 +294,7 @@ everything and registers tabs, context menus, the session-handling action and HT
 - Request throttle: `http.HostThrottle` (per host: max in flight + min gap between starts, `ThrottleLimits` in
   `ProjectSettings.throttle`, absent = off) via `integration.ThrottledHttpClient` right above `RoutingHttpClient` for Access
   rows/teardown, races (`delay=false`; `RaceRunner.useThrottle` drops the single-packet batch when the limit < workers) and
-  Manual and Scenario sends. Not Flowise, auth flows or live traffic. Plan override = `AccessPlanRunConfig.throttle` →
+  Manual, Scenario and function sends. Not Flowise, auth flows or live traffic. Plan override = `AccessPlanRunConfig.throttle` →
   `HostThrottle.withOverride` (thread-local, the plan thread). UI: "throttled: N waiting" (`HostThrottle.status`).
 
 - Right user on Auto Trigger: `SessionWrites` (what the Session Handler put on a live request, by messageId) → without `inheritSession` and without a
@@ -769,7 +770,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   (Ctrl+Alt+C / Ctrl+V on rule tables and the step list, focus-scoped; asks before copying STATIC/SigV4 values;
   `RuleSummaryPanel.setBeforeBulkEdit` lets Manual Testing save its editor first).
 - Project tab = `ui.project.SettingsSidebar` (Burp Settings-style searchable page list): "This project" pages (Details,
-  Sending & evidence, Import / Export, Transform groups, Scheduler, Answer rules, Danger Zone) then "Extension (all projects)" pages added
+  Sending & evidence, Import / Export, Transform groups, Answer rules, Danger Zone) then "Extension (all projects)" pages added
   by bootstrap via `ProjectPanel.addExtensionPage` (General, Hotkeys, Experimental). New settings = a new page or a section on one.
 - Every command key is customizable: `actions.HotkeyAction` (id, label, group, kind BURP/GLOBAL/LOCAL, default) +
   `actions.Hotkeys` registry (prefs `corestra.hotkey.<id>`, `validate` checks format only, duplicates allowed; LOCAL keys

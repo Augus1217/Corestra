@@ -42,16 +42,19 @@ class EngineFlowCallerTest {
             new StoredRequestTemplate("POST", "https", "api.test", 443, "/orders/{{orderId}}", List.of("Content-Type: application/json"), "{\"amount\":1}"),
             List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW).withManualInjectRulesEnabled(false)), null, null, null);
 
+    private ManualSessionHttpClient transport;
+    private FlowEngine engine;
+
     @BeforeEach void setup() {
         old = ObjectFactoryLocator.FACTORY; ObjectFactoryLocator.FACTORY = ManualTestMessages.factory();
         var extraction = new ExtractionService(); var injection = new InjectionService();
         var manager = new SessionManager(new SessionProfileRepository(), List::of, new FlowEngine(extraction, injection, r -> null), extraction, Clock.systemUTC());
-        var transport = new ManualSessionHttpClient(EngineFlowCaller.together(request -> { synchronized (sent) { sent.add(request); } return ManualTestMessages.response("{}"); },
+        transport = new ManualSessionHttpClient(EngineFlowCaller.together(request -> { synchronized (sent) { sent.add(request); } return ManualTestMessages.response("{}"); },
                 calls -> obstacle, requests -> { batches.add(requests.size()); sent.addAll(requests); return requests.stream().map(request -> ManualTestMessages.response("{}")).toList(); }), manager,
                 new SessionSelectionService(manager, SessionSelectionConfig::disabled, (c, o, t) -> Optional.empty()), injection);
         ScenarioFlows flows = new ScenarioFlows(List::of, () -> List.of(PAY, RETRIES), List::of);
         runner = new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(id.equals("pay") ? PAY_ORDER : null), flows::resolve),
-                new EngineFlowCaller(new FlowEngine(extraction, injection, transport), transport, flows::manual));
+                new EngineFlowCaller(engine = new FlowEngine(extraction, injection, transport), transport, flows::manual));
         runner.lateMillis = 0;
     }
     @AfterEach void restore() { ObjectFactoryLocator.FACTORY = old; }
@@ -62,6 +65,30 @@ class EngineFlowCallerTest {
         assertEquals("", runner.tryFunction(function, Map.of("order", "7", "amount", "-5"), "").problem());
         assertEquals("/orders/7", sent.getFirst().path());
         assertEquals("{\"amount\":-5}", sent.getFirst().bodyToString(), "also when the step's own rules are switched off");
+    }
+
+    @Test void whatTheTransportRefusesIsLoggedUnderItsOwnArea() {
+        var log = new dev.nquangit.corestra.diagnostics.CorestraLog();
+        dev.nquangit.corestra.diagnostics.CorestraLog.install(log);
+        try {
+            transport.setLogArea(dev.nquangit.corestra.diagnostics.CorestraLog.Area.FUNCTIONS);
+            runner.tryFunction(PAY_ORDER, Map.of("order", "7"), "deleted-profile");
+            var refusal = log.snapshot().stream().filter(entry -> entry.message().startsWith("Request not sent")).findFirst().orElseThrow();
+            assertEquals(dev.nquangit.corestra.diagnostics.CorestraLog.Area.FUNCTIONS, refusal.area());
+        } finally { dev.nquangit.corestra.diagnostics.CorestraLog.install(null); }
+        assertEquals(List.of(), sent);
+    }
+
+    @Test void anExtractorOfTheFlowThatReadsNothingIsLoggedUnderTheAreaOfTheCall() {
+        var log = new dev.nquangit.corestra.diagnostics.CorestraLog();
+        dev.nquangit.corestra.diagnostics.CorestraLog.install(log);
+        try {
+            engine.setLogArea(dev.nquangit.corestra.diagnostics.CorestraLog.Area.FUNCTIONS);
+            runner.tryFunction(new ProjectFunction("f", "Pay", "pay", Map.of("order", ProjectFunction.Slot.variable("orderId")),
+                    Map.of("id", new ProjectFunction.Slot("one", "JSON_PATH", "data.id"))), Map.of("order", "7"), "");
+            var note = log.snapshot().stream().filter(entry -> entry.message().contains("did not set")).findFirst().orElseThrow(() -> new AssertionError(log.snapshot().toString()));
+            assertEquals(dev.nquangit.corestra.diagnostics.CorestraLog.Area.FUNCTIONS, note.area());
+        } finally { dev.nquangit.corestra.diagnostics.CorestraLog.install(null); }
     }
 
     private static FlowStep post(String id) {

@@ -176,6 +176,7 @@ public final class FlowEngine {
      */
     public void setLogArea(CorestraLog.Area area) {
         logArea = Objects.requireNonNull(area, "area");
+        stepExecutor.setLogArea(area);
     }
 
     /** Registers an observer invoked after each top-level execution completes. */

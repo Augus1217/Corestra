@@ -22,7 +22,6 @@ import dev.nquangit.corestra.persistence.ProjectSerializer;
 import dev.nquangit.corestra.persistence.ProjectSettings;
 import dev.nquangit.corestra.persistence.ProjectSettingsRepository;
 import dev.nquangit.corestra.session.SessionProfileRepository;
-import dev.nquangit.corestra.session.SessionSchedulerService;
 import dev.nquangit.corestra.ui.component.CheckList;
 import dev.nquangit.corestra.ui.component.FormDialogs;
 import dev.nquangit.corestra.ui.component.Section;
@@ -78,7 +77,6 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
     private final Runnable accessRefreshCallback;
     private final Runnable beforeProjectDataClear;
 
-    private final SchedulerJobsPanel schedulerJobsPanel;
 
     private ProjectMetadata currentMeta;
     private ProjectSettings currentSettings;
@@ -95,7 +93,7 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
             .addSegment(HttpSendMode.PROXY_PIPELINE, "Proxy Pipeline", "Sent through the Proxy listener below, so Proxy history and other extensions see it");
     private final javax.swing.JCheckBox organizerLogBox = new dev.nquangit.corestra.ui.component.SwitchBox(
             "Copy requests sent by Flowise and Manual Testing runs to Burp Organizer");
-    // Per-host request throttle of Access runs, races and Manual Testing sends (0 = off).
+    // Per-host request throttle of Access runs, races, Manual Testing, Scenarios and function calls (0 = off).
     private final javax.swing.JSpinner throttleConcurrent = new javax.swing.JSpinner(
             new javax.swing.SpinnerNumberModel(0, 0, dev.nquangit.corestra.http.ThrottleLimits.MAX_CONCURRENT, 1));
     private final javax.swing.JSpinner throttleDelay = new javax.swing.JSpinner(new javax.swing.SpinnerNumberModel(
@@ -177,21 +175,6 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
                         Runnable accessRefreshCallback,
                         ProjectDataMaintenanceService dataMaintenanceService,
                         Runnable beforeProjectDataClear) {
-        this(controller, metadataRepo, projectSerializer, settingsRepo, accessRepository,
-                sessionRepository, accessRefreshCallback, dataMaintenanceService, beforeProjectDataClear, null);
-    }
-
-    /** Creates a project panel with a runtime scheduler monitor. */
-    public ProjectPanel(FlowWorkspaceController controller,
-                        ProjectMetadataRepository metadataRepo,
-                        ProjectSerializer projectSerializer,
-                        ProjectSettingsRepository settingsRepo,
-                        InMemoryAccessRepository accessRepository,
-                        SessionProfileRepository sessionRepository,
-                        Runnable accessRefreshCallback,
-                        ProjectDataMaintenanceService dataMaintenanceService,
-                        Runnable beforeProjectDataClear,
-                        SessionSchedulerService schedulerService) {
         super(new BorderLayout());
         this.controller        = Objects.requireNonNull(controller,        "controller");
         this.metadataRepo      = Objects.requireNonNull(metadataRepo,      "metadataRepo");
@@ -205,8 +188,6 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
         this.importService = new ProjectImportService(projectSerializer);
         this.undoStore = dataMaintenanceService.importUndo();
 
-        this.schedulerJobsPanel = schedulerService == null ? null
-                : new SchedulerJobsPanel(schedulerService::snapshot, controller::flows);
         this.currentMeta = metadataRepo.load();
         this.currentSettings = settingsRepo.load();
 
@@ -227,11 +208,10 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
         });
     }
 
-    /** Stops the runtime monitor when the extension unloads. */
+    /** Stops the size measurement when the extension unloads. */
     @Override public void close() {
         closed = true;
         if (usageWorker != null) usageWorker.cancel(true);
-        if (schedulerJobsPanel != null) schedulerJobsPanel.close();
     }
 
     // ── Layout ───────────────────────────────────────────────────────────────
@@ -248,7 +228,7 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
                         buildSettingsSection()),
                 Section.of("Organizer evidence", "Copy requests sent by Flowise and Manual Testing to the Burp Organizer inbox.",
                         buildOrganizerSection()),
-                Section.of("Request throttle", "Per target host: Access Testing runs and races, and Manual Testing sends."
+                Section.of("Request throttle", "Per target host: Access Testing, Manual Testing, Scenarios and function calls."
                         + " Races keep only the concurrency limit. 0 = no limit.", buildThrottleSection()));
         sidebar.addPage(PROJECT_GROUP, "Sending & evidence", "How Corestra sends requests, and what it copies to Burp Organizer",
                 sending, false);
@@ -261,9 +241,6 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
         sidebar.addPage(PROJECT_GROUP, "Import / Export", "Move projects and flows between Burp projects", buildTransferSection(), false);
         sidebar.addPage(PROJECT_GROUP, "Transform groups", "Named transform chains reused in any rule with group:NAME",
                 dev.nquangit.corestra.ui.flowise.TransformGroupsDialog.panel(), true);
-        if (schedulerJobsPanel != null) {
-            sidebar.addPage(PROJECT_GROUP, "Scheduler", "Session Handler re-authentication jobs (live view)", schedulerJobsPanel, true);
-        }
         sidebar.addPage(PROJECT_GROUP, "Danger Zone", "Permanently delete Corestra data from this Burp project", buildDangerZone(), false);
         return sidebar;
     }

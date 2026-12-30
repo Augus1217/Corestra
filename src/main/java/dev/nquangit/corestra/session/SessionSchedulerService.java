@@ -110,7 +110,9 @@ public final class SessionSchedulerService implements AutoCloseable {
         long now = clock.millis();
         List<SessionProfile> profiles = sessionManager.profiles();
         pruneJobs(profiles);
-        List<SessionScheduledJob> views = profiles.stream().map(profile -> {
+        // Only what has a schedule (also while the profile is off) or ran before its schedule was turned off.
+        List<SessionScheduledJob> views = profiles.stream()
+                .filter(profile -> (profile.scheduler().enabled() || jobs.containsKey(profile.id())) && !sessionManager.archived(profile)).map(profile -> {
             JobRuntime job = jobs.getOrDefault(profile.id(), JobRuntime.empty());
             SessionManager.ScheduledAuthInfo info = sessionManager.scheduledAuthInfo(profile);
             SessionScheduledJob.Status status;

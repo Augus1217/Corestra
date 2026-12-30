@@ -49,6 +49,7 @@ import java.awt.event.HierarchyEvent;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -91,7 +92,8 @@ public final class SessionQuickPanel extends JPanel implements AutoCloseable {
     private Consumer<String> alertListener;
     private JPanel liveBar;
     private dev.nquangit.corestra.ui.component.SegmentedControl<String> pages;
-    private AutoCloseable decisionsView;
+    private JPanel cards;
+    private final List<AutoCloseable> closeables = new ArrayList<>();
     private java.util.function.BiConsumer<Component, String> liveTraffic;
 
     /**
@@ -163,22 +165,24 @@ public final class SessionQuickPanel extends JPanel implements AutoCloseable {
     }
 
     /**
-     * Adds the "Why this session" page: a Sessions | Why this session switch in the top bar swaps the profile rows for
-     * {@code view}. Closed with this panel when it is {@link AutoCloseable}.
+     * Adds a page beside the profile rows; the switch in the top bar (Sessions | {@code name} | …) shows one of them.
+     * Closed with this panel when it is {@link AutoCloseable}.
      */
-    public void addDecisionsView(JComponent view) {
-        Component profiles = ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.CENTER);
-        JPanel cards = new JPanel(new CardLayout());
-        cards.add(profiles, "profiles");
-        cards.add(view, "why");
-        add(cards, BorderLayout.CENTER);
-        pages = new dev.nquangit.corestra.ui.component.SegmentedControl<String>()
-                .addSegment("profiles", "Sessions", "Session profiles: switch, bind, authenticate")
-                .addSegment("why", "Why this session", "The last live requests: which session each got, why, and what happened");
-        pages.setSelected("profiles");
-        pages.addChangeListener(page -> ((CardLayout) cards.getLayout()).show(cards, page));
-        liveBar.add(pages);
-        if (view instanceof AutoCloseable closeable) decisionsView = closeable;
+    public void addPage(String name, String tooltip, JComponent view) {
+        if (pages == null) {
+            Component profiles = ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.CENTER);
+            cards = new JPanel(new CardLayout());
+            cards.add(profiles, "Sessions");
+            add(cards, BorderLayout.CENTER);
+            pages = new dev.nquangit.corestra.ui.component.SegmentedControl<String>()
+                    .addSegment("Sessions", "Sessions", "Session profiles: switch, bind, authenticate");
+            pages.setSelected("Sessions");
+            pages.addChangeListener(page -> ((CardLayout) cards.getLayout()).show(cards, page));
+            liveBar.add(pages);
+        }
+        cards.add(view, name);
+        pages.addSegment(name, name, tooltip);
+        if (view instanceof AutoCloseable closeable) closeables.add(closeable);
         revalidate();
     }
 
@@ -187,8 +191,8 @@ public final class SessionQuickPanel extends JPanel implements AutoCloseable {
         sessions.removeProfileChangeListener(listener);
         refreshSoon.stop();
         clock.stop();
-        if (decisionsView != null) {
-            try { decisionsView.close(); } catch (Exception ignored) { /* nothing to release beyond listeners */ }
+        for (AutoCloseable page : closeables) {
+            try { page.close(); } catch (Exception ignored) { /* nothing to release beyond listeners */ }
         }
     }
 
