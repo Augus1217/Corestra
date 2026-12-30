@@ -111,8 +111,11 @@ class BesideBurpTest {
     }
 
     @Test
-    void aViewOpensPinnedLeftOfTheRailAndFollowsToTheNextBurpTab() throws Exception {
-        edt(() -> rail.toggle("Sessions"));
+    void aPinnedViewStandsLeftOfTheRailAndFollowsToTheNextBurpTab() throws Exception {
+        edt(() -> {
+            rail.toggle("Sessions");
+            beside.shownDrawer().togglePin();
+        });
         settle();
         edt(() -> {
             assertTrue(SwingUtilities.isDescendingFrom(view, beside));
@@ -127,6 +130,7 @@ class BesideBurpTest {
         edt(() -> {
             assertEquals(beside.getWidth(), proxy.getInsets().right);
             assertTrue(rail.shown("Sessions"));
+            beside.shownDrawer().togglePin(); // the choice is remembered
             rail.toggle("Sessions");
         });
         settle();
@@ -170,11 +174,8 @@ class BesideBurpTest {
     }
 
     @Test
-    void unpinnedItFloatsAndLetsClicksOnItsShadowThrough() throws Exception {
-        edt(() -> {
-            rail.toggle("Sessions");
-            beside.shownDrawer().togglePin();
-        });
+    void aViewOpensOverTheBurpTabAndLetsClicksOnItsShadowThrough() throws Exception {
+        edt(() -> rail.toggle("Sessions"));
         settle();
         edt(() -> {
             Drawer.Live live = beside.shownDrawer();
@@ -183,7 +184,14 @@ class BesideBurpTest {
             assertFalse(beside.contains(1, 50));
             assertTrue(beside.contains(live.panel.getX() + 2, 50));
             assertTrue(beside.contains(beside.getWidth() - 2, 50));
-            live.togglePin();
+            java.awt.event.MouseEvent press = new java.awt.event.MouseEvent(repeater, java.awt.event.MouseEvent.MOUSE_PRESSED, 0, 0, 5, 5, 1, false);
+            beside.outsideClick(press);
+            assertFalse(beside.holdsDrawers(), "a click in Repeater closes it");
+            rail.toggle("Sessions");
+            view.dirty = true;
+            beside.outsideClick(press);
+            assertFalse(rail.shown("Sessions"));
+            assertTrue(beside.holdsDrawers(), "kept with its unsaved edit");
         });
     }
 

@@ -218,7 +218,7 @@ Mặc định **tắt**. Tính năng này có thể chưa ổn định hoàn to�
 
 1. Mở **Project > Experimental**, bật **Show the icon rail in every Burp tab**. Corestra hỏi lại; bấm **Turn on** để đồng ý, **Keep off** để giữ nguyên.
 2. Rail hiện ở mép phải của Repeater, Proxy và mọi tab khác của Burp, gồm Sessions, Shadow, Global Retry, Watch, Functions, Log, Getting started và command palette. Tab của Burp tự co lại nhường 36 px.
-3. Bấm icon để mở view bên trái rail, bấm lần nữa để đóng. View mở ở dạng ghim: tab của Burp co lại thêm; bỏ ghim thì view nằm đè lên và đóng khi bấm ra ngoài. Các phím của từng view (ví dụ `Ctrl+Alt+N` cho Log) cũng dùng được ở đây.
+3. Bấm icon để mở view bên trái rail, bấm lần nữa để đóng. View nằm đè lên tab của Burp và đóng khi bấm ra ngoài; muốn nó đứng yên cạnh request thì bấm **ghim** (pin), tab của Burp sẽ co lại nhường chỗ. Trạng thái ghim được nhớ theo từng view. Các phím của từng view (ví dụ `Ctrl+Alt+N` cho Log) cũng dùng được ở đây.
 4. Nút bên cạnh công tắc ghi phím riêng của Sessions (mặc định `Ctrl+Alt+U`), bấm vào để đổi trong **Project > Hotkeys**. Khi tính năng còn tắt thì không đổi được phím này.
 
 - Mỗi view chỉ nằm ở một nơi. Sang tab Corestra, bấm icon thì view chuyển về đó, kể cả phần chưa lưu; icon đánh dấu khi nơi kia còn thay đổi chưa lưu.
