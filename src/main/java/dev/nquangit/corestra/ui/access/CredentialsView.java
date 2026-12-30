@@ -23,6 +23,7 @@ import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.UiTheme;
 import dev.nquangit.corestra.ui.component.WrapLayout;
 import dev.nquangit.corestra.util.UniqueLabels;
 
@@ -529,9 +530,7 @@ public final class CredentialsView extends JPanel {
         @Override protected void paintComponent(Graphics graphics) {
             Graphics2D g = (Graphics2D) graphics.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            Object smooth = list.getClientProperty(RenderingHints.KEY_TEXT_ANTIALIASING); // the strokes of Burp's own labels
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
-                    smooth == null ? RenderingHints.VALUE_TEXT_ANTIALIAS_ON : smooth);
+            UiTheme.smoothText(g);
             g.setColor(selected ? UiPalette.selectionBackground() : row instanceof Heading ? UiPalette.panel() : UiPalette.surface());
             g.fillRect(0, 0, getWidth(), getHeight());
             if (row instanceof Heading heading) {

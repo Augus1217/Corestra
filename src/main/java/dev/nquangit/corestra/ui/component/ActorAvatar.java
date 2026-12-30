@@ -203,7 +203,7 @@ public final class ActorAvatar implements Icon {
         try {
             g.setComposite(AlphaComposite.SrcOver.derive(alpha));
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            UiTheme.smoothText(g);
             float stroke = Math.max(1f, diameter / 12f);
             g.setStroke(new BasicStroke(stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             if (shape == Shape.EMPTY) {

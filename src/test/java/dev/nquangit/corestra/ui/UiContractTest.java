@@ -39,6 +39,22 @@ class UiContractTest {
         ceiling(86, "new (?:java\\.awt\\.)?Color\\(", "UiPalette");
     }
 
+    /** Painted text next to Burp's labels has the same strokes, and none is painted without smoothing. */
+    @Test
+    void paintedTextIsSmoothedLikeBurpsLabels() throws IOException {
+        List<String> wrong = new java.util.ArrayList<>();
+        try (Stream<Path> all = Files.walk(UI)) {
+            for (Path file : all.filter(path -> path.toString().endsWith(".java") && !path.endsWith("UiTheme.java")).toList()) {
+                String code = COMMENTS.matcher(Files.readString(file)).replaceAll(" ");
+                boolean own = code.contains("KEY_TEXT_ANTIALIASING");
+                boolean none = Pattern.compile("(?<!BasicGraphicsUtils)\\.drawString\\(").matcher(code).find()
+                        && !code.contains("smoothText(");
+                if (own || none) wrong.add(UI.relativize(file) + (own ? " sets its own smoothing" : " paints text without smoothing"));
+            }
+        }
+        assertEquals(List.of(), wrong, "use UiTheme.smoothText(g)");
+    }
+
     private static void ceiling(int most, String pattern, String instead) throws IOException {
         Map<String, Integer> uses = uses(pattern);
         int now = uses.values().stream().mapToInt(Integer::intValue).sum();

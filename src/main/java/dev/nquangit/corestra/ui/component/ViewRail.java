@@ -687,7 +687,7 @@ public final class ViewRail extends JPanel {
         g.setColor(KitColors.railEdge());
         g.fillRect(0, 0, 1, getHeight());
         Graphics2D g2 = (Graphics2D) g.create();
-        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        UiTheme.smoothText(g2);
         g2.setFont(headingFont());
         java.awt.FontMetrics fm = g2.getFontMetrics();
         for (Map.Entry<Integer, String> heading : headings) {

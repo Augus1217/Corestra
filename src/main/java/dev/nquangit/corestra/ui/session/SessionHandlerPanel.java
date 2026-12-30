@@ -110,6 +110,7 @@ import dev.nquangit.corestra.http.transform.ValueTransformService;
 import dev.nquangit.corestra.session.SessionScopeCriterion;
 import dev.nquangit.corestra.ui.access.AccessTables;
 import dev.nquangit.corestra.ui.access.AuthOutcomeRulesTable;
+import dev.nquangit.corestra.ui.component.UiTheme;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.awt.Component;
@@ -1598,8 +1599,7 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
         protected void paintComponent(java.awt.Graphics graphics) {
             java.awt.Graphics2D g = (java.awt.Graphics2D) graphics.create();
             try {
-                g.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
-                        java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                UiTheme.smoothText(g);
                 g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
                 g.setColor(background);
                 g.fillRect(0, 0, getWidth(), getHeight());

@@ -219,7 +219,7 @@ public final class SegmentedControl<T> extends JPanel {
             Graphics2D g2 = (Graphics2D) g.create();
             try {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                UiTheme.smoothText(g2);
                 int w = getWidth();
                 int h = getHeight();
                 boolean on = isSelected();

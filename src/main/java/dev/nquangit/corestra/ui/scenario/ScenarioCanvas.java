@@ -7,6 +7,7 @@ import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.ThemeBorder;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.UiTheme;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -580,6 +581,7 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
                 g.drawRoundRect(ghost.x, ghost.y, ghost.width, ghost.height, 8, 8);
                 g.setColor(UiPalette.text());
                 g.clipRect(ghost.x, ghost.y, ghost.width - 8, ghost.height);
+                UiTheme.smoothText(g);
                 g.drawString(drag.title, ghost.x + 10, ghost.y + 20);
             }
             g.dispose();

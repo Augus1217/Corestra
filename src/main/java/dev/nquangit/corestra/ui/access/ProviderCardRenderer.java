@@ -144,7 +144,7 @@ public final class ProviderCardRenderer extends JComponent implements ListCellRe
         Graphics2D g = (Graphics2D) graphics.create();
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            UiTheme.smoothText(g);
             Font body = getFont();
             Font bold = body.deriveFont(Font.BOLD);
             Font small = body.deriveFont(Math.max(9f, body.getSize2D() - 1f));

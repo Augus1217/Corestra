@@ -868,8 +868,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   `ui.component.PaintedHints` (`add`, `clipped`; `at` re-runs the paint on a scratch image so spots match the screen;
   lists call `PaintedHints.inList`). Hints only where something is not written out (pill detail, chip meaning, clipped
   text, avatar names). Avatar colours: `ActorAvatar.assignColours` (roles, else names, in profile order; first six distinct).
-- Painted text: cells in the list's own font (`Font.MONOSPACED` = Courier New on Windows; only for raw messages and patterns), smoothing = `getClientProperty(RenderingHints.KEY_TEXT_ANTIALIASING)` of the component as
-  Burp's labels have it (`CredentialsView`; `VALUE_TEXT_ANTIALIAS_ON` paints body text heavier than the labels beside it). `docs/mockups/ui-contract/shots.sh` uses Linux fonts: judge fonts in real Burp.
+- Painted text: cells in the list's own font (`Font.MONOSPACED` = Courier New on Windows; only for raw messages and patterns), smoothing = `UiTheme.smoothText(g)` before any text is measured or drawn: the same as
+  Burp's labels (`VALUE_TEXT_ANTIALIAS_ON` is heavier; `UiContractTest` refuses both a hint of its own and unsmoothed `drawString`). `docs/mockups/ui-contract/shots.sh` uses Linux fonts: judge fonts in real Burp.
 - Tooltips holding user/runtime data (values, bodies, URLs, names, errors) go through `ui.component.Tooltips.text` (≤400 chars,
   ≤12 lines of ≤120). Tooltips only where they add something: icon-only buttons, disabled reasons, hotkeys, clipped text, pills. Never echo
   visible text; help for a whole table goes on its header (`getTableHeader().setToolTipText`), not the table or a list.
