@@ -20,23 +20,35 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
-/** A rail view opened beside Burp's own tabs: its drawer lives in the layered pane of Burp's window. */
+/** The rail and its drawers beside Burp's own tabs: they live in the layered pane of Burp's window. */
 class BesideBurpTest {
     private final JTabbedPane burp = new JTabbedPane();
     private final JPanel repeater = new JPanel(new BorderLayout()), proxy = new JPanel(new BorderLayout()), corestra = new JPanel(new BorderLayout());
     private final JTabbedPane tabs = new JTabbedPane();
+    private final JPanel flowise = new JPanel();
     private final OverlayHost own = new OverlayHost(tabs);
     private final ViewRail rail = new ViewRail(own, tabs);
-    private final JPanel view = new JPanel();
+    private final Edited view = new Edited();
     private final JLayeredPane layered = new JLayeredPane();
+    private final int listenersBefore;
     private final OverlayHost beside;
 
-    BesideBurpTest() {
-        tabs.addTab("Flowise", new JPanel());
+    /** A view with an edit that is not saved yet. */
+    private static final class Edited extends JPanel implements UnsavedChanges {
+        boolean dirty;
+
+        @Override public boolean hasUnsavedChanges() { return dirty; }
+        @Override public boolean saveChanges() { dirty = false; return true; }
+    }
+
+    BesideBurpTest() throws Exception {
+        tabs.addTab("Flowise", flowise);
         own.setTabs(tabs);
         corestra.add(own);
         corestra.add(rail, BorderLayout.EAST);
         rail.addView("Sessions", ViewRail.Icon.SESSION, "Sessions title", view);
+        rail.addView("Log", ViewRail.Icon.LOG, "Log title", new JPanel());
+        rail.addView("Trigger", ViewRail.Icon.TRIGGER, "Trigger title", new JPanel(), flowise, null);
         repeater.add(new JLabel("request"));
         burp.addTab("Repeater", repeater);
         burp.addTab("Proxy", proxy);
@@ -45,104 +57,185 @@ class BesideBurpTest {
         burp.setBounds(0, 30, 1200, 640);
         layered.add(burp, JLayeredPane.DEFAULT_LAYER);
         burp.doLayout();
-        beside = OverlayHost.besideTabs(burp, corestra);
-        layered.add(beside, JLayeredPane.PALETTE_LAYER);
+        listenersBefore = burp.getChangeListeners().length;
+        beside = OverlayHost.besideTabs(burp, corestra, rail);
+        edt(() -> beside.install(layered));
+        settle();
+    }
+
+    private static void edt(Runnable work) throws Exception {
+        SwingUtilities.invokeAndWait(work);
+    }
+
+    /** Docking runs after the layout. */
+    private static void settle() throws Exception {
+        edt(() -> { });
+        edt(() -> { });
+    }
+
+    private Rectangle tab(JPanel shown) {
+        return SwingUtilities.convertRectangle(burp, shown.getBounds(), layered);
     }
 
     @Test
-    void opensPinnedAtTheRightOfTheBurpTabWhichGivesItRoom() throws Exception {
-        SwingUtilities.invokeAndWait(() -> rail.toggleBeside("Sessions", beside));
-        SwingUtilities.invokeAndWait(() -> { }); // docking runs after the layout
-        SwingUtilities.invokeAndWait(() -> {
-            assertTrue(SwingUtilities.isDescendingFrom(view, beside));
-            Rectangle tab = SwingUtilities.convertRectangle(burp, repeater.getBounds(), layered);
-            assertEquals(tab.x + tab.width, beside.getX() + beside.getWidth());
-            assertEquals(tab.y, beside.getY(), "Burp's tab strip stays free");
-            assertEquals(tab.height, beside.getHeight());
-            assertEquals(beside.getWidth(), repeater.getInsets().right, "Repeater shrinks instead of being covered");
-
+    void theRailStandsAtTheRightOfEveryBurpTabWhichGivesItRoom() throws Exception {
+        edt(() -> {
+            Rectangle tab = tab(repeater);
+            assertEquals(new Rectangle(tab.x + tab.width - ViewRail.WIDTH, tab.y, ViewRail.WIDTH, tab.height), beside.getBounds());
+            assertEquals(ViewRail.WIDTH, repeater.getInsets().right);
+            rail.doLayout();
+            assertFalse(item("rail.Trigger").isVisible(), "views of a Corestra tab stay in Corestra");
+            assertTrue(item("rail.Log").isVisible());
             burp.setSelectedIndex(1);
         });
-        SwingUtilities.invokeAndWait(() -> { });
-        SwingUtilities.invokeAndWait(() -> {
-            assertEquals(0, repeater.getInsets().right);
-            assertEquals(beside.getWidth(), proxy.getInsets().right, "it follows to the next Burp tab");
-            rail.toggleBeside("Sessions", beside);
+        settle();
+        edt(() -> {
+            assertNull(repeater.getBorder(), "Burp's own border is back");
+            assertEquals(ViewRail.WIDTH, proxy.getInsets().right);
+            burp.setSelectedComponent(corestra);
         });
-        SwingUtilities.invokeAndWait(() -> {
+        settle();
+        edt(() -> {
+            assertSame(corestra, rail.getParent());
+            assertEquals(0, beside.getWidth(), "never over Corestra itself");
+            assertNull(proxy.getBorder());
+            assertEquals(0, corestra.getInsets().right);
+            rail.doLayout();
+            assertTrue(item("rail.Trigger").isVisible());
+        });
+    }
+
+    private java.awt.Component item(String name) {
+        for (java.awt.Component c : rail.getComponents()) if (name.equals(c.getName())) return c;
+        throw new AssertionError(name);
+    }
+
+    @Test
+    void aViewOpensPinnedLeftOfTheRailAndFollowsToTheNextBurpTab() throws Exception {
+        edt(() -> rail.toggle("Sessions"));
+        settle();
+        edt(() -> {
+            assertTrue(SwingUtilities.isDescendingFrom(view, beside));
+            Rectangle tab = tab(repeater);
+            assertEquals(tab.x + tab.width, beside.getX() + beside.getWidth());
+            assertEquals(tab.y, beside.getY(), "Burp's tab strip stays free");
+            assertEquals(beside.getWidth(), repeater.getInsets().right, "Repeater shrinks instead of being covered");
+            assertEquals(rail.getX(), beside.shownDrawer().panel.getX() + beside.shownDrawer().panel.getWidth());
+            burp.setSelectedIndex(1);
+        });
+        settle();
+        edt(() -> {
+            assertEquals(beside.getWidth(), proxy.getInsets().right);
+            assertTrue(rail.shown("Sessions"));
+            rail.toggle("Sessions");
+        });
+        settle();
+        edt(() -> {
             assertFalse(beside.holdsDrawers());
-            assertEquals(0, beside.getWidth(), "nothing left over Burp");
-            assertEquals(0, proxy.getInsets().right);
-            assertNull(proxy.getBorder(), "Burp's own border is back");
+            assertEquals(ViewRail.WIDTH, proxy.getInsets().right, "only the rail is left");
         });
     }
 
     @Test
-    void hiddenOnTheCorestraTabWhereTheRailTakesTheViewBack() throws Exception {
-        SwingUtilities.invokeAndWait(() -> {
-            rail.toggleBeside("Sessions", beside);
+    void aViewIsInOnePlaceAndItsIconBringsItToTheRail() throws Exception {
+        edt(() -> {
+            rail.toggle("Sessions");
             burp.setSelectedComponent(corestra);
-            assertEquals(0, beside.getWidth(), "never over Corestra itself");
+            assertFalse(rail.shown("Sessions"));
             rail.toggle("Sessions");
             assertTrue(rail.shown("Sessions"));
             assertTrue(SwingUtilities.isDescendingFrom(view, own));
             assertFalse(beside.holdsDrawers());
-        });
-        SwingUtilities.invokeAndWait(() -> {
-            assertEquals(0, corestra.getInsets().right);
             burp.setSelectedIndex(0);
-            rail.toggleBeside("Sessions", beside);
-            assertTrue(SwingUtilities.isDescendingFrom(view, beside), "and Burp's tab takes it from the rail");
             assertFalse(rail.shown("Sessions"));
+            rail.toggle("Sessions");
+            assertTrue(SwingUtilities.isDescendingFrom(view, beside));
+            assertFalse(own.holdsDrawers());
+        });
+    }
+
+    @Test
+    void unsavedEditsAreMarkedInTheOtherPlaceAndComeBackWhenItIsTurnedOff() throws Exception {
+        edt(() -> {
+            rail.toggle("Sessions");
+            view.dirty = true;
+            burp.setSelectedComponent(corestra);
+            String tip = ((JComponent) item("rail.Sessions")).getToolTipText();
+            assertTrue(tip.contains("unsaved edits"), tip);
+            beside.dispose();
+            assertTrue(SwingUtilities.isDescendingFrom(view, own), "not lost with the place it was open in");
+            assertTrue(rail.shown("Sessions"));
+            assertTrue(view.dirty);
         });
     }
 
     @Test
     void unpinnedItFloatsAndLetsClicksOnItsShadowThrough() throws Exception {
-        SwingUtilities.invokeAndWait(() -> {
-            rail.toggleBeside("Sessions", beside);
-            Drawer.Live live = beside.shownDrawer();
-            live.togglePin();
+        edt(() -> {
+            rail.toggle("Sessions");
+            beside.shownDrawer().togglePin();
         });
-        SwingUtilities.invokeAndWait(() -> {
+        settle();
+        edt(() -> {
             Drawer.Live live = beside.shownDrawer();
-            assertEquals(0, repeater.getInsets().right);
+            assertEquals(ViewRail.WIDTH, repeater.getInsets().right);
             assertTrue(live.panel.getX() > 0, "room for the shadow");
             assertFalse(beside.contains(1, 50));
             assertTrue(beside.contains(live.panel.getX() + 2, 50));
+            assertTrue(beside.contains(beside.getWidth() - 2, 50));
             live.togglePin();
         });
     }
 
     @Test
+    void namesSlideOutOverTheBurpTabWithoutTakingMoreRoom() throws Exception {
+        edt(() -> {
+            for (int i = 0; i < ViewRail.OPEN_TICKS; i++) rail.hoverTick(true);
+            assertTrue(rail.getWidth() > ViewRail.WIDTH);
+            assertEquals(rail.getWidth(), beside.getWidth());
+        });
+        settle();
+        edt(() -> {
+            assertEquals(ViewRail.WIDTH, repeater.getInsets().right);
+            for (int i = 0; i < ViewRail.CLOSE_TICKS; i++) rail.hoverTick(false);
+            assertEquals(ViewRail.WIDTH, beside.getWidth());
+            rail.setLabels(ViewRail.Labels.ALWAYS);
+        });
+        settle();
+        edt(() -> assertEquals(rail.getWidth(), repeater.getInsets().right, "always shown: the tab makes room"));
+    }
+
+    @Test
     void followsTheSizeOfTheBurpTab() throws Exception {
-        SwingUtilities.invokeAndWait(() -> {
-            rail.toggleBeside("Sessions", beside);
+        edt(() -> {
             burp.setBounds(0, 60, 1000, 500); // Burp's tab strip wrapped to a second line, the window shrank
             burp.doLayout();
             for (var listener : repeater.getComponentListeners()) listener.componentResized(null);
-            Rectangle tab = SwingUtilities.convertRectangle(burp, repeater.getBounds(), layered);
+            Rectangle tab = tab(repeater);
             assertEquals(new Rectangle(tab.x + tab.width - beside.getWidth(), tab.y, beside.getWidth(), tab.height), beside.getBounds());
         });
     }
 
     @Test
-    void askedForFromAnotherWindowItMovesThereAndTheNextKeyClosesIt() throws Exception {
+    void askedForInADetachedToolItMovesThereAndTheNextKeyClosesIt() throws Exception {
         assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
-        SwingUtilities.invokeAndWait(() -> {
+        edt(() -> {
             JFrame main = new JFrame(), detached = new JFrame();
             JTextField editor = new JTextField();
             main.setContentPane(layered);
             detached.add(editor);
             try {
-                rail.toggleBeside("Sessions", beside);
-                rail.toggleBeside("Sessions", editor);
+                rail.toggle("Sessions");
+                rail.toggleWindow("Sessions", editor);
                 assertFalse(beside.holdsDrawers());
                 assertSame(detached, SwingUtilities.getWindowAncestor(view).getOwner());
-                rail.toggleBeside("Sessions", editor);
+                rail.toggleWindow("Sessions", editor);
                 assertFalse(SwingUtilities.getWindowAncestor(view).isShowing());
+                rail.toggleWindow("Sessions", editor);
+                rail.toggle("Sessions");
+                assertTrue(SwingUtilities.isDescendingFrom(view, beside), "the rail takes it back");
             } finally {
-                rail.closeBeside();
+                rail.closeWindows();
                 main.dispose();
                 detached.dispose();
             }
@@ -151,16 +244,18 @@ class BesideBurpTest {
 
     @Test
     void disposeLeavesNothingInBurpsWindow() throws Exception {
-        int listeners = burp.getChangeListeners().length;
-        SwingUtilities.invokeAndWait(() -> rail.toggleBeside("Sessions", beside));
-        SwingUtilities.invokeAndWait(() -> { });
-        SwingUtilities.invokeAndWait(() -> {
+        edt(() -> rail.toggle("Sessions"));
+        settle();
+        edt(() -> {
             beside.dispose();
             assertNull(beside.getParent());
+            assertSame(corestra, rail.getParent());
             assertNull(repeater.getBorder());
             assertEquals(0, repeater.getComponentListeners().length);
-            assertEquals(listeners - 1, burp.getChangeListeners().length);
+            assertEquals(listenersBefore, burp.getChangeListeners().length);
         });
+        settle();
+        edt(() -> assertNull(repeater.getBorder()));
     }
 
     @Test

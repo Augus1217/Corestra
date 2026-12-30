@@ -101,7 +101,7 @@ public final class HotkeySettingsPanel extends JPanel {
 
         revert.addActionListener(event -> { stopEditing(); edited.putAll(saved); changed(); });
         JButton defaults = StyledButton.neutral("All defaults");
-        defaults.addActionListener(event -> { stopEditing(); edited.putAll(Hotkeys.defaults()); changed(); });
+        defaults.addActionListener(event -> { stopEditing(); putUnlocked(Hotkeys.defaults()); changed(); });
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         buttons.add(revert);
         buttons.add(defaults);
@@ -130,10 +130,15 @@ public final class HotkeySettingsPanel extends JPanel {
         persist(merged);
         Toast.show(this, UiPalette.Tone.OK, "Hotkeys saved. New keys work now.", "Undo", () -> {
             stopEditing();
-            edited.putAll(previous);
-            persist(previous);
+            putUnlocked(previous);
+            persist(mergeValid(saved, edited));
             changed();
         });
+    }
+
+    /** All keys but those of an experiment that is off. */
+    private void putUnlocked(Map<HotkeyAction, String> keys) {
+        keys.forEach((action, combo) -> { if (Hotkeys.available(action)) edited.put(action, combo); });
     }
 
     private void persist(Map<HotkeyAction, String> keys) {
@@ -186,6 +191,7 @@ public final class HotkeySettingsPanel extends JPanel {
         table.setRowSelectionInterval(row, row);
         table.scrollRectToVisible(table.getCellRect(row, 0, true));
         table.requestFocusInWindow();
+        showState(); // it may still say that this key is locked
     }
 
     /** Says why the key of an experiment that is off cannot be changed. */

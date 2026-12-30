@@ -127,6 +127,12 @@ public final class CorestraRootPanel extends JPanel {
 
         ThemeCoordinator.applyTheme(this, api);
         UiPolish.apply(this);
+        addHierarchyListener(event -> {
+            if (suiteFrame != null && (event.getChangeFlags()
+                    & (java.awt.event.HierarchyEvent.PARENT_CHANGED | java.awt.event.HierarchyEvent.DISPLAYABILITY_CHANGED)) != 0) {
+                javax.swing.SwingUtilities.invokeLater(this::placeBesideBurp);
+            }
+        });
     }
 
     @Override
@@ -156,44 +162,48 @@ public final class CorestraRootPanel extends JPanel {
         overlayHost.disposeAll();
     }
 
-    /** Takes what {@link #toggleViewHere} put outside Corestra's tab off the screen, without asking. */
+    private java.util.function.Supplier<java.awt.Frame> suiteFrame; // Burp's window while the rail also stands beside its tabs, else null
+
+    /**
+     * The rail also stands beside Burp's own tabs in {@code suiteFrame} from now on (experimental); asked for again
+     * each time, because Burp may load extensions before it shows its window. Follows Corestra's tab: while it is detached into a window of its own, the rail stays with it.
+     */
+    public void openBesideBurp(java.util.function.Supplier<java.awt.Frame> suiteFrame) {
+        this.suiteFrame = suiteFrame;
+        placeBesideBurp();
+    }
+
+    /** Ends {@link #openBesideBurp} and closes the windows of {@link #toggleViewHere}, without asking. */
     public void closeBesideBurp() {
-        rail.closeBeside(); // also one in a window of its own
+        rail.closeWindows();
+        suiteFrame = null;
+        placeBesideBurp();
+    }
+
+    /** Again whenever Corestra's tab moves: Burp rebuilt its tabs, or the tab was detached or attached. */
+    private void placeBesideBurp() {
+        JTabbedPane found = suiteFrame != null && suiteFrame.get() instanceof javax.swing.JFrame frame ? OverlayHost.outerTabs(this, frame) : null;
+        if (found == burpTabs) return;
         if (besideBurp != null) besideBurp.dispose();
         besideBurp = null;
+        burpTabs = found;
+        if (found == null) return;
+        besideBurp = OverlayHost.besideTabs(found, this, rail);
+        besideBurp.setThemeApplier(drawerTheme);
+        besideBurp.install(((javax.swing.JFrame) suiteFrame.get()).getLayeredPane());
     }
 
     /**
-     * Shows or hides a global rail view where the user is: on the rail while Corestra's tab is on screen in that window,
-     * beside Burp's own tab in Burp's main window, and in a window of its own anywhere else (a detached tool, a dialog).
+     * Shows or hides a global rail view where the user is: on the rail in the window that has it on screen, and in a window
+     * of its own anywhere else (a detached tool, a dialog).
      *
      * @param focused the focused component, or null
      */
     public void toggleViewHere(String name, java.awt.Component focused, java.awt.Frame suiteFrame) {
         java.awt.Window window = focused instanceof java.awt.Window w ? w : focused == null ? suiteFrame
                 : javax.swing.SwingUtilities.getWindowAncestor(focused);
-        if (isShowing() && window == javax.swing.SwingUtilities.getWindowAncestor(this)) {
-            rail.toggle(name);
-            return;
-        }
-        OverlayHost host = window == suiteFrame ? besideBurp(suiteFrame) : null;
-        rail.toggleBeside(name, host != null ? host : focused == null ? suiteFrame : focused);
-    }
-
-    /** The host in Burp's window, or null when Burp's tabs are not found there (then a view gets a window of its own). */
-    private OverlayHost besideBurp(java.awt.Frame suiteFrame) {
-        JTabbedPane found = suiteFrame instanceof javax.swing.JFrame ? OverlayHost.outerTabs(this, suiteFrame) : null;
-        if (found != burpTabs && besideBurp != null) { // Burp rebuilt its tabs, or Corestra was detached
-            besideBurp.dispose();
-            besideBurp = null;
-        }
-        burpTabs = found;
-        if (found != null && besideBurp == null) {
-            besideBurp = OverlayHost.besideTabs(found, this);
-            besideBurp.setThemeApplier(drawerTheme);
-            ((javax.swing.JFrame) suiteFrame).getLayeredPane().add(besideBurp, javax.swing.JLayeredPane.PALETTE_LAYER);
-        }
-        return besideBurp;
+        if (rail.isShowing() && window == javax.swing.SwingUtilities.getWindowAncestor(rail)) rail.toggle(name);
+        else rail.toggleWindow(name, focused == null ? suiteFrame : focused);
     }
 
     /** Installs Manual Testing beside Flowise while keeping Project last. */
@@ -289,13 +299,13 @@ public final class CorestraRootPanel extends JPanel {
         rail.addView(name, icon, title, panel);
         rail.setHotkey(name, key);
         String id = "corestra.rail." + key.id();
-        getActionMap().put(id, new javax.swing.AbstractAction() {
+        rail.getActionMap().put(id, new javax.swing.AbstractAction() {
             @Override public void actionPerformed(java.awt.event.ActionEvent e) { rail.toggle(name); }
 
-            // Window-wide, but only while Corestra is shown (like the command palette).
-            @Override public boolean isEnabled() { return isShowing(); }
+            // Window-wide, but only while the rail is shown (like the command palette).
+            @Override public boolean isEnabled() { return rail.isShowing(); }
         });
-        dev.nquangit.corestra.ui.component.HotkeyBinder.bind(this, WHEN_IN_FOCUSED_WINDOW, key, id);
+        dev.nquangit.corestra.ui.component.HotkeyBinder.bind(rail, WHEN_IN_FOCUSED_WINDOW, key, id);
         ThemeCoordinator.applyTheme(panel, api); UiPolish.apply(panel);
     }
 
@@ -320,6 +330,8 @@ public final class CorestraRootPanel extends JPanel {
      *  component, or null when there is neither. */
     public java.awt.Component showTab(String title) {
         int index = tabs.indexOfTab(title);
+        // The rail beside Burp's own tabs leads here too. Its global views open where it is.
+        if (!rail.global(title)) dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(this);
         if (index < 0 && authenticationPanel != null) { // Session Handler is a sub-tab of Authentication
             int auth = tabs.indexOfComponent(authenticationPanel);
             java.awt.Component sub = authenticationPanel.showSubTab(title);
@@ -342,18 +354,16 @@ public final class CorestraRootPanel extends JPanel {
     public void installCommandPalette(dev.nquangit.corestra.ui.palette.CommandRegistry registry) {
         Objects.requireNonNull(registry, "registry");
         putClientProperty(dev.nquangit.corestra.ui.component.ChooserPopup.TOP_CENTER, Boolean.TRUE);
-        getActionMap().put("corestraCommandPalette", new javax.swing.AbstractAction() {
-            @Override public void actionPerformed(java.awt.event.ActionEvent e) {
-                dev.nquangit.corestra.ui.palette.CommandPalette.show(CorestraRootPanel.this, registry);
-            }
+        Runnable open = () -> dev.nquangit.corestra.ui.palette.CommandPalette.show(isShowing() ? this : rail, registry);
+        rail.getActionMap().put("corestraCommandPalette", new javax.swing.AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { open.run(); }
 
-            // Window-wide binding (works right after clicking a Corestra tab title), but only while Corestra is shown.
-            @Override public boolean isEnabled() { return isShowing(); }
+            // Window-wide binding (works right after clicking a Corestra tab title), but only while the rail is shown.
+            @Override public boolean isEnabled() { return rail.isShowing(); }
         });
-        dev.nquangit.corestra.ui.component.HotkeyBinder.bind(this, WHEN_IN_FOCUSED_WINDOW,
+        dev.nquangit.corestra.ui.component.HotkeyBinder.bind(rail, WHEN_IN_FOCUSED_WINDOW,
                 dev.nquangit.corestra.actions.HotkeyAction.COMMAND_PALETTE, "corestraCommandPalette");
-        rail.setPaletteAction(() -> dev.nquangit.corestra.ui.palette.CommandPalette.show(this, registry),
-                dev.nquangit.corestra.actions.HotkeyAction.COMMAND_PALETTE);
+        rail.setPaletteAction(open, dev.nquangit.corestra.actions.HotkeyAction.COMMAND_PALETTE);
     }
 
     /** Navigates to the explicitly installed manual workspace. */

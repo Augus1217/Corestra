@@ -22,12 +22,12 @@ public final class ExperimentalPage extends JPanel {
     static final String QUESTION = """
             This feature is experimental and may not be fully stable.
 
-            Burp has no official way to do this, so Corestra places the view in Burp's own window. It may cover part \
+            Burp has no official way to do this, so Corestra places its icon rail in Burp's own window. It may cover part \
             of a tab, look wrong, or stop working after a Burp update.
 
             Your project data is not changed. You can turn it off here at any time.""";
 
-    final SwitchBox sessionsBeside = new SwitchBox("Open Sessions in any Burp tab", Hotkeys.available(HotkeyAction.SESSIONS_BESIDE));
+    final SwitchBox besideBurp = new SwitchBox("Show the icon rail in every Burp tab", Hotkeys.available(HotkeyAction.SESSIONS_BESIDE));
     final JButton shortcut = StyledButton.neutral("");
 
     /**
@@ -45,9 +45,9 @@ public final class ExperimentalPage extends JPanel {
         Objects.requireNonNull(editShortcut, "editShortcut");
         BooleanSupplier ask = consent != null ? consent : () -> MessageDialogs.ask(this, QUESTION,
                 "Turn on an experimental feature?", "Turn on", "Keep off");
-        sessionsBeside.addActionListener(event -> {
-            boolean on = sessionsBeside.isSelected();
-            if (on && !ask.getAsBoolean()) sessionsBeside.setSelected(false);
+        besideBurp.addActionListener(event -> {
+            boolean on = besideBurp.isSelected();
+            if (on && !ask.getAsBoolean()) besideBurp.setSelected(false);
             else onChange.accept(on);
             showShortcut();
         });
@@ -55,17 +55,18 @@ public final class ExperimentalPage extends JPanel {
         addHierarchyListener(event -> { if (isShowing()) showShortcut(); }); // changed on the Hotkeys page meanwhile
         showShortcut();
         JPanel row = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 0));
-        row.add(sessionsBeside);
+        row.add(besideBurp);
         row.add(shortcut);
-        add(Section.stack(Section.of("Sessions beside Burp's own tabs",
-                "Shows the Sessions view next to Repeater, Proxy or any other Burp tab with one shortcut, without going to Corestra's tab. "
-                        + "The Burp tab makes room for it; in a window of its own (a detached tool) it opens as a window.", row)));
+        add(Section.stack(Section.of("Corestra's icon rail beside Burp's own tabs",
+                "The rail stands at the right edge of Repeater, Proxy and every other Burp tab, with Sessions, Shadow, Global Retry, Watch, "
+                        + "Functions, Log and the command palette. The Burp tab makes room for it. The shortcut shows and hides "
+                        + "Sessions, also in a detached tool, where it opens as a window.", row)));
     }
 
     private void showShortcut() {
         boolean on = Hotkeys.available(HotkeyAction.SESSIONS_BESIDE);
         String combo = Hotkeys.combo(HotkeyAction.SESSIONS_BESIDE);
-        shortcut.setText(combo.isEmpty() ? "Set the shortcut…" : "Shortcut: " + combo + "…");
+        shortcut.setText(combo.isEmpty() ? "Set the Sessions shortcut…" : "Sessions shortcut: " + combo + "…");
         shortcut.setEnabled(on);
         shortcut.setToolTipText(on ? null : "Turn the feature on first");
     }

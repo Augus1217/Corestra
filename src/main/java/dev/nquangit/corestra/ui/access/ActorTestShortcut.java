@@ -77,6 +77,8 @@ public final class ActorTestShortcut {
                 tabs.setSelectedComponent(child);
             }
         }
+        java.awt.Window window = javax.swing.SwingUtilities.getWindowAncestor(component); // detached, it may be behind Burp
+        if (window != null && window.isShowing() && !window.isActive()) window.toFront();
     }
 
     private record Target(StoredRequestTemplate captured, String templateId, String label) {

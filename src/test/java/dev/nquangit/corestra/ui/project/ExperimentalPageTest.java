@@ -28,24 +28,24 @@ class ExperimentalPageTest {
         boolean[] agrees = {false};
         int[] asked = {0};
         SwingUtilities.invokeAndWait(() -> {
-            ExperimentalPage page = new ExperimentalPage(on -> { stored.add(on); Hotkeys.setSessionsBeside(on); }, () -> { }, () -> {
+            ExperimentalPage page = new ExperimentalPage(on -> { stored.add(on); Hotkeys.setBesideBurp(on); }, () -> { }, () -> {
                 asked[0]++;
                 return agrees[0];
             });
-            assertFalse(page.sessionsBeside.isSelected());
+            assertFalse(page.besideBurp.isSelected());
             assertFalse(page.shortcut.isEnabled());
 
-            page.sessionsBeside.doClick();
-            assertFalse(page.sessionsBeside.isSelected(), "refused: stays off");
+            page.besideBurp.doClick();
+            assertFalse(page.besideBurp.isSelected(), "refused: stays off");
             assertEquals(List.of(), stored);
             assertEquals("", Hotkeys.combo(HotkeyAction.SESSIONS_BESIDE));
 
             agrees[0] = true;
-            page.sessionsBeside.doClick();
+            page.besideBurp.doClick();
             assertTrue(page.shortcut.isEnabled());
-            assertEquals("Shortcut: Ctrl+Alt+U…", page.shortcut.getText());
+            assertEquals("Sessions shortcut: Ctrl+Alt+U…", page.shortcut.getText());
 
-            page.sessionsBeside.doClick();
+            page.besideBurp.doClick();
             assertEquals(List.of(true, false), stored);
             assertEquals(2, asked[0]);
             assertFalse(page.shortcut.isEnabled());
@@ -61,14 +61,29 @@ class ExperimentalPageTest {
             assertFalse(panel.table.isCellEditable(row, HotkeySettingsPanel.SHORTCUT));
             panel.set(row, "Ctrl+Alt+Y");
             assertEquals(List.of(), saved);
+            panel.set(HotkeyAction.VIEW_LOG.ordinal(), "Ctrl+Alt+Y");
+            assertEquals("Ctrl+Alt+U", saved.getLast().get(HotkeyAction.SESSIONS_BESIDE));
 
-            Hotkeys.setSessionsBeside(true);
+            Hotkeys.setBesideBurp(true);
             panel.select(HotkeyAction.SESSIONS_BESIDE);
             assertEquals(row, panel.table.getSelectedRow());
             assertTrue(panel.table.isCellEditable(row, HotkeySettingsPanel.SHORTCUT));
             panel.set(row, "Ctrl+Alt+Y");
             assertEquals("Ctrl+Alt+Y", saved.getLast().get(HotkeyAction.SESSIONS_BESIDE));
             assertEquals("Ctrl+Alt+U", saved.getLast().get(HotkeyAction.VIEW_SESSIONS), "the key inside Corestra's tab is its own");
+
+            Hotkeys.setBesideBurp(false);
+            allDefaults(panel).doClick();
+            assertEquals("Ctrl+Alt+N", saved.getLast().get(HotkeyAction.VIEW_LOG));
+            assertEquals("Ctrl+Alt+Y", saved.getLast().get(HotkeyAction.SESSIONS_BESIDE), "locked: kept for when it is on again");
         });
+    }
+
+    private static javax.swing.AbstractButton allDefaults(java.awt.Container in) {
+        for (java.awt.Component c : in.getComponents()) {
+            if (c instanceof javax.swing.AbstractButton b && "All defaults".equals(b.getText())) return b;
+            if (c instanceof java.awt.Container k && allDefaults(k) != null) return allDefaults(k);
+        }
+        return null;
     }
 }

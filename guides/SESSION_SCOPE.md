@@ -154,12 +154,4 @@ Biểu tượng chìa khoá ở đầu nhóm Live traffic của rail bên phải
 
 ### Mở Sessions ngay cạnh Repeater, Proxy (thử nghiệm)
 
-Mặc định **tắt**. Tính năng này có thể chưa ổn định hoàn toàn: Burp không có cách chính thức để làm việc này, nên Corestra đặt view vào chính cửa sổ của Burp.
-
-1. Mở **Project > Experimental**, bật **Open Sessions in any Burp tab**. Corestra hỏi lại; bấm **Turn on** để đồng ý, **Keep off** để giữ nguyên.
-2. Nút bên cạnh công tắc ghi phím đang dùng (mặc định `Ctrl+Alt+U`). Bấm vào để đổi phím trong **Project > Hotkeys**. Khi tính năng còn tắt thì không đổi được phím này.
-3. Ở bất kỳ tab nào của Burp, bấm phím để mở, bấm lần nữa để đóng. Tab của Burp tự co lại nhường chỗ; bỏ ghim thì view nằm đè lên và đóng khi bấm ra ngoài.
-
-- Tool đã tách ra cửa sổ riêng (Detach tab), hoặc Corestra không tìm thấy dải tab của Burp: view mở thành một cửa sổ riêng.
-- Tab của một số extension khác có thể không co lại và bị che một phần.
-- Tắt công tắc thì view đóng ngay và phím hết tác dụng. Phím của view trên rail trong tab Corestra không bị ảnh hưởng.
+Bật **Project > Experimental > Show the icon rail in every Burp tab** thì cả rail của Corestra, gồm Sessions, đứng cạnh mọi tab của Burp; `Ctrl+Alt+U` mở và đóng Sessions tại chỗ. Xem [Workspace](WORKSPACE.md).
