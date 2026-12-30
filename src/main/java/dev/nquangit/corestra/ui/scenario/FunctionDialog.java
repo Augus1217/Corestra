@@ -85,7 +85,7 @@ final class FunctionDialog {
                 "scenario.projectFunction", "Save function")) {
             String problem = editor.problem();
             if (problem != null) {
-                editor.problem.setText(problem);
+                editor.fail(problem);
                 continue;
             }
             editor.cancel(); // it may still be looking for captured values

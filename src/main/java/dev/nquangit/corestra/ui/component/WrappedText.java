@@ -56,7 +56,8 @@ public class WrappedText extends JTextArea {
         int width = getWidth() > 0 ? getWidth() : Math.max(1, preferredWidth);
         Insets insets = getInsets();
         View view = getUI().getRootView(this);
-        view.setSize(Math.max(1, width - insets.left - insets.right), Integer.MAX_VALUE);
+        // One pixel less: Swing counts a line that just fits as one and may draw it as two, which cut off the last line.
+        view.setSize(Math.max(1, width - insets.left - insets.right - 1), Integer.MAX_VALUE);
         return new Dimension(Math.max(1, preferredWidth),
                 (int) Math.ceil(view.getPreferredSpan(View.Y_AXIS)) + insets.top + insets.bottom);
     }
