@@ -114,6 +114,7 @@ public final class CorestraRootPanel extends JPanel {
         // Outside the host: a drawer never covers the rail.
         rail = new ViewRail(overlayHost, tabs);
         rail.arrange("Live traffic", "Sessions", "Shadow", "Global Retry", "Watch");
+        rail.arrange("Building blocks", "Functions");
         rail.arrange("Diagnostics", "Log");
         rail.arrange("Help", "Getting started");
         add(rail, BorderLayout.EAST, 0); // in front: names shown on hover cover the content
@@ -159,7 +160,10 @@ public final class CorestraRootPanel extends JPanel {
     public void installScenarios(JPanel panel, MontoyaApi api) {
         tabs.insertTab("Scenarios", null, panel, "Build business-logic tests from your own flows and run them.",
                 manualTesting == null ? 1 : tabs.indexOfComponent(manualTesting) + 1);
-        if (panel instanceof dev.nquangit.corestra.ui.scenario.ScenariosPanel scenarios) scenarios.setViewRail(rail);
+        if (panel instanceof dev.nquangit.corestra.ui.scenario.ScenariosPanel scenarios) {
+            JPanel functions = scenarios.setViewRail(rail);
+            ThemeCoordinator.applyTheme(functions, api); UiPolish.apply(functions);
+        }
         ThemeCoordinator.applyTheme(panel, api); UiPolish.apply(panel);
     }
 

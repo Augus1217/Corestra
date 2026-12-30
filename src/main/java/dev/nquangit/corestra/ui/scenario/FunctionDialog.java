@@ -44,19 +44,34 @@ import java.util.UUID;
 final class FunctionDialog {
     private FunctionDialog() { }
 
-    static Optional<ProjectFunction> show(Component parent, ProjectFunction current, Scenario.Fn required, ScenarioFlows source) {
-        return show(parent, current, required, source, "");
+    static Optional<ProjectFunction> show(Component parent, ProjectFunction current, Scenario.Fn required, ScenarioFlows source, List<ProjectFunction> known) {
+        return show(parent, current, required, source, known, "", null);
     }
 
-    /** @param failed why {@code current} could not be stored a moment ago; blank = it was not tried */
+    /**
+     * @param known  the functions of the project: a name is used once, and what calls a stored one is told apart
+     * @param failed why {@code current} could not be stored a moment ago; blank = it was not tried
+     * @param flowId the flow a new function starts with; null = the first one with a step that is on
+     */
     static Optional<ProjectFunction> show(Component parent, ProjectFunction current, Scenario.Fn required,
-                                          ScenarioFlows source, String failed) {
+                                          ScenarioFlows source, List<ProjectFunction> known, String failed, String flowId) {
+        return show(parent, current, required, source, known, failed, flowId, "");
+    }
+
+    /** @param note why {@code current} is a new function although one was chosen; blank = nothing to say */
+    static Optional<ProjectFunction> show(Component parent, ProjectFunction current, Scenario.Fn required,
+                                          ScenarioFlows source, List<ProjectFunction> known, String failed, String flowId, String note) {
         List<FlowDefinition> flows = source.all();
         if (flows.isEmpty()) {
             MessageDialogs.showMessageDialog(parent, "Create a flow in Flowise or Manual Testing first.", "Function", javax.swing.JOptionPane.INFORMATION_MESSAGE);
             return Optional.empty();
         }
-        Editor editor = new Editor(current, required, flows, source);
+        Editor editor = new Editor(current, required, flows, source, known, flowId);
+        if (!note.isBlank()) {
+            editor.callers.setText(note);
+            editor.callers.setForeground(UiPalette.muted());
+            editor.callers.setVisible(true);
+        }
         if (!failed.isBlank()) {
             WrappedText why = new WrappedText(failed, 600);
             why.setForeground(UiPalette.Tone.BAD.foreground());
@@ -66,11 +81,11 @@ final class FunctionDialog {
             editor.shown = form;
             FormDialogs.markChanged(form); // closing it would lose what was typed
         }
-        while (FormDialogs.showForm(parent, editor.shown, !failed.isBlank() ? "Function not stored" : current == null ? "New function from a flow" : "Edit function",
+        while (FormDialogs.showForm(parent, editor.shown, !failed.isBlank() ? "Function not stored" : editor.stored == null ? "New function from a flow" : "Edit function",
                 "scenario.projectFunction", "Save function")) {
             String problem = editor.problem();
             if (problem != null) {
-                editor.problem.setText(problem);
+                editor.fail(problem);
                 continue;
             }
             editor.cancel(); // it may still be looking for captured values
@@ -78,6 +93,13 @@ final class FunctionDialog {
         }
         editor.cancel();
         return Optional.empty();
+    }
+
+    /** What happens to requests in Repeater when this function no longer has its name; they cannot be listed. */
+    static String callsWithout(ProjectFunction function, List<ProjectFunction> known, String stopped) {
+        long same = known.stream().filter(each -> !each.id().equals(function.id()) && each.name().equals(function.name())).count();
+        String calls = "Requests in Repeater that call “" + function.name() + "” ";
+        return same == 0 ? calls + stopped + "." : stopped.isEmpty() ? "" : same == 1 ? calls + "run the other function of that name from then on." : calls + "stay stopped: other functions still share that name.";
     }
 
     static final class Editor {
@@ -92,6 +114,11 @@ final class FunctionDialog {
         final WrappedText problem = new WrappedText(" ", 600);
         /** What a change of the steps took away. */
         final WrappedText dropped = new WrappedText("", 420);
+        /** What this edit does to requests in Repeater; they cannot be listed. */
+        final WrappedText callers = new WrappedText("", 420);
+        private final List<ProjectFunction> known;
+        /** What is stored under the id of {@link #current}, or null for a function that is new. */
+        private final ProjectFunction stored;
         final List<Row> params = new ArrayList<>();
         final List<Row> returns = new ArrayList<>();
         final ProjectFunction current;
@@ -109,7 +136,9 @@ final class FunctionDialog {
         String suggestedName = "";
         Choices choices = new Choices(List.of(), List.of(), List.of());
 
-        Editor(ProjectFunction current, Scenario.Fn required, List<FlowDefinition> flows, ScenarioFlows source) {
+        Editor(ProjectFunction current, Scenario.Fn required, List<FlowDefinition> flows, ScenarioFlows source, List<ProjectFunction> known, String flowId) {
+            this.known = List.copyOf(known);
+            stored = current == null ? null : known.stream().filter(each -> each.id().equals(current.id())).findFirst().orElse(null);
             this.source = source;
             this.asked = required != null;
             this.current = current;
@@ -122,7 +151,7 @@ final class FunctionDialog {
             if (current != null) flow.setSelectedIndex(-1); // its flow may be deleted: never pick another one silently
             for (int i = items.length - 1; i >= 0; i--) {
                 boolean first = current != null ? items[i].flow.id().equals(current.flowId())
-                        : items[i].flow.steps().stream().anyMatch(FlowStep::enabled);
+                        : flowId != null ? items[i].flow.id().equals(flowId) : items[i].flow.steps().stream().anyMatch(FlowStep::enabled);
                 if (first) flow.setSelectedIndex(i);
             }
             JPanel head = new JPanel(new GridBagLayout());
@@ -150,6 +179,14 @@ final class FunctionDialog {
             dropped.setForeground(UiPalette.Tone.WARN.foreground());
             dropped.setVisible(false);
             add(head, 4, "", dropped);
+            callers.setForeground(UiPalette.Tone.WARN.foreground());
+            callers.setVisible(false);
+            add(head, 5, "", callers);
+            name.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+                @Override public void insertUpdate(javax.swing.event.DocumentEvent event) { showCallers(); }
+                @Override public void removeUpdate(javax.swing.event.DocumentEvent event) { showCallers(); }
+                @Override public void changedUpdate(javax.swing.event.DocumentEvent event) { showCallers(); }
+            });
             panel.add(head, BorderLayout.NORTH);
             slots.setLayout(new BoxLayout(slots, BoxLayout.Y_AXIS));
             leftOut.setLayout(new BoxLayout(leftOut, BoxLayout.Y_AXIS));
@@ -282,7 +319,7 @@ final class FunctionDialog {
             // A part must not take the name of the whole flow: a request header calls a function by its name.
             String suggestion = broken != null ? "" : part.whole() ? selected.name() : first.getSelectedIndex() == last.getSelectedIndex() ? selected.steps().get(first.getSelectedIndex()).name()
                     : selected.steps().get(first.getSelectedIndex()).name() + " to " + selected.steps().get(last.getSelectedIndex()).name();
-            if (!suggestion.isEmpty() && current == null && name.getText().equals(suggestedName)) name.setText(suggestedName = suggestion);
+            if (!suggestion.isEmpty() && current == null && name.getText().equals(suggestedName)) name.setText(suggestedName = ProjectFunction.freeName(suggestion, known));
             reading = true;
             worker = new SwingWorker<>() {
                 @Override protected List<String> doInBackground() {
@@ -416,6 +453,22 @@ final class FunctionDialog {
             setRowsEnabled(true);
             fillLeftOut();
             showNeeds();
+            showCallers();
+        }
+
+        /** A request in Repeater names the function and all its parameters, so another name or parameter stops it. */
+        void showCallers() {
+            if (stored == null) return;
+            java.util.Set<String> now = params.stream().map(row -> row.name).collect(java.util.stream.Collectors.toSet());
+            List<String> lost = stored.returns().keySet().stream().filter(result -> returns.stream().noneMatch(row -> row.name.equals(result))).toList();
+            String text = !name.getText().strip().equals(stored.name()) ? callsWithout(stored, known, "are stopped until they use the new name")
+                    : callsWithout(stored, known, "").isEmpty() ? "" // its name is used twice: they are stopped already
+                    : !lost.isEmpty() ? "Requests in Repeater that use the result " + String.join(", ", lost) + " of “" + stored.name() + "” are stopped."
+                    : !now.equals(stored.params().keySet()) ? "Requests in Repeater that call “" + stored.name() + "” are stopped until they give exactly these parameters." : "";
+            if (text.equals(callers.getText())) return;
+            callers.setText(text);
+            callers.setVisible(!text.isEmpty());
+            panel.revalidate();
         }
 
         /** Names the variables nothing fills in: the flow could not be sent, and it is better known now than at the first run. */
@@ -445,6 +498,9 @@ final class FunctionDialog {
 
         String problem() {
             if (name.getText().isBlank()) return "Give the function a name.";
+            String typed = name.getText().strip(); // a name that was used twice before this rule may stay
+            if ((stored == null || !typed.equals(stored.name())) && known.stream().anyMatch(each -> each.name().equals(typed) && (stored == null || !each.id().equals(stored.id()))))
+                return "Another function is named “" + typed + "”. Requests in Repeater call a function by its name, so each needs its own.";
             if (flow.getSelectedItem() == null) return "Choose a flow.";
             String steps = partProblem();
             if (steps != null) return steps;

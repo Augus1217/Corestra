@@ -109,6 +109,8 @@ public final class PaletteCommands {
                 () -> root.showTab("Watch")));
         out.add(new CommandRegistry.Command(VIEWS, "Open Shadow", "Live requests replayed as other actors",
                 () -> root.showTab("Shadow")));
+        out.add(new CommandRegistry.Command(VIEWS, "Open Functions", "Flows with a name, for Scenarios and Repeater",
+                () -> root.showTab("Functions")));
         out.add(new CommandRegistry.Command(VIEWS, "Open Global Retry", "Retry rules for live traffic"
                 + Hotkeys.hint(HotkeyAction.VIEW_GLOBAL_RETRY), () -> root.showTab("Global Retry")));
         for (var view : root.tabViews()) out.add(new CommandRegistry.Command(VIEWS, "Open " + view.label() + " · " + view.tab(), view.title(),

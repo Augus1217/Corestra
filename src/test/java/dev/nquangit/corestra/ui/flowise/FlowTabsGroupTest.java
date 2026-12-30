@@ -331,6 +331,10 @@ class FlowTabsGroupTest {
             controller.updateFlow(FlowisePerformanceTest.flow("A"));
             item(tabs.tabMenu("A"), "Test this flow…").doClick();
             SwingUtilities.invokeLater(() -> assertEquals(1, tested.get().steps().size()));
+            java.util.concurrent.atomic.AtomicReference<FlowDefinition> named = new java.util.concurrent.atomic.AtomicReference<>();
+            tabs.setFunctionAction(named::set);
+            item(tabs.tabMenu("A"), "Make a function of this flow…").doClick();
+            SwingUtilities.invokeLater(() -> assertEquals("A", named.get().id()));
         });
     }
 

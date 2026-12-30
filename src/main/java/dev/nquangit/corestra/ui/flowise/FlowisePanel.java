@@ -91,6 +91,9 @@ public final class FlowisePanel extends JPanel {
     /** Adds "Test this flow" to each flow tab's context menu. */
     public void setTestAction(java.util.function.Consumer<dev.nquangit.corestra.flow.FlowDefinition> action, java.util.function.Function<String, java.util.List<String>> tests) { flowTabsPanel.setTestAction(action, tests); }
 
+    /** Adds "Make a function of this flow…" to each flow tab's context menu. */
+    public void setFunctionAction(java.util.function.Consumer<dev.nquangit.corestra.flow.FlowDefinition> action) { flowTabsPanel.setFunctionAction(action); }
+
     /** Adds copy-to-manual to each flow tab's context menu. */
     public void setManualTestingAction(java.util.function.Consumer<dev.nquangit.corestra.flow.FlowDefinition> copy) {
         flowTabsPanel.setManualTestingAction(copy);

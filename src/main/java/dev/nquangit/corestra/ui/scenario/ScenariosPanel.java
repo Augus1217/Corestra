@@ -52,7 +52,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     /** One selectable project person. IDs remain internal; only {@link #name()} is displayed. */
     public record Person(String id, String name) { @Override public String toString() { return name; } }
     enum Page { TESTS, LIBRARY }
-    private static final String FUNCTIONS_VIEW = "Functions";
+    public static final String FUNCTIONS_VIEW = "Functions";
 
     private final ExecutorService background = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "corestra-scenario-io");
@@ -145,7 +145,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     }
     public void setOpenManual(OpenManual open) { openManual = java.util.Objects.requireNonNull(open); }
 
-    /** The tests that stop working without this flow, as one line; empty = none. */
+    /** The tests and functions that stop working without this flow, one line each; empty = none. */
     public List<String> testsOfFlow(String flowId) { return testsPage.testsOfFlow(flowId); }
 
     // What one page asks the other. Null-safe, because the first one is built before the second.
@@ -166,15 +166,30 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     /** Lets the user say what the answers of a server mean, from any request shown here. */
     public void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules) { testsPage.setAnswerRules(rules); }
 
-    /** Adds the project's functions as a view of this tab. */
-    public void setViewRail(ViewRail rail) {
+    /** Adds the project's functions as a view over every tab: tests call them, and so do requests in Repeater. Returns the view. */
+    public FunctionsView setViewRail(ViewRail rail) {
         this.rail = rail;
-        rail.addView(FUNCTIONS_VIEW, ViewRail.Icon.FUNCTION, "Functions: your flows as scenario building blocks", testsPage.functionsView, this, null);
+        rail.addView(FUNCTIONS_VIEW, ViewRail.Icon.FUNCTION, "Functions: your flows with a name, for Scenarios and Repeater", testsPage.functionsView);
         testsPage.projectChanged();
+        return testsPage.functionsView;
+    }
+
+    /** "Make a function of this flow…": asks for its name and values over the flow, then shows it in Functions. Sends nothing. */
+    public void makeFunction(FlowDefinition flow, Component anchor) { testsPage.functionsView.create(anchor, flow.id(), () -> rail.show(FUNCTIONS_VIEW)); }
+
+    /** Opens the functions with this one selected. */
+    public void showFunction(String id) {
+        rail.show(FUNCTIONS_VIEW);
+        testsPage.functionsView.select(id);
     }
 
     /** Sessions, flows, functions, or the whole project (import, clean-up) changed outside this page. */
     public void projectChanged() { testsPage.projectChanged(); }
+
+    /** A flow changed or another one was selected: names shown in Functions, which may be open over any tab, follow. */
+    public void flowsChanged() { testsPage.functionsView.flowsChanged(); }
+    /** The same for the people a function can be tried as; any thread. */
+    public void peopleChanged() { SwingUtilities.invokeLater(this::flowsChanged); }
 
     /** Refuses with a reason while a run, a function being tried or a save would write into a project that is being cleaned or imported. */
     public void assertIdle() { testsPage.assertIdle(); }
@@ -232,7 +247,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         return row;
     }
 
-    static String signature(ProjectFunction function) {
+    public static String signature(ProjectFunction function) {
         return function.name() + "(" + String.join(", ", function.params().keySet()) + ")"
                 + (function.returns().isEmpty() ? "" : " → " + String.join(", ", function.returns().keySet()));
     }

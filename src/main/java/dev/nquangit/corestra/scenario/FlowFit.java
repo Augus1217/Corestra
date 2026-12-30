@@ -27,7 +27,7 @@ public final class FlowFit {
     /**
      * @param text      what a test would do, what the user still has to choose, or why it makes no sense
      * @param setup     what could be filled in without guessing; null when it cannot be tried at all. With {@code kind} NO it only looks useless, such as a GET that changes something
-     * @param functions functions of {@code setup} that are new, or got one more parameter or result, and are not stored yet
+     * @param functions functions of {@code setup} that are new, or got one more result, and are not stored yet
      */
     public record Fit(Scenario scenario, Kind kind, String text, ScenarioSetup setup, List<ProjectFunction> functions) { }
 
@@ -36,9 +36,13 @@ public final class FlowFit {
     private final List<ProjectFunction> known;
     private final List<ScenarioTest> tests;
     private final boolean people;
+    /** Ids of functions that are not stored yet, so nothing calls them and they may still get a parameter. */
+    private final Set<String> fresh;
 
     /** @param people whether the project has anybody who could be the other person */
-    public FlowFit(ScenarioPlanner planner, List<ProjectFunction> known, List<ScenarioTest> tests, boolean people) {
+    public FlowFit(ScenarioPlanner planner, List<ProjectFunction> known, List<ScenarioTest> tests, boolean people) { this(planner, known, tests, people, Set.of()); }
+    private FlowFit(ScenarioPlanner planner, List<ProjectFunction> known, List<ScenarioTest> tests, boolean people, Set<String> fresh) {
+        this.fresh = Set.copyOf(fresh);
         this.planner = planner; this.known = List.copyOf(known); this.tests = List.copyOf(tests); this.people = people;
     }
 
@@ -94,8 +98,9 @@ public final class FlowFit {
         List<ScenarioTest> made = new ArrayList<>();
         Map<String, ProjectFunction> functions = new LinkedHashMap<>(), all = new LinkedHashMap<>();
         known.forEach(function -> all.put(function.id(), function));
+        Set<String> stored = Set.copyOf(all.keySet());
         for (Scenario scenario : chosen) {
-            Fit fit = new FlowFit(planner, List.copyOf(all.values()), tests, people).fit(scenario, flow);
+            Fit fit = new FlowFit(planner, List.copyOf(all.values()), tests, people, functions.keySet().stream().filter(id -> !stored.contains(id)).collect(Collectors.toSet())).fit(scenario, flow);
             if (fit.setup() == null) continue;
             fit.functions().forEach(function -> { functions.put(function.id(), function); all.put(function.id(), function); });
             made.add(new ScenarioTest(UUID.randomUUID().toString(), scenario.id(), scenario, fit.setup()));
@@ -174,16 +179,24 @@ public final class FlowFit {
         return out;
     }
 
-    /** A function of the flow with every parameter and result of {@code fn} that has a place of the same name in it; added to {@code made} when it is not stored that way. */
+    /**
+     * A function of the flow with every parameter and result of {@code fn} that has a place of the same name in it; added to {@code made}
+     * when it is not stored that way. A stored function never gets another parameter: requests in Repeater that call it would be stopped.
+     */
     public ProjectFunction forFlow(Scenario.Fn fn, FlowDefinition flow) { return forFlow(fn, flow, new ArrayList<>()); }
     private ProjectFunction forFlow(Scenario.Fn fn, FlowDefinition flow, List<ProjectFunction> made) {
         List<ProjectFunction> own = known.stream().filter(function -> flow.id().equals(function.flowId()) && function.whole()).toList(); // a part does less than was asked for
         for (ProjectFunction function : own) if (function.params().keySet().containsAll(fn.params()) && function.returns().keySet().containsAll(fn.returns())) return function;
-        // One that puts things back before each case must stay without parameters.
-        ProjectFunction base = own.stream().filter(function -> fn.params().isEmpty() || tests.stream().noneMatch(test -> test.setup().before().equals(function.id()))).findFirst()
-                .orElseGet(() -> new ProjectFunction(UUID.randomUUID().toString(), flow.name(), flow.id(), Map.of(), Map.of()));
-        Map<String, ProjectFunction.Slot> params = new LinkedHashMap<>(base.params()), returns = new LinkedHashMap<>(base.returns());
+        ProjectFunction base = own.stream().filter(function -> function.params().keySet().containsAll(fn.params())).findFirst()
+                .or(() -> own.stream().filter(function -> fresh.contains(function.id())).findFirst()).orElse(null);
+        Map<String, ProjectFunction.Slot> params = new LinkedHashMap<>(base == null ? Map.of() : base.params());
         add(params, fn.params(), () -> FunctionSlots.params(flow, planner.manual(flow.id())));
+        if (base == null) { // one of them does when the flow has no place for what it lacks: a new one would be just as short of it
+            base = own.stream().filter(function -> function.params().keySet().containsAll(params.keySet())).findFirst().orElse(null);
+            if (base != null) { params.clear(); params.putAll(base.params()); }
+            else base = new ProjectFunction(UUID.randomUUID().toString(), ProjectFunction.freeName(flow.name(), known), flow.id(), params, Map.of(), own.isEmpty() ? "" : own.getFirst().decides());
+        }
+        Map<String, ProjectFunction.Slot> returns = new LinkedHashMap<>(base.returns());
         add(returns, fn.returns(), () -> FunctionSlots.returns(flow));
         ProjectFunction function = new ProjectFunction(base.id(), base.name(), base.flowId(), params, returns, base.decides());
         if (!known.contains(function)) made.add(function);

@@ -41,7 +41,7 @@ class ScenarioSizesTest {
         SwingUtilities.invokeAndWait(() -> {
             FlowDefinition flow = new FlowDefinition("f", "Flow", "", true, List.of(), dev.nquangit.corestra.flow.FlowRuleSet.empty(), null, null);
             FunctionDialog.Editor editor = new FunctionDialog.Editor(null, new Scenario.Fn("order", List.of(), List.of("transactionReference"), ""),
-                    List.of(flow), new ScenarioFlows(() -> List.of(flow), List::of, List::of));
+                    List.of(flow), new ScenarioFlows(() -> List.of(flow), List::of, List::of), List.of(), null);
             editor.rebuildRows(); // no saved response: nothing to choose from
             JLabel name = ScenariosPanelTest.find(editor.panel, JLabel.class, label -> "transactionReference *".equals(label.getText()));
             JPanel row = (JPanel) name.getParent();

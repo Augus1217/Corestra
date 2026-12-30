@@ -630,8 +630,15 @@ final class TestsPage extends JPanel {
     /** What stops working without this flow, for the question before it is deleted. */
     List<String> testsOfFlow(String flowId) {
         Set<String> calling = project.functions().stream().filter(function -> function.flowId().equals(flowId)).map(ProjectFunction::id).collect(Collectors.toSet());
+        List<String> functions = project.functions().stream().filter(function -> function.flowId().equals(flowId)).map(ProjectFunction::name).toList();
         List<String> names = calling.isEmpty() ? List.of() : tests().stream().filter(each -> calling.stream().anyMatch(id -> uses(each, id))).map(this::nameOf).toList();
-        return names.isEmpty() ? List.of() : List.of((names.size() == 1 ? "1 scenario test: " : names.size() + " scenario tests: ") + String.join(", ", names.subList(0, Math.min(3, names.size()))) + (names.size() > 3 ? ", …" : ""));
+        List<String> out = new ArrayList<>();
+        if (!functions.isEmpty()) out.add((functions.size() == 1 ? "Function " : "Functions ") + few(functions) + ", with every request in Repeater that calls " + (functions.size() == 1 ? "it" : "them"));
+        if (!names.isEmpty()) out.add((names.size() == 1 ? "1 scenario test: " : names.size() + " scenario tests: ") + few(names));
+        return out;
+    }
+    private static String few(List<String> names) {
+        return String.join(", ", names.subList(0, Math.min(3, names.size()))) + (names.size() > 3 ? ", …" : "");
     }
 
     /** Every test of the scenario keeps what it chose for the function. The old name stays too, so undoing the rename needs no new choice. */
@@ -771,6 +778,7 @@ final class TestsPage extends JPanel {
     /** Sessions, flows, functions, or the whole project (import, clean-up) changed outside this page. */
     void projectChanged() {
         shell.countFunctions(project.functions().size());
+        functionsView.refreshShown();
         if (running) return;
         commitSetupFields();
         if (test != null && !setupDirty) {
@@ -787,7 +795,7 @@ final class TestsPage extends JPanel {
     /** Refuses with a reason while a run, a function being tried or a save would write into a project that is being cleaned or imported. */
     void assertIdle() {
         if (running) throw new IllegalStateException("Stop the running scenario test and wait for it to finish first");
-        if (functionsView.trying()) throw new IllegalStateException("Stop the function being tried in Scenarios, or wait for it, first");
+        if (functionsView.trying()) throw new IllegalStateException("Stop the function being tried in Functions, or wait for it, first");
         commitSetupFields(); // typed there and not taken over yet: it is saved first
         if (!setupProblem.isBlank()) throw new IllegalStateException("The test “" + title.getText() + "” is not saved (" + setupProblem
                 + "). Press Retry in Scenarios, or open another test there and choose “Continue without saving”");
@@ -1026,10 +1034,18 @@ final class TestsPage extends JPanel {
     }
 
     /** Asks where the values of a function go. Other tests may use the same function: a place they rely on only changes there when the user says so. */
-    private void placeValues(Scenario.Fn required, ProjectFunction current) { placeValues(required, current, ""); }
+    void placeValues(Scenario.Fn required, ProjectFunction current) { placeValues(required, current, ""); }
     private void placeValues(Scenario.Fn required, ProjectFunction current, String failed) {
-        ProjectFunction shown = functionsView.latest(current);
-        FunctionDialog.show(this, failed.isEmpty() ? shown : current, required, flows, failed).ifPresent(function -> {
+        ProjectFunction latest = failed.isEmpty() ? functionsView.latest(current) : current;
+        ScenarioSetup.Passed chosen = setup.functions().get(required.name());
+        Map<String, String> names = chosen != null && latest.id().equals(chosen.functionId()) ? chosen.names() : Map.of();
+        // A value the scenario already gives under another name of this function is not a new one.
+        Scenario.Fn asked = new Scenario.Fn(required.name(), required.params().stream().map(name -> names.getOrDefault(name, name)).toList(),
+                required.returns().stream().map(name -> names.getOrDefault(name, name)).toList(), required.about(), required.optional());
+        // Requests in Repeater may call a stored function as it is, so one more parameter makes a new function.
+        boolean own = project.function(latest.id()).filter(stored -> !stored.params().keySet().containsAll(asked.params())).isPresent();
+        String note = own ? "“" + latest.name() + "” stays as it is, because requests in Repeater may call it without " + String.join(", ", asked.params().stream().filter(name -> !latest.params().containsKey(name)).toList()) + ". This is a new function for this test." : "";
+        FunctionDialog.show(this, own ? latest.copy(project.functions()) : latest, asked, flows, project.functions(), failed, null, note).ifPresent(function -> {
             ProjectFunction before = project.function(function.id()).orElse(null);
             if (before == null) { storeAndBind(required, function); return; }
             List<String> others = tests().stream().filter(each -> !each.id().equals(test.id()) && uses(each, function.id())).map(this::nameOf).toList();
@@ -1200,7 +1216,7 @@ final class TestsPage extends JPanel {
         if (replaced != null) bindings.entrySet().removeIf(each -> replaced.equals(each.getValue()) && scenario.functions().stream().noneMatch(fn -> fn.name().equals(each.getKey())));
     }
 
-    private void choose(Scenario.Fn required, ProjectFunction function, ScenarioSetup.Passed passed) {
+    void choose(Scenario.Fn required, ProjectFunction function, ScenarioSetup.Passed passed) {
         commitSetupFields();
         String before = FlowFit.flowOf(scenario, setup, project.functions());
         Map<String, ScenarioSetup.Passed> bindings = new LinkedHashMap<>(setup.functions());
@@ -1259,6 +1275,9 @@ final class TestsPage extends JPanel {
     }
 
     private Map<String, String> mapping(Scenario.Fn required, ProjectFunction function) {
+        ScenarioSetup.Passed chosen = setup.functions().get(required.name());
+        if (chosen != null && !chosen.names().isEmpty() && required.params().stream().map(chosen::name).allMatch(function.params()::containsKey)
+                && required.returns().stream().map(chosen::name).allMatch(function.returns()::containsKey)) return chosen.names(); // edited, or a copy of it
         List<String> requiredNames = new ArrayList<>(required.params());
         requiredNames.addAll(required.returns());
         boolean same = required.params().stream().allMatch(function.params()::containsKey)

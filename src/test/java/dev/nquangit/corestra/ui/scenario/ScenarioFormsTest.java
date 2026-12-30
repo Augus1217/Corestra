@@ -188,17 +188,52 @@ class ScenarioFormsTest {
         SwingUtilities.invokeAndWait(() -> {
             FlowDefinition flow = new FlowDefinition("f", "Flow", "", true, List.of(step("a", "Submit"), step("b", "Track")), dev.nquangit.corestra.flow.FlowRuleSet.empty(), null, null);
             ScenarioFlows flows = new ScenarioFlows(() -> List.of(flow), List::of, List::of);
-            FunctionDialog.Editor fresh = new FunctionDialog.Editor(null, null, List.of(flow), flows);
+            FunctionDialog.Editor fresh = new FunctionDialog.Editor(null, null, List.of(flow), flows, List.of(), null);
             assertEquals("The last one that changes something: 2 Track", String.valueOf(fresh.decides.getSelectedItem()));
             assertEquals("", fresh.value().decides());
             fresh.decides.setSelectedIndex(1);
             assertEquals("a", fresh.value().decides());
             fresh.cancel();
             ProjectFunction gone = new ProjectFunction("p", "Pay", "f", java.util.Map.of(), java.util.Map.of(), "deleted");
-            FunctionDialog.Editor old = new FunctionDialog.Editor(gone, null, List.of(flow), flows);
+            FunctionDialog.Editor old = new FunctionDialog.Editor(gone, null, List.of(flow), flows, List.of(), null);
             assertEquals("A step that is off or was deleted", String.valueOf(old.decides.getSelectedItem()));
             assertEquals("deleted", old.value().decides(), "never another one silently");
             old.cancel();
+        });
+    }
+
+    /** A request in Repeater calls a function by its name and gives all its parameters. */
+    @Test
+    void aNameIsUsedOnceAndWhatStopsRequestsInRepeaterIsSaid() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            FlowDefinition other = new FlowDefinition("o", "Other", "", true, List.of(step("c", "Read")), dev.nquangit.corestra.flow.FlowRuleSet.empty(), null, null);
+            FlowDefinition flow = new FlowDefinition("f", "Pay", "", true, List.of(step("a", "Submit")), dev.nquangit.corestra.flow.FlowRuleSet.empty(), null, null);
+            ScenarioFlows flows = new ScenarioFlows(() -> List.of(other, flow), List::of, List::of);
+            ProjectFunction pay = new ProjectFunction("p", "Pay", "f", java.util.Map.of(), java.util.Map.of());
+            FunctionDialog.Editor fresh = new FunctionDialog.Editor(null, null, flows.all(), flows, List.of(pay), "f");
+            fresh.cancel();
+            assertEquals("f", fresh.value().flowId(), "the flow it was asked for, not the first one");
+            assertEquals("Pay 2", fresh.name.getText());
+            fresh.name.setText(" Pay ");
+            assertTrue(fresh.problem().startsWith("Another function is named “Pay”"), fresh.problem());
+            assertFalse(fresh.callers.isVisible(), "nothing calls a new one yet");
+
+            FunctionDialog.Editor stored = new FunctionDialog.Editor(pay, null, flows.all(), flows, List.of(pay, new ProjectFunction("q", "Pay", "o", java.util.Map.of(), java.util.Map.of())), null);
+            stored.cancel();
+            assertFalse(stored.callers.isVisible());
+            assertFalse(String.valueOf(stored.problem()).startsWith("Another"), "a name that was already used twice does not hold up another edit");
+            stored.name.setText("Buy");
+            assertTrue(stored.callers.getText().endsWith("run the other function of that name from then on."), stored.callers.getText());
+            stored = new FunctionDialog.Editor(pay, null, flows.all(), flows, List.of(pay), null);
+            stored.cancel();
+            stored.name.setText("Buy");
+            assertTrue(stored.callers.isVisible());
+            assertTrue(stored.callers.getText().contains("until they use the new name"));
+            stored.name.setText("Pay");
+            assertFalse(stored.callers.isVisible());
+            stored.params.add(stored.new Row("amount", ProjectFunction.Slot.variable("amount"), false));
+            stored.rebuildRows();
+            assertTrue(stored.callers.getText().contains("exactly these parameters"));
         });
     }
 
@@ -209,7 +244,7 @@ class ScenarioFormsTest {
             FlowDefinition flow = new FlowDefinition("f", "Flow", "", true, List.of(step("a", "Submit")), dev.nquangit.corestra.flow.FlowRuleSet.empty(), null, null);
             ProjectFunction.Slot x = ProjectFunction.Slot.variable("x"), y = ProjectFunction.Slot.variable("y");
             ProjectFunction pay = new ProjectFunction("p", "Pay", "f", new java.util.LinkedHashMap<>(java.util.Map.of("amount", x)), java.util.Map.of());
-            FunctionDialog.Editor editor = new FunctionDialog.Editor(pay, new Scenario.Fn("send", List.of("value"), List.of(), ""), List.of(flow), new ScenarioFlows(() -> List.of(flow), List::of, List::of));
+            FunctionDialog.Editor editor = new FunctionDialog.Editor(pay, new Scenario.Fn("send", List.of("value"), List.of(), ""), List.of(flow), new ScenarioFlows(() -> List.of(flow), List::of, List::of), List.of(), null);
             editor.cancel();
             var first = new dev.nquangit.corestra.scenario.FunctionSlots.Choice(x, "Variable x", "1", "x"); var second = new dev.nquangit.corestra.scenario.FunctionSlots.Choice(y, "Variable y", "2", "y");
             editor.choices = new FunctionDialog.Choices(List.of(first, second), List.of(), List.of());

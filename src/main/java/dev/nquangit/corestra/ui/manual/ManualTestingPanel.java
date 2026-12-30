@@ -1245,6 +1245,9 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     /** Adds "Test this flow" to each flow tab's context menu. */
     public void setTestAction(java.util.function.Consumer<FlowDefinition> action, java.util.function.Function<String, List<String>> tests) { flowTabs.setTestAction(action, tests); }
 
+    /** Adds "Make a function of this flow…" to each flow tab's context menu. */
+    public void setFunctionAction(java.util.function.Consumer<FlowDefinition> action) { flowTabs.setFunctionAction(action); }
+
     /** What the answers of a server mean, for the run status and the question about it. */
     public void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules) {
         answerRules = rules;

@@ -216,9 +216,9 @@ local Javadocs before implementation.
 Before any UI change, read and follow the UI contract; the first section of `CLAUDE.md` says where it is and what to do when it is missing.
 
 The root `CorestraRootPanel` uses **`JTabbedPane.TOP`** with tabs in this order:
-Flowise, Manual Testing, Scenarios, Authentication (a segmented control: Auth Providers, Auth Profiles, Session Handler), Access Testing, Project. Watch, Global Retry and Log are
+Flowise, Manual Testing, Scenarios, Authentication (a segmented control: Auth Providers, Auth Profiles, Session Handler), Access Testing, Project. Watch, Global Retry, Functions and Log are
 not tabs: they are global views on the `ui.component.ViewRail` icon rail at Corestra's right edge (Ctrl+Alt+W/G/N),
-opened as drawers; per-tab views (Flowise Target, If/Then, Trigger; Manual Testing If/Then, Compare; Scenarios Functions) follow the global ones on
+opened as drawers; per-tab views (Flowise Target, If/Then, Trigger; Manual Testing If/Then, Compare) follow the global ones on
 the same rail, with number badges (`ViewRail.setCount`); names show on hover, always or never (`ViewRail.Labels`). A click outside or Esc closes a drawer with nothing unsaved and
 stashes it only when it is dirty (`Drawer.Spec.dirty`, `ui.component.UnsavedChanges`); the host keeps one stash per drawer key
 (Flow settings, Auth Provider, Auth Profile, If/Then, …) aside while another drawer is open, each with its own rail item.

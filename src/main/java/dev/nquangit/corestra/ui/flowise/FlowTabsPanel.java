@@ -537,7 +537,7 @@ public final class FlowTabsPanel extends JTabbedPane {
     /**
      * Adds "Test this flow…" to every tab menu.
      *
-     * @param tests what is tested with a flow, by its id: named before the flow is deleted
+     * @param tests what tests and functions need a flow, by its id: named before the flow is deleted
      */
     public void setTestAction(java.util.function.Consumer<FlowDefinition> action, java.util.function.Function<String, List<String>> tests) {
         testAction = Objects.requireNonNull(action, "action");
@@ -545,6 +545,9 @@ public final class FlowTabsPanel extends JTabbedPane {
     }
     private java.util.function.Function<String, List<String>> testsOf = id -> List.of();
     private java.util.function.Consumer<FlowDefinition> testAction;
+    /** Adds "Make a function of this flow…" to every tab menu. */
+    public void setFunctionAction(java.util.function.Consumer<FlowDefinition> action) { functionAction = Objects.requireNonNull(action, "action"); }
+    private java.util.function.Consumer<FlowDefinition> functionAction;
 
     private JPopupMenu buildTabContextMenu(FlowDefinition flow, FlowGroup group) {
         List<MenuGroup.Entry> items = new java.util.ArrayList<>();
@@ -552,6 +555,7 @@ public final class FlowTabsPanel extends JTabbedPane {
         items.add(menuEntry(MenuGroup.CREATE, "New flow…", () -> SwingUtilities.invokeLater(() -> host.create(this))));
         items.add(menuEntry(MenuGroup.CREATE, "Duplicate", () -> duplicateFlow(flow)));
         if (testAction != null) items.add(menuEntry(MenuGroup.RUN, "Test this flow…", () -> SwingUtilities.invokeLater(() -> testAction.accept(flow))));
+        if (functionAction != null) items.add(menuEntry(MenuGroup.CREATE, "Make a function of this flow…", () -> SwingUtilities.invokeLater(() -> functionAction.accept(flow))));
         items.addAll(host.flowMenu(flow));
         items.add(new MenuGroup.Entry(MenuGroup.EDIT, addToGroupMenu(flow)));
         if (group != null) {
@@ -1037,7 +1041,7 @@ public final class FlowTabsPanel extends JTabbedPane {
         if (MessageDialogs.confirm(this, message, "Delete flow", "Delete flow", "Keep")) controller.removeFlow(flow);
     }
 
-    /** What runs this flow by id: other flows, scenario tests, Auth Providers, standalone Session profiles, Matrix setup and teardown. Access targets keep their own copy; what is off is left out. */
+    /** What runs this flow by id: other flows, functions, scenario tests, Auth Providers, standalone Session profiles, Matrix setup and teardown. Access targets keep their own copy; what is off is left out. */
     public List<String> usersOf(String flowId) {
         List<String> users = new ArrayList<>();
         for (FlowDefinition other : controller.flows()) {
