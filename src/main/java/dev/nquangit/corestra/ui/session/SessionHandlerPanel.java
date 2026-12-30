@@ -1691,7 +1691,7 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
                 int detailX = textX;
                 g.setFont(chipFont);
                 java.awt.FontMetrics statusMetrics = g.getFontMetrics();
-                int pillWidth = Math.min(Math.round(fh * 8f), statusMetrics.stringWidth(statusText) + fh);
+                int pillWidth = Math.min(Math.round(fh * 8f), StatusPill.width(statusText, statusMetrics));
                 if (!statusText.isEmpty() && limit - textX >= pillWidth) {
                     int pillH = statusMetrics.getHeight() + 2;
                     StatusPill.paint(g, statusText, statusTone, textX, secondBaseline - statusMetrics.getAscent() - 2,

@@ -125,12 +125,8 @@ final class FlowToolbar extends JPanel {
         strictChip.addActionListener(e -> moreMenu().show(strictChip, 0, strictChip.getHeight()));
 
         // Stop stands where Run flow was, as wide as its longest text, so nothing beside it moves.
-        java.awt.Dimension place = runFlow.getPreferredSize();
-        for (String text : new String[]{"Stopping…", "Stop"}) {
-            stop.setText(text);
-            place.width = Math.max(place.width, stop.getPreferredSize().width);
-        }
-        for (JButton b : new JButton[]{runFlow, stop}) { b.setPreferredSize(place); b.setMinimumSize(place); b.setMaximumSize(place); }
+        java.awt.Dimension place = fitRunFlow();
+        dev.nquangit.corestra.ui.component.ThemeChanges.onChange(this, this::fitRunFlow);
 
         // The status asks for little and takes all the room that is left; in a narrow window it and the chips give way first.
         JPanel room = row();
@@ -155,6 +151,19 @@ final class FlowToolbar extends JPanel {
 
         controller.addFlowChangeListener(this::updateButtons);
         updateButtons();
+    }
+
+    private java.awt.Dimension fitRunFlow() {
+        for (JButton b : new JButton[]{runFlow, stop}) b.setPreferredSize(null);
+        java.awt.Dimension place = runFlow.getPreferredSize();
+        String shown = stop.getText();
+        for (String text : new String[]{"Stopping…", "Stop"}) {
+            stop.setText(text);
+            place.width = Math.max(place.width, stop.getPreferredSize().width);
+        }
+        stop.setText(shown);
+        for (JButton b : new JButton[]{runFlow, stop}) { b.setPreferredSize(place); b.setMinimumSize(place); b.setMaximumSize(place); }
+        return place;
     }
 
     /** Run step and Stop by key while focus is inside {@code scope}; a step that cannot run now says why on the status. */

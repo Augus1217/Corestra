@@ -210,7 +210,7 @@ public final class ProviderCardRenderer extends JComponent implements ListCellRe
             row += fh + Math.max(5, fh / 2);
             g.setFont(small);
             FontMetrics pillMetrics = g.getFontMetrics();
-            int healthWidth = Math.min(Math.round(fh * 7f), pillMetrics.stringWidth(card.health().text()) + fh + 8);
+            int healthWidth = Math.min(Math.round(fh * 7f), StatusPill.width(card.health().text(), pillMetrics));
             StatusPill.paint(g, card.health().text(), card.health().tone(), innerX, row, healthWidth, fh + 4, 0f);
             hints.add(innerX, row, healthWidth, fh + 4, card.health().detail());
             int infoX = innerX + healthWidth + Math.max(5, fh / 3);

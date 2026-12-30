@@ -163,7 +163,7 @@ public final class CollapsibleTabs extends JSplitPane {
             if (state != null && state.mode() != Mode.NORMAL && getHeight() > 0) {
                 int target = state.divider(collapsedLocation(), maximizedLocation());
                 if (getDividerLocation() != target) super.setDividerLocation(target);
-            } else if (unpaintedHeight > 0 && getHeight() > 0 && getHeight() != unpaintedHeight) {
+            } else if (unpaintedHeight > 0 && getDividerLocation() >= 0 && getHeight() > 0 && getHeight() != unpaintedHeight) {
                 int share = (int) Math.round((getHeight() - unpaintedHeight) * getResizeWeight());
                 super.setDividerLocation(Math.max(0, getDividerLocation() + share));
                 unpaintedHeight = getHeight();

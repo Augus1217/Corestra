@@ -3,9 +3,7 @@ package dev.nquangit.corestra.ui.component;
 import javax.swing.BorderFactory;
 import javax.swing.JPanel;
 import javax.swing.JSplitPane;
-import javax.swing.LookAndFeel;
 import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -17,7 +15,7 @@ public final class StableSidebarSplitPane extends JSplitPane {
     static final int COLLAPSED_WIDTH = 28;
     private int sidebarWidth, expandedWidth;
     private Component collapsedSidebar; // the real sidebar while a narrow strip replaces it
-    private LookAndFeel collapsedLaf;
+    private Object collapsedLook;
     private double maxSidebarRatio = 1;
     private boolean initialized, layingOut;
     private IconButton toggle; // the one hide/show button, see collapseButton()
@@ -101,7 +99,7 @@ public final class StableSidebarSplitPane extends JSplitPane {
                 collapse ? "Show the list" : "Hide the list");
         if (collapse) {
             collapsedSidebar = getLeftComponent();
-            collapsedLaf = UIManager.getLookAndFeel();
+            collapsedLook = ThemeChanges.look();
             expandedWidth = sidebarWidth;
             sidebarWidth = COLLAPSED_WIDTH;
             super.setLeftComponent(strip());
@@ -111,7 +109,7 @@ public final class StableSidebarSplitPane extends JSplitPane {
             restoreToggle();
             sidebarWidth = expandedWidth;
             // Burp re-themes only what is showing: catch up on a theme switch made while the sidebar was out.
-            if (UIManager.getLookAndFeel() != collapsedLaf) SwingUtilities.updateComponentTreeUI(sidebar);
+            if (!ThemeChanges.look().equals(collapsedLook)) SwingUtilities.updateComponentTreeUI(sidebar);
             super.setLeftComponent(sidebar);
         }
         super.setDividerLocation(getInsets().left + sidebarWidth);

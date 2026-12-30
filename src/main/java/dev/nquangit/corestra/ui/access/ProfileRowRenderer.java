@@ -328,7 +328,7 @@ public final class ProfileRowRenderer extends JComponent implements ListCellRend
         String pill = archived != null ? archived : pillText(profile, state, now);
         g.setFont(small);
         FontMetrics pillMetrics = g.getFontMetrics();
-        int pillWidth = Math.min(Math.round(fh * (archived == null ? 10f : 20f)), pillMetrics.stringWidth(pill) + fh + 8);
+        int pillWidth = Math.min(Math.round(fh * (archived == null ? 10f : 20f)), StatusPill.width(pill, pillMetrics));
         int right = toggle.x - Math.max(5, fh / 3) - moreRoom;
         int pillX = Math.max(0, right - pillWidth);
         StatusPill.paint(g, pill, state.tone(), pillX, Math.max(1, fh / 5), pillWidth, fh + 4, 1f);
