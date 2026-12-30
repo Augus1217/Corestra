@@ -614,6 +614,7 @@ public final class CorestraBootstrap {
         // Sessions (rail): quick switches over Session Handler; "Open" selects the profile in the root tab.
         var sessionsPanel = new dev.nquangit.corestra.ui.session.SessionQuickPanel(sessionManager, settingsRepo, id -> {
             if (rootPanel.viewRail().shown("Sessions")) rootPanel.viewRail().toggle("Sessions");
+            dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel); // Sessions may be open beside Repeater
             rootPanel.showTab("Session Handler");
             sessionHandlerPanel.selectProfile(id);
         });
@@ -712,6 +713,9 @@ public final class CorestraBootstrap {
         var hotkeys = new dev.nquangit.corestra.actions.CorestraHotkeyRegistrar(api.userInterface(), flowSender,
                 sessionHeaders, sessionManager::profilesAnonymousLast, sessionManager::authProfilesInUse,
                 sessionManager::requestTemplateValues, errorLog.sink(CorestraLog.Area.HOTKEYS));
+        hotkeys.setSessionsView(focused -> rootPanel.toggleViewHere("Sessions", focused, api.userInterface().swingUtils().suiteFrame()));
+        dev.nquangit.corestra.actions.Hotkeys.setSessionsBeside(Boolean.TRUE.equals(
+                api.persistence().preferences().getBoolean(dev.nquangit.corestra.actions.Hotkeys.SESSIONS_BESIDE_PREFERENCE)));
         // One registry for Burp-wide and in-tab hotkeys; saving re-binds tab keys and re-registers Burp ones.
         dev.nquangit.corestra.actions.Hotkeys.install(
                 dev.nquangit.corestra.actions.Hotkeys.load(api.persistence().preferences()));
@@ -741,6 +745,18 @@ public final class CorestraBootstrap {
                 });
         projectPanel.addExtensionPage("General", "Saved in Burp: applies to every project", extensionSettings, false);
         projectPanel.addExtensionPage("Hotkeys", "Saved in Burp: applies to every project", hotkeyPanel, true);
+        projectPanel.addExtensionPage(dev.nquangit.corestra.ui.project.ExperimentalPage.NAME,
+                "Not fully stable yet, off by default. Saved in Burp: applies to every project",
+                new dev.nquangit.corestra.ui.project.ExperimentalPage(on -> {
+                    api.persistence().preferences().setBoolean(dev.nquangit.corestra.actions.Hotkeys.SESSIONS_BESIDE_PREFERENCE, on);
+                    if (!on) rootPanel.closeBesideBurp();
+                    dev.nquangit.corestra.actions.Hotkeys.setSessionsBeside(on);
+                    errorLog.log(CorestraLog.Level.INFO, CorestraLog.Area.EXTENSION, "Experimental",
+                            "Sessions beside Burp's own tabs " + (on ? "on" : "off"), "");
+                }, () -> {
+                    projectPanel.showPage("Hotkeys");
+                    hotkeyPanel.select(dev.nquangit.corestra.actions.HotkeyAction.SESSIONS_BESIDE);
+                }), false);
         if (checkUpdates) {
             dev.nquangit.corestra.update.UpdateChecker.checkAsync(update -> {
                 errorLog.log(CorestraLog.Level.INFO, CorestraLog.Area.EXTENSION, "",

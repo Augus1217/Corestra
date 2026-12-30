@@ -369,7 +369,7 @@ public final class Drawer {
                 String pinned = FormDialogs.read(PINNED_KEY + spec.key);
                 if (pinned != null) live.pinned = Boolean.parseBoolean(pinned.strip());
             }
-            live.panel.showDockControls();
+            live.panel.showDockControls(!host.besideBurp());
             live.panel.updatePin(live.pinned);
             live.open = host.show(live, anchor);
         } else {
@@ -728,10 +728,10 @@ public final class Drawer {
             super.removeNotify();
         }
 
-        /** Pin/hide only make sense inside an {@link OverlayHost} (not in the dialog fallback). */
-        void showDockControls() {
+        /** Pin/hide only make sense inside an {@link OverlayHost} (not in the dialog fallback), hide only with a rail. */
+        void showDockControls(boolean rail) {
             pin.setVisible(true);
-            stash.setVisible(true);
+            stash.setVisible(rail);
         }
 
         void updatePin(boolean pinned) {

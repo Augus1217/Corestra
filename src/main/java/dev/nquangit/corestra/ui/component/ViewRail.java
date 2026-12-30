@@ -361,6 +361,46 @@ public final class ViewRail extends JPanel {
         return item.view;
     }
 
+    /**
+     * Shows a global view outside Corestra's tab, or closes it there: beside Burp's tab when {@code anchor} is a
+     * {@link OverlayHost#besideTabs} host, otherwise in a window of its own over the anchor's. Asked for from another
+     * window it moves there. The rail icon takes it back.
+     */
+    public void toggleBeside(String name, Component anchor) {
+        Item item = items.get(name);
+        if (item == null) return;
+        if (item.beside != null) {
+            java.awt.Window shown = SwingUtilities.getWindowAncestor(item.view);
+            if (item.beside.isStashed()) item.beside.restore();
+            else if (!item.beside.close() || besideIn(shown, anchor)) return;
+            else toggleBeside(name, anchor);
+            return;
+        }
+        JComponent view = lend(name, () -> {
+            if (item.beside == null || item.beside.close()) toggle(item);
+        });
+        String key = Hotkeys.combo(dev.nquangit.corestra.actions.HotkeyAction.SESSIONS_BESIDE);
+        Drawer.Handle opened = Drawer.open(anchor, new Drawer.Spec(item.title).body(view).global(true).pinned(true).escapeStashes(true)
+                .key("beside." + name).width(0.3, 400, 560).footerText(key.isEmpty() ? "" : key + " shows and hides it")
+                .onClosed(() -> {
+                    item.beside = null;
+                    giveBack(name);
+                }));
+        if (opened.isOpen()) item.beside = opened;
+        else giveBack(name);
+    }
+
+    /** Whether {@code shown} is the anchor's window or the view's own window over it. */
+    private static boolean besideIn(java.awt.Window shown, Component anchor) {
+        java.awt.Window here = anchor instanceof java.awt.Window w ? w : SwingUtilities.getWindowAncestor(anchor);
+        return shown == null || shown == here || shown.getOwner() == here;
+    }
+
+    /** Closes, unasked, what {@link #toggleBeside} opened (extension unload). */
+    public void closeBeside() {
+        for (Item item : items.values()) if (item.beside != null) item.beside.dispose();
+    }
+
     /** Ends {@link #lend}: the icon opens the view's drawer again. */
     public void giveBack(String name) {
         Item item = items.get(name);
@@ -635,6 +675,8 @@ public final class ViewRail extends JPanel {
         Runnable action;
         /** Set while the view is lent to another window: brings that window to front. */
         Runnable elsewhere;
+        /** Its drawer (or window) outside Corestra's tab, see {@link #toggleBeside}. */
+        Drawer.Handle beside;
 
         Item(String name, Icon icon, String title, JComponent view, Component tab, Component region) {
             this.tab = tab;
@@ -692,7 +734,7 @@ public final class ViewRail extends JPanel {
         public String getToolTipText() {
             if (action != null) return Tooltips.text(title + (hotkey == null ? "" : Hotkeys.hint(hotkey)));
             if (name == null) return Tooltips.text("Bring back " + title + Hotkeys.hint(HotkeyAction.DRAWER_STASH));
-            String state = elsewhere != null ? " — in the detail window" : !open() ? "" : isStashed() ? " — unsaved edits, click to bring back" : " — click to hide";
+            String state = beside != null ? " — open beside Burp's own tab, click to bring it here" : elsewhere != null ? " — in the detail window" : !open() ? "" : isStashed() ? " — unsaved edits, click to bring back" : " — click to hide";
             String note = (alert == null ? "" : " — " + alert) + (news && !newsNote.isEmpty() ? " — " + newsNote : "");
             return Tooltips.text(title + note + (hotkey == null ? "" : Hotkeys.hint(hotkey)) + state);
         }

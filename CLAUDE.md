@@ -80,6 +80,10 @@ Narrow forms use `ui.component.ShrinkingGridBagLayout` (keeps preferred sizes an
 minimum size once a row is too wide, which squeezed the rule editor's transforms box to a line); rule editor rows cap combo widths at 170 px. The root is wrapped in `ui.component.OverlayHost`
 (drawers) and installs the command palette (`ui.palette`; groups in `CommandRegistry.ORDER`: Go to, Open view, Run (sends requests), Log in, Help, so a bare name never sends; `HotkeyAction.COMMAND_PALETTE` Ctrl+Alt+K, window-wide while
 Corestra is shown, opens top-centre; also the search button at the top of the rail, `ViewRail.setPaletteAction`). Access Testing is a left stepper (`ui.access.AccessSteps`), not sub-tabs.
+- **Beside Burp's own tabs** (experimental, off by default: Project > Experimental = `ui.project.ExperimentalPage`, asks for consent each time it is turned on, pref `Hotkeys.SESSIONS_BESIDE_PREFERENCE`;
+  Sessions only, own GLOBAL key `HotkeyAction.SESSIONS_BESIDE`; while off `Hotkeys.available` = false: `combo` is blank, its row on the Hotkeys page is locked; `VIEW_SESSIONS` stays the key inside Corestra's tab): `CorestraRootPanel.toggleViewHere` → rail while Corestra's tab is on screen, else
+  `ViewRail.toggleBeside` (lends the view) into `OverlayHost.besideTabs` = a second host in the layered pane of Burp's frame, sized to its drawer only (never over the rest of Burp); pinned = an empty right border on
+  the selected Burp tab, given back on close/tab switch/`dispose` (unload, switched off = `closeBesideBurp`); no Burp tabs found or another window (detached tool) = the `Drawer.open` dialog; the key pressed in another window moves the view there. Montoya has no API for this: tests `BesideBurpTest`, check in real Burp after a Burp update.
 - **Getting started** (`ui.onboarding`, global rail view, checklist icon; palette command "Getting started"): `GettingStarted.recipes(Progress)`
   = three recipes (capture a flow; live re-login; access matrix), each step ticked from project state (`Onboarding.progress`,
   never stored; anonymous profiles are not actors) and a Go button (`Onboarding.navigate`: `root.showTab`, Access stepper row via
@@ -763,7 +767,7 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   `RuleSummaryPanel.setBeforeBulkEdit` lets Manual Testing save its editor first).
 - Project tab = `ui.project.SettingsSidebar` (Burp Settings-style searchable page list): "This project" pages (Details,
   Sending & evidence, Import / Export, Transform groups, Scheduler, Answer rules, Danger Zone) then "Extension (all projects)" pages added
-  by bootstrap via `ProjectPanel.addExtensionPage` (General, Hotkeys). New settings = a new page or a section on one.
+  by bootstrap via `ProjectPanel.addExtensionPage` (General, Hotkeys, Experimental). New settings = a new page or a section on one.
 - Every command key is customizable: `actions.HotkeyAction` (id, label, group, kind BURP/GLOBAL/LOCAL, default) +
   `actions.Hotkeys` registry (prefs `corestra.hotkey.<id>`, `validate` checks format only, duplicates allowed; LOCAL keys
   need Ctrl/Alt/Meta unless F1-F24). Never hardcode a command `KeyStroke`: bind with `ui.component.HotkeyBinder.bind`

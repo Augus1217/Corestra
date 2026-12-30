@@ -32,6 +32,10 @@ public final class CorestraRootPanel extends JPanel {
     private JPanel manualTesting;
     private final ViewRail rail;
     private final OverlayHost overlayHost;
+    private final java.util.function.Consumer<java.awt.Component> drawerTheme;
+    /** Drawers beside Burp's own tabs (Repeater, Proxy…), created on first use. */
+    private OverlayHost besideBurp;
+    private JTabbedPane burpTabs;
     private final AuthenticationPanel authenticationPanel;
 
     /**
@@ -105,10 +109,11 @@ public final class CorestraRootPanel extends JPanel {
         // Drawers (ui.component.Drawer) open over the tab that opened them; themed like tab content.
         overlayHost = new OverlayHost(tabs);
         overlayHost.setTabs(tabs);
-        overlayHost.setThemeApplier(component -> {
+        drawerTheme = component -> {
             ThemeCoordinator.applyTheme(component, api);
             UiPolish.apply(component);
-        });
+        };
+        overlayHost.setThemeApplier(drawerTheme);
         add(overlayHost, BorderLayout.CENTER);
         add(notices, BorderLayout.NORTH);
         // Outside the host: a drawer never covers the rail.
@@ -143,8 +148,52 @@ public final class CorestraRootPanel extends JPanel {
 
     /** Closes every drawer, shown or stashed, without asking (extension unload). */
     public void closeDrawers() {
-        if (javax.swing.SwingUtilities.isEventDispatchThread()) overlayHost.disposeAll();
-        else javax.swing.SwingUtilities.invokeLater(overlayHost::disposeAll);
+        if (!javax.swing.SwingUtilities.isEventDispatchThread()) {
+            javax.swing.SwingUtilities.invokeLater(this::closeDrawers);
+            return;
+        }
+        closeBesideBurp();
+        overlayHost.disposeAll();
+    }
+
+    /** Takes what {@link #toggleViewHere} put outside Corestra's tab off the screen, without asking. */
+    public void closeBesideBurp() {
+        rail.closeBeside(); // also one in a window of its own
+        if (besideBurp != null) besideBurp.dispose();
+        besideBurp = null;
+    }
+
+    /**
+     * Shows or hides a global rail view where the user is: on the rail while Corestra's tab is on screen in that window,
+     * beside Burp's own tab in Burp's main window, and in a window of its own anywhere else (a detached tool, a dialog).
+     *
+     * @param focused the focused component, or null
+     */
+    public void toggleViewHere(String name, java.awt.Component focused, java.awt.Frame suiteFrame) {
+        java.awt.Window window = focused instanceof java.awt.Window w ? w : focused == null ? suiteFrame
+                : javax.swing.SwingUtilities.getWindowAncestor(focused);
+        if (isShowing() && window == javax.swing.SwingUtilities.getWindowAncestor(this)) {
+            rail.toggle(name);
+            return;
+        }
+        OverlayHost host = window == suiteFrame ? besideBurp(suiteFrame) : null;
+        rail.toggleBeside(name, host != null ? host : focused == null ? suiteFrame : focused);
+    }
+
+    /** The host in Burp's window, or null when Burp's tabs are not found there (then a view gets a window of its own). */
+    private OverlayHost besideBurp(java.awt.Frame suiteFrame) {
+        JTabbedPane found = suiteFrame instanceof javax.swing.JFrame ? OverlayHost.outerTabs(this, suiteFrame) : null;
+        if (found != burpTabs && besideBurp != null) { // Burp rebuilt its tabs, or Corestra was detached
+            besideBurp.dispose();
+            besideBurp = null;
+        }
+        burpTabs = found;
+        if (found != null && besideBurp == null) {
+            besideBurp = OverlayHost.besideTabs(found, this);
+            besideBurp.setThemeApplier(drawerTheme);
+            ((javax.swing.JFrame) suiteFrame).getLayeredPane().add(besideBurp, javax.swing.JLayeredPane.PALETTE_LAYER);
+        }
+        return besideBurp;
     }
 
     /** Installs Manual Testing beside Flowise while keeping Project last. */

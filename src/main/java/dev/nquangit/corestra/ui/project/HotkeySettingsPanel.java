@@ -42,6 +42,7 @@ import java.util.function.Consumer;
  * unsaved, the rest of the page keeps saving.
  */
 public final class HotkeySettingsPanel extends JPanel {
+    private static final String LOCKED = "This shortcut is experimental: turn it on first in Project > " + ExperimentalPage.NAME;
     static final int ACTION = 0, WHERE = 1, SHORTCUT = 2, DEFAULT = 3;
     private static final List<HotkeyAction> ACTIONS = List.of(HotkeyAction.values());
 
@@ -149,7 +150,7 @@ public final class HotkeySettingsPanel extends JPanel {
 
     /** Sets the edited shortcut of {@code row}, as recorded or typed (normalized on save). */
     void set(int row, String combo) {
-        if (row < 0) return;
+        if (row < 0 || locked(ACTIONS.get(row))) return;
         edited.put(ACTIONS.get(row), combo == null ? "" : combo.strip());
         changed();
     }
@@ -178,7 +179,24 @@ public final class HotkeySettingsPanel extends JPanel {
         filter.setCount(table.getRowCount(), model.getRowCount());
     }
 
+    /** Shows the row of {@code action}, selected. */
+    public void select(HotkeyAction action) {
+        filter.setText("");
+        int row = table.convertRowIndexToView(ACTIONS.indexOf(action));
+        table.setRowSelectionInterval(row, row);
+        table.scrollRectToVisible(table.getCellRect(row, 0, true));
+        table.requestFocusInWindow();
+    }
+
+    /** Says why the key of an experiment that is off cannot be changed. */
+    private boolean locked(HotkeyAction action) {
+        if (Hotkeys.available(action)) return false;
+        showStatus(LOCKED, UiPalette.Tone.WARN);
+        return true;
+    }
+
     private void edit(int row) {
+        if (row >= 0 && locked(ACTIONS.get(table.convertRowIndexToModel(row)))) return;
         if (row >= 0) table.editCellAt(row, SHORTCUT);
         if (table.getEditorComponent() != null) table.getEditorComponent().requestFocusInWindow();
     }
@@ -187,6 +205,7 @@ public final class HotkeySettingsPanel extends JPanel {
         int row = selectedRow();
         if (row < 0) return;
         HotkeyAction action = ACTIONS.get(row);
+        if (locked(action)) return;
         String typed = MessageDialogs.showInputDialog(this, "Shortcut for " + action.label()
                 + " (e.g. Ctrl+Alt+F; blank turns it off):", edited.get(action));
         if (typed != null) set(row, typed);
@@ -228,7 +247,7 @@ public final class HotkeySettingsPanel extends JPanel {
         @Override public int getRowCount() { return ACTIONS.size(); }
         @Override public int getColumnCount() { return COLUMNS.length; }
         @Override public String getColumnName(int column) { return COLUMNS[column]; }
-        @Override public boolean isCellEditable(int row, int column) { return column == SHORTCUT; }
+        @Override public boolean isCellEditable(int row, int column) { return column == SHORTCUT && Hotkeys.available(ACTIONS.get(row)); }
 
         @Override public Object getValueAt(int row, int column) {
             HotkeyAction action = ACTIONS.get(row);
@@ -251,10 +270,11 @@ public final class HotkeySettingsPanel extends JPanel {
             HotkeyAction action = ACTIONS.get(t.convertRowIndexToModel(row));
             Object shown = value;
             if (column == WHERE && row > 0 && value.equals(t.getValueAt(row - 1, WHERE))) shown = "";
-            if (column == SHORTCUT && "".equals(value)) shown = "(off)";
+            boolean locked = column == SHORTCUT && !Hotkeys.available(action);
+            if (column == SHORTCUT && (locked || "".equals(value))) shown = "(off)";
             JLabel label = (JLabel) super.getTableCellRendererComponent(t, shown, isSelected, focus, row, column);
             String error = errors.get(action);
-            label.setToolTipText(Tooltips.text(column == SHORTCUT && error != null ? error : null));
+            label.setToolTipText(Tooltips.text(locked ? LOCKED : column == SHORTCUT && error != null ? error : null));
             if (column == SHORTCUT && error != null) {
                 label.setForeground(UiPalette.Tone.BAD.foreground());
             } else if (!isSelected) {
