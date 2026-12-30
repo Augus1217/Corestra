@@ -1342,6 +1342,52 @@ class SessionHandlerPanelTest {
         assertEquals("p9", ((SessionProfile) list.getSelectedValue()).id());
     }
 
+    /** In half a screen the buttons of the title line go below it; the name, the switch and the state stay whole. */
+    @Test
+    void aNarrowWindowMovesTheButtonsBelowTheTitleInsteadOfCuttingTheState() throws Exception {
+        SessionHandlerPanel panel = panel(new SessionProfileRepository());
+        runOnEdt(() -> {
+            Component name = field(panel, "pageName", JLabel.class);
+            Component pill = field(panel, "statePill", dev.nquangit.corestra.ui.component.StatusPill.class);
+            JButton run = field(panel, "runAuthButton", JButton.class);
+            java.awt.Container title = pill.getParent().getParent();
+            java.awt.Container line = title.getParent();
+            JLabel note = field(panel, "savedVersionNote", JLabel.class);
+            for (int width : new int[] {900, 300, 900}) {
+                line.setSize(width, line.getHeight());
+                line.setSize(width, line.getPreferredSize().height);
+                note.setVisible(false);
+                layOut(line);
+                assertEquals(pill.getPreferredSize().width, pill.getWidth(), "state at " + width);
+                assertEquals(name.getPreferredSize().width, name.getWidth(), "name at " + width);
+                java.awt.Point at = SwingUtilities.convertPoint(run.getParent(), run.getLocation(), line);
+                assertTrue(at.x >= 0 && at.x + run.getWidth() <= width && at.y + run.getHeight() <= line.getHeight(), "button at " + width);
+                int titleEnd = SwingUtilities.convertPoint(pill, 0, pill.getHeight(), line).y;
+                assertEquals(width == 300, at.y >= titleEnd, "own line at " + width);
+                if (width == 900) assertTrue(at.x > width / 2, "at the right: " + at.x);
+                int height = line.getPreferredSize().height;
+                java.awt.Rectangle before = run.getParent().getBounds();
+                note.setVisible(true); // the first edit
+                line.setSize(width, line.getPreferredSize().height);
+                layOut(line);
+                assertEquals(before, run.getParent().getBounds(), "an edit moves no button at " + width);
+                assertEquals(name.getPreferredSize().width, name.getWidth(), "name beside the note at " + width);
+                assertTrue(note.getWidth() == 0 || note.getWidth() == note.getPreferredSize().width, "note cut at " + width);
+                assertEquals(height, line.getPreferredSize().height, "an edit adds no line at " + width);
+            }
+            line.setSize(300, line.getPreferredSize().height);
+            ((JLabel) name).setText("A profile name that is much longer than the whole title line can ever be");
+            layOut(line);
+            assertEquals(pill.getPreferredSize().width, pill.getWidth(), "state after a long name");
+            assertTrue(SwingUtilities.convertPoint(pill, pill.getWidth(), 0, line).x <= 300, "state after a long name is on screen");
+        });
+    }
+
+    private static void layOut(java.awt.Container root) {
+        root.doLayout();
+        for (Component child : root.getComponents()) if (child instanceof java.awt.Container container) layOut(container);
+    }
+
     private static SessionProfile withScope(SessionProfile profile, String name, SessionScope scope) {
         return profile.withConfig(name, scope, profile.authConfig(), profile.scheduler(), profile.injectionRules(),
                 profile.extractionRules());
