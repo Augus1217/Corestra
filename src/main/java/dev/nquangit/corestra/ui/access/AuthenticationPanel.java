@@ -16,15 +16,16 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Root workspace for authentication providers and actor profiles shared by Flowise,
- * Session Handler, and Access Testing.
+ * Root workspace for authentication providers, actor profiles and the data each actor owns, shared by Flowise,
+ * Manual Testing, Session Handler and Access Testing.
  */
 public final class AuthenticationPanel extends JPanel {
     static final String LOCKED = "Authentication editing is locked while an Access Testing plan is running."
-            + " Open editors are read-only until it ends.";
+            + " Open editors cannot be saved until it ends.";
     private final AccessUiController controller;
     private final AuthProvidersPanel providersPanel;
     private final AuthProfilesPanel profilesPanel;
+    private final DataProfilesPanel dataPanel;
     private final JLabel statusLabel;
     /** Segments, not tabs: a second underlined strip right below the root tabs looked like a part of them. */
     private final SegmentedControl<String> pages = new SegmentedControl<>();
@@ -40,9 +41,11 @@ public final class AuthenticationPanel extends JPanel {
         this.controller = Objects.requireNonNull(controller, "controller");
         providersPanel = new AuthProvidersPanel(controller);
         profilesPanel = new AuthProfilesPanel(controller);
+        dataPanel = new DataProfilesPanel(controller);
 
         addPage("Auth Providers", "Configure shared login, refresh, validation, injection, and retry behavior.", providersPanel);
         addPage("Auth Profiles", "Manage shared actors, roles, credentials, and cached authentication state.", profilesPanel);
+        addPage("Data Profiles", "The object ids each actor owns ({{data.*}}), for flows, Manual actors and Access Testing.", dataPanel);
         pages.addChangeListener(this::showPage);
 
         statusLabel = new JLabel(LOCKED) { // tone colours resolved at paint time (theme changes)
@@ -73,6 +76,7 @@ public final class AuthenticationPanel extends JPanel {
     public void refreshUi() {
         providersPanel.refreshUi();
         profilesPanel.refreshUi();
+        dataPanel.refreshUi();
         updateLockState();
     }
 
@@ -81,7 +85,7 @@ public final class AuthenticationPanel extends JPanel {
         profilesPanel.authStateChanged();
     }
 
-    /** Adds the Session Handler as the third page (it is not an Authentication record list: no lock, no "+"). */
+    /** Adds the Session Handler as the last page (it is not an Authentication record list: no lock, no "+"). */
     public void addSessionHandler(java.awt.Component sessionHandler) {
         addPage("Session Handler", "Apply scoped authentication and session state to Burp traffic.", sessionHandler);
     }
@@ -118,6 +122,12 @@ public final class AuthenticationPanel extends JPanel {
         profilesPanel.show(id);
     }
 
+    /** Shows Data Profiles with the profile {@code id} selected. */
+    public void showDataProfile(String id) {
+        showSubTab("Data Profiles");
+        dataPanel.show(id);
+    }
+
     /** Selects the page titled {@code title}; returns its component, or null when there is none. */
     public Component showSubTab(String title) {
         pages.setSelected(title); // ignores an unknown title
@@ -145,6 +155,7 @@ public final class AuthenticationPanel extends JPanel {
         boolean locked = controller.isPlanRunning();
         providersPanel.setEditingEnabled(!locked);
         profilesPanel.setEditingEnabled(!locked);
+        dataPanel.setEditingEnabled(!locked);
         // Only shown while it matters; ignored right-click actions show a toast.
         statusLabel.setVisible(locked && page() instanceof AccessTabPanel);
     }

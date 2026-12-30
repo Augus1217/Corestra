@@ -855,6 +855,7 @@ class ManualTestingPanelTest {
             // #110: another actor's Data Profile is kept and loaded (cross-actor / IDOR test).
             panel.updateLane(withProfiles(lane(0),"a2","d1"));
             assertEquals("d1",lane(0).dataProfileId());
+            assertEquals(List.of("Manual actor "+lane(0).name()+" of \""+first.name()+"\""),panel.actorsWithData("d1"));
             assertEquals(Map.of("mine","x","credentials.username","bob","data.id","7"),table());
             assertTrue(((JComponent)field("laneBar",JPanel.class).getComponent(1)).getToolTipText().contains("Alice data (data of Alice)"));
             panel.updateLane(withProfiles(lane(0),"a2",""));

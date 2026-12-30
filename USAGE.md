@@ -87,8 +87,8 @@ Use this order for most access-control testing:
 
 1. Capture important requests into Flowise.
 2. Build login, refresh, validation, setup, target, post-check, and teardown flows.
-3. Configure shared Auth Providers and Auth Profiles under **Authentication** (pages **Auth Providers**, **Auth Profiles** and **Session Handler**, switched at the top left). Auth Providers show as cards; Auth Profiles are grouped by provider (click a group heading to fold it) and switch between cards (default) and rows with the **▦ / ☰** button next to **+** / **⋯**: Corestra remembers the last layout and the folded groups. Right-click a profile → **Open session profile**; right-click a linked Session profile → **Open Auth Profile**.
-4. Create Data Profiles for owned objects.
+3. Configure shared Auth Providers and Auth Profiles under **Authentication** (pages **Auth Providers**, **Auth Profiles**, **Data Profiles** and **Session Handler**, switched at the top left). Auth Providers show as cards; Auth Profiles are grouped by provider (click a group heading to fold it) and switch between cards (default) and rows with the **▦ / ☰** button next to **+** / **⋯**: Corestra remembers the last layout and the folded groups. Right-click a profile → **Open session profile**; right-click a linked Session profile → **Open Auth Profile**.
+4. Create Data Profiles for owned objects (**Authentication > Data Profiles**).
 5. Convert requests or import OpenAPI/Postman definitions into Access Templates.
 6. Generate or manually create Matrix rows.
 7. Run Dry Run / Render Only to validate variables and config.
@@ -588,9 +588,9 @@ For each profile:
 
 Role labels are used by matrix generation strategies such as owner-vs-others, maker-checker, cross-role, cross-tenant, and cross-branch.
 
-## 9. Access Testing: Data Profiles
+## 9. Data Profiles
 
-Open **Data Profiles**.
+Open **Authentication > Data Profiles**. Flowise runs (**Context**), Auto Triggers, Manual Testing actors, Access Testing and `{{profile.<name>.data.<key>}}` read them. Deleting or turning off a profile that is in use asks first and names what reads it; what is chosen in a Flowise **Context** or used as `{{profile.<name>.data.<key>}}` in a Burp request is not listed (those requests are then not sent, with the reason). The list is read-only while an Access Testing plan runs.
 
 Create Data Profiles for owned objects:
 

@@ -15,7 +15,7 @@ final class AccessGuidePanel extends JPanel {
                 SETUP
                 1. Flowise: build login/refresh flows that extract accessToken, refreshToken, sessionId, csrfToken, expiresIn.
                 2. Authentication: one Auth Provider (flow order + injection), one Auth Profile per real actor with its own credentials.
-                3. Data Profiles: objects owned by each actor.
+                3. Authentication › Data Profiles: objects owned by each actor.
                 4. Templates or Flow Targets, then Matrix rows (or Generate Matrix).
                 5. Validate, Dry Run one row per actor, check the rendered Authorization/Cookie belong to that actor, then run live.
 

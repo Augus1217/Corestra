@@ -17,20 +17,20 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class AccessStepsTest {
-    private static final AccessSteps.Counts EMPTY = new AccessSteps.Counts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    private static final AccessSteps.Counts EMPTY = new AccessSteps.Counts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
     @Test
     void emptyStepsShowTheirNumberAndAHint() {
-        assertEquals(new AccessSteps.Meta("1", "none yet", false), AccessSteps.meta(AccessSteps.Step.DATA, EMPTY));
-        assertEquals(new AccessSteps.Meta("3", "optional", false), AccessSteps.meta(AccessSteps.Step.FLOW_TARGETS, EMPTY));
-        assertEquals(new AccessSteps.Meta("6", "no runs yet", false), AccessSteps.meta(AccessSteps.Step.RESULTS, EMPTY));
+        assertEquals(new AccessSteps.Meta("1", "none yet", false), AccessSteps.meta(AccessSteps.Step.TEMPLATES, EMPTY));
+        assertEquals(new AccessSteps.Meta("2", "optional", false), AccessSteps.meta(AccessSteps.Step.FLOW_TARGETS, EMPTY));
+        assertEquals(new AccessSteps.Meta("5", "no runs yet", false), AccessSteps.meta(AccessSteps.Step.RESULTS, EMPTY));
         assertEquals("?", AccessSteps.meta(AccessSteps.Step.GUIDE, EMPTY).badge());
     }
 
     @Test
     void aTickMeansContentAndProblemsGetTheAmberMark() {
-        AccessSteps.Counts counts = new AccessSteps.Counts(1, 14, 0, 2, 2, 1, 36, 30, 36, 3, 2);
-        assertEquals(new AccessSteps.Meta("✓", "1 profile", false), AccessSteps.meta(AccessSteps.Step.DATA, counts));
+        AccessSteps.Counts counts = new AccessSteps.Counts(14, 0, 2, 2, 1, 36, 30, 36, 3, 2);
+        assertEquals(new AccessSteps.Meta("✓", "1 profile", false), AccessSteps.meta(AccessSteps.Step.EVALUATION, counts));
         assertEquals(new AccessSteps.Meta("!", "14 · 2 unresolved", true), AccessSteps.meta(AccessSteps.Step.TEMPLATES, counts));
         assertEquals(new AccessSteps.Meta("✓", "36 rows · 30 enabled", false), AccessSteps.meta(AccessSteps.Step.MATRIX, counts));
         assertEquals(new AccessSteps.Meta("!", "36 · 3 suspicious", true), AccessSteps.meta(AccessSteps.Step.RESULTS, counts));

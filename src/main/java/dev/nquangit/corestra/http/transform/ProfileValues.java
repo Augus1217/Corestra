@@ -71,6 +71,14 @@ public final class ProfileValues {
                 .toLowerCase(Locale.ROOT).replace('đ', 'd').replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
     }
 
+    /** Whether {@code key} reads {@code namespace} values of the profile called {@code name}, however the name is spelled in it. */
+    public static boolean reads(String key, String name, String namespace) {
+        if (!isProfileKey(key)) return false;
+        String rest = key.substring(PREFIX.length());
+        int dot = rest.indexOf('.');
+        return dot > 0 && rest.startsWith(namespace + ".", dot + 1) && slug(rest.substring(0, dot)).equals(slug(name));
+    }
+
     /** Distinct profile keys the placeholders of {@code text} name. */
     public static Set<String> keysIn(String text) {
         if (text == null || !text.contains(PREFIX)) return Set.of();

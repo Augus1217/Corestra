@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.ui.palette;
 
+import dev.nquangit.corestra.access.data.DataProfile;
 import dev.nquangit.corestra.auth.AuthProfile;
 import dev.nquangit.corestra.auth.AuthProvider;
 import dev.nquangit.corestra.actions.HotkeyAction;
@@ -12,6 +13,7 @@ import dev.nquangit.corestra.session.SessionManager;
 import dev.nquangit.corestra.session.SessionProfile;
 import dev.nquangit.corestra.ui.CorestraRootPanel;
 import dev.nquangit.corestra.ui.access.AccessUiController;
+import dev.nquangit.corestra.ui.access.AuthenticationPanel;
 import dev.nquangit.corestra.ui.component.CollapsibleTabs;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.util.UniqueLabels;
@@ -75,6 +77,12 @@ public final class PaletteCommands {
             for (AuthProfile profile : access.activeAuthProfiles()) if (!profile.anonymous()) out.add(new CommandRegistry.Command(GO_TO,
                     "Authentication › " + profile.name(), "Auth Profile",
                     () -> select(root, "Auth Profiles", named(profile.id(), profile.name()))));
+            for (DataProfile profile : access.dataProfiles()) out.add(new CommandRegistry.Command(GO_TO,
+                    "Authentication › " + profile.name(), "Data Profile", () -> {
+                        root.showTab("Data Profiles");
+                        AuthenticationPanel panel = CommandPalette.find(root, AuthenticationPanel.class);
+                        if (panel != null) panel.showDataProfile(profile.id()); // through the panel: its filter may hide the row
+                    }));
             return out;
         });
     }

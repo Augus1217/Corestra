@@ -51,7 +51,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Root panel for the Access Testing workspace: a vertical stepper (Data Profiles → … → Results → Guide) with a
+ * Root panel for the Access Testing workspace: a vertical stepper (Templates → … → Results → Guide) with a
  * badge and a one-line status per step, the selected step on the right. Configuration steps are locked while a
  * plan runs.
  */
@@ -97,8 +97,6 @@ public final class AccessTestingPanel extends JPanel {
     public AccessTestingPanel(AccessUiController controller, MontoyaApi api) {
         super(new BorderLayout());
         this.controller = Objects.requireNonNull(controller, "controller");
-        addStep(AccessSteps.Step.DATA, new DataProfilesPanel(controller),
-                "Object-owner data values used by templates and matrix rows.");
         addStep(AccessSteps.Step.TEMPLATES, new TemplatesPanel(controller, api),
                 "Reusable target requests and scoped-variable preview.");
         addStep(AccessSteps.Step.FLOW_TARGETS, new FlowTargetsPanel(controller),
@@ -200,7 +198,7 @@ public final class AccessTestingPanel extends JPanel {
                 + " before dry-runs or live plans. Read-only; never sends HTTP."));
         validate.addActionListener(event -> showValidationReport());
         JButton authentication = StyledButton.neutral("Authentication…");
-        authentication.setToolTipText("Open the shared Auth Providers and Auth Profiles workspace.");
+        authentication.setToolTipText("Auth Providers, Auth Profiles (actors) and Data Profiles (the objects each actor owns)");
         authentication.addActionListener(event -> authenticationNavigator.run());
         JPanel buttons = new JPanel(new GridLayout(2, 1, 0, 6));
         buttons.setBorder(BorderFactory.createEmptyBorder(8, 12, 10, 12));
