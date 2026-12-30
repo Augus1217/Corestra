@@ -52,6 +52,20 @@ class CollapsibleTabsTest {
         });
     }
 
+    @Test void aThemeChangeBeforeTheSplitWasEverShownLeavesItsFirstLayoutAlone() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            JTabbedPane tabs = new JTabbedPane();
+            tabs.addTab("Original", new JPanel());
+            CollapsibleTabs split = new CollapsibleTabs(new JPanel(), tabs);
+            split.setResizeWeight(0.45);
+            layout(split, 600);
+            SwingUtilities.updateComponentTreeUI(split);
+            layout(split, 520);
+            layout(split, 600);
+            assertEquals(-1, split.getDividerLocation(), "no divider was set yet: nothing to move");
+        });
+    }
+
     private static void paint(CollapsibleTabs split) {
         var graphics = new java.awt.image.BufferedImage(400, 600, java.awt.image.BufferedImage.TYPE_INT_ARGB).createGraphics();
         split.paint(graphics);

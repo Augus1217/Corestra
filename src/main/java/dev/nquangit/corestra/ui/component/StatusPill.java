@@ -35,8 +35,6 @@ public class StatusPill extends JComponent {
         this.text = text == null ? "" : text;
         this.tone = Objects.requireNonNull(tone, "tone");
         setOpaque(false);
-        Font font = UIManager.getFont("Label.font");
-        if (font != null) setFont(font);
     }
 
     public String getText() { return text; }
@@ -79,13 +77,18 @@ public class StatusPill extends JComponent {
         Font font = pillFont();
         if (font == null) return new Dimension(40, 18);
         FontMetrics metrics = getFontMetrics(font);
-        return new Dimension(metrics.stringWidth(text) + 2 * padding(metrics) + 4, metrics.getHeight() + 6);
+        return new Dimension(width(text, metrics), metrics.getHeight() + 6);
     }
 
     /** Never wider than its text: in box layouts a stretched pill would drift away from what it labels. */
     @Override
     public Dimension getMaximumSize() {
         return isMaximumSizeSet() ? super.getMaximumSize() : getPreferredSize();
+    }
+
+    /** The least width at which {@link #paint} shows all of {@code text}. */
+    public static int width(String text, FontMetrics metrics) {
+        return metrics.stringWidth(text) + 2 * padding(metrics) + 4;
     }
 
     private static int padding(FontMetrics metrics) {

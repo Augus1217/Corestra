@@ -78,22 +78,22 @@ final class WatchBoard extends JPanel implements Scrollable {
     private List<WatchBoardModel.Row> rows = List.of();
     private String expanded;
 
-    private static final String DETAIL_LAF = "corestra.watch.detailLookAndFeel";
+    private static final String DETAIL_LOOK = "corestra.watch.detailLookAndFeel";
 
     /**
      * The detail is off screen (no parent) until a row opens, so a Burp theme switch in between never reached it
      * (seen in dark mode: a light Console under a dark board). Rebuild its delegates once before it is shown again.
      */
     void refreshDetailLook() {
-        Object laf = javax.swing.UIManager.getLookAndFeel();
-        if (detail.getClientProperty(DETAIL_LAF) == laf) return;
-        detail.putClientProperty(DETAIL_LAF, laf);
+        Object look = dev.nquangit.corestra.ui.component.ThemeChanges.look();
+        if (look.equals(detail.getClientProperty(DETAIL_LOOK))) return;
+        detail.putClientProperty(DETAIL_LOOK, look);
         javax.swing.SwingUtilities.updateComponentTreeUI(detail);
     }
 
     WatchBoard(JComponent detail, Actions actions) {
         this.detail = Objects.requireNonNull(detail);
-        detail.putClientProperty(DETAIL_LAF, javax.swing.UIManager.getLookAndFeel());
+        detail.putClientProperty(DETAIL_LOOK, dev.nquangit.corestra.ui.component.ThemeChanges.look());
         this.actions = Objects.requireNonNull(actions);
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
@@ -303,8 +303,6 @@ final class WatchBoard extends JPanel implements Scrollable {
         TileView(WatchBoardModel.Tile tile, boolean flash) {
             this.tile = tile;
             setName("watchBoardTile");
-            Font font = UIManager.getFont("Label.font");
-            if (font != null) setFont(font);
             StringBuilder tip = new StringBuilder(tile.name());
             for (WatchBoardModel.Line line : tile.lines()) {
                 tip.append('\n').append(line.account().isEmpty() ? "" : line.account() + (line.triggering() ? " (triggering)" : "") + ": ")
@@ -324,6 +322,12 @@ final class WatchBoard extends JPanel implements Scrollable {
         }
 
         boolean flashing() { return flashing; }
+
+        /** The board's font; measured before it is on the board, the one it will get there. */
+        @Override public Font getFont() {
+            Font font = super.getFont();
+            return font == null ? UIManager.getFont("Label.font") : font;
+        }
 
         @Override public Dimension getPreferredSize() {
             int lines = tile.lines().size();

@@ -467,6 +467,16 @@ class ManualTestingPanelTest {
             if(more.isVisible()){assertEquals("+"+(3-shown),more.getText());assertTrue(more.getToolTipText().contains("Keeps variables"));}
             assertTrue(field("status",JTextField.class).getParent().getWidth()>=RunBar.STATUS_MIN,"status "+field("status",JTextField.class).getParent().getWidth());});
     }
+    @Test void theBarGrowsWithALargeFontAndTheStatusNeverGetsAFrame() throws Exception {
+        SwingUtilities.invokeAndWait(()->{copy();
+            var bar=field("bar",JPanel.class);var run=(JButton)findNamed(bar,"manualRunStop");
+            assertEquals(RunBar.HEIGHT,bar.getPreferredSize().height);
+            run.setPreferredSize(new java.awt.Dimension(120,44));for(java.awt.Container c=run.getParent();c!=null;c=c.getParent())c.invalidate();
+            bar.setSize(1240,bar.getPreferredSize().height);bar.doLayout();
+            int height=run.getParent().getParent().getHeight();assertTrue(height>=44,"cut to "+height);
+            var status=field("status",JTextField.class);status.updateUI();
+            assertEquals(new java.awt.Insets(0,0,0,0),status.getInsets());});
+    }
     @Test void theStatusTooltipHoldsTheWholeText() throws Exception {
         SwingUtilities.invokeAndWait(()->{copy();panel.addLane();
             var status=field("status",JTextField.class);

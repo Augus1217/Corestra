@@ -875,6 +875,8 @@ Deterministic, explainable heuristics only — no LLM, never sends traffic, read
   visible text; help for a whole table goes on its header (`getTableHeader().setToolTipText`), not the table or a list.
 - Sizes around a kit part come from the part at the current font (`SwitchBox.width(font)`, `getPreferredSize()`, `max(26, line + 6)`), never a pixel constant, also for hit tests
   (`RuleRowRenderer.checkWidth(table)`); rows that may not fit use `WrapLayout`. Check at several Burp font sizes: `docs/mockups/ui-contract/clips.sh <classes>` (local).
+  A change of Burp's font size keeps the look and feel: Burp only gives the panels a new font. `ThemeCoordinator.followFontSize` then moves fonts of our own and fixed sizes of parts below; a part whose size or font is worked out once
+  refits in `ThemeChanges.onChange`, "built for an older look" compares `ThemeChanges.look()`; no frame = an empty border, never `setBorder(null)` on a text field.
 - Flowise step rule tables are one-column lists of `RuleRowRenderer.Row`: one line = check box (toggles via `copyAs`) ·
   `RuleRowText.line` sentence · pill (last-run value / `no match` / `missing x`, `RuleSummaryPanel.showRunHints`, Flowise
   only). Inject over Extract below 620 px. Flow settings rules follow under "⚙ From flow settings" (foldable: `SharedRows`, so rows after the step's own may be hidden; italic, `flow` pill,

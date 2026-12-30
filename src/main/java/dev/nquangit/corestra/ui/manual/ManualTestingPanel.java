@@ -389,6 +389,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         runStop.setName("manualRunStop");
         runStop.addActionListener(e -> runStopClicked());
         keyHints.add(this::applyRunState); keyHints.add(this::applyRange); // tooltips carry the current hotkeys
+        dev.nquangit.corestra.ui.component.ThemeChanges.onChange(this, () -> { applyRunState(); applyRange(); }); // as wide as their texts
         applyRunState();
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addPropertyChangeListener("permanentFocusOwner", focusSaver);
         getActionMap().put("manualSave", new AbstractAction() {

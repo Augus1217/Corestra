@@ -107,11 +107,16 @@ final class RunBar extends JPanel {
         g.fillRect(0, getHeight() - 1, getWidth(), 1);
     }
 
+    /** Taller only when a large Burp font makes the buttons so. */
+    private int barHeight() {
+        return Math.max(HEIGHT, Math.max(run.getPreferredSize().height, end.getPreferredSize().height) + 3);
+    }
+
     private final class OneLine implements LayoutManager {
         @Override public void addLayoutComponent(String name, Component comp) { }
         @Override public void removeLayoutComponent(Component comp) { }
-        @Override public Dimension preferredLayoutSize(Container parent) { return new Dimension(run.getPreferredSize().width + end.getPreferredSize().width, HEIGHT); }
-        @Override public Dimension minimumLayoutSize(Container parent) { return new Dimension(0, HEIGHT); }
+        @Override public Dimension preferredLayoutSize(Container parent) { return new Dimension(run.getPreferredSize().width + end.getPreferredSize().width, barHeight()); }
+        @Override public Dimension minimumLayoutSize(Container parent) { return new Dimension(0, barHeight()); }
 
         @Override public void layoutContainer(Container parent) {
             Insets in = parent.getInsets();
@@ -147,8 +152,8 @@ final class RunBar extends JPanel {
         }
 
         private int place(Component c, int x, int width) {
-            int height = Math.min(HEIGHT - 2, c.getPreferredSize().height);
-            c.setBounds(x, (HEIGHT - 1 - height) / 2, width, height);
+            int height = Math.min(barHeight() - 2, c.getPreferredSize().height);
+            c.setBounds(x, (barHeight() - 1 - height) / 2, width, height);
             return x + width;
         }
     }
@@ -161,7 +166,7 @@ final class RunBar extends JPanel {
             super(text);
             setEditable(false);
             setOpaque(false);
-            setBorder(null);
+            setBorder(javax.swing.BorderFactory.createEmptyBorder()); // null would get the look and feel's frame at the next change of theme or font size
             setMinimumSize(new Dimension(STATUS_MIN, 0));
             setToolTipText(Tooltips.text(text));
         }

@@ -18,6 +18,12 @@ public final class FakeBurpTheme {
     public static final class Part extends javax.swing.JPanel {
     }
 
+    /** A new font size: Burp hands the look and feel's own fonts down the tree. */
+    public static void font(Component component, javax.swing.plaf.FontUIResource font) {
+        if (component instanceof javax.swing.JPanel) component.setFont(font);
+        if (component instanceof Container container) for (Component child : container.getComponents()) font(child, font);
+    }
+
     private FakeBurpTheme() {
     }
 

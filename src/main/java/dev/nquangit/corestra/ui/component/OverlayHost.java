@@ -63,7 +63,7 @@ public final class OverlayHost extends JLayeredPane {
     /** Stashed drawers set aside while another one is open: at most one per {@link Drawer.Spec#key key}. */
     private final java.util.LinkedHashMap<String, Drawer.Live> parked = new java.util.LinkedHashMap<>();
     private Consumer<Component> themeApplier = UiPolish::apply;
-    private final Object lookAndFeelAtStart = UIManager.getLookAndFeel();
+    private final Object lookAtStart = ThemeChanges.look();
     private Component previousFocus;
     /** Client property: a press inside a component carrying it never auto-hides the drawer (e.g. a view rail). */
     public static final String KEEP_OPEN = "corestra.drawer.keepOpen";
@@ -609,17 +609,17 @@ public final class OverlayHost extends JLayeredPane {
     private static final String LOOK_AND_FEEL = "corestra.drawer.lookAndFeel";
 
     /**
-     * A rail view or drawer page that was off screen when Burp switched theme still has the old look-and-feel
+     * A rail view or drawer page that was off screen when Burp switched theme or font size still has the old look-and-feel
      * delegates (white tables, dark labels on a dark drawer): rebuild them once before it is shown again.
      */
     void refreshIfStale(Component component) {
-        Object laf = UIManager.getLookAndFeel();
+        Object look = ThemeChanges.look();
         if (!(component instanceof JComponent c)) return;
         Object seen = c.getClientProperty(LOOK_AND_FEEL);
-        if (seen == laf) return;
-        c.putClientProperty(LOOK_AND_FEEL, laf);
+        if (look.equals(seen)) return;
+        c.putClientProperty(LOOK_AND_FEEL, look);
         // Never shown yet and no theme change since this host was built: it was made with the current delegates.
-        if (seen == null && laf == lookAndFeelAtStart) return;
+        if (seen == null && look.equals(lookAtStart)) return;
         SwingUtilities.updateComponentTreeUI(component);
         // Heights that follow the width (wrapping chips, wrapped text) settle only after one layout at the new metrics.
         // Cached sizes of the panels in between hide them otherwise, so drop the whole subtree's.

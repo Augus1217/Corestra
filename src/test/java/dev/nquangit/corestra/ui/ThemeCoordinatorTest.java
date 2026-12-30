@@ -72,6 +72,53 @@ class ThemeCoordinatorTest {
     }
 
     @Test
+    void everyFontFollowsAChangeOfBurpsFontSize() {
+        Object before = UIManager.get("Label.font");
+        try {
+            UIManager.put("Label.font", new javax.swing.plaf.FontUIResource(Font.DIALOG, Font.PLAIN, 13));
+            javax.swing.JLabel small = new javax.swing.JLabel("small"), title = new dev.nquangit.corestra.ui.component.BoldLabel("title"), burps = new javax.swing.JLabel("burp");
+            small.setFont(small.getFont().deriveFont(12f));
+            burps.setFont(burps.getFont().deriveFont(12f));
+            var pill = new dev.nquangit.corestra.ui.component.StatusPill("expired", dev.nquangit.corestra.ui.component.UiPalette.Tone.BAD);
+            JTextArea code = new JTextArea();
+            code.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+            FakeBurpTheme.Part editor = new FakeBurpTheme.Part();
+            editor.add(burps);
+            javax.swing.JButton run = new javax.swing.JButton("Run flow");
+            run.setPreferredSize(new java.awt.Dimension(80, 26));
+            JTable table = new JTable(); // hidden: its header is not in the tree
+            table.getTableHeader().setFont(new Font(Font.DIALOG, Font.PLAIN, 13));
+            JPanel line = new JPanel(), column = new JPanel();
+            line.setMaximumSize(new java.awt.Dimension(Integer.MAX_VALUE, 26));
+            column.setMinimumSize(new java.awt.Dimension(340, 80));
+            JPanel root = new JPanel() { }; // a class of Corestra's
+            for (java.awt.Component c : new java.awt.Component[]{small, title, pill, code, editor, run, line, column, table}) root.add(c);
+            inBurp(root);
+            ThemeCoordinator.keepCorestraUi(root);
+            root.setFont(UIManager.getFont("Label.font"));
+            int narrow = pill.getPreferredSize().width;
+
+            for (int size : new int[]{20, 13, 20}) {
+                var font = new javax.swing.plaf.FontUIResource(Font.DIALOG, Font.PLAIN, size);
+                UIManager.put("Label.font", font);
+                FakeBurpTheme.font(root, font); // all that happens: the look and feel and its delegates stay
+                FakeBurpTheme.apply(root);
+
+                assertEquals(List.of(size - 1, size, size), List.of(small.getFont().getSize(), title.getFont().getSize(), code.getFont().getSize()));
+                assertEquals(Font.MONOSPACED, code.getFont().getFamily());
+                assertEquals(size == 13, run.getPreferredSize().width < 90, "room worked out from the text");
+                assertEquals(size == 13, line.getMaximumSize().height < 30);
+                assertEquals(size, table.getTableHeader().getFont().getSize());
+                assertEquals(new java.awt.Dimension(340, 80), column.getMinimumSize(), "the layout's own");
+                assertEquals(12, burps.getFont().getSize(), "parts of Burp's own editors are Burp's to size");
+                assertEquals(size == 13, pill.getPreferredSize().width == narrow);
+            }
+        } finally {
+            UIManager.put("Label.font", before);
+        }
+    }
+
+    @Test
     void burpThemingKeepsWhatCorestraSet() {
         JList<String> custom = new JList<>();
         ListCellRenderer<Object> own = new DefaultListCellRenderer();
@@ -141,6 +188,24 @@ class ThemeCoordinatorTest {
         assertFalse(close.isFocusable(), "unfocusable by Corestra's choice stays so");
         assertFalse(burps.isFocusable(), "Burp's own editor buttons stay as Burp wants them");
         assertTrue(burps.isRequestFocusEnabled());
+    }
+
+    /** As on screen: everything around Corestra's tab is Burp's. */
+    private static void inBurp(JPanel root) {
+        new FakeBurpTheme.Part().add(root);
+    }
+
+    @Test
+    void tabReachesAButtonAddedWhileCorestraIsOnScreen() {
+        JPanel root = new JPanel() { };
+        inBurp(root);
+        ThemeCoordinator.keepCorestraUi(root);
+        javax.swing.JButton late = new javax.swing.JButton("Late");
+        root.add(late);
+
+        FakeBurpTheme.apply(root);
+
+        assertTrue(late.isFocusable());
     }
 
     @Test
