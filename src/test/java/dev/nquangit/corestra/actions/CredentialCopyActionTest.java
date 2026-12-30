@@ -24,6 +24,7 @@ class CredentialCopyActionTest {
         Map<String, String> creds = new LinkedHashMap<>();
         creds.put("username", "alice");
         creds.put("blank", " ");
+        creds.put("unfilledOtp", Totp.EMPTY_URI);
         creds.put("otp", URI);
         List<CredentialCopyAction.Entry> entries = CredentialCopyAction.entries(List.of(
                 profile("1", "Alice", "admin", creds, true),

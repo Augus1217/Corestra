@@ -130,6 +130,9 @@ Corestra is shown, opens top-centre; also the search button at the top of the ra
   writes (live extract, expire, clear) go through `AuthManager.updateState` (actor lock). `{{totp:}}` windows of the
   send paths are reserved before the profile lock (`withReservedTotp`); listings render unguarded. `saveProfile`
   keeps the stored state. Clear state runs off the EDT; `clearAllProfiles` waits ≤3 s per running login.
+- **Credentials** view (`ui.access.CredentialsView`, rail, global, read-only): one painted JList, people in `ProfileRows` order (active profiles only), values through `CredentialCopyAction.entries/copy` (shared with Ctrl+Alt+O);
+  a click copies and the row says "Copied", the view stays open. "Tokens and cookies" (state variables, headers, cookies, jar) = own list per person, folded by default; folds in pref `corestra.credentials.collapsed`
+  (person id = folded, `<id>/session` = open). One 1 s timer only while showing: re-reads the profiles, changes the model only when it differs.
 - **Log** view (`ui.log.LogPanel`, rail) shows `diagnostics.CorestraLog`, the only runtime log — **never use `api.logging()`**
   (only exception: the "Corestra <version> loaded" line bootstrap writes to Burp's Extensions output). Levels ERROR/WARN/INFO/DEBUG; record level = Burp preference
   `corestra.log.level` (default INFO). Static helpers `CorestraLog.error/warn/info(area, source, message, details)`,
@@ -404,7 +407,8 @@ Immutable, Jackson-annotated. Rebuild the whole chain on change:
   `{{totp:key}}` placeholders (InjectValueTemplate, ManualRequestTemplate, access VariableResolver,
   SessionManager) compute the code at send time. `ValueTransformService.sendTimeOnlyError` keeps `totp`
   out of every extract chain (ExtractionService + editors). Auth Profile "TOTP" tab = credentials whose
-  value is an otpauth URI; its live preview timer runs only while the tab is visible.
+  value is an otpauth URI (`Totp.EMPTY_URI` = a TOTP key without a secret yet, kept by a blank template; left out where values are listed); its live preview timer runs only while the tab is visible.
+  Credentials page: a typed URI moves there by itself, a Base32 secret by "Move to TOTP" (`TotpCredentialsPanel.take`).
 - `Totp.setClockOffsetSeconds` (pref `corestra.totp.clockOffsetSeconds`, ±3600 s, default 0) shifts every TOTP code and the replay guard's windows (manual; no automatic skew detection).
 - `http.transform.TotpReplayGuard` (process-wide, enabled by bootstrap from preference `corestra.totp.freshCodes`, default on): every send-time TOTP
   (`{{totp:}}` renderers, `totp` transform) reserves its time-step per secret and waits for the next step if already used; race runs,

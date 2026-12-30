@@ -24,6 +24,8 @@ Mặc định: 6 chữ số, chu kỳ 30 giây, SHA1. Hỗ trợ 6–8 chữ s�
 
 Lấy secret tự động trong flow: nếu response bước bật MFA trả QR dạng ảnh hoặc field Base64/`data:image/png;base64,...`, thêm Extract Rule đọc field đó với transform `qrDecode` (hoặc `base64Decode` → `qrDecode`) rồi lưu vào biến, ví dụ `credentials.otp`. `qrDecode` trả đúng text trong QR, không kiểm tra có phải otpauth hay không.
 
+**Nhân bản profile:** *Duplicate as blank template* giữ các khoá TOTP ở tab TOTP với secret trống, chỉ cần dán secret mới. Lỡ nhập secret ở tab Credentials: URI `otpauth://` tự chuyển sang tab TOTP; secret Base32 thì chuột phải vào dòng → **Move to TOTP** (Corestra không tự chuyển vì không phân biệt được với mật khẩu).
+
 ## 2. Dùng mã: ba cách tương đương
 
 **a. Placeholder `{{totp:key}}`** (gọn nhất), trong Inject Rule kiểu `TEMPLATE`:
@@ -68,6 +70,8 @@ Trong 5 phút sau lần copy gần nhất, Ctrl+Alt+O mở thẳng vào user v�
 **Quick list (Ctrl+Alt+Q)** gộp phím này với các phím chèn biến, chọn session và gửi sang flow trong một danh sách mở ngay tại con trỏ: gõ `otp` + Enter là chèn mã hiện tại của user đang gửi request (chỗ không sửa được thì copy). Xem [Send with session](SEND_WITH_SESSION.md#quick-list-một-phím-cho-mọi-thứ).
 
 Muốn gửi mã trong request ở Repeater mà không copy tay: viết `{{totp:credentials.otp}}` vào request và gửi qua session (xem [Send with session](SEND_WITH_SESSION.md), mục *Viết template ngay trong Repeater*).
+
+**View Credentials** (rail bên phải, nhóm *Building blocks*) hiện sẵn cùng các giá trị đó: mỗi user một nhóm, bấm vào giá trị (hoặc ↑↓ rồi Enter) là copy, view vẫn mở để copy tiếp. Mã TOTP chạy theo giây và được tính lại đúng lúc bấm. **Tokens and cookies** của phiên đang lưu là danh sách riêng dưới mỗi user, mặc định gập. Ở đây không sửa được: chuột phải → **Open Auth Profile**. Bấm sang trình duyệt thì view vẫn mở; bấm vào tab Burp phía sau thì view đóng, trừ khi đã ghim.
 
 ## 4. Giới hạn cố ý
 

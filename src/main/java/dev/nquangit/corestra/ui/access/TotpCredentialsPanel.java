@@ -58,6 +58,7 @@ final class TotpCredentialsPanel extends JPanel {
     private static final int KEY = 0;
     private static final int SECRET = 1;
     private static final int CODE = 2;
+    private static final int EMPTY_TEMPLATE = 3;
 
     private final DefaultTableModel tableModel;
     private final JTable table;
@@ -85,13 +86,14 @@ final class TotpCredentialsPanel extends JPanel {
         super(new BorderLayout(6, 6));
         this.clipboardImage = Objects.requireNonNull(clipboardImage, "clipboardImage");
         this.showNonTotp = showNonTotp == null ? this::showNonTotpText : showNonTotp;
-        tableModel = new DefaultTableModel(new Object[]{"Key", "Secret (Base32 or otpauth:// URI)", "Current code"}, 0) {
+        tableModel = new DefaultTableModel(new Object[]{"Key", "Secret (Base32 or otpauth:// URI)", "Current code", "Template"}, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
-                return column != CODE;
+                return column == KEY || column == SECRET;
             }
         };
         table = AccessTables.table(tableModel, null);
+        table.removeColumn(table.getColumnModel().getColumn(EMPTY_TEMPLATE));
         // Ctrl+C copies the code computed now, Ctrl+Shift+C the placeholder; the secret is never copied.
         UndoSlot removed = new UndoSlot();
         actions = RowActions.on(table).add("Add TOTP secret", this::addRow)
@@ -114,8 +116,11 @@ final class TotpCredentialsPanel extends JPanel {
                 pasteQrImage();
             }
         });
-        this.initialValues = initialValues == null ? Map.of() : Map.copyOf(initialValues);
-        this.initialValues.forEach((key, value) -> tableModel.addRow(new Object[]{key, value, ""}));
+        this.initialValues = initialValues == null ? Map.of() : new LinkedHashMap<>(initialValues);
+        this.initialValues.forEach((key, value) -> {
+            boolean empty = Totp.isEmpty(value);
+            tableModel.addRow(new Object[]{key, empty ? "" : value, "", empty});
+        });
         add(actions.headerBar("TOTP secrets"), BorderLayout.NORTH);
         add(EmptyHint.wrap(table, "No TOTP secrets yet.", EmptyHint.action("+ Add TOTP secret", this::addRow),
                 EmptyHint.action("Import QR image…", this::importQrFile),
@@ -158,8 +163,12 @@ final class TotpCredentialsPanel extends JPanel {
             if (values.containsKey(key)) {
                 throw new IllegalArgumentException("TOTP key '" + key + "' is defined twice");
             }
+            if (secret.isBlank() && Boolean.TRUE.equals(tableModel.getValueAt(row, EMPTY_TEMPLATE))) {
+                values.put(key, Totp.EMPTY_URI);
+                continue;
+            }
             String stored = initialValues.get(key);
-            if (stored != null && secret.equals(stored.strip())) {
+            if (!secret.isBlank() && stored != null && secret.equals(stored.strip())) {
                 values.put(key, stored); // untouched stored value: never block an unrelated edit
                 continue;
             }
@@ -171,6 +180,34 @@ final class TotpCredentialsPanel extends JPanel {
             }
         }
         return values;
+    }
+
+    /** Takes a credential from the Credentials page, or returns the reason it must stay there. */
+    String take(String key, String secret) {
+        if (key.isBlank()) return "TOTP key is required";
+        boolean empty = secret.isBlank();
+        if (!empty) {
+            try {
+                Totp.parse(secret);
+            } catch (IllegalArgumentException invalid) {
+                return "Not a TOTP secret: " + invalid.getMessage();
+            }
+        }
+        AccessTables.commit(table);
+        int emptyRow = -1;
+        for (int row = 0; row < tableModel.getRowCount(); row++) {
+            if (!text(row, KEY).equals(key)) continue;
+            if (!text(row, SECRET).isBlank()) return "TOTP already has a secret for " + key;
+            if (emptyRow < 0) emptyRow = row;
+        }
+        if (emptyRow < 0) {
+            tableModel.addRow(new Object[]{key, secret, "", empty});
+        } else if (empty) {
+            tableModel.setValueAt(true, emptyRow, EMPTY_TEMPLATE);
+        } else {
+            tableModel.setValueAt(secret, emptyRow, SECRET);
+        }
+        return null;
     }
 
     /** Display text for the code column. */

@@ -502,6 +502,7 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
             spec.footerButtons(create);
         }
         handle[0] = drawer.open(list, spec, form.pages(), () -> form.totpCredentials.setLive(false));
+        form.credentials.onMoved(handle[0]::refresh);
         form.totpCredentials.setLive(true); // ticks only while the TOTP page is on screen
         if (section != null) handle[0].select(section);
     }
@@ -837,8 +838,8 @@ final class AuthProfilesPanel extends JPanel implements AccessTabPanel {
                     + "the same code within the current time window."));
             configureProviderOptions(providerOptions, initial.providerId());
             java.util.Map<Boolean, java.util.Map<String, String>> split = splitTotp(initial.credentials());
-            credentials = new KeyValueTablePanel(split.get(false), "credentials.");
             totpCredentials = new TotpCredentialsPanel(split.get(true));
+            credentials = new KeyValueTablePanel(split.get(false), "credentials.", "No values yet.", totpCredentials);
             java.util.Map<String, String> named = AuthState.withoutCookieJar(initial.variables());
             cookieJar = named == initial.variables() ? null : initial.variables().get(CookieJar.KEY);
             variables = new KeyValueTablePanel(named, "auth.");

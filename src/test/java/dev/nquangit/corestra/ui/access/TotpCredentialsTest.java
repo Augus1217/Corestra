@@ -1,5 +1,7 @@
 package dev.nquangit.corestra.ui.access;
 
+import dev.nquangit.corestra.auth.AuthProfile;
+import dev.nquangit.corestra.auth.AuthState;
 import dev.nquangit.corestra.http.transform.QrCodesTest;
 import dev.nquangit.corestra.http.transform.Totp;
 import org.junit.jupiter.api.Test;
@@ -56,6 +58,79 @@ class TotpCredentialsTest {
         String legacyHotp = "otpauth://hotp/x?secret=GEZDGNBV&counter=1";
         TotpCredentialsPanel panel = new TotpCredentialsPanel(Map.of("legacy", legacyHotp));
         assertEquals(Map.of("legacy", legacyHotp), panel.values());
+    }
+
+    @Test
+    void fillingAnEmptyTemplateSecretSavesACanonicalUri() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var profile = new AuthProfile("alice", "Alice", "", AuthProfile.MANUAL_PROVIDER_ID,
+                    Map.of("otp", Totp.EMPTY_URI), AuthState.empty(), false);
+            var form = new AuthProfilesPanel.AuthProfileFormPanel(List.of(), AuthProfileFormModel.from(profile));
+            var panel = form.totpCredentials;
+            assertEquals("", panel.secretAt(0));
+            assertEquals(Map.of("otp", Totp.EMPTY_URI), panel.values());
+            findTable(panel).getModel().setValueAt("gez dgnbv gy3t qojq gezd gnbv gy3t qojq", 0, 1);
+            assertEquals(Map.of("otp", URI), form.toModel().toAuthProfile(profile.id()).credentials());
+
+            var newPanel = new TotpCredentialsPanel(Map.of());
+            ((javax.swing.table.DefaultTableModel) findTable(newPanel).getModel()).addRow(new Object[]{"otp", ""});
+            assertThrows(IllegalArgumentException.class, newPanel::values);
+        });
+    }
+
+    @Test
+    void movingBlankBase32AndUriValuesRepairsAndFillsTotpRows() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = new TotpCredentialsPanel(Map.of("otp", Totp.EMPTY_URI));
+            var credentials = new KeyValueTablePanel(Map.of("legacy", "", "otp", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+                    "credentials.", "No values yet.", panel);
+            credentials.moveToTotp(0);
+            credentials.moveToTotp(0);
+            assertEquals(Map.of(), credentials.values());
+            assertEquals(Map.of("legacy", Totp.EMPTY_URI, "otp", URI), panel.values());
+            assertNull(panel.take("another", URI));
+            assertEquals(URI, panel.values().get("another"));
+        });
+    }
+
+    @Test
+    void refusingAMoveKeepsBothTablesAndNeverReportsTheSecret() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = new TotpCredentialsPanel(Map.of("otp", URI));
+            String password = "password!123";
+            var initial = Map.of("password", password, "otp", "JBSWY3DPEHPK3PXP");
+            var credentials = new KeyValueTablePanel(initial, "credentials.", "No values yet.", panel);
+            credentials.moveToTotp(0);
+            credentials.moveToTotp(1);
+            assertEquals(initial, credentials.values());
+            assertEquals(Map.of("otp", URI), panel.values());
+            String invalid = panel.take("password", password);
+            assertTrue(invalid.startsWith("Not a TOTP secret: "));
+            assertFalse(invalid.contains(password));
+            assertEquals("TOTP already has a secret for otp", panel.take("otp", URI));
+            assertEquals("TOTP key is required", panel.take(" ", URI));
+        });
+    }
+
+    @Test
+    void committingAnOtpauthUriMovesTheRowAfterTheTableEvent() throws Exception {
+        var profile = new AuthProfile("alice", "Alice", "", AuthProfile.MANUAL_PROVIDER_ID,
+                Map.of("otp", ""), AuthState.empty(), true);
+        var form = new AuthProfilesPanel.AuthProfileFormPanel[1];
+        SwingUtilities.invokeAndWait(() -> {
+            form[0] = new AuthProfilesPanel.AuthProfileFormPanel(List.of(), AuthProfileFormModel.from(profile));
+            JTable table = findTable(form[0].pages().get(1));
+            table.editCellAt(0, 1);
+            ((javax.swing.JTextField) table.getEditorComponent()).setText(URI);
+            assertTrue(table.getCellEditor().stopCellEditing());
+            assertEquals(1, table.getRowCount());
+            assertEquals(Map.of(), form[0].totpCredentials.values());
+        });
+        SwingUtilities.invokeAndWait(() -> {
+            assertEquals(0, findTable(form[0].pages().get(1)).getRowCount());
+            assertEquals(Map.of("otp", URI), form[0].totpCredentials.values());
+            assertEquals(Map.of("otp", URI), form[0].toModel().credentials());
+        });
     }
 
     @Test
@@ -284,6 +359,20 @@ class TotpCredentialsTest {
         }
         var missing = assertThrows(IllegalArgumentException.class, () -> TotpCredentialsPanel.decodeFile(file));
         assertEquals("could not read image file", missing.getMessage());
+    }
+
+    @Test
+    void savingAProfileKeepsTheOrderOfItsKeys() {
+        java.util.LinkedHashMap<String, String> values = new java.util.LinkedHashMap<>();
+        for (String key : List.of("username", "password", "pin", "tenant", "device", "branch", "answer", "code")) values.put(key, "v");
+        List<String> order = List.copyOf(values.keySet());
+
+        assertEquals(order, List.copyOf(new AuthProfileFormModel("Alice", "", "shop", true, values, Map.of(), Map.of(), Map.of(), 0L, 0L).credentials().keySet()));
+        var state = new dev.nquangit.corestra.auth.AuthState(values, values, values, 0L, 1L);
+        assertEquals(order, List.copyOf(state.variables().keySet()));
+        assertEquals(order, List.copyOf(state.cookies().keySet()));
+        values.replaceAll((key, value) -> "GEZDGNBVGY3TQOJQ");
+        assertEquals(order, List.copyOf(testPanel(values, new ArrayList<>()).values().keySet()));
     }
 
     private static void awaitStatus(TotpCredentialsPanel panel) throws Exception {

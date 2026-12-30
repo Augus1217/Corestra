@@ -12,6 +12,8 @@ import java.util.Locale;
 
 /** Generates RFC 6238 time-based one-time passwords. */
 public final class Totp {
+    /** Provisioning URI for a TOTP key whose secret has yet to be filled in. */
+    public static final String EMPTY_URI = "otpauth://totp/";
     private static final int DEFAULT_DIGITS = 6;
     private static final int DEFAULT_PERIOD_SECONDS = 30;
     private static final String DEFAULT_ALGORITHM = "SHA1";
@@ -154,6 +156,11 @@ public final class Totp {
     /** Returns whether a stripped value starts with {@code otpauth://}, ignoring case. */
     public static boolean isUri(String value) {
         return value != null && value.strip().regionMatches(true, 0, "otpauth://", 0, "otpauth://".length());
+    }
+
+    /** Returns whether the value is the empty TOTP template URI. */
+    public static boolean isEmpty(String value) {
+        return value != null && EMPTY_URI.equalsIgnoreCase(value.strip());
     }
 
     /** Returns a validated provisioning URI, canonicalizing a plain Base32 secret. */

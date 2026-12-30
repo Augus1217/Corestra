@@ -117,6 +117,8 @@ public final class PaletteCommands {
                 () -> root.showTab("Watch")));
         out.add(new CommandRegistry.Command(VIEWS, "Open Shadow", "Live requests replayed as other actors",
                 () -> root.showTab("Shadow")));
+        out.add(new CommandRegistry.Command(VIEWS, "Open Credentials", "Copy a user's login values, codes and tokens",
+                () -> root.showTab("Credentials")));
         out.add(new CommandRegistry.Command(VIEWS, "Open Functions", "Flows with a name, for Scenarios and Repeater",
                 () -> root.showTab("Functions")));
         out.add(new CommandRegistry.Command(VIEWS, "Open Global Retry", "Retry rules for live traffic"

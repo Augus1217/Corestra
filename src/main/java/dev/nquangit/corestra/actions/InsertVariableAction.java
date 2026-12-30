@@ -143,6 +143,7 @@ public final class InsertVariableAction {
     }
 
     private static String totpPreview(String secret, long epochMillis) {
+        if (Totp.isEmpty(secret)) return "TOTP (no secret yet)";
         try {
             return "TOTP " + Totp.code(secret, epochMillis) + " · " + Totp.secondsRemaining(secret, epochMillis) + "s";
         } catch (IllegalArgumentException exception) {
