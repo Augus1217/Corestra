@@ -181,6 +181,27 @@ class CredentialsViewTest {
         });
     }
 
+    @Test
+    void theSessionHeadingCarriesThePillOfAuthProfilesAndTheFullTimeOnHover() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            long now = 1_000_000_000L;
+            var state = new AuthState(Map.of("token", "t"), Map.of(), Map.of(), now - 3 * 86_400_000L, 1L);
+            var provider = new AuthProvider("p", "Provider", "", true, "", "", "", List.of(), List.of(), List.of(), null, null);
+            var alice = new AuthProfile("a", "Alice", "", "p", Map.of("password", "a"), state, true);
+            var view = new CredentialsView(() -> List.of(provider), () -> List.of(alice), ignored -> { }, ignored -> { }, () -> now);
+            JList<?> list = list(view);
+            list.doLayout();
+            String full = AuthProfilesPanel.authState(alice, provider, now).text();
+            assertTrue(list.getModel().getElementAt(2).toString().contains("fact=Expired 3 days ago"));
+            assertTrue(description(list, 2).contains(full));
+            var cell = list.getCellBounds(2, 2);
+            var hints = new java.util.HashSet<String>();
+            for (int x = 300; x < 600; x += 10) hints.add(list.getToolTipText(new MouseEvent(list, MouseEvent.MOUSE_MOVED, 0, 0,
+                    x, cell.y + cell.height / 2, 0, false)));
+            assertTrue(hints.contains(full), hints.toString());
+        });
+    }
+
     private static AuthProfile profile(String id, String name, String key, String value) {
         return new AuthProfile(id, name, "", AuthProfile.MANUAL_PROVIDER_ID, Map.of(key, value), AuthState.empty(), true);
     }

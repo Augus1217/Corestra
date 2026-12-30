@@ -59,7 +59,7 @@ final class DataProfileFormModel {
         LinkedHashMap<String, String> copied = new LinkedHashMap<>();
         values.forEach((key, value) -> copied.put(normalizeRequiredText(key, "value key"),
                 Objects.requireNonNullElse(value, "")));
-        return Map.copyOf(copied);
+        return java.util.Collections.unmodifiableMap(copied); // keeps the order of the keys
     }
 
     private static String normalizeRequiredText(String value, String fieldName) {
