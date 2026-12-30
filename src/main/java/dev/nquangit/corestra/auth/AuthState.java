@@ -88,7 +88,7 @@ public final class AuthState {
                 normalized.put(stripped, Objects.requireNonNullElse(value, ""));
             }
         });
-        return Map.copyOf(normalized);
+        return java.util.Collections.unmodifiableMap(normalized); // keeps the order of the keys
     }
 
     /**
@@ -202,6 +202,6 @@ public final class AuthState {
             }
             copied.put(key.strip(), Objects.requireNonNullElse(value, ""));
         });
-        return Map.copyOf(copied);
+        return java.util.Collections.unmodifiableMap(copied);
     }
 }

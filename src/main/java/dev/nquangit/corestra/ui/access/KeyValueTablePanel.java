@@ -1,19 +1,28 @@
 package dev.nquangit.corestra.ui.access;
 
+import dev.nquangit.corestra.http.transform.Totp;
 import dev.nquangit.corestra.ui.component.EmptyHint;
+import dev.nquangit.corestra.ui.component.MenuGroup;
 import dev.nquangit.corestra.ui.component.RowActions;
+import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.UndoSlot;
 
 import javax.swing.JPanel;
 import javax.swing.JTable;
+import javax.swing.SwingUtilities;
+import javax.swing.event.TableModelEvent;
 import javax.swing.table.DefaultTableModel;
 import java.awt.BorderLayout;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 final class KeyValueTablePanel extends JPanel {
     private final DefaultTableModel tableModel;
     private final JTable table;
+    private final TotpCredentialsPanel totp;
+    private Runnable moved = () -> { };
 
     /**
      * @param placeholderPrefix scope prefix of the keys in templates, e.g. {@code "credentials."}: Ctrl+C copies
@@ -24,7 +33,12 @@ final class KeyValueTablePanel extends JPanel {
     }
 
     KeyValueTablePanel(Map<String, String> initialValues, String placeholderPrefix, String empty) {
+        this(initialValues, placeholderPrefix, empty, null);
+    }
+
+    KeyValueTablePanel(Map<String, String> initialValues, String placeholderPrefix, String empty, TotpCredentialsPanel totp) {
         super(new BorderLayout(6, 6));
+        this.totp = totp;
         tableModel = new DefaultTableModel(new Object[]{"Key", "Value"}, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -37,11 +51,61 @@ final class KeyValueTablePanel extends JPanel {
                 .copy("Copy placeholder", row -> valueAt(row, 0).isBlank() ? null : "{{" + placeholderPrefix + valueAt(row, 0) + "}}")
                 .copyValue("Copy value", row -> valueAt(row, 1))
                 .remove(() -> AccessTables.removeSelected(table, removed, "value", 0)).undo(removed)
-                .clearAll("rows", this::clearAllRows).install();
+                .clearAll("rows", this::clearAllRows);
+        if (totp != null) {
+            actions.item("Move to TOTP", () -> moveToTotp(table.convertRowIndexToModel(table.getSelectedRow())))
+                    .group(MenuGroup.EDIT);
+            moveUrisAfterEditing();
+        }
+        actions.install();
 
         add(actions.headerBar(""), BorderLayout.NORTH);
         add(EmptyHint.wrap(table, empty, EmptyHint.action("+ Add row", this::addRow)), BorderLayout.CENTER);
         setValues(initialValues);
+    }
+
+    /** Runs after a row went to the TOTP page (the drawer counts both pages again). */
+    void onMoved(Runnable moved) { this.moved = moved; }
+
+    /** Moves the selected model row after committing its editor. */
+    void moveToTotp(int row) {
+        AccessTables.commit(table);
+        if (row < 0 || row >= tableModel.getRowCount()) return;
+        String key = valueAt(row, 0);
+        String problem = totp.take(key, valueAt(row, 1));
+        if (problem != null) {
+            Toast.warn(table, problem);
+            return;
+        }
+        tableModel.removeRow(row);
+        moved.run();
+        Toast.show(table, key + " moved to TOTP");
+    }
+
+    private void moveUrisAfterEditing() {
+        // Keep row identities while JTable may open another editor or change model indices.
+        var pending = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+        Runnable move = () -> {
+            if (table.isEditing() || pending.isEmpty()) return;
+            for (int row = tableModel.getRowCount() - 1; row >= 0; row--) {
+                if (pending.remove(tableModel.getDataVector().get(row)) && table.isEnabled()
+                        && !valueAt(row, 0).isBlank() && Totp.isUri(valueAt(row, 1))) {
+                    moveToTotp(row);
+                }
+            }
+            pending.clear();
+        };
+        tableModel.addTableModelListener(event -> {
+            int row = event.getFirstRow();
+            if (event.getType() == TableModelEvent.UPDATE && row == event.getLastRow() && row >= 0
+                    && !valueAt(row, 0).isBlank() && Totp.isUri(valueAt(row, 1))
+                    && pending.add(tableModel.getDataVector().get(row))) {
+                SwingUtilities.invokeLater(move);
+            }
+        });
+        table.addPropertyChangeListener("tableCellEditor", event -> {
+            if (event.getNewValue() == null && !pending.isEmpty()) SwingUtilities.invokeLater(move);
+        });
     }
 
     /** Current rows, including a value still being typed; blank keys are skipped. */

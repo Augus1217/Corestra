@@ -321,7 +321,7 @@ public final class ViewRail extends JPanel {
     }
 
     /** Painted icons (no font glyphs: Burp's fonts lack most symbols). {@link #DRAWER} = a hidden drawer. */
-    public enum Icon { COMPARE, BRANCH, EYE, PULSE, LOG, RETRY, DRAWER, TARGET, TRIGGER, SESSION, SEARCH, CHECKLIST, SHADOW, FUNCTION, LABELS }
+    public enum Icon { COMPARE, BRANCH, EYE, PULSE, LOG, RETRY, DRAWER, TARGET, TRIGGER, SESSION, SEARCH, CHECKLIST, SHADOW, FUNCTION, LABELS, CREDENTIALS }
 
     /** A search button at the very top that runs {@code open} (the command palette); its tooltip names {@code key}. */
     public void setPaletteAction(Runnable open, HotkeyAction key) {
@@ -888,6 +888,11 @@ public final class ViewRail extends JPanel {
                 case FUNCTION -> { // fx
                     g2.drawPolyline(new int[] {9, 7, 6, 5, 4, 2}, new int[] {1, 1, 3, 12, 14, 14}, 6); g2.drawLine(3, 6, 9, 6);
                     g2.drawLine(9, 8, 15, 14); g2.drawLine(15, 8, 9, 14);
+                }
+                case CREDENTIALS -> { // an ID card
+                    g2.drawRoundRect(1, 2, 14, 12, 3, 3);
+                    g2.fillOval(4, 4, 3, 3); g2.fillArc(3, 8, 5, 5, 0, 180);
+                    g2.drawLine(10, 6, 12, 6); g2.drawLine(10, 10, 12, 10);
                 }
                 case LABELS -> { // a sidebar with names, like Burp's own sidebar button
                     g2.drawRoundRect(1, 2, 14, 12, 3, 3); g2.drawLine(11, 2, 11, 14);

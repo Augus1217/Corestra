@@ -638,6 +638,15 @@ public final class CorestraBootstrap {
                 }));
         registry.registerCloseable(sessionsPanel);
         rootPanel.installSessions(sessionsPanel, api);
+        var credentialsView = new dev.nquangit.corestra.ui.access.CredentialsView(
+                accessUiController::authProviders, accessUiController::activeAuthProfiles, id -> {
+                    rootPanel.showTab("Authentication");
+                    if (rootPanel.viewRail().shown("Credentials")) rootPanel.viewRail().toggle("Credentials");
+                    if (id.isEmpty()) authenticationPanel.showSubTab("Auth Profiles");
+                    else authenticationPanel.showAuthProfile(id);
+                }, dev.nquangit.corestra.actions.CredentialCopyAction::toClipboard, System::currentTimeMillis);
+        credentialsView.usePreferences(api.persistence().preferences()::getString, api.persistence().preferences()::setString);
+        rootPanel.installCredentials(credentialsView, api);
         rootPanel.viewRail().usePreferences(api.persistence().preferences()::getString,
                 api.persistence().preferences()::setString);
         // Command palette (Ctrl+Alt+K inside the Corestra tab): providers read the current flows/profiles on open.

@@ -59,7 +59,7 @@ public final class ExperimentalPage extends JPanel {
         row.add(shortcut);
         add(Section.stack(Section.of("Corestra's icon rail beside Burp's own tabs",
                 "The rail stands at the right edge of Repeater, Proxy and every other Burp tab, with Sessions, Shadow, Global Retry, Watch, "
-                        + "Functions, Log and the command palette. The Burp tab makes room for it. The shortcut shows and hides "
+                        + "Credentials, Functions, Log and the command palette. The Burp tab makes room for it. The shortcut shows and hides "
                         + "Sessions, also in a detached tool, where it opens as a window.", row)));
     }
 

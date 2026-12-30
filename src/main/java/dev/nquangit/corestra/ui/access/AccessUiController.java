@@ -82,6 +82,7 @@ import dev.nquangit.corestra.access.workspace.AccessWorkspace;
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.flow.FlowStep;
 import dev.nquangit.corestra.flow.StoredRequestTemplate;
+import dev.nquangit.corestra.http.transform.Totp;
 import dev.nquangit.corestra.util.Duplicates;
 
 import java.util.LinkedHashMap;
@@ -1746,7 +1747,7 @@ public final class AccessUiController {
         requireNotAnonymous(p, "duplicated");
         String name = Duplicates.copyName(p.name(), repository.authProfiles().stream().map(AuthProfile::name).toList());
         AuthProfile copy = blankValues
-                ? new AuthProfile(idGenerator.newId("auth"), name, p.role(), p.providerId(), blank(p.credentials()),
+                ? new AuthProfile(idGenerator.newId("auth"), name, p.role(), p.providerId(), blankCredentials(p.credentials()),
                         AuthProfile.MANUAL_PROVIDER_ID.equals(p.providerId())
                                 // manual profiles keep their header/cookie/variable names as user data
                                 ? new AuthState(blank(p.state().variables()), blank(p.state().headers()),
@@ -1861,6 +1862,12 @@ public final class AccessUiController {
     private static Map<String, String> blank(Map<String, String> values) {
         LinkedHashMap<String, String> blanked = new LinkedHashMap<>();
         values.keySet().forEach(key -> blanked.put(key, ""));
+        return blanked;
+    }
+
+    private static Map<String, String> blankCredentials(Map<String, String> values) {
+        LinkedHashMap<String, String> blanked = new LinkedHashMap<>();
+        values.forEach((key, value) -> blanked.put(key, Totp.isUri(value) ? Totp.EMPTY_URI : ""));
         return blanked;
     }
 

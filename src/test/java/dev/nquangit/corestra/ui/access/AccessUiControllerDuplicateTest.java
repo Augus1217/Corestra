@@ -26,8 +26,10 @@ import dev.nquangit.corestra.flow.FlowRuleSet;
 import dev.nquangit.corestra.flow.FlowStep;
 import dev.nquangit.corestra.flow.FlowTriggerConfig;
 import dev.nquangit.corestra.flow.StoredRequestTemplate;
+import dev.nquangit.corestra.http.transform.Totp;
 import org.junit.jupiter.api.Test;
 
+import javax.swing.SwingUtilities;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -72,7 +74,7 @@ class AccessUiControllerDuplicateTest {
     }
 
     @Test
-    void authProfileBlankTemplateKeepsKeysProviderAndRoleButClearsValuesAndRuntimeState() {
+    void authProfileBlankTemplateKeepsKeysProviderAndRoleButClearsSecretsAndRuntimeState() throws Exception {
         LinkedHashMap<String, String> credentials = new LinkedHashMap<>();
         credentials.put("username", "alice");
         credentials.put("password", "s3cret");
@@ -86,7 +88,7 @@ class AccessUiControllerDuplicateTest {
         assertEquals("Alice (copy)", copy.name());
         assertEquals("user", copy.role());
         assertEquals("prov-1", copy.providerId());
-        assertEquals(Map.of("username", "", "password", "", "otp", ""), copy.credentials());
+        assertEquals(Map.of("username", "", "password", "", "otp", Totp.EMPTY_URI), copy.credentials());
         assertEquals(AuthState.empty(), copy.state());
         assertEquals(TotpReuse.ALLOW_REUSE, copy.totpReuse());
         assertFalse(copy.enabled(), "blank actors stay out of matrix generation until filled in");
@@ -94,6 +96,11 @@ class AccessUiControllerDuplicateTest {
         AuthProfile resaved = controller.saveAuthProfile(copy.id(), AuthProfileFormModel.from(copy));
         assertEquals(copy.credentials(), resaved.credentials());
         assertEquals(TotpReuse.ALLOW_REUSE, resaved.totpReuse());
+        SwingUtilities.invokeAndWait(() -> {
+            var form = new AuthProfilesPanel.AuthProfileFormPanel(List.of(), AuthProfileFormModel.from(resaved));
+            assertEquals("", form.totpCredentials.secretAt(0));
+            assertEquals(copy.credentials(), controller.saveAuthProfile(copy.id(), form.toModel()).credentials());
+        });
     }
 
     @Test

@@ -119,7 +119,7 @@ public final class CorestraRootPanel extends JPanel {
         // Outside the host: a drawer never covers the rail.
         rail = new ViewRail(overlayHost, tabs);
         rail.arrange("Live traffic", "Sessions", "Shadow", "Global Retry", "Watch");
-        rail.arrange("Building blocks", "Functions");
+        rail.arrange("Building blocks", "Credentials", "Functions");
         rail.arrange("Diagnostics", "Log");
         rail.arrange("Help", "Getting started");
         add(rail, BorderLayout.EAST, 0); // in front: names shown on hover cover the content
@@ -304,6 +304,13 @@ public final class CorestraRootPanel extends JPanel {
         rail.addView("Shadow", ViewRail.Icon.SHADOW, "Shadow: live requests replayed as other actors, side by side",
                 Objects.requireNonNull(panel));
         panel.setUnseenListener(count -> rail.setCount("Shadow", count));
+        ThemeCoordinator.applyTheme(panel, api); UiPolish.apply(panel);
+    }
+
+    /** Installs the read-only Credentials view on the global rail. */
+    public void installCredentials(dev.nquangit.corestra.ui.access.CredentialsView panel, MontoyaApi api) {
+        rail.addView("Credentials", ViewRail.Icon.CREDENTIALS, "Credentials: copy a user's login values, codes and tokens",
+                Objects.requireNonNull(panel));
         ThemeCoordinator.applyTheme(panel, api); UiPolish.apply(panel);
     }
 

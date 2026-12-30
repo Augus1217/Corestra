@@ -41,11 +41,12 @@ public final class CredentialCopyAction {
      * @param key credential key
      * @param secret stored value (an otpauth URI for TOTP)
      * @param enabled whether the Auth Profile is enabled
+     * @param totp whether to copy a live code
      */
-    public record Entry(String profile, String role, String key, String secret, boolean enabled) {
-        /** Whether the value is a TOTP secret (its code is copied, not the value). */
-        public boolean totp() {
-            return Totp.isUri(secret);
+    public record Entry(String profile, String role, String key, String secret, boolean enabled, boolean totp) {
+        /** Creates a credential entry, with TOTP handling for provisioning URIs. */
+        public Entry(String profile, String role, String key, String secret, boolean enabled) {
+            this(profile, role, key, secret, enabled, Totp.isUri(secret));
         }
 
         /** User row label: profile (role), marked when the profile is off. */
@@ -68,9 +69,10 @@ public final class CredentialCopyAction {
     }
 
     /** Non-blank credentials of {@code profile}, shown as {@code name}. */
-    static List<Entry> entries(String name, AuthProfile profile) {
+    public static List<Entry> entries(String name, AuthProfile profile) {
         return profile.credentials().entrySet().stream()
                 .filter(credential -> credential.getValue() != null && !credential.getValue().isBlank())
+                .filter(credential -> !Totp.isEmpty(credential.getValue()))
                 .map(credential -> new Entry(name, profile.role(), credential.getKey(), credential.getValue(), profile.enabled())).toList();
     }
 
@@ -164,7 +166,8 @@ public final class CredentialCopyAction {
                 .setContents(new java.awt.datatransfer.StringSelection(text), null);
     }
 
-    private static String spaced(String code) {
+    /** Formats a live code for display. The clipboard receives the unspaced code. */
+    public static String spaced(String code) {
         int half = code.length() / 2;
         return code.length() < 6 ? code : code.substring(0, half) + " " + code.substring(half);
     }
