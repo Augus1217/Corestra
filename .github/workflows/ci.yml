@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main] # PR branches are built by pull_request, tags by the Release workflow
   pull_request:
 
 permissions:
