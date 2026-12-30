@@ -44,7 +44,7 @@ Manual Testing. Flow được xếp dưới tên group (cả group đang thu g�
 Dải icon rộng 36 px, màu nền panel của Burp đậm hơn một chút, ở mép phải ngoài cùng của Corestra, có ở mọi tab. Từ trên xuống, giữa các nhóm có vạch ngăn (hoặc tiêu đề khi đang hiện tên):
 
 - Nút **kính lúp** mở command palette.
-- **Live traffic**: **Sessions** (`Ctrl+Alt+U`, xem [Session Scope](SESSION_SCOPE.md)), **Shadow** (xem [Shadow Replay](SHADOW_REPLAY.md)), **Global Retry** (`Ctrl+Alt+G`), **Watch** (`Ctrl+Alt+W`). **Building blocks**: **Functions** (xem [Scenarios](SCENARIOS.md)). **Diagnostics**: **Log** (`Ctrl+Alt+N`). **Help**: **Getting started**. Các mục này luôn có và giữ nguyên vị trí ở mọi tab. Phím đổi được trong Project > Hotkeys.
+- **Live traffic**: **Sessions** (`Ctrl+Alt+U`, xem [Session Scope](SESSION_SCOPE.md)), **Shadow** (xem [Shadow Replay](SHADOW_REPLAY.md)), **Global Retry** (`Ctrl+Alt+G`), **Watch** (`Ctrl+Alt+W`). **Building blocks**: **Functions** (xem [Scenarios](SCENARIOS.md)). **Diagnostics**: **Log** (`Ctrl+Alt+N`). **Help**: **Getting started**. Các mục này luôn có và giữ nguyên vị trí ở mọi tab. Rail còn đặt được ngay cạnh Repeater, Proxy và các tab khác của Burp (thử nghiệm, xem cuối trang này). Phím đổi được trong Project > Hotkeys.
 - Nhóm mang tên **tab đang mở**: Flowise có **Target**, **If/Then**, **Trigger** của step đang chọn; Manual Testing có **Compare**, **If/Then**. Drawer cất tạm nằm tiếp theo, dưới nhóm **Waiting**.
 - **View names** (nút cuối cùng của rail) chọn khi nào hiện tên cạnh icon, dùng chung cho mọi project:
   - **Show names on hover** (mặc định): dừng chuột trên rail thì tên mở sang trái, đè lên nội dung, nội dung không bị xê dịch; đưa chuột ra khỏi cả vùng đang mở thì đóng lại. Bấm thẳng vào icon thì view mở ra và tên không bung cho tới khi chuột rời rail.
@@ -211,3 +211,18 @@ khung diff (JSON/Raw) liệt kê mọi path đổi, **Watch this JSON path** bi�
 observation. Chuột phải một dòng → **Ignore everywhere** bỏ field đó khỏi mọi chỗ so sánh của project; nút
 `1 field ignored (1 everywhere)` hiện lại các field bị bỏ qua, **Raw** luôn hiện đủ. Probe dùng lại header của request sống gần nhất mà Watch thấy. Kết quả từ Manual
 Testing hiện ở đây với nguồn `Manual · <actor>`.
+
+## Rail cạnh các tab của Burp (thử nghiệm)
+
+Mặc định **tắt**. Tính năng này có thể chưa ổn định hoàn toàn: Burp không có cách chính thức để làm việc này, nên Corestra đặt rail vào chính cửa sổ của Burp.
+
+1. Mở **Project > Experimental**, bật **Show the icon rail in every Burp tab**. Corestra hỏi lại; bấm **Turn on** để đồng ý, **Keep off** để giữ nguyên.
+2. Rail hiện ở mép phải của Repeater, Proxy và mọi tab khác của Burp, gồm Sessions, Shadow, Global Retry, Watch, Functions, Log, Getting started và command palette. Tab của Burp tự co lại nhường 36 px.
+3. Bấm icon để mở view bên trái rail, bấm lần nữa để đóng. View mở ở dạng ghim: tab của Burp co lại thêm; bỏ ghim thì view nằm đè lên và đóng khi bấm ra ngoài. Các phím của từng view (ví dụ `Ctrl+Alt+N` cho Log) cũng dùng được ở đây.
+4. Nút bên cạnh công tắc ghi phím riêng của Sessions (mặc định `Ctrl+Alt+U`), bấm vào để đổi trong **Project > Hotkeys**. Khi tính năng còn tắt thì không đổi được phím này.
+
+- Mỗi view chỉ nằm ở một nơi. Sang tab Corestra, bấm icon thì view chuyển về đó, kể cả phần chưa lưu; icon đánh dấu khi nơi kia còn thay đổi chưa lưu.
+- View của riêng một tab Corestra (Target, If/Then, Trigger, Compare…) chỉ có trong Corestra.
+- Tool đã tách ra cửa sổ riêng (Detach tab) không có rail; phím của Sessions mở view đó thành một cửa sổ riêng. Khi chính tab Corestra bị tách ra, rail ở lại cùng Corestra.
+- Tab của một số extension khác có thể không co lại và bị che một phần.
+- Tắt công tắc thì rail rời khỏi các tab của Burp ngay; view còn thay đổi chưa lưu được mang về Corestra.

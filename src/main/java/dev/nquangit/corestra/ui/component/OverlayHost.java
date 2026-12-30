@@ -41,6 +41,9 @@ import java.util.function.Consumer;
  * unpinned drawer hides when the content underneath is pressed. A hidden (stashed) drawer is brought back with
  * {@link #restoreStashed()}: listeners added with {@link #addDrawerListener} hear every change.</p>
  *
+ * <p>{@link #besideTabs} makes a host for Burp's own tabs instead: it wraps nothing, sits in the layered pane of Burp's
+ * window, carries the view rail while one of Burp's tabs is selected and is only as large as that rail and its drawer.</p>
+ *
  * <pre>{@code
  * OverlayHost host = new OverlayHost(tabs);
  * host.setTabs(tabs);
@@ -71,10 +74,55 @@ public final class OverlayHost extends JLayeredPane {
     private Border dockedOriginal;
     private int dockedInset;
     private int lastWidth;
+    /** Set for a host beside Burp's own tabs: Corestra's root, whose tab the drawer never covers. */
+    private final Component corestra;
+    /** Set with {@link #corestra}: the rail this host shows beside Burp's tabs. */
+    private final ViewRail rail;
+    private final javax.swing.event.ChangeListener tabChange = e -> tabSelected();
+    private Component watchedTab;
+    private final java.awt.event.ComponentListener tabBounds = new java.awt.event.ComponentAdapter() {
+        @Override public void componentResized(java.awt.event.ComponentEvent e) { layoutOverlay(); }
+        @Override public void componentMoved(java.awt.event.ComponentEvent e) { layoutOverlay(); }
+    };
 
     /** Wraps {@code content}, which fills the host. */
     public OverlayHost(JComponent content) {
+        this(content, null, null);
+    }
+
+    /**
+     * A host for {@code rail} and its drawers beside the tabs of Burp's window: {@link #install} it there and
+     * {@link #dispose} it on unload. It follows the selected tab and stays away from the one that holds {@code corestra},
+     * where the rail is back in its own place.
+     */
+    public static OverlayHost besideTabs(JTabbedPane burpTabs, Component corestra, ViewRail rail) {
+        OverlayHost host = new OverlayHost(new javax.swing.JPanel(null), Objects.requireNonNull(corestra, "corestra"),
+                Objects.requireNonNull(rail, "rail"));
+        host.content.setVisible(false);
+        host.setTabs(burpTabs);
+        return host;
+    }
+
+    /** Puts a {@link #besideTabs} host in the layered pane of Burp's window. */
+    public void install(JLayeredPane window) {
+        window.add(this, PALETTE_LAYER);
+        addDrawerListener(rail::relayout);
+        rail.follow(this);
+        tabSelected();
+    }
+
+    /** The outermost tabbed pane around {@code component} inside {@code window}, or null when it is not in that window. */
+    public static JTabbedPane outerTabs(Component component, Component window) {
+        if (!SwingUtilities.isDescendingFrom(component, window)) return null;
+        JTabbedPane outer = null;
+        for (Component c = component.getParent(); c != null && c != window; c = c.getParent()) if (c instanceof JTabbedPane pane) outer = pane;
+        return outer;
+    }
+
+    private OverlayHost(JComponent content, Component corestra, ViewRail rail) {
         this.content = Objects.requireNonNull(content, "content");
+        this.corestra = corestra;
+        this.rail = rail;
         setLayout(null);
         add(content, DEFAULT_LAYER);
         getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
@@ -154,6 +202,7 @@ public final class OverlayHost extends JLayeredPane {
     }
 
     void relayout() {
+        if (corestra != null) layoutOverlay();
         revalidate();
         repaint();
         SwingUtilities.invokeLater(this::syncDock);
@@ -164,7 +213,8 @@ public final class OverlayHost extends JLayeredPane {
         if (event.getID() != MouseEvent.MOUSE_PRESSED || !(event.getSource() instanceof Component source)) return;
         Drawer.Live live = state.current();
         if (live == null || live.pinned || live.stashed || !live.panel.isVisible()) return;
-        if (!SwingUtilities.isDescendingFrom(source, content)) return;
+        Component under = corestra == null ? content : tabs.getSelectedComponent();
+        if (under == null || !SwingUtilities.isDescendingFrom(source, under)) return;
         if (live.spec.isGlobal() && source == tabs) return; // switching root tabs keeps a global view on screen
         for (Component c = source; c != null; c = c.getParent()) {
             if (c instanceof JComponent j && j.getClientProperty(KEEP_OPEN) != null) return;
@@ -186,7 +236,26 @@ public final class OverlayHost extends JLayeredPane {
     }
 
     private boolean ownerSelected(Drawer.Live live) {
+        if (corestra != null && !burpTabSelected()) return false;
         return DrawerState.shownFor(live.owner, tabs == null ? null : tabs.getSelectedComponent());
+    }
+
+    /** Beside Burp: one of Burp's own tabs is selected, not Corestra's. */
+    private boolean burpTabSelected() {
+        Component selected = tabs.getSelectedComponent();
+        return selected != null && !SwingUtilities.isDescendingFrom(corestra, selected);
+    }
+
+    /** Width the rail takes from Burp's tab; 0 while it is in its own place. */
+    private int railWidth() {
+        return rail != null && rail.getParent() == this ? rail.getPreferredSize().width : 0;
+    }
+
+    /** The rail's width or content changed while it is here. */
+    void railChanged() {
+        layoutOverlay();
+        revalidate();
+        repaint();
     }
 
     private Component ownerTab() {
@@ -195,14 +264,23 @@ public final class OverlayHost extends JLayeredPane {
     }
 
     /**
-     * Pinned and shown: the owner tab gets a right inset as wide as the drawer, so its content shrinks instead of
-     * being covered. Done with a border (not bounds) so the tabbed pane's own layout never fights it.
+     * The room the tab on screen gives up at its right: a pinned drawer's width, and beside Burp the rail's.
      */
-    private void syncDock() {
+    private int neededInset() {
+        if (corestra != null && getParent() == null) return 0; // out of Burp's window
         Drawer.Live live = state.current();
         boolean docked = live != null && live.pinned && !live.stashed && live.panel.isVisible() && lastWidth > 0;
-        JComponent target = docked && dockTab() instanceof JComponent j ? j : null;
-        int inset = target == null ? 0 : lastWidth;
+        return railWidth() + (docked ? lastWidth : 0);
+    }
+
+    /**
+     * The tab gets a right inset ({@link #neededInset}), so its content shrinks instead of being covered. Done with a
+     * border (not bounds) so the tabbed pane's own layout never fights it.
+     */
+    private void syncDock() {
+        int inset = neededInset();
+        JComponent target = inset > 0 && dockTab() instanceof JComponent j ? j : null;
+        if (target == null) inset = 0;
         if (target == dockedTab && inset == dockedInset) return;
         if (dockedTab != null) dockedTab.setBorder(dockedOriginal);
         dockedTab = target;
@@ -216,12 +294,42 @@ public final class OverlayHost extends JLayeredPane {
     /** Ties drawers to the root tab that opened them (see class doc). */
     public void setTabs(JTabbedPane tabs) {
         this.tabs = tabs;
-        if (tabs != null) tabs.addChangeListener(e -> {
-            Drawer.Live live = state.current();
-            if (live != null && !live.stashed && !ownerSelected(live)) live.beforeHide();
-            updateVisibility();
-            relayout();
-        });
+        if (tabs != null) tabs.addChangeListener(tabChange);
+    }
+
+    private void tabSelected() {
+        if (rail != null) rail.moveBeside(burpTabSelected());
+        Drawer.Live live = state.current();
+        if (live != null && !live.stashed && !ownerSelected(live)) live.beforeHide();
+        updateVisibility();
+        relayout();
+    }
+
+    /**
+     * Takes a {@link #besideTabs} host out of Burp's window: its drawers, its listeners and the room it took. The rail goes
+     * back to Corestra, with the views that hold unsaved edits.
+     */
+    public void dispose() {
+        try {
+            rail.follow(null);
+            disposeAll();
+        } finally { // nothing stays in Burp's window, whatever a view did
+            watchTab(null);
+            if (tabs != null) tabs.removeChangeListener(tabChange);
+            java.awt.Container parent = getParent();
+            if (parent != null) {
+                parent.remove(this);
+                parent.repaint();
+            }
+            syncDock();
+        }
+    }
+
+    private void watchTab(Component tab) {
+        if (tab == watchedTab) return;
+        if (watchedTab != null) watchedTab.removeComponentListener(tabBounds);
+        watchedTab = tab;
+        if (tab != null) tab.addComponentListener(tabBounds);
     }
 
     /**
@@ -443,6 +551,7 @@ public final class OverlayHost extends JLayeredPane {
         remove(live.panel);
         remove(scrim);
         syncDock();
+        if (corestra != null) layoutOverlay();
         revalidate();
         repaint();
         live.closed();
@@ -551,6 +660,18 @@ public final class OverlayHost extends JLayeredPane {
 
     private void layoutOverlay() {
         Drawer.Live live = state.current();
+        if (corestra != null) {
+            int icons = railWidth();
+            watchTab(icons == 0 ? null : tabs.getSelectedComponent());
+            if (icons == 0) {
+                setBounds(0, 0, 0, 0); // nothing of ours over Burp
+                return;
+            }
+            if (live == null || !live.panel.isVisible()) {
+                placeBeside(area(), 0, 0);
+                return;
+            }
+        }
         if (live == null) return;
         Rectangle tab = area();
         Rectangle region = regionArea(live.spec.region(), tab);
@@ -562,11 +683,31 @@ public final class OverlayHost extends JLayeredPane {
         width = Math.max(0, Math.min(width, live.pinned ? tab.width - PINNED_CONTENT_MIN : area.width));
         lastWidth = width;
         if (live.pinned && live.userWidth <= 0 && width > 0) live.userWidth = width; // docking shrinks the region: freeze
-        scrim.setBounds(area);
-        live.panel.setBounds(DrawerState.bounds(area, 0, width, width));
+        if (corestra == null) {
+            scrim.setBounds(area);
+            live.panel.setBounds(DrawerState.bounds(area, 0, width, width));
+        } else {
+            int shadow = live.pinned ? 0 : Math.min(SHADOW, area.width - width);
+            placeBeside(area, width, shadow);
+            int left = getWidth() - railWidth() - width;
+            scrim.setBounds(left - shadow, 0, width + shadow, area.height);
+            live.panel.setBounds(left, 0, width, area.height);
+        }
         live.panel.validate();
         SwingUtilities.invokeLater(Toast::relayout); // above this drawer's footer, once it is shown
-        if (live.pinned && !live.stashed && width != dockedInset) SwingUtilities.invokeLater(this::syncDock);
+        if (live.pinned && !live.stashed && neededInset() != dockedInset) SwingUtilities.invokeLater(this::syncDock);
+    }
+
+    /**
+     * Beside Burp: the host is only the rail (with its names while they are out), the drawer left of it and that drawer's
+     * shadow, so Burp repaints freely next to it. {@code area} = Burp's tab without the rail.
+     */
+    private void placeBeside(Rectangle area, int drawer, int shadow) {
+        int icons = railWidth(), names = rail.shownWidth(), width = Math.max(names, icons + drawer + shadow);
+        setBounds(area.x + area.width + icons - width, area.y, width, area.height);
+        rail.setBounds(width - names, 0, names, area.height);
+        rail.validate();
+        if (neededInset() != dockedInset) SwingUtilities.invokeLater(this::syncDock);
     }
 
     /** The region's bounds in host coordinates (its left edge bounds an unpinned drawer); the tab area without one. */
@@ -576,18 +717,33 @@ public final class OverlayHost extends JLayeredPane {
         return r.width <= 0 ? tab : r;
     }
 
-    /** The tab a drawer covers: its owner, or the selected tab for a global drawer. */
+    /** The tab a drawer covers: its owner, or the selected tab for a global drawer. Beside Burp: in the parent's coordinates. */
     private Component dockTab() {
-        Component owner = ownerTab();
+        Component owner = corestra != null ? null : ownerTab();
         return owner != null ? owner : tabs == null ? null : tabs.getSelectedComponent();
     }
 
     private Rectangle area() {
         Component tab = dockTab();
+        if (corestra != null) {
+            if (tab == null) return new Rectangle();
+            Rectangle area = SwingUtilities.convertRectangle(tab.getParent(), tab.getBounds(), getParent());
+            area.width = Math.max(0, area.width - railWidth());
+            return area;
+        }
         if (tab != null && tab.getParent() != null && SwingUtilities.isDescendingFrom(tab, this)) {
             return SwingUtilities.convertRectangle(tab.getParent(), tab.getBounds(), this);
         }
         return new Rectangle(0, 0, getWidth(), getHeight());
+    }
+
+    /** Beside Burp only the rail and the drawer take the mouse: the shadow lies over Burp's own controls. */
+    @Override
+    public boolean contains(int x, int y) {
+        if (corestra == null) return super.contains(x, y);
+        Drawer.Live live = shownDrawer();
+        return railWidth() > 0 && rail.getBounds().contains(x, y)
+                || live != null && live.panel.isVisible() && live.panel.getBounds().contains(x, y);
     }
 
     @Override

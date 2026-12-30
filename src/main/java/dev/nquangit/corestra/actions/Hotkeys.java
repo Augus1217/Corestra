@@ -14,9 +14,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /** Process-wide registry for Corestra hotkey preferences and active bindings. */
 public final class Hotkeys {
     public static final String PREFIX = "corestra.hotkey.";
+    /** Burp preference of the experiment "Corestra's rail beside Burp's own tabs"; absent = off. */
+    public static final String BESIDE_BURP_PREFERENCE = "corestra.experimental.besideBurp";
 
     private static final CopyOnWriteArrayList<Runnable> LISTENERS = new CopyOnWriteArrayList<>();
     private static Map<HotkeyAction, String> active = defaults();
+    private static volatile boolean besideBurp;
 
     private Hotkeys() { }
 
@@ -143,8 +146,20 @@ public final class Hotkeys {
         LISTENERS.forEach(Runnable::run);
     }
 
-    /** Returns an action's active canonical combo. */
+    /** Turns the key of the experiment "the rail beside Burp's own tabs" on or off, then notifies listeners on the caller thread. */
+    public static void setBesideBurp(boolean on) {
+        besideBurp = on;
+        LISTENERS.forEach(Runnable::run);
+    }
+
+    /** False for the key of an experiment that is off: it does nothing and cannot be changed. */
+    public static boolean available(HotkeyAction action) {
+        return action != HotkeyAction.SESSIONS_BESIDE || besideBurp;
+    }
+
+    /** Returns an action's active canonical combo, empty when it is disabled or not {@link #available}. */
     public static String combo(HotkeyAction action) {
+        if (!available(action)) return "";
         synchronized (Hotkeys.class) {
             return active.get(Objects.requireNonNull(action, "action"));
         }
@@ -213,6 +228,7 @@ public final class Hotkeys {
         synchronized (Hotkeys.class) {
             active = defaults();
         }
+        besideBurp = false;
         LISTENERS.forEach(Runnable::run);
     }
 

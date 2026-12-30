@@ -70,6 +70,7 @@ public final class Onboarding {
 
     /** A step's "Go": hides this view, then opens the tab (and sub-tab or Access step) where the step is done. */
     static void navigate(CorestraRootPanel root, GettingStarted.Target target) {
+        dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(root); // the view may be open beside a Burp tab
         if (root.viewRail().shown(VIEW)) root.viewRail().toggle(VIEW);
         switch (target) {
             case FLOWISE -> root.showTab("Flowise");

@@ -45,6 +45,9 @@ import java.util.Objects;
  * new drawer, so a view keeps its state. A dot marks news in a view that is not on screen. Pinned state and width are
  * remembered per view. A small neutral pill with a number ({@link #setCount}) says how much a view holds (e.g. rules).</p>
  *
+ * <p>The same rail can also stand beside Burp's own tabs ({@link OverlayHost#besideTabs}): it moves there while one of them
+ * is selected and shows the global views only. A view is in one place at a time; its icon brings it to where the rail is.</p>
+ *
  * <p>Look: Burp's panel colour a shade darker with a separator on its left; every icon sits on a grey tile, the view on
  * screen on a Burp-orange tile with a white glyph; a stashed one gets an accent
  * outline; news = amber dot bottom-right, a lasting alert = amber disc with "!" there, count = pill top-right.</p>
@@ -56,7 +59,7 @@ public final class ViewRail extends JPanel {
     private static final int HEADING = 22;
     private static final int MAX_WAITING_NAME = 240;
     /** Hover: how long the pointer rests on the rail before it opens, and stays away before it closes. */
-    private static final int TICK_MS = 50, OPEN_TICKS = 5, CLOSE_TICKS = 6;
+    static final int TICK_MS = 50, OPEN_TICKS = 5, CLOSE_TICKS = 6;
     static final String LABELS_PREF = "corestra.rail.labels";
     /** Component name of the button that chooses when names are shown. */
     static final String LABELS_ITEM = "rail.labels";
@@ -66,6 +69,11 @@ public final class ViewRail extends JPanel {
     static final String PALETTE_ITEM = "rail.palette";
 
     private final OverlayHost host;
+    /** The host beside Burp's own tabs, or null; {@link #away} = the rail stands there now. */
+    private OverlayHost beside;
+    private boolean away;
+    /** Where the rail belongs, while it is away. */
+    private java.awt.Container home;
     private final JTabbedPane tabs;
     private final Map<String, Item> items = new LinkedHashMap<>();
     /** Temporary items, one per stashed drawer not opened from the rail (reused between layouts). */
@@ -159,9 +167,14 @@ public final class ViewRail extends JPanel {
         return hoverOpen;
     }
 
+    /** Width on screen now: with the names while they are out on hover. */
+    int shownWidth() {
+        return hoverOpen ? labelledWidth() : getPreferredSize().width;
+    }
+
     /** Called by the parent after its own layout (which gives the rail its icon width): widens an open rail leftwards. */
     public void placeOverlay() {
-        if (hoverOpen) setBounds(getX() + getWidth() - labelledWidth(), getY(), labelledWidth(), getHeight());
+        if (hoverOpen && !away) setBounds(getX() + getWidth() - labelledWidth(), getY(), labelledWidth(), getHeight());
     }
 
     private void resized() {
@@ -271,6 +284,36 @@ public final class ViewRail extends JPanel {
         repaint();
     }
 
+    /**
+     * The host beside Burp's own tabs this rail moves to and from, or null: then it is back in Corestra, and views with
+     * unsaved edits open there come along.
+     */
+    void follow(OverlayHost beside) {
+        moveBeside(false);
+        try {
+            if (beside == null) for (Item item : items.values()) if (item.waitsElsewhere()) toggle(item);
+        } finally {
+            this.beside = beside;
+        }
+    }
+
+    /** Moves the rail beside Burp's tabs, or back to its own place. */
+    void moveBeside(boolean away) {
+        if (this.away == away) return;
+        if (away) home = getParent();
+        this.away = away;
+        hoverOpen = false;
+        if (away) beside.add(this, javax.swing.JLayeredPane.MODAL_LAYER); // above the drawer: names slide out over it
+        else home.add(this, java.awt.BorderLayout.EAST, 0);
+        relayout();
+        stateChanged(); // what is on screen again has been seen
+    }
+
+    /** The host this item's drawer opens in now: a view of one Corestra tab always stays in Corestra. */
+    private OverlayHost here(Item item) {
+        return item.besideNow() ? beside : host;
+    }
+
     /** Puts the named global views in a section under {@code heading} (shown with labels), in this order. */
     public void arrange(String heading, String... names) {
         sections.add(Map.entry(heading, List.of(names)));
@@ -331,6 +374,12 @@ public final class ViewRail extends JPanel {
     /** A view that belongs to one root tab: its unique name, the name shown, its title and that tab's title. */
     public record TabView(String name, String label, String title, String tab) { }
 
+    /** {@code true} for a view that belongs to no root tab. */
+    public boolean global(String name) {
+        Item item = items.get(name);
+        return item != null && item.tab == null;
+    }
+
     /** The views of all root tabs (not the global ones), in rail order. */
     public List<TabView> tabViews() {
         return items.values().stream().filter(item -> item.tab != null && tabs.indexOfComponent(item.tab) >= 0)
@@ -353,12 +402,48 @@ public final class ViewRail extends JPanel {
     public JComponent lend(String name, Runnable focus) {
         Item item = items.get(name);
         if (item == null) return null;
-        Drawer.Live live = item.live();
-        if (live != null) host.forceClose(live);
+        for (Drawer.Live live : java.util.Arrays.asList(item.live(), item.liveElsewhere())) if (live != null) live.host.forceClose(live);
         item.elsewhere = Objects.requireNonNull(focus, "focus");
         host.refreshIfStale(item.view); // off screen during a theme switch, as a drawer's content is
         relayout();
         return item.view;
+    }
+
+    /**
+     * Shows a global view in a window of its own over the anchor's, or closes it there; asked for from another window it
+     * moves there. For windows the rail is not in (a detached tool). The rail icon takes the view back.
+     */
+    public void toggleWindow(String name, Component anchor) {
+        Item item = items.get(name);
+        if (item == null) return;
+        if (item.window != null) {
+            java.awt.Window shown = SwingUtilities.getWindowAncestor(item.view);
+            if (item.window.close() && !windowOver(shown, anchor)) toggleWindow(name, anchor);
+            return;
+        }
+        JComponent view = lend(name, () -> {
+            if (item.window == null || item.window.close()) toggle(item);
+        });
+        String key = Hotkeys.combo(HotkeyAction.SESSIONS_BESIDE);
+        Drawer.Handle opened = Drawer.open(anchor, new Drawer.Spec(item.title).body(view).global(true).escapeStashes(true)
+                .key("window." + name).width(0.3, 400, 560).footerText(key.isEmpty() ? "" : key + " shows and hides it")
+                .onClosed(() -> {
+                    item.window = null;
+                    giveBack(name);
+                }));
+        if (opened.isOpen()) item.window = opened;
+        else giveBack(name);
+    }
+
+    /** Whether {@code shown} is the anchor's window or the view's own window over it. */
+    private static boolean windowOver(java.awt.Window shown, Component anchor) {
+        java.awt.Window here = anchor instanceof java.awt.Window w ? w : SwingUtilities.getWindowAncestor(anchor);
+        return shown == null || shown == here || shown.getOwner() == here;
+    }
+
+    /** Closes, unasked, what {@link #toggleWindow} opened. */
+    public void closeWindows() {
+        for (Item item : items.values()) if (item.window != null) item.window.dispose();
     }
 
     /** Ends {@link #lend}: the icon opens the view's drawer again. */
@@ -433,7 +518,7 @@ public final class ViewRail extends JPanel {
 
     private boolean shown(Item item) {
         Drawer.Live live = item.live();
-        return live != null && !live.stashed && live == host.shownDrawer();
+        return live != null && !live.stashed && live == here(item).shownDrawer();
     }
 
     /** Hidden → open (or bring back); on screen → hide: stashed when it has unsaved edits, otherwise closed. */
@@ -444,17 +529,22 @@ public final class ViewRail extends JPanel {
         }
         Drawer.Live live = item.live();
         if (live != null && shown(item)) {
-            host.dismiss(live);
+            here(item).dismiss(live);
         } else if (live != null) {
-            host.reveal(live);
+            here(item).reveal(live);
         } else {
+            Drawer.Live other = item.liveElsewhere();
+            if (other != null) other.host.forceClose(other); // the view itself moves, also an unsaved edit in it
+            host.refreshIfStale(item.view); // the host beside Burp's tabs does not know the look and feel it was built with
             boolean global = item.tab == null;
-            Drawer.open(host, new Drawer.Spec(item.title).body(item.view).region(item.region)
+            Drawer.Spec spec = new Drawer.Spec(item.title).body(item.view).region(item.region)
                     .global(global).escapeStashes(true).key(item.key())
                     .width(global ? 0.55 : 0.6, 360, global ? 1300 : 1100)
                     .footerText("Drag the left edge to resize · Esc or a click outside closes (unless pinned)")
                     .onStateChange(this::stateChanged)
-                    .onClosed(this::relayout));
+                    .onClosed(this::relayout);
+            if (item.besideNow()) spec.pinned(true).width(0.4, 400, 640); // to work with next to a request, not over it
+            Drawer.open(here(item), spec);
         }
         if (shown(item)) item.news = false;
         relayout();
@@ -465,9 +555,10 @@ public final class ViewRail extends JPanel {
         repaint();
     }
 
-    private void relayout() {
+    void relayout() {
         revalidate();
         repaint();
+        if (away) beside.railChanged();
     }
 
     @Override
@@ -495,7 +586,7 @@ public final class ViewRail extends JPanel {
         List<Item> tabItems = new ArrayList<>();
         for (Item item : items.values()) {
             if (item.tab == null) continue;
-            boolean visible = item.tab == tabs.getSelectedComponent();
+            boolean visible = !away && item.tab == tabs.getSelectedComponent();
             item.setVisible(visible);
             if (visible) tabItems.add(item);
         }
@@ -534,9 +625,8 @@ public final class ViewRail extends JPanel {
     /** Stashed drawers that were not opened from the rail: each gets a temporary item. */
     private List<Drawer.Live> waiting() {
         List<Drawer.Live> stashes = new ArrayList<>();
-        for (Drawer.Live live : host.stashes()) {
-            String key = live.spec.key();
-            if (key == null || !key.startsWith(KEY_PREFIX) || !items.containsKey(key.substring(KEY_PREFIX.length()))) stashes.add(live);
+        for (Drawer.Live live : (away ? beside : host).stashes()) {
+            if (items.values().stream().noneMatch(item -> item.key().equals(live.spec.key()))) stashes.add(live);
         }
         return stashes;
     }
@@ -546,8 +636,6 @@ public final class ViewRail extends JPanel {
         doLayout();
         return stashedItems.stream().filter(Item::isVisible).map(item -> item.title).toList();
     }
-
-    private static final String KEY_PREFIX = "rail.";
 
     @Override
     public Dimension getPreferredSize() {
@@ -635,6 +723,8 @@ public final class ViewRail extends JPanel {
         Runnable action;
         /** Set while the view is lent to another window: brings that window to front. */
         Runnable elsewhere;
+        /** Its own window, see {@link #toggleWindow}. */
+        Drawer.Handle window;
 
         Item(String name, Icon icon, String title, JComponent view, Component tab, Component region) {
             this.tab = tab;
@@ -664,19 +754,40 @@ public final class ViewRail extends JPanel {
             if (action != null) {
                 action.run();
             } else if (name == null) {
-                if (stash != null) host.reveal(stash);
+                if (stash != null) here(this).reveal(stash);
             } else {
                 toggle(this);
             }
         }
 
+        /** Its drawer's key where the rail is now: pin and width are remembered for each of the two places. */
         String key() {
-            return KEY_PREFIX + name;
+            return key(besideNow());
         }
 
-        /** This view's drawer held by the host (shown or stashed), or null. */
+        boolean besideNow() {
+            return away && tab == null;
+        }
+
+        private String key(boolean beside) {
+            return (beside ? "beside." : "rail.") + name;
+        }
+
+        /** This view's drawer (shown or stashed) where the rail is now, or null. */
         Drawer.Live live() {
-            return name == null ? stash : host.byKey(key());
+            return name == null ? stash : here(this).byKey(key());
+        }
+
+        /** This view's drawer in the place the rail is not (Corestra's tab or beside Burp's), or null. */
+        Drawer.Live liveElsewhere() {
+            OverlayHost other = away ? host : beside;
+            return name == null || tab != null || other == null ? null : other.byKey(key(!away));
+        }
+
+        /** It holds unsaved edits in the other place: marked as a waiting one here. */
+        boolean waitsElsewhere() {
+            Drawer.Live other = live() == null ? liveElsewhere() : null;
+            return other != null && other.dirty();
         }
 
         boolean open() {
@@ -685,14 +796,15 @@ public final class ViewRail extends JPanel {
 
         boolean isStashed() {
             Drawer.Live live = live();
-            return live != null && live.stashed;
+            return live != null && live.stashed || waitsElsewhere();
         }
 
         @Override
         public String getToolTipText() {
             if (action != null) return Tooltips.text(title + (hotkey == null ? "" : Hotkeys.hint(hotkey)));
             if (name == null) return Tooltips.text("Bring back " + title + Hotkeys.hint(HotkeyAction.DRAWER_STASH));
-            String state = elsewhere != null ? " — in the detail window" : !open() ? "" : isStashed() ? " — unsaved edits, click to bring back" : " — click to hide";
+            String state = window != null ? " — in a window of its own, click to bring it here" : elsewhere != null ? " — in the detail window"
+                    : isStashed() ? " — unsaved edits, click to bring back" : open() ? " — click to hide" : "";
             String note = (alert == null ? "" : " — " + alert) + (news && !newsNote.isEmpty() ? " — " + newsNote : "");
             return Tooltips.text(title + note + (hotkey == null ? "" : Hotkeys.hint(hotkey)) + state);
         }

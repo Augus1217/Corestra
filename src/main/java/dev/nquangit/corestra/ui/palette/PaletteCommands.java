@@ -58,7 +58,7 @@ public final class PaletteCommands {
             flowise.flows().stream().filter(f -> f.id().equals(id)).findFirst().ifPresent(flowise::setActiveFlow);
         }));
         registry.register(() -> flows(GO_TO, "Manual Testing › ", "Manual flow", manual.flows(), id -> () -> {
-            root.showManualTesting();
+            root.showTab("Manual Testing");
             manualPanel.selectFlow(id);
         }));
         registry.register(() -> sessions.listedProfiles().stream().map(profile -> new CommandRegistry.Command(GO_TO,

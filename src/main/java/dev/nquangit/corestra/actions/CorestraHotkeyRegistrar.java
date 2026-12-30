@@ -41,7 +41,8 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
     private final Consumer<String> log;
     private final List<Registration> registrations = new ArrayList<>();
     private static final String NO_REQUEST = "Corestra: the request is empty or its first line cannot be read";
-    private GlobalHotkey totpHotkey;
+    private GlobalHotkey totpHotkey, sessionsHotkey;
+    private Consumer<Component> sessionsView = anchor -> { };
     /** How long Burp has to report the request the quick list's key was pressed on; without one the list opens for none. */
     private static final int BURP_ANSWERS_MILLIS = 100;
     private GlobalHotkey quickHotkey;
@@ -63,6 +64,11 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
         this.authProfiles = Objects.requireNonNull(authProfiles, "authProfiles");
         this.templateValues = Objects.requireNonNull(templateValues, "templateValues");
         this.log = Objects.requireNonNull(log, "log");
+    }
+
+    /** What {@link HotkeyAction#SESSIONS_BESIDE} runs with the focused component, in any Burp window; set before {@link #apply}. */
+    public void setSessionsView(Consumer<Component> sessionsView) {
+        this.sessionsView = Objects.requireNonNull(sessionsView, "sessionsView");
     }
 
     /** The hotkeys currently registered (blank = disabled). */
@@ -104,6 +110,22 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
                     authProfiles, CredentialCopyAction::toClipboard, System::currentTimeMillis));
         } catch (RuntimeException exception) {
             log.accept("Corestra: could not register hotkey " + hotkeys.totpCodes() + " (Copy credential): " + exception.getMessage());
+        }
+        String sessions = Hotkeys.combo(HotkeyAction.SESSIONS_BESIDE); // blank while the experiment is off
+        try {
+            sessionsHotkey = GlobalHotkey.register(sessions, anchor -> showSessions(sessions, anchor));
+        } catch (RuntimeException exception) {
+            log.accept("Corestra: could not register hotkey " + sessions + " (Sessions beside Burp's tabs): " + exception.getMessage());
+        }
+    }
+
+    /** Works on Burp's own window, which a Burp update can change: a failure is told, never left as a dead key. */
+    private void showSessions(String combo, Component anchor) {
+        try {
+            sessionsView.accept(anchor);
+        } catch (RuntimeException exception) {
+            CorestraLog.error(CorestraLog.Area.HOTKEYS, combo, "Sessions beside Burp's tabs failed", CorestraLog.describe(exception));
+            Toast.error(anchor, "Corestra: " + combo + " failed (" + exception.getMessage() + "), see Log");
         }
     }
 
@@ -228,6 +250,10 @@ public final class CorestraHotkeyRegistrar implements AutoCloseable {
         if (quickHotkey != null) {
             quickHotkey.close();
             quickHotkey = null;
+        }
+        if (sessionsHotkey != null) {
+            sessionsHotkey.close();
+            sessionsHotkey = null;
         }
     }
 }

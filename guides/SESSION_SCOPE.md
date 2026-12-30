@@ -151,3 +151,7 @@ Biểu tượng chìa khoá ở đầu nhóm Live traffic của rail bên phải
 - **▶ Auth ▾**: cùng menu Run Auth Now (Login, Refresh, Validate, Keep-alive, …), chạy nền; mục không chạy được vẫn hiện kèm lý do.
 - **Open**: chuyển sang **Authentication > Session Handler** và chọn đúng profile đó.
 - **Công tắc** ở mép phải: bật/tắt profile (tắt sẽ hỏi lại, kèm hệ quả). Ô Enabled ở header drawer Auth Provider/Profile cũng là công tắc; tiêu đề drawer có icon kiểu đăng nhập hoặc avatar.
+
+### Mở Sessions ngay cạnh Repeater, Proxy (thử nghiệm)
+
+Bật **Project > Experimental > Show the icon rail in every Burp tab** thì cả rail của Corestra, gồm Sessions, đứng cạnh mọi tab của Burp; `Ctrl+Alt+U` mở và đóng Sessions tại chỗ. Xem [Workspace](WORKSPACE.md).
