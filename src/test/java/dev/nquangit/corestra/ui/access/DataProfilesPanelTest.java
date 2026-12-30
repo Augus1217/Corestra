@@ -27,6 +27,15 @@ class DataProfilesPanelTest {
         });
     }
 
+    @Test
+    void savingAProfileKeepsTheOrderOfItsKeys() {
+        java.util.LinkedHashMap<String, String> values = new java.util.LinkedHashMap<>();
+        for (String key : List.of("orderId", "customer", "address", "voucher", "phone", "branch", "amount", "note")) values.put(key, "v");
+        List<String> order = List.copyOf(values.keySet());
+        assertEquals(order, List.copyOf(new DataProfileFormModel("Alice data", "", true, values).values().keySet()));
+        assertEquals(order, List.copyOf(new DataProfile("d1", "Alice data", "", values, true).values().keySet()));
+    }
+
     private static javax.swing.JTable find(java.awt.Container root) {
         for (java.awt.Component child : root.getComponents()) {
             if (child instanceof javax.swing.JTable table) return table;

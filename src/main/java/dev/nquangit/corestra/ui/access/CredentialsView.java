@@ -15,8 +15,10 @@ import dev.nquangit.corestra.ui.component.EmptyStateCard;
 import dev.nquangit.corestra.ui.component.FilterField;
 import dev.nquangit.corestra.ui.component.FocusRing;
 import dev.nquangit.corestra.ui.component.MenuGroup;
+import dev.nquangit.corestra.ui.component.PaintedHints;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.RowMore;
+import dev.nquangit.corestra.ui.component.StatusPill;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.Tooltips;
@@ -88,6 +90,8 @@ public final class CredentialsView extends JPanel {
     private final Rows model = new Rows();
     private final JList<Object> list = new JList<>(model) {
         @Override public boolean getScrollableTracksViewportWidth() { return true; }
+
+        @Override public String getToolTipText(MouseEvent event) { return PaintedHints.inList(this, event.getPoint()); }
 
         @Override public void setFixedCellHeight(int height) { super.setFixedCellHeight(-1); }
 
@@ -234,13 +238,14 @@ public final class CredentialsView extends JPanel {
                 boolean personFolded = query.isEmpty() && folds.contains(profile.id());
                 int count = loginMatches.size() + (wholePerson ? session.size() : sessionMatches.size());
                 rows.add(new Heading(RowId.person(profile.id()), name, profile.role(), profile.enabled(), group.title(),
-                        profile.name(), count, personFolded));
+                        null, "", profile.name(), count, personFolded));
                 if (personFolded) continue;
                 for (Entry entry : loginMatches) rows.add(loginRow(profile.id(), entry));
                 if (!session.isEmpty() && (wholePerson || !sessionMatches.isEmpty())) {
                     boolean sessionOpen = query.isEmpty() ? folds.contains(profile.id() + SESSION_SUFFIX) : !sessionMatches.isEmpty();
+                    AuthProfilesPanel.AuthStateLabel state = AuthProfilesPanel.authState(profile, group.providerOrNull(), now);
                     rows.add(new Heading(RowId.session(profile.id()), name, "", true,
-                            AuthProfilesPanel.authState(profile, group.providerOrNull(), now).text(), "",
+                            ProfileRowRenderer.pillText(profile, state, now), state.tone(), state.text(), "",
                             wholePerson ? session.size() : sessionMatches.size(), !sessionOpen));
                     if (sessionOpen) {
                         for (StateEntry value : wholePerson ? session : sessionMatches) {
@@ -447,8 +452,9 @@ public final class CredentialsView extends JPanel {
         static RowId session(String id) { return new RowId(id, "session", "", ""); }
     }
 
-    private record Heading(RowId id, String name, String role, boolean enabled, String fact, String avatar,
-                           int count, boolean folded) implements Row {
+    /** @param tone of the pill that shows {@code fact}; null = plain text. {@code detail} = the fact in full */
+    private record Heading(RowId id, String name, String role, boolean enabled, String fact, UiPalette.Tone tone,
+                           String detail, String avatar, int count, boolean folded) implements Row {
         boolean personHeading() { return id.group().equals("person"); }
         String suffix() { return (role.isBlank() ? "" : " (" + role + ")") + (enabled ? "" : " (off)"); }
         @Override public String accessibleName() { return personHeading() ? name + suffix() : TOKENS + " of " + name; }
@@ -482,7 +488,8 @@ public final class CredentialsView extends JPanel {
         }
     }
 
-    private final class Renderer extends JPanel implements ListCellRenderer<Object> {
+    private final class Renderer extends JPanel implements ListCellRenderer<Object>, PaintedHints.Source {
+        private final PaintedHints hints = new PaintedHints();
         private Row row;
         private int index;
         private boolean selected;
@@ -498,12 +505,14 @@ public final class CredentialsView extends JPanel {
             getAccessibleContext().setAccessibleName(row.accessibleName());
             String description = switch (row) {
                 case Heading heading -> (heading.folded() ? "Collapsed" : "Expanded") + " · " + heading.count()
-                        + " values · " + heading.fact();
+                        + " values · " + (heading.tone() == null ? heading.fact() : heading.detail());
                 case Value v -> v.problem() != null ? v.problem() : copyStatus(v, clock.getAsLong());
             };
             getAccessibleContext().setAccessibleDescription(description);
             return this;
         }
+
+        @Override public String hintAt(Point point) { return hints.at(this, point, this::paintComponent); }
 
         @Override public Color getForeground() { return selected ? UiPalette.text() : UiPalette.muted(); }
 
@@ -520,10 +529,19 @@ public final class CredentialsView extends JPanel {
         @Override protected void paintComponent(Graphics graphics) {
             Graphics2D g = (Graphics2D) graphics.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            Object smooth = list.getClientProperty(RenderingHints.KEY_TEXT_ANTIALIASING); // the strokes of Burp's own labels
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
+                    smooth == null ? RenderingHints.VALUE_TEXT_ANTIALIAS_ON : smooth);
             g.setColor(selected ? UiPalette.selectionBackground() : row instanceof Heading ? UiPalette.panel() : UiPalette.surface());
             g.fillRect(0, 0, getWidth(), getHeight());
-            if (row instanceof Heading heading) heading(g, heading, getWidth());
+            if (row instanceof Heading heading) {
+                if (heading.personHeading()) { // lines as around the groups of Auth Profiles
+                    g.setColor(UiPalette.line());
+                    if (index > 0) g.drawLine(0, 0, getWidth(), 0);
+                    if (!heading.folded()) g.drawLine(0, getHeight() - 1, getWidth(), getHeight() - 1);
+                }
+                heading(g, heading, getWidth());
+            }
             if (row instanceof Value value) value(g, value, getWidth());
             if (focused) FocusRing.paint(g, 1, 1, getWidth() - 2, getHeight() - 2, pad());
             g.dispose();
@@ -547,7 +565,8 @@ public final class CredentialsView extends JPanel {
             int right = width - pad() - RowMore.ROOM;
             Font small = small();
             FontMetrics secondary = getFontMetrics(small);
-            int factWidth = Math.min(Math.max(1, (right - x) / 2), secondary.stringWidth(heading.fact()));
+            int pillRoom = heading.tone() == null ? 0 : secondary.getHeight() + 18; // as the pills of Auth Profiles
+            int factWidth = Math.min(Math.max(1, (right - x) / 2), secondary.stringWidth(heading.fact()) + pillRoom);
             int titleWidth = right - x - factWidth - pad();
             Font bold = getFont().deriveFont(Font.BOLD);
             FontMetrics titleMetrics = getFontMetrics(bold);
@@ -567,33 +586,39 @@ public final class CredentialsView extends JPanel {
                 bottom = wrapped(g, detail.stripLeading(), small, getForeground(), x, bottom, titleWidth, false);
             }
             int factX = right - factWidth + (RowMore.covers(list, index) ? 0 : RowMore.ROOM);
-            bottom = Math.max(bottom, wrapped(g, heading.fact(), small, getForeground(), factX, pad(), factWidth, true));
+            if (heading.tone() == null) {
+                bottom = Math.max(bottom, wrapped(g, heading.fact(), small, getForeground(), factX, pad(), factWidth, true));
+            } else if (g != null) {
+                int pillHeight = secondary.getHeight() + 4;
+                g.setFont(small);
+                StatusPill.paint(g, heading.fact(), heading.tone(), factX, center - pillHeight / 2, factWidth, pillHeight, 1f);
+                if (!heading.fact().equals(heading.detail())) {
+                    hints.add(factX, center - pillHeight / 2, factWidth, pillHeight, heading.detail());
+                }
+            }
             return heading.personHeading() ? Math.max(bottom, avatarSize()) : bottom;
         }
 
         private int value(Graphics2D g, Value value, int width) {
             int pad = pad();
             Font body = getFont();
-            Font mono = new Font(Font.MONOSPACED, Font.PLAIN, body.getSize()).deriveFont(body.getSize2D());
+            FontMetrics text = getFontMetrics(body);
             int left = pad * (value.parent().group().equals("person") ? 3 : 4);
-            int keyWidth = Math.min(Math.round(body.getSize2D() * 112 / 13), Math.max(1, width / 4));
+            int keyWidth = Math.min(Math.round(body.getSize2D() * 128 / 13), Math.max(1, width / 4));
             int start = left + keyWidth + pad;
             FontMetrics secondary = getFontMetrics(small());
             int right = width - pad - RowMore.ROOM;
             int copyRoom = secondary.stringWidth("Copied") + pad;
-            int codeRoom = getFontMetrics(mono).stringWidth("0000 0000") + pad;
+            int codeRoom = text.stringWidth("0000 0000") + pad;
             boolean secondLine = value.liveCode() && right - start - codeRoom < secondary.stringWidth("Copied · expires in 3 s");
-            Font shown = value.problem() == null ? mono : body;
-            int baseline = pad + Math.max(secondary.getAscent(), getFontMetrics(shown).getAscent()); // key, value and fact share it
-            int smallTop = baseline - secondary.getAscent();
-            int valueTop = baseline - getFontMetrics(shown).getAscent();
-            int bottom = wrapped(g, value.entry().key(), small(), getForeground(), left, smallTop, keyWidth, false);
+            int smallTop = pad + text.getAscent() - secondary.getAscent(); // key, value and fact share a baseline
+            int bottom = wrapped(g, value.entry().key(), body, getForeground(), left, pad, keyWidth, false);
             if (value.liveCode()) {
-                bottom = Math.max(bottom, valueTop + getFontMetrics(mono).getHeight());
+                bottom = Math.max(bottom, pad + text.getHeight());
             } else {
                 Color ink = value.problem() != null && !selected ? UiPalette.Tone.WARN.foreground() : UiPalette.text();
-                bottom = Math.max(bottom, wrapped(g, value.preview(), shown, ink,
-                        start, valueTop, right - start - copyRoom, false));
+                bottom = Math.max(bottom, wrapped(g, value.preview(), body, ink,
+                        start, pad, right - start - copyRoom, false));
             }
             if (g != null) {
                 long now = clock.getAsLong();
@@ -603,7 +628,7 @@ public final class CredentialsView extends JPanel {
                 if (value.liveCode()) {
                     int seconds = Totp.secondsRemaining(value.entry().secret(), now);
                     String code = CredentialCopyAction.spaced(Totp.code(value.entry().secret(), now));
-                    draw(g, code, mono, UiPalette.text(), start, baseline);
+                    draw(g, code, body, UiPalette.text(), start, pad + text.getAscent());
                     if (fact == null) fact = seconds + " s";
                     if (!selected && seconds <= 3) ink = UiPalette.Tone.WARN.foreground();
                 }
