@@ -620,6 +620,7 @@ public final class CorestraBootstrap {
         rootPanel.installLog(logPanel, api);
         // Sessions (rail): quick switches over Session Handler; "Open" selects the profile in the root tab.
         var sessionsPanel = new dev.nquangit.corestra.ui.session.SessionQuickPanel(sessionManager, settingsRepo, id -> {
+            dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel); // Sessions may be open beside Repeater
             if (rootPanel.viewRail().shown("Sessions")) rootPanel.viewRail().toggle("Sessions");
             rootPanel.showTab("Session Handler");
             sessionHandlerPanel.selectProfile(id);
@@ -630,6 +631,7 @@ public final class CorestraBootstrap {
                 new dev.nquangit.corestra.ui.session.SessionDecisionsPanel(sessionDecisions, api));
         sessionsPanel.addPage("Scheduled logins", "When the scheduler logs in or keeps each session alive, and how the last run ended",
                 new dev.nquangit.corestra.ui.session.ScheduledLoginsPanel(sessionSchedulerService::snapshot, controller::flows, id -> {
+                    dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel);
                     if (rootPanel.viewRail().shown("Sessions")) rootPanel.viewRail().toggle("Sessions");
                     rootPanel.showTab("Session Handler");
                     sessionHandlerPanel.showSchedule(id);
@@ -726,6 +728,10 @@ public final class CorestraBootstrap {
         var hotkeys = new dev.nquangit.corestra.actions.CorestraHotkeyRegistrar(api.userInterface(), flowSender,
                 sessionHeaders, sessionManager::profilesAnonymousLast, sessionManager::authProfilesInUse,
                 sessionManager::requestTemplateValues, errorLog.sink(CorestraLog.Area.HOTKEYS));
+        hotkeys.setSessionsView(focused -> rootPanel.toggleViewHere("Sessions", focused, api.userInterface().swingUtils().suiteFrame()));
+        boolean besideBurp = Boolean.TRUE.equals(api.persistence().preferences().getBoolean(
+                dev.nquangit.corestra.actions.Hotkeys.BESIDE_BURP_PREFERENCE));
+        dev.nquangit.corestra.actions.Hotkeys.setBesideBurp(besideBurp);
         // One registry for Burp-wide and in-tab hotkeys; saving re-binds tab keys and re-registers Burp ones.
         dev.nquangit.corestra.actions.Hotkeys.install(
                 dev.nquangit.corestra.actions.Hotkeys.load(api.persistence().preferences()));
@@ -755,6 +761,23 @@ public final class CorestraBootstrap {
                 });
         projectPanel.addExtensionPage("General", "Saved in Burp: applies to every project", extensionSettings, false);
         projectPanel.addExtensionPage("Hotkeys", "Saved in Burp: applies to every project", hotkeyPanel, true);
+        java.util.function.Consumer<Boolean> showBesideBurp = on -> {
+            if (on) rootPanel.openBesideBurp(() -> api.userInterface().swingUtils().suiteFrame());
+            else rootPanel.closeBesideBurp();
+        };
+        if (besideBurp) javax.swing.SwingUtilities.invokeLater(() -> showBesideBurp.accept(true));
+        projectPanel.addExtensionPage(dev.nquangit.corestra.ui.project.ExperimentalPage.NAME,
+                "Not fully stable yet, off by default. Saved in Burp: applies to every project",
+                new dev.nquangit.corestra.ui.project.ExperimentalPage(on -> {
+                    api.persistence().preferences().setBoolean(dev.nquangit.corestra.actions.Hotkeys.BESIDE_BURP_PREFERENCE, on);
+                    dev.nquangit.corestra.actions.Hotkeys.setBesideBurp(on);
+                    showBesideBurp.accept(on);
+                    errorLog.log(CorestraLog.Level.INFO, CorestraLog.Area.EXTENSION, "Experimental",
+                            "Icon rail beside Burp's own tabs " + (on ? "on" : "off"), "");
+                }, () -> {
+                    projectPanel.showPage("Hotkeys");
+                    hotkeyPanel.select(dev.nquangit.corestra.actions.HotkeyAction.SESSIONS_BESIDE);
+                }), false);
         if (checkUpdates) {
             dev.nquangit.corestra.update.UpdateChecker.checkAsync(update -> {
                 errorLog.log(CorestraLog.Level.INFO, CorestraLog.Area.EXTENSION, "",
@@ -809,6 +832,7 @@ public final class CorestraBootstrap {
         var profileVariables = new dev.nquangit.corestra.integration.ProfileVariableFill(() -> settingsRepo.load().profileVariables());
         sessionHttpHandler.setProfileVariables(profileVariables);
         sessionsPanel.setProfileVariables(profileVariables, () -> {
+            dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel);
             if (rootPanel.viewRail().shown("Sessions")) rootPanel.viewRail().toggle("Sessions");
             rootPanel.showTab("Project");
             projectPanel.showPage("Variables");
