@@ -267,6 +267,7 @@ public final class OverlayHost extends JLayeredPane {
      * The room the tab on screen gives up at its right: a pinned drawer's width, and beside Burp the rail's.
      */
     private int neededInset() {
+        if (corestra != null && getParent() == null) return 0; // out of Burp's window
         Drawer.Live live = state.current();
         boolean docked = live != null && live.pinned && !live.stashed && live.panel.isVisible() && lastWidth > 0;
         return railWidth() + (docked ? lastWidth : 0);
@@ -309,15 +310,19 @@ public final class OverlayHost extends JLayeredPane {
      * back to Corestra, with the views that hold unsaved edits.
      */
     public void dispose() {
-        rail.follow(null);
-        disposeAll();
-        syncDock();
-        watchTab(null);
-        if (tabs != null) tabs.removeChangeListener(tabChange);
-        java.awt.Container parent = getParent();
-        if (parent == null) return;
-        parent.remove(this);
-        parent.repaint();
+        try {
+            rail.follow(null);
+            disposeAll();
+        } finally { // nothing stays in Burp's window, whatever a view did
+            watchTab(null);
+            if (tabs != null) tabs.removeChangeListener(tabChange);
+            java.awt.Container parent = getParent();
+            if (parent != null) {
+                parent.remove(this);
+                parent.repaint();
+            }
+            syncDock();
+        }
     }
 
     private void watchTab(Component tab) {
@@ -714,7 +719,7 @@ public final class OverlayHost extends JLayeredPane {
 
     /** The tab a drawer covers: its owner, or the selected tab for a global drawer. Beside Burp: in the parent's coordinates. */
     private Component dockTab() {
-        Component owner = ownerTab();
+        Component owner = corestra != null ? null : ownerTab();
         return owner != null ? owner : tabs == null ? null : tabs.getSelectedComponent();
     }
 

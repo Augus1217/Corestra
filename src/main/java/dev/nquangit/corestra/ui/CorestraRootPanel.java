@@ -158,8 +158,12 @@ public final class CorestraRootPanel extends JPanel {
             javax.swing.SwingUtilities.invokeLater(this::closeDrawers);
             return;
         }
-        closeBesideBurp();
-        overlayHost.disposeAll();
+        try {
+            if (besideBurp != null) besideBurp.disposeAll(); // closed here, so no unsaved view is brought home first
+            closeBesideBurp();
+        } finally {
+            overlayHost.disposeAll();
+        }
     }
 
     private java.util.function.Supplier<java.awt.Frame> suiteFrame; // Burp's window while the rail also stands beside its tabs, else null
@@ -180,8 +184,24 @@ public final class CorestraRootPanel extends JPanel {
         placeBesideBurp();
     }
 
-    /** Again whenever Corestra's tab moves: Burp rebuilt its tabs, or the tab was detached or attached. */
+    /**
+     * Again whenever Corestra's tab moves: Burp rebuilt its tabs, or the tab was detached or attached. Works on Burp's own
+     * window, which a Burp update can change: a failure is reported and must not stop Corestra.
+     */
     private void placeBesideBurp() {
+        try {
+            place();
+        } catch (RuntimeException exception) {
+            dev.nquangit.corestra.diagnostics.CorestraLog.error(dev.nquangit.corestra.diagnostics.CorestraLog.Area.EXTENSION, "Experimental",
+                    "Icon rail beside Burp's own tabs failed", dev.nquangit.corestra.diagnostics.CorestraLog.describe(exception));
+            dev.nquangit.corestra.ui.component.Toast.error(this, "The icon rail beside Burp's tabs failed, see Log");
+            OverlayHost failed = besideBurp;
+            besideBurp = null;
+            if (failed != null) failed.dispose();
+        }
+    }
+
+    private void place() {
         JTabbedPane found = suiteFrame != null && suiteFrame.get() instanceof javax.swing.JFrame frame ? OverlayHost.outerTabs(this, frame) : null;
         if (found == burpTabs) return;
         if (besideBurp != null) besideBurp.dispose();

@@ -290,10 +290,11 @@ public final class ViewRail extends JPanel {
      */
     void follow(OverlayHost beside) {
         moveBeside(false);
-        if (beside == null) {
-            for (Item item : items.values()) if (item.waitsElsewhere()) toggle(item);
+        try {
+            if (beside == null) for (Item item : items.values()) if (item.waitsElsewhere()) toggle(item);
+        } finally {
+            this.beside = beside;
         }
-        this.beside = beside;
     }
 
     /** Moves the rail beside Burp's tabs, or back to its own place. */
@@ -305,11 +306,12 @@ public final class ViewRail extends JPanel {
         if (away) beside.add(this, javax.swing.JLayeredPane.MODAL_LAYER); // above the drawer: names slide out over it
         else home.add(this, java.awt.BorderLayout.EAST, 0);
         relayout();
+        stateChanged(); // what is on screen again has been seen
     }
 
-    /** The host this rail opens drawers in now. */
-    private OverlayHost here() {
-        return away ? beside : host;
+    /** The host this item's drawer opens in now: a view of one Corestra tab always stays in Corestra. */
+    private OverlayHost here(Item item) {
+        return item.besideNow() ? beside : host;
     }
 
     /** Puts the named global views in a section under {@code heading} (shown with labels), in this order. */
@@ -516,7 +518,7 @@ public final class ViewRail extends JPanel {
 
     private boolean shown(Item item) {
         Drawer.Live live = item.live();
-        return live != null && !live.stashed && live == here().shownDrawer();
+        return live != null && !live.stashed && live == here(item).shownDrawer();
     }
 
     /** Hidden → open (or bring back); on screen → hide: stashed when it has unsaved edits, otherwise closed. */
@@ -527,9 +529,9 @@ public final class ViewRail extends JPanel {
         }
         Drawer.Live live = item.live();
         if (live != null && shown(item)) {
-            here().dismiss(live);
+            here(item).dismiss(live);
         } else if (live != null) {
-            here().reveal(live);
+            here(item).reveal(live);
         } else {
             Drawer.Live other = item.liveElsewhere();
             if (other != null) other.host.forceClose(other); // the view itself moves, also an unsaved edit in it
@@ -541,8 +543,8 @@ public final class ViewRail extends JPanel {
                     .footerText("Drag the left edge to resize · Esc or a click outside closes (unless pinned)")
                     .onStateChange(this::stateChanged)
                     .onClosed(this::relayout);
-            if (away) spec.pinned(true).width(0.4, 400, 640); // to work with next to a request, not over it
-            Drawer.open(here(), spec);
+            if (item.besideNow()) spec.pinned(true).width(0.4, 400, 640); // to work with next to a request, not over it
+            Drawer.open(here(item), spec);
         }
         if (shown(item)) item.news = false;
         relayout();
@@ -623,7 +625,7 @@ public final class ViewRail extends JPanel {
     /** Stashed drawers that were not opened from the rail: each gets a temporary item. */
     private List<Drawer.Live> waiting() {
         List<Drawer.Live> stashes = new ArrayList<>();
-        for (Drawer.Live live : here().stashes()) {
+        for (Drawer.Live live : (away ? beside : host).stashes()) {
             if (items.values().stream().noneMatch(item -> item.key().equals(live.spec.key()))) stashes.add(live);
         }
         return stashes;
@@ -752,7 +754,7 @@ public final class ViewRail extends JPanel {
             if (action != null) {
                 action.run();
             } else if (name == null) {
-                if (stash != null) here().reveal(stash);
+                if (stash != null) here(this).reveal(stash);
             } else {
                 toggle(this);
             }
@@ -760,7 +762,11 @@ public final class ViewRail extends JPanel {
 
         /** Its drawer's key where the rail is now: pin and width are remembered for each of the two places. */
         String key() {
-            return key(away);
+            return key(besideNow());
+        }
+
+        boolean besideNow() {
+            return away && tab == null;
         }
 
         private String key(boolean beside) {
@@ -769,13 +775,13 @@ public final class ViewRail extends JPanel {
 
         /** This view's drawer (shown or stashed) where the rail is now, or null. */
         Drawer.Live live() {
-            return name == null ? stash : here().byKey(key());
+            return name == null ? stash : here(this).byKey(key());
         }
 
         /** This view's drawer in the place the rail is not (Corestra's tab or beside Burp's), or null. */
         Drawer.Live liveElsewhere() {
             OverlayHost other = away ? host : beside;
-            return name == null || other == null ? null : other.byKey(key(!away));
+            return name == null || tab != null || other == null ? null : other.byKey(key(!away));
         }
 
         /** It holds unsaved edits in the other place: marked as a waiting one here. */

@@ -259,6 +259,42 @@ class BesideBurpTest {
     }
 
     @Test
+    void aViewOfACorestraTabStaysInCorestra() throws Exception {
+        edt(() -> {
+            rail.toggle("Trigger"); // e.g. Compare at the end of a run, while the user is in Repeater
+            assertTrue(rail.shown("Trigger"));
+            assertTrue(own.holdsDrawers());
+            assertFalse(beside.holdsDrawers());
+            burp.setSelectedIndex(1);
+        });
+        settle();
+        edt(() -> {
+            assertNull(repeater.getBorder());
+            assertEquals(ViewRail.WIDTH, proxy.getInsets().right);
+        });
+    }
+
+    @Test
+    void aFailureOnTheWayHomeStillLeavesNothingInBurpsWindow() throws Exception {
+        edt(() -> {
+            rail.toggle("Sessions");
+            view.dirty = true;
+        });
+        settle();
+        edt(() -> {
+            own.setThemeApplier(c -> { throw new IllegalStateException("theme"); });
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, beside::dispose);
+            assertNull(beside.getParent());
+            assertSame(corestra, rail.getParent());
+            assertNull(repeater.getBorder());
+            assertEquals(0, repeater.getComponentListeners().length);
+            assertEquals(listenersBefore, burp.getChangeListeners().length);
+        });
+        settle();
+        edt(() -> assertNull(repeater.getBorder()));
+    }
+
+    @Test
     void theHostIsFoundFromCorestrasOwnTabOnly() {
         assertSame(burp, OverlayHost.outerTabs(own, layered));
         assertNull(OverlayHost.outerTabs(new JPanel(), layered), "Corestra in a window of its own: no tabs of Burp to use");

@@ -746,16 +746,9 @@ public final class CorestraBootstrap {
                 });
         projectPanel.addExtensionPage("General", "Saved in Burp: applies to every project", extensionSettings, false);
         projectPanel.addExtensionPage("Hotkeys", "Saved in Burp: applies to every project", hotkeyPanel, true);
-        // Works on Burp's own window, which a Burp update can change: a failure must not stop Corestra.
         java.util.function.Consumer<Boolean> showBesideBurp = on -> {
-            try {
-                if (on) rootPanel.openBesideBurp(() -> api.userInterface().swingUtils().suiteFrame());
-                else rootPanel.closeBesideBurp();
-            } catch (RuntimeException exception) {
-                CorestraLog.error(CorestraLog.Area.EXTENSION, "Experimental", "Icon rail beside Burp's own tabs failed",
-                        CorestraLog.describe(exception));
-                dev.nquangit.corestra.ui.component.Toast.error(rootPanel, "The icon rail beside Burp's tabs failed, see Log");
-            }
+            if (on) rootPanel.openBesideBurp(() -> api.userInterface().swingUtils().suiteFrame());
+            else rootPanel.closeBesideBurp();
         };
         if (besideBurp) javax.swing.SwingUtilities.invokeLater(() -> showBesideBurp.accept(true));
         projectPanel.addExtensionPage(dev.nquangit.corestra.ui.project.ExperimentalPage.NAME,
