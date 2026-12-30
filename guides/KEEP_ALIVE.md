@@ -84,9 +84,10 @@ thời gian chính xác: flow nhiều bước, mạng chậm, Burp Proxy Interce
 Nếu lần thử không cập nhật timestamp thành công, scheduler đợi ít nhất một interval
 trước khi thử lại, đồng thời vẫn tuân thủ backoff của Auth Profile bên dưới.
 
-### Theo dõi lịch chạy trong Project
+### Theo dõi lịch chạy trong view Sessions
 
-Mở **Project > Scheduler** để xem các Session Handler, actor và flow đang dùng.
+Mở view **Sessions** (icon chìa khoá ở mép phải) > **Scheduled logins** để xem các session profile có đặt lịch, actor và flow đang dùng.
+Nháy đúp một dòng (hoặc chuột phải > **Edit schedule**) để mở tab Scheduler của profile đó trong Session Handler.
 Bảng hiển thị interval, trạng thái hiện tại, lần bắt đầu/kết thúc gần nhất, thời lượng,
 kết quả gần nhất và countdown cho lần chạy tiếp theo. Phía trên có số worker đang
 bận và số job đang xếp hàng.
@@ -96,7 +97,7 @@ bận và số job đang xếp hàng.
   hoặc lượt maintenance của một binding khác dùng cùng actor.
 - **Queued / Running**: đã được nhận vào hàng đợi hoặc worker đang thực hiện.
 - **Retry / backoff**: lần thử chưa làm mới timestamp hoặc Auth Profile đang backoff.
-- **Disabled / No auth configured**: handler/scheduler bị tắt hoặc thiếu cấu hình auth.
+- **Disabled / No auth configured**: profile đang tắt hoặc thiếu cấu hình auth. Profile không bật Scheduler thì không có trong bảng, trừ khi nó đã chạy rồi mới tắt lịch.
 
 **Last result** thuộc lần thử gần nhất của scheduler; nó độc lập với trạng thái hiện
 tại. `SKIPPED` có thể xuất hiện khi đang backoff hoặc khi một lượt authentication
@@ -107,7 +108,7 @@ Keep-alive vẫn có thể chuyển sang login theo chính sách khi xác nhận
 
 Job và kết quả gần nhất chỉ giữ trong RAM, không có request/response, cookie/token
 hay lịch sử dài hạn. Reload extension sẽ xóa các thời gian thực thi này. Giao diện
-refresh mỗi giây chỉ khi Project đang hiển thị; ẩn tab không dừng scheduler.
+refresh mỗi giây chỉ khi trang này đang hiển thị; ẩn đi không dừng scheduler.
 Session Profiles được cache trong RAM và cập nhật qua repository khi lưu/import,
 thay đổi state hoặc clean project, nên tick scheduler không đọc/parse JSON từ Burp.
 

@@ -95,9 +95,39 @@ class SessionQuickPanelTest {
     }
 
     @Test
+    void everyPageOfTheSwitchShowsAndClosesWithTheView() throws Exception {
+        class Page extends javax.swing.JPanel implements AutoCloseable {
+            boolean closed;
+            @Override public void close() { closed = true; }
+        }
+        SessionQuickPanel panel = panel(manager(repository()), new ProjectSettingsRepository(), new ArrayList<>());
+        Page why = new Page(), scheduled = new Page();
+        onEdt(() -> {
+            panel.addPage("Why this session", "", why);
+            panel.addPage("Scheduled logins", "", scheduled);
+            assertFalse(why.isVisible() || scheduled.isVisible(), "the rows stay on top");
+            segment(panel, "Scheduled logins").doClick();
+            assertTrue(scheduled.isVisible());
+            segment(panel, "Why this session").doClick();
+            assertTrue(why.isVisible());
+            assertFalse(scheduled.isVisible());
+            panel.close();
+        });
+        assertTrue(why.closed && scheduled.closed);
+    }
+
+    private static javax.swing.AbstractButton segment(java.awt.Container in, String text) {
+        for (java.awt.Component child : in.getComponents()) {
+            if (child instanceof javax.swing.AbstractButton button && text.equals(button.getText())) return button;
+            if (child instanceof java.awt.Container container && segment(container, text) != null) return segment(container, text);
+        }
+        return null;
+    }
+
+    @Test
     void theBarsLeaveNoGapAboveTheRows() throws Exception {
         SessionQuickPanel panel = panel(manager(repository()), new ProjectSettingsRepository(), new ArrayList<>());
-        onEdt(() -> panel.addDecisionsView(new javax.swing.JPanel()));
+        onEdt(() -> { panel.addPage("Why this session", "", new javax.swing.JPanel()); panel.addPage("Scheduled logins", "", new javax.swing.JPanel()); });
         for (int width : new int[] {420, 970, 600, 1400}) {
             for (int pass = 0; pass < 3; pass++) onEdt(() -> { panel.setSize(width, 500); layoutTree(panel); });
             onEdt(() -> {

@@ -70,6 +70,9 @@ class SessionSchedulerServiceTest {
             assertFalse(service.snapshot().toString().contains("do-not-expose"));
             assertEquals(0, service.snapshot().queuedJobs());
             assertEquals(1, lookups.get());
+            SessionProfile ran = repository.profile("p1").orElseThrow();
+            repository.saveProfile(ran.withConfig(ran.name(), ran.scope(), ran.authConfig(), SessionSchedulerConfig.disabled(), ran.injectionRules(), ran.extractionRules()));
+            assertEquals("FAILED", job(service, "p1").lastOutcome(), "still listed: it ran before its schedule was turned off");
             repository.deleteProfile("p1");
             assertTrue(service.snapshot().jobs().stream().noneMatch(row -> row.profileId().equals("p1")));
         } finally {
@@ -96,6 +99,7 @@ class SessionSchedulerServiceTest {
             repository.saveProfile(repository.profile("p1").orElseThrow().withEnabled(false));
             assertEquals(SessionScheduledJob.Status.DISABLED, job(service, "p1").status());
             assertEquals(0, job(service, "p1").nextRunAtEpochMillis());
+            assertEquals(1, service.snapshot().jobs().size(), "General has no schedule: not listed");
         }
     }
 

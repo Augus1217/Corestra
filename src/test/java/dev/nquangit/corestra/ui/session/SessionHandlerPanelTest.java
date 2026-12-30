@@ -1184,6 +1184,21 @@ class SessionHandlerPanelTest {
     }
 
     @Test
+    void aScheduleOpensOnItsTabUnlessEditsOfAnotherProfileAreKept() throws Exception {
+        for (String answer : List.of("Discard", "Keep editing")) {
+            Fixture f = new Fixture();
+            f.answer = answer;
+            runOnEdt(() -> {
+                f.name.setText("Ally");
+                f.panel.showSchedule("bob");
+            });
+            boolean left = answer.equals("Discard");
+            assertEquals(left ? "Bob" : "Ally", f.name.getText(), answer);
+            assertEquals(left, f.tabs.getTitleAt(f.tabs.getSelectedIndex()).startsWith("Scheduler"), answer);
+        }
+    }
+
+    @Test
     void aSaveRefusedWhileLeavingStaysOnTheProfile() throws Exception {
         Fixture f = new Fixture();
         f.answer = "Save";

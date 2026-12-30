@@ -1,4 +1,4 @@
-package dev.nquangit.corestra.ui.project;
+package dev.nquangit.corestra.ui.session;
 
 import dev.nquangit.corestra.session.SessionScheduledJob;
 import dev.nquangit.corestra.session.SessionSchedulerSnapshot;
@@ -11,15 +11,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class SchedulerJobsPanelTest {
+class ScheduledLoginsPanelTest {
     @Test
     void refreshesOnlyWhenShowingAndStopsAfterClose() throws Exception {
         AtomicInteger reads = new AtomicInteger();
         SwingUtilities.invokeAndWait(() -> {
-            SchedulerJobsPanel panel = new SchedulerJobsPanel(() -> {
+            ScheduledLoginsPanel panel = new ScheduledLoginsPanel(() -> {
                 reads.incrementAndGet();
                 return snapshot();
-            }, List::of);
+            }, List::of, id -> { });
             JPanel host = new JPanel();
             host.add(panel);
             panel.refreshJobs();
@@ -27,7 +27,7 @@ class SchedulerJobsPanelTest {
             try {
                 host.addNotify();
                 assertTrue(panel.isShowing());
-                assertTrue(reads.get() > 0, "Showing the Project monitor should load immediately");
+                assertTrue(reads.get() > 0, "Showing the page should load immediately");
                 host.setVisible(false);
                 int hiddenReads = reads.get();
                 panel.refreshJobs();
@@ -48,7 +48,7 @@ class SchedulerJobsPanelTest {
     @Test
     void aFailedReadSaysWhy() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            SchedulerJobsPanel panel = new SchedulerJobsPanel(() -> { throw new IllegalStateException("closed"); }, List::of);
+            ScheduledLoginsPanel panel = new ScheduledLoginsPanel(() -> { throw new IllegalStateException("closed"); }, List::of, id -> { });
             JPanel host = new JPanel();
             host.add(panel);
             try {
@@ -62,8 +62,27 @@ class SchedulerJobsPanelTest {
     }
 
     @Test
+    void theEditActionOfARowOpensItsSchedule() throws Exception {
+        List<String> opened = new java.util.ArrayList<>();
+        SwingUtilities.invokeAndWait(() -> {
+            ScheduledLoginsPanel panel = new ScheduledLoginsPanel(ScheduledLoginsPanelTest::snapshot, List::of, opened::add);
+            JPanel host = new JPanel();
+            host.add(panel);
+            try {
+                host.addNotify();
+                panel.table.setRowSelectionInterval(0, 0);
+                panel.table.getActionMap().get("corestra.rowEdit").actionPerformed(new java.awt.event.ActionEvent(panel.table, 0, ""));
+            } finally {
+                panel.close();
+                host.removeNotify();
+            }
+        });
+        assertEquals(List.of("binding"), opened);
+    }
+
+    @Test
     void rendersCountdownAndKeepsLastOutcomeSeparateFromCurrentStatus() {
-        SchedulerJobsPanel.JobsTableModel model = new SchedulerJobsPanel.JobsTableModel();
+        ScheduledLoginsPanel.JobsTableModel model = new ScheduledLoginsPanel.JobsTableModel();
         model.update(snapshot(), List.of());
         assertEquals(1, model.getRowCount());
         assertEquals("Retry / backoff", model.getValueAt(0, 3));
@@ -71,14 +90,14 @@ class SchedulerJobsPanelTest {
         assertEquals("SKIPPED", model.getValueAt(0, 9));
         assertFalse(model.isCellEditable(0, 0));
         assertEquals(dev.nquangit.corestra.ui.component.UiPalette.Tone.WARN,
-                SchedulerJobsPanel.tone(String.valueOf(model.getValueAt(0, 3))));
-        assertEquals(dev.nquangit.corestra.ui.component.UiPalette.Tone.INFO, SchedulerJobsPanel.tone("Running"));
-        assertEquals(dev.nquangit.corestra.ui.component.UiPalette.Tone.MUTED, SchedulerJobsPanel.tone("Stopped"));
+                ScheduledLoginsPanel.tone(String.valueOf(model.getValueAt(0, 3))));
+        assertEquals(dev.nquangit.corestra.ui.component.UiPalette.Tone.INFO, ScheduledLoginsPanel.tone("Running"));
+        assertEquals(dev.nquangit.corestra.ui.component.UiPalette.Tone.MUTED, ScheduledLoginsPanel.tone("Stopped"));
     }
 
     @Test
     void neverShowsTheFlowIdWhenTheFlowIsMissing() {
-        SchedulerJobsPanel.JobsTableModel model = new SchedulerJobsPanel.JobsTableModel();
+        ScheduledLoginsPanel.JobsTableModel model = new ScheduledLoginsPanel.JobsTableModel();
         model.update(snapshot(), List.of());
         String flowColumn = model.getValueAt(0, 2).toString();
         assertFalse(flowColumn.contains("keep"), flowColumn);

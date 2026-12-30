@@ -1931,6 +1931,12 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
         }
     }
 
+    /** Opens the Scheduler tab of a profile; stays where it is when unsaved edits of another one are kept. */
+    public void showSchedule(String profileId) {
+        selectProfile(profileId);
+        if (profileId.equals(loadedProfileId)) editorTabs.setSelectedIndex(SCHEDULER_TAB);
+    }
+
     private void selectProfileWithoutLoading(String profileId) {
         refreshing = true;
         try {

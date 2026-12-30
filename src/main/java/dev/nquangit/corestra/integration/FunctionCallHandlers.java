@@ -132,7 +132,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
             boolean repeater = request.toolSource().toolType() == ToolType.REPEATER;
             String own = key.get();
             if (!repeater && lines.stream().noneMatch(line -> CallHeaders.keyOf(line).equals(own))) {
-                CorestraLog.warn(CorestraLog.Area.SCENARIOS, "Function calls", "Removed a function call that was written for another project; nothing was called",
+                CorestraLog.warn(CorestraLog.Area.FUNCTIONS, "Function calls", "Removed a function call that was written for another project; nothing was called",
                         CorestraLog.details("Request", RequestLogText.of(request), "Tool", RequestLogText.tool(request), "Header", String.join("\n", lines)));
                 return RequestToBeSentAction.continueWith(plain);
             }
@@ -143,11 +143,11 @@ public final class FunctionCallHandlers implements AutoCloseable {
                     "A function call of this request was written for another project, so nothing was called. Right-click the request > Extensions > Corestra > Call a function…, open that call and write it again.");
             return RequestToBeSentAction.continueWith(called(request, plain));
         } catch (Stop stop) {
-            CorestraLog.warn(CorestraLog.Area.SCENARIOS, "Function calls", "Request not sent: " + stop.headline,
+            CorestraLog.warn(CorestraLog.Area.FUNCTIONS, "Function calls", "Request not sent: " + stop.headline,
                     CorestraLog.details("Request", RequestLogText.of(request), "Reason", stop.getMessage()) + (stop.details.isEmpty() ? "" : "\n" + stop.details));
             return stopped(stop.headline, stop.getMessage());
         } catch (RuntimeException failure) { // never let {{order.id}} or the headers out
-            CorestraLog.error(CorestraLog.Area.SCENARIOS, "Function calls", "Request not sent: the function calls failed",
+            CorestraLog.error(CorestraLog.Area.FUNCTIONS, "Function calls", "Request not sent: the function calls failed",
                     CorestraLog.details("Request", RequestLogText.of(request), "Error", CorestraLog.describe(failure)));
             return stopped("function calls failed", String.valueOf(failure.getMessage()));
         }
@@ -221,7 +221,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
         List<String> lines = headers.stream().map(header -> values.request(header, false)).toList();
         String text = values.request(body, null);
         if (!text.equals(body) && JsonCast.valid("json", body) && !JsonCast.valid("json", text)) {
-            CorestraLog.warn(CorestraLog.Area.SCENARIOS, "Function calls", "The body is no longer valid JSON with the results of the calls in it; sent as it is",
+            CorestraLog.warn(CorestraLog.Area.FUNCTIONS, "Function calls", "The body is no longer valid JSON with the results of the calls in it; sent as it is",
                     CorestraLog.details("Request", RequestLogText.of(plain), "Hint", "{{order.id | jsonEscape}} keeps quotes and line breaks of a value inside its text", "Body", text));
         }
         return HttpRequestMutationAdapter.apply(plain, RequestMutationResult.of(plain.method() + " " + line + " " + plain.httpVersion(), lines, text, List.of()));
@@ -238,7 +238,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
             if (state == null) return ResponseReceivedAction.continueWith(response);
             try { runAfter(state, response, passed); }
             catch (RuntimeException failure) {
-                CorestraLog.error(CorestraLog.Area.SCENARIOS, "Function calls", "The calls after the response failed", CorestraLog.describe(failure));
+                CorestraLog.error(CorestraLog.Area.FUNCTIONS, "Function calls", "The calls after the response failed", CorestraLog.describe(failure));
                 state.result().put("error", String.valueOf(failure.getMessage()));
             }
             return ResponseReceivedAction.continueWith(state.result().isEmpty() ? response : response.withAddedHeader(CallHeaders.RESULT, CallHeaders.json(state.result())));
@@ -251,7 +251,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
         if (calls.isEmpty()) return;
         if (StoppedResponse.is(response) && !passed) {
             calls.forEach(step -> state.result().put(step.call().name(), "not run: Corestra did not send the request"));
-            CorestraLog.info(CorestraLog.Area.SCENARIOS, "Function calls", "Calls after the response not run: Corestra did not send the request", state.request());
+            CorestraLog.info(CorestraLog.Area.FUNCTIONS, "Function calls", "Calls after the response not run: Corestra did not send the request", state.request());
             return;
         }
         List<String> headers = headerLines(response.headers());
@@ -262,7 +262,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
             if (failure == null) continue;
             state.values().failed(step.call().name());
             state.result().put(step.call().name(), shown(failure.why()));
-            CorestraLog.warn(CorestraLog.Area.SCENARIOS, step.call().shown(), "Call after the response " + failure.why(),
+            CorestraLog.warn(CorestraLog.Area.FUNCTIONS, step.call().shown(), "Call after the response " + failure.why(),
                     CorestraLog.details("Request", state.request()) + (failure.details().isEmpty() ? "" : "\n" + failure.details()));
         }
     }
@@ -286,7 +286,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
         values.results(name, tried.outputs());
         if (after || tried.outputs().isEmpty()) result.put(name, "done");
         tried.outputs().forEach((output, value) -> result.put(name + "." + output, shown(value)));
-        CorestraLog.info(CorestraLog.Area.SCENARIOS, step.call().shown(), "Called " + step.function().name() + " " + when + " as " + who.name(), details);
+        CorestraLog.info(CorestraLog.Area.FUNCTIONS, step.call().shown(), "Called " + step.function().name() + " " + when + " as " + who.name(), details);
         return null;
     }
 
@@ -358,7 +358,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
             if (waiting.size() > MAX_WAITING) lost = take(waiting.keySet().iterator().next());
         }
         if (lost != null && !lost.plan().after().isEmpty())
-            CorestraLog.warn(CorestraLog.Area.SCENARIOS, "Function calls", "No response came for a request, so its calls after the response were not run", lost.request());
+            CorestraLog.warn(CorestraLog.Area.FUNCTIONS, "Function calls", "No response came for a request, so its calls after the response were not run", lost.request());
         if (state.plan().after().isEmpty()) return;
         String trace = LogTrace.current();
         CompletableFuture.delayedExecutor(missedAfter.toMillis(), TimeUnit.MILLISECONDS).execute(() -> {
@@ -368,7 +368,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
                 sent = left.contains(messageId);
             }
             try (LogTrace.Scope ignored = LogTrace.open(trace)) {
-                CorestraLog.warn(CorestraLog.Area.SCENARIOS, "Function calls", (sent ? "No response after " + missedAfter.toSeconds() + " seconds" : "The request was stopped before it was sent") + ", so the calls after the response have not run: "
+                CorestraLog.warn(CorestraLog.Area.FUNCTIONS, "Function calls", (sent ? "No response after " + missedAfter.toSeconds() + " seconds" : "The request was stopped before it was sent") + ", so the calls after the response have not run: "
                         + String.join(", ", state.plan().after().stream().map(step -> step.call().shown()).toList()), "They run only when a response comes. If the connection failed or you cancelled the request, run what they should clean up by hand.\n" + state.request());
             }
         });

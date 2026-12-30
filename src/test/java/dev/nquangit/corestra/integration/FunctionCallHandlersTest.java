@@ -149,7 +149,7 @@ class FunctionCallHandlersTest {
         assertEquals("create_order{amount=5} as Alice, refund{order=1042, payment=p-1} as Alice", String.join(", ", calls));
         assertEquals(List.of("{\"order.id\": \"1042\", \"undo\": \"done\", \"undo.status\": \"refunded\"}"), result(shown));
         assertEquals("{\"data\":{\"paymentId\":\"p-1\"}}", shown.bodyToString());
-        assertEquals(2, log.snapshot().stream().filter(e -> e.level() == CorestraLog.Level.INFO && e.area() == CorestraLog.Area.SCENARIOS).count(), log.snapshot().toString());
+        assertEquals(2, log.snapshot().stream().filter(e -> e.level() == CorestraLog.Level.INFO && e.area() == CorestraLog.Area.FUNCTIONS).count(), log.snapshot().toString());
     }
 
     @Test void aMissingValueSkipsOnlyItsOwnCall() {

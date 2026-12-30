@@ -45,7 +45,7 @@ import java.util.stream.Collectors;
 /** The project's functions (flows with a name, called by scenario tests and by requests in Repeater): add, edit, delete, and try one on its own. */
 public final class FunctionsView extends JPanel {
     private final ScenarioProject project;
-    private final ScenarioRunner runner;
+    private ScenarioRunner runner;
     private final ScenarioFlows flows;
     private final Supplier<List<ScenariosPanel.Person>> people;
     private final Function<String, List<String>> usedBy;
@@ -178,6 +178,8 @@ public final class FunctionsView extends JPanel {
     /** The version being stored right now, if any: an edit that starts from the older one would undo it. */
     ProjectFunction latest(ProjectFunction function) { return storing.getOrDefault(function.id(), function); }
 
+    void setRunner(ScenarioRunner runner) { this.runner = runner; }
+
     void save(ProjectFunction function) {
         store(function, failure -> {
             if (failure != null) {
@@ -192,7 +194,7 @@ public final class FunctionsView extends JPanel {
     private void failed(String what, RuntimeException failure) {
         String problem = what + ": " + ScenariosPanel.message(failure);
         Toast.error(this, problem);
-        CorestraLog.report(CorestraLog.Area.SCENARIOS, "Functions", problem);
+        CorestraLog.report(CorestraLog.Area.FUNCTIONS, "Functions", problem);
     }
 
     private void delete() {

@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
- * Per-host request limiter shared by every throttled sender (Access runs, races, Manual Testing): at most
+ * Per-host request limiter shared by every throttled sender (Access runs, races, Manual Testing, Scenarios, function calls): at most
  * {@link ThrottleLimits#maxConcurrent()} requests in flight to one host, request starts at least
  * {@link ThrottleLimits#minDelayMillis()} apart. Limits are read at each request: the project setting, or the
  * calling thread's override (an Access plan run).

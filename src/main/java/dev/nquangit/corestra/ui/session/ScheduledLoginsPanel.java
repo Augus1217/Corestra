@@ -1,4 +1,4 @@
-package dev.nquangit.corestra.ui.project;
+package dev.nquangit.corestra.ui.session;
 
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.flow.FlowDefinition;
@@ -6,6 +6,7 @@ import dev.nquangit.corestra.session.SessionScheduledJob;
 import dev.nquangit.corestra.session.SessionSchedulerSnapshot;
 
 import dev.nquangit.corestra.ui.component.EmptyHint;
+import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.StatusPill;
 import dev.nquangit.corestra.ui.component.UiPalette;
 
@@ -27,15 +28,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
-/** Shows runtime scheduler metadata; refreshes only while visible and never persists job history. */
-public final class SchedulerJobsPanel extends JPanel implements AutoCloseable {
+/** "Scheduled logins" of the Sessions view: when each session profile is maintained and how it ended. Refreshes only while visible; nothing is stored. */
+public final class ScheduledLoginsPanel extends JPanel implements AutoCloseable {
     private final Supplier<SessionSchedulerSnapshot> snapshots;
     private final Supplier<List<FlowDefinition>> flows;
     private final JobsTableModel model = new JobsTableModel();
-    private final JTable table = new JTable(model) {
+    final JTable table = new JTable(model) {
+        /** Fills the view; once the columns' minimum widths do not fit, it scrolls instead of cutting them. */
+        @Override public boolean getScrollableTracksViewportWidth() {
+            return super.getScrollableTracksViewportWidth() && (getParent() == null || getMinimumSize().width <= getParent().getWidth());
+        }
+
         @Override public String getToolTipText(MouseEvent event) {
             int row = rowAtPoint(event.getPoint());
             int column = columnAtPoint(event.getPoint());
@@ -46,17 +53,22 @@ public final class SchedulerJobsPanel extends JPanel implements AutoCloseable {
     private final Timer refreshTimer;
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    /** Creates a monitor backed by in-memory snapshots and the workspace's flow names. */
-    public SchedulerJobsPanel(Supplier<SessionSchedulerSnapshot> snapshots, Supplier<List<FlowDefinition>> flows) {
+    /**
+     * Creates a monitor backed by in-memory snapshots and the workspace's flow names.
+     *
+     * @param editSchedule opens the schedule of the Session profile with this id
+     */
+    public ScheduledLoginsPanel(Supplier<SessionSchedulerSnapshot> snapshots, Supplier<List<FlowDefinition>> flows, Consumer<String> editSchedule) {
         super(new BorderLayout(0, 4));
         this.snapshots = Objects.requireNonNull(snapshots, "snapshots");
         this.flows = Objects.requireNonNull(flows, "flows");
-        setBorder(BorderFactory.createEmptyBorder(2, 0, 0, 0)); // the Project page title names the panel
+        summary.setBorder(BorderFactory.createEmptyBorder(4, 8, 2, 8));
         table.setAutoCreateRowSorter(true);
         table.setRowHeight(Math.max(24, table.getFont().getSize() + 10));
         table.setFillsViewportHeight(true);
         int[] widths = {130, 80, 190, 150, 60, 80, 80, 70, 130, 160};
         for (int column = 0; column < widths.length; column++) {
+            table.getColumnModel().getColumn(column).setMinWidth(widths[column] * 3 / 4);
             table.getColumnModel().getColumn(column).setPreferredWidth(widths[column]);
         }
         StatusPill.Renderer state = StatusPill.renderer(value -> tone(String.valueOf(value)), String::valueOf);
@@ -73,6 +85,9 @@ public final class SchedulerJobsPanel extends JPanel implements AutoCloseable {
                 + " busy workers, manual and traffic-triggered auth can move it."));
         add(summary, BorderLayout.NORTH);
         add(EmptyHint.wrap(table, "No scheduled logins. Turn on the scheduler of a profile in Authentication › Session Handler."), BorderLayout.CENTER);
+        RowActions.on(table).edit("Edit schedule", () -> {
+            if (table.getSelectedRow() >= 0) editSchedule.accept(model.jobs.get(table.convertRowIndexToModel(table.getSelectedRow())).profileId());
+        }).install();
         refreshTimer = new Timer(1000, event -> refreshJobs());
         refreshTimer.setCoalesce(true);
         addHierarchyListener(event -> {
@@ -117,7 +132,7 @@ public final class SchedulerJobsPanel extends JPanel implements AutoCloseable {
             }
             String state = snapshot.closed() ? "Stopped" : snapshot.started() ? "Active" : "Not started";
             summary.setText(state + "  ·  Workers: " + snapshot.activeWorkers() + " / " + snapshot.workerLimit()
-                    + "  ·  Queued: " + snapshot.queuedJobs() + "  ·  Handlers: " + snapshot.jobs().size());
+                    + "  ·  Queued: " + snapshot.queuedJobs() + "  ·  Scheduled: " + snapshot.jobs().size());
         } catch (RuntimeException failed) {
             summary.setText("Scheduler status unavailable: " + failed.getMessage());
         }
@@ -137,7 +152,7 @@ public final class SchedulerJobsPanel extends JPanel implements AutoCloseable {
     }
 
     static final class JobsTableModel extends AbstractTableModel {
-        private static final String[] COLUMNS = {"Handler", "Actor", "Flow / Mode", "State", "Interval",
+        private static final String[] COLUMNS = {"Session", "Actor", "Flow / Mode", "State", "Interval",
                 "Started", "Finished", "Duration", "Next run", "Last result"};
         private static final DateTimeFormatter TODAY = DateTimeFormatter.ofPattern("HH:mm:ss");
         private static final DateTimeFormatter OTHER_DAY = DateTimeFormatter.ofPattern("d MMM HH:mm", java.util.Locale.ENGLISH);

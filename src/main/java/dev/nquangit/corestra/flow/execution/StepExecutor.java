@@ -82,6 +82,11 @@ public class StepExecutor {
         profileVariables = enabled;
     }
 
+    private volatile dev.nquangit.corestra.diagnostics.CorestraLog.Area logArea = dev.nquangit.corestra.diagnostics.CorestraLog.Area.FLOWISE;
+
+    /** The Log area of the step notes; set by {@link FlowEngine#setLogArea}. */
+    void setLogArea(dev.nquangit.corestra.diagnostics.CorestraLog.Area area) { logArea = area; }
+
     /**
      * Creates a {@code StepExecutor}.
      *
@@ -135,7 +140,7 @@ public class StepExecutor {
             String stepName = step.name();
             try {
                 stored = ProfileValues.require(profileKeys, stored, note -> dev.nquangit.corestra.diagnostics.CorestraLog.warn(
-                        dev.nquangit.corestra.diagnostics.CorestraLog.Area.FLOWISE, stepName, note, ""));
+                        logArea, stepName, note, ""));
             } catch (IllegalArgumentException missing) {
                 return injectionFailure(step, startedAt, missing.getMessage());
             }
@@ -202,9 +207,7 @@ public class StepExecutor {
 
         List<String> problems = mutationResult.problems();
         if (!problems.isEmpty()) {
-            boolean manual = "true".equals(context.metadata().get(ManualRequestTemplate.ENABLED));
-            dev.nquangit.corestra.diagnostics.CorestraLog.warn(manual ? dev.nquangit.corestra.diagnostics.CorestraLog.Area.MANUAL_TESTING
-                            : dev.nquangit.corestra.diagnostics.CorestraLog.Area.FLOWISE, step.name(),
+            dev.nquangit.corestra.diagnostics.CorestraLog.warn(logArea, step.name(),
                     problems.size() + " inject rule(s) did not apply; the request was sent without them",
                     String.join("\n", problems));
         }
@@ -316,10 +319,7 @@ public class StepExecutor {
             } else {
                 skipped.add("Extractor '" + rule.name() + "' did not set {{" + result.targetVariable() + "}}: " + result.failureReason());
                 // Without this the next step silently uses an empty or stale variable.
-                dev.nquangit.corestra.diagnostics.CorestraLog.info(
-                        "true".equals(context.metadata().get(ManualRequestTemplate.ENABLED))
-                                ? dev.nquangit.corestra.diagnostics.CorestraLog.Area.MANUAL_TESTING
-                                : dev.nquangit.corestra.diagnostics.CorestraLog.Area.FLOWISE, step.name(),
+                dev.nquangit.corestra.diagnostics.CorestraLog.info(logArea, step.name(),
                         "Extractor '" + rule.name() + "' did not set {{" + result.targetVariable() + "}}",
                         result.failureReason());
             }

@@ -41,6 +41,8 @@ public final class ManualSessionHttpClient implements HttpClient {
         return run;
     }
 
+    private volatile CorestraLog.Area logArea = CorestraLog.Area.MANUAL_TESTING;
+
     /** A single sequential run and its optional pinned session; never persisted. */
     public final class Run implements AutoCloseable {
         private final String id;
@@ -71,6 +73,9 @@ public final class ManualSessionHttpClient implements HttpClient {
                     context.stepHistory(), context.startedAtEpochMillis(), context.completedAtEpochMillis());
         }
     }
+
+    /** The Log area of what this transport does (default Manual Testing; Scenarios and Functions have their own transport). */
+    public void setLogArea(CorestraLog.Area area) { logArea = java.util.Objects.requireNonNull(area, "area"); }
 
     private Run run(ExecutionContext context) {
         Run run = runs.get(context.runId());
@@ -116,7 +121,7 @@ public final class ManualSessionHttpClient implements HttpClient {
     private static final String RESET_FIRST = "right-click the actor and choose Reset this actor (or ⋯ > Reset runtime), then run from the first step";
 
     /** Logs a refused send as an ERROR naming the reason (cancellation is not an error) and returns it, with Manual Testing's advice, for rethrow. */
-    private static SessionBindingException refused(SessionBindingException refused, HttpRequest request) {
+    private SessionBindingException refused(SessionBindingException refused, HttpRequest request) {
         String reason = refused.getMessage() == null ? "" : refused.getMessage().replace(SessionBindingException.PREFIX, "")
                 .replace(SessionBindingException.START_NEW_RUN, RESET_FIRST);
         if (!reason.equals("Manual run cancelled")) {
@@ -130,9 +135,9 @@ public final class ManualSessionHttpClient implements HttpClient {
         catch (RuntimeException unavailable) { return ""; }
     }
 
-    private static void log(CorestraLog.Level level, String message, java.util.function.Supplier<String> details) {
+    private void log(CorestraLog.Level level, String message, java.util.function.Supplier<String> details) {
         if (!CorestraLog.isEnabled(level)) return;
-        try { CorestraLog.report(level, CorestraLog.Area.MANUAL_TESTING, "Manual Testing", message, details.get()); }
+        try { CorestraLog.report(level, logArea, logArea.toString(), message, details.get()); }
         catch (RuntimeException ignored) { /* Logging must not change a manual send. */ }
     }
 
