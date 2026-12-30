@@ -543,7 +543,7 @@ public final class ViewRail extends JPanel {
                     .footerText("Drag the left edge to resize · Esc or a click outside closes (unless pinned)")
                     .onStateChange(this::stateChanged)
                     .onClosed(this::relayout);
-            if (item.besideNow()) spec.pinned(true).width(0.4, 400, 640); // to work with next to a request, not over it
+            if (item.besideNow()) spec.width(0.4, 400, 640); // part of the request stays in sight
             Drawer.open(here(item), spec);
         }
         if (shown(item)) item.news = false;
