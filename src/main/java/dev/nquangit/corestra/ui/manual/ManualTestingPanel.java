@@ -181,6 +181,12 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     private final javax.swing.Timer throttleTimer = new javax.swing.Timer(500, e -> showThrottle());
     private volatile java.util.function.Supplier<String> throttleStatus = () -> "";
 
+    /** The actors that take their data from Data Profile {@code id}, named with their flow. */
+    public List<String> actorsWithData(String id) {
+        return controller.flows().stream().flatMap(flow -> laneStore.lanes(flow.id()).stream().filter(lane -> id.equals(lane.dataProfileId()))
+                .map(lane -> "Manual actor " + lane.name() + " of \"" + flow.name() + "\"")).toList();
+    }
+
     /** Wires the request throttle status (bootstrap). */
     public void setThrottleStatus(java.util.function.Supplier<String> status) { throttleStatus = status == null ? () -> "" : status; }
 

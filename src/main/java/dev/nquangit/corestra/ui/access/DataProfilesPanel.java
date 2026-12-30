@@ -4,16 +4,17 @@ import dev.nquangit.corestra.util.UniqueLabels;
 
 import dev.nquangit.corestra.auth.AuthProfile;
 import dev.nquangit.corestra.access.data.DataProfile;
-import dev.nquangit.corestra.ui.component.BulkDelete;
 import dev.nquangit.corestra.ui.component.EmptyHint;
 import dev.nquangit.corestra.ui.component.EnabledToggle;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.Section;
+import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.UndoSlot;
 
 import javax.swing.BorderFactory;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JTable;
 import javax.swing.JTextField;
@@ -27,11 +28,12 @@ final class DataProfilesPanel extends JPanel implements AccessTabPanel {
     private final DefaultTableModel tableModel;
     private final UndoSlot removed = new UndoSlot();
     private final JTable table;
+    private final JComponent tabActions;
+    private boolean editingEnabled = true;
 
     DataProfilesPanel(AccessUiController controller) {
-        super(new BorderLayout(8, 4));
+        super(new BorderLayout(0, 4));
         this.controller = controller;
-        setBorder(BorderFactory.createEmptyBorder(6, 8, 8, 8));
         tableModel = new DefaultTableModel(new Object[]{"Name", "Owner Auth", "Enabled", "Id"}, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -48,35 +50,67 @@ final class DataProfilesPanel extends JPanel implements AccessTabPanel {
         table.getColumnModel().removeColumn(table.getColumnModel().getColumn(3));
         AccessTables.widths(table, 400, 300, 90);
         var actions = RowActions.on(table)
-                .add("Add data profile", () -> showEditor(null))
-                .edit(() -> selectedProfile().ifPresent(this::showEditor))
-                .item("Duplicate", () -> duplicate(false))
-                .item("Duplicate as blank template", () -> duplicate(true))
-                .remove("Delete", () -> selectedProfile().ifPresent(this::deleteProfile))
+                .add("Add data profile", whenEditable(() -> showEditor(null)))
+                .edit(whenEditable(() -> selectedProfile().ifPresent(this::showEditor)))
+                .item("Duplicate", whenEditable(() -> duplicate(false)))
+                .item("Duplicate as blank template", whenEditable(() -> duplicate(true)))
+                .remove("Delete", whenEditable(() -> selectedProfile().ifPresent(this::deleteProfile)))
                 .undo(removed)
-                .clearAll("data profiles", this::deleteAllProfiles)
+                .clearAll("data profiles", whenEditable(this::deleteAllProfiles))
                 .install();
 
-        EnabledToggle.install(table, 2, "Data Profile", () -> true, "",
+        EnabledToggle.install(table, 2, "Data Profile", () -> editingEnabled, AuthenticationPanel.LOCKED,
                 modelRow -> controller.dataProfile((String) tableModel.getValueAt(modelRow, 3)).map(profile ->
                         EnabledToggle.row(profile.name(), profile.enabled(),
-                                () -> DisableConsequences.dataProfile(profile.id(), controller.testCases()),
+                                () -> consequences(profile),
                                 enabled -> controller.saveDataProfile(profile.id(),
                                         DataProfileFormModel.from(profile).withEnabled(enabled)))),
                 this::refresh);
-        add(actions.headerBar("Data profiles").addTrailing(AccessTables.filter(table, this, "Filter data profiles")), BorderLayout.NORTH);
+        tabActions = TabActions.of(actions.headerBar("Data Profiles"));
+        tabActions.add(AccessTables.filter(table, this, "Filter data profiles"), 0);
         add(AccessTables.filteredRows(table, EmptyHint.wrap(table, "No data profiles. Each holds the object ids one actor owns ({{data.*}}).",
-                EmptyHint.action("+ Add data profile", () -> showEditor(null)))), BorderLayout.CENTER);
+                EmptyHint.action("+ Add data profile", whenEditable(() -> showEditor(null))))), BorderLayout.CENTER);
         refresh();
+    }
+
+    @Override
+    public JComponent tabActions() {
+        return tabActions;
+    }
+
+    void setEditingEnabled(boolean enabled) {
+        editingEnabled = enabled;
+        table.setEnabled(enabled); // greyed while locked; actions explain why they are ignored
+    }
+
+    /** Selects the profile {@code id}. */
+    void show(String id) {
+        refresh();
+        AccessTables.selectId(table, 3, id);
+    }
+
+    private Runnable whenEditable(Runnable action) {
+        return () -> {
+            if (editingEnabled) action.run();
+            else Toast.show(table, AuthenticationPanel.LOCKED);
+        };
     }
 
     void showEditor(DataProfile existing) {
         DataProfileFormPanel form = new DataProfileFormPanel(controller, existing == null
                 ? null
                 : DataProfileFormModel.from(existing));
+        EnabledToggle.confirmUntick(form.enabled, () -> controller.dataProfile(existing == null ? "" : existing.id())
+                .filter(DataProfile::enabled)
+                .map(stored -> EnabledToggle.disableMessage("Data Profile", stored.name(), consequences(stored)))
+                .orElse(null));
         AccessDrawers.editor(this, existing == null ? "Add Data Profile" : "Edit " + existing.name(), form, List.of(),
                 () -> controller.dataProfile(existing == null ? "" : existing.id()),
                 () -> controller.saveDataProfile(existing == null ? "" : existing.id(), form.toModel()), this::refresh);
+    }
+
+    private List<String> consequences(DataProfile profile) {
+        return DisableConsequences.dataProfile(profile.id(), controller.testCases(), controller.dataProfileUsers(profile));
     }
 
     private void deleteProfile(DataProfile profile) {
@@ -88,11 +122,9 @@ final class DataProfilesPanel extends JPanel implements AccessTabPanel {
                 () -> controller.duplicateDataProfile(profile.id(), blankValues).id(), this::refresh));
     }
 
-    /** Clear all: deletes every profile like Delete does, skipping refused ones. */
+    /** Clear all: like Delete, with its question about what still uses them and its Undo. */
     void deleteAllProfiles() {
-        BulkDelete.each(this, "Cannot delete Data Profile", controller.dataProfiles(), DataProfile::name,
-                profile -> controller.deleteDataProfile(profile.id()));
-        refresh();
+        Deletions.delete(table, 3, removed, controller, controller.dataProfiles(), this::refresh);
     }
 
     private java.util.Optional<DataProfile> selectedProfile() {

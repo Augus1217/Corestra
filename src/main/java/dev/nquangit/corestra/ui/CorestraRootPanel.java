@@ -74,10 +74,10 @@ public final class CorestraRootPanel extends JPanel {
         tabs.setToolTipTextAt(tabs.getTabCount() - 1, "Build and run reusable multi-step HTTP flows.");
         if (authenticationPanel != null) {
             tabs.addTab("Authentication", authenticationPanel);
-            tabs.setToolTipTextAt(tabs.getTabCount() - 1, "Manage shared providers, actors, credentials, and auth state.");
+            tabs.setToolTipTextAt(tabs.getTabCount() - 1, "Manage shared providers, actors, their data, credentials, and auth state.");
         }
         if (authenticationPanel != null) {
-            authenticationPanel.addSessionHandler(sessionHandlerPanel); // third sub-tab of Authentication
+            authenticationPanel.addSessionHandler(sessionHandlerPanel); // last page of Authentication
         } else {
             tabs.addTab("Session Handler", sessionHandlerPanel);
             tabs.setToolTipTextAt(tabs.getTabCount() - 1, "Apply scoped authentication and session state to Burp traffic.");

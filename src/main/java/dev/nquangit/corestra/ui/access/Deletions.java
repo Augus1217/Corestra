@@ -27,6 +27,8 @@ final class Deletions {
 
     static Confirm confirm = (anchor, message, verb) -> MessageDialogs.confirm(anchor, message, verb, verb, "Keep");
 
+    private static final String ROW = "Matrix row ";
+
     private Deletions() {
     }
 
@@ -41,11 +43,12 @@ final class Deletions {
             if (record instanceof AccessTestCase row) runs += controller.resultHistory(row.id()).size();
             else users.addAll(users(record, controller));
         }
+        users.sort(java.util.Comparator.comparing(user -> user.startsWith(ROW))); // only the first names are shown; rows are often many
         String verb = "Delete " + (chosen.size() == 1 ? kind(chosen.getFirst()) : what);
         if (runs > 0 && !confirm.ask(table, "Delete " + what + "?\n" + (runs == 1 ? "Its result" : "Its " + runs + " kept results")
                 + " with the evidence and any saved finding draft go too. This cannot be undone.", verb)) return;
         if (!users.isEmpty() && !confirm.ask(table, "Delete " + what + "?\nStill used by "
-                + EnabledToggle.names(users.stream().distinct().toList()) + ": those stop working until they use another one.", verb)) return;
+                + EnabledToggle.names(users.stream().distinct().toList()) + ": those need another one from then on.", verb)) return;
 
         List<?> before = controller.sameKind(chosen.getFirst());
         List<Object> deleted = new ArrayList<>();
@@ -97,8 +100,9 @@ final class Deletions {
                 case AccessFlowTarget f -> id.equals(row.flowTargetId());
                 default -> false;
             };
-            if (uses) users.add("Matrix row " + row.name());
+            if (uses) users.add(ROW + row.name());
         }
+        if (record instanceof DataProfile data) users.addAll(controller.dataProfileUsers(data).names());
         if (record instanceof DataProfile) controller.scenarios().stream().filter(s -> id.equals(s.ownerDataProfileId()))
                 .forEach(s -> users.add("scenario " + s.name()));
         return users;

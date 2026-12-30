@@ -60,9 +60,13 @@ final class DisableConsequences {
         return lines;
     }
 
-    static List<String> dataProfile(String id, List<AccessTestCase> rows) {
+    /** {@code users}: what reads it outside Access Testing. */
+    static List<String> dataProfile(String id, List<AccessTestCase> rows, DataProfileUsers users) {
         List<String> lines = new ArrayList<>(List.of("Access Testing Matrix generation skips it"));
         rowsLine(rows, row -> id.equals(row.target().dataProfileId()), lines);
+        if (!users.senders().isEmpty()) lines.add("Requests that need it are stopped, not sent: " + EnabledToggle.names(users.senders()));
+        if (!users.actors().isEmpty()) lines.add("Keeps only the values already loaded: "
+                + EnabledToggle.names(users.actors()));
         return lines;
     }
 

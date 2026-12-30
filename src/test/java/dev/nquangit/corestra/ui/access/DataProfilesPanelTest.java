@@ -36,6 +36,31 @@ class DataProfilesPanelTest {
         return null;
     }
 
+    /** An Access plan reads the profiles while it runs; the page still shows them. */
+    @Test
+    void whileLockedNothingIsAddedDeletedOrTurnedOff() throws Exception {
+        InMemoryAccessRepository repository = new InMemoryAccessRepository();
+        repository.saveDataProfile(new DataProfile("d1", "Alice data", "", Map.of(), true));
+        repository.saveDataProfile(new DataProfile("d2", "Bob data", "", Map.of(), true));
+        SwingUtilities.invokeAndWait(() -> {
+            DataProfilesPanel panel = new DataProfilesPanel(new AccessUiController(repository));
+            javax.swing.JTable table = find(panel);
+            panel.show("d2");
+            assertEquals(1, table.getSelectedRow());
+            List<DataProfile> before = List.copyOf(repository.dataProfiles());
+            panel.setEditingEnabled(false);
+            for (String key : List.of("DELETE", "SPACE")) {
+                Object action = table.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).get(javax.swing.KeyStroke.getKeyStroke(key));
+                table.getActionMap().get(action).actionPerformed(new java.awt.event.ActionEvent(table, 0, ""));
+            }
+            assertEquals(before, List.copyOf(repository.dataProfiles()));
+            panel.setEditingEnabled(true);
+            Object delete = table.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).get(javax.swing.KeyStroke.getKeyStroke("DELETE"));
+            table.getActionMap().get(delete).actionPerformed(new java.awt.event.ActionEvent(table, 0, ""));
+            assertEquals(1, repository.dataProfiles().size(), "the lock, not a dead key, kept it");
+        });
+    }
+
     @Test
     void clearAllDeletesEveryProfileThroughTheController() throws Exception {
         InMemoryAccessRepository repository = new InMemoryAccessRepository();
@@ -47,5 +72,21 @@ class DataProfilesPanelTest {
             panel.deleteAllProfiles();
         });
         assertEquals(List.of(), controller.dataProfiles());
+    }
+
+    @Test
+    void theAuthenticationPageDecidesTheLockAndOpensItAtAProfile() throws Exception {
+        InMemoryAccessRepository repository = new InMemoryAccessRepository();
+        repository.saveDataProfile(new DataProfile("d1", "Alice data", "", Map.of(), true));
+        repository.saveDataProfile(new DataProfile("d2", "Bob data", "", Map.of(), true));
+        SwingUtilities.invokeAndWait(() -> {
+            AuthenticationPanel panel = new AuthenticationPanel(new AccessUiController(repository));
+            panel.showDataProfile("d2");
+            javax.swing.JTable table = find((java.awt.Container) panel.showSubTab("Data Profiles"));
+            assertEquals(1, table.getSelectedRow());
+            ((DataProfilesPanel) panel.showSubTab("Data Profiles")).setEditingEnabled(false);
+            panel.refreshUi();
+            assertEquals(true, table.isEnabled(), "the page decides the lock from the plan: none runs");
+        });
     }
 }

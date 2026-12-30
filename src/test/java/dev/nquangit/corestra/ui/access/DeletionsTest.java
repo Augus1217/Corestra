@@ -85,6 +85,18 @@ class DeletionsTest {
     }
 
     @Test
+    void aDataProfileReadOutsideAccessTestingIsAskedAboutToo() throws Exception {
+        controller.setDataProfileUsers(profile -> profile.id().equals("d2")
+                ? new DataProfileUsers(List.of(), List.of("Manual actor A1 of \"Pay\"")) : DataProfileUsers.NONE);
+        for (int i = 0; i < 9; i++) repository.saveTestCase(row("r" + i, "d2")); // rows must not push it out of the question
+        delete(List.of(controller.dataProfiles().get(1)));
+        assertEquals(4, ids().size(), "kept");
+        assertTrue(asked.getFirst().contains("Manual actor A1 of \"Pay\""), asked.toString());
+        delete(List.of(controller.dataProfiles().get(0)));
+        assertEquals(1, asked.size(), "nothing uses d1");
+    }
+
+    @Test
     void aMatrixRowWithResultsIsAskedAboutAndCannotBeUndone() throws Exception {
         repository.saveTestCase(row("r1", ""));
         repository.saveTestCase(row("r2", ""));

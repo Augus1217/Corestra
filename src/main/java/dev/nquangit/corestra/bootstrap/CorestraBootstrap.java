@@ -457,6 +457,8 @@ public final class CorestraBootstrap {
                 responses -> api.comparer().sendToComparer(responses.stream()
                         .map(burp.api.montoya.core.ByteArray::byteArray).toArray(burp.api.montoya.core.ByteArray[]::new)));
         manualPanel.setThrottleStatus(hostThrottle::status);
+        accessUiController.setDataProfileUsers(profile -> dev.nquangit.corestra.ui.access.DataProfileUsers.of(
+                profile, controller.flows(), manualController.flows(), manualPanel.actorsWithData(profile.id())));
         sessionManager.addProfileChangeListener(event -> manualPanel.authStateChanged());
         registry.registerCloseable(manualPanel);
         var globalRetryPanel = new dev.nquangit.corestra.ui.retry.GlobalRetryPanel(settingsRepo);

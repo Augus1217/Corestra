@@ -917,6 +917,18 @@ public final class AccessUiController {
         return sessionFlowUsers.apply(flowId);
     }
 
+    private volatile java.util.function.Function<DataProfile, DataProfileUsers> dataProfileUsers = ignored -> DataProfileUsers.NONE;
+
+    /** Installs the lookup: Data Profile → the triggers, flows and Manual Testing actors that read it. */
+    public void setDataProfileUsers(java.util.function.Function<DataProfile, DataProfileUsers> lookup) {
+        dataProfileUsers = Objects.requireNonNull(lookup, "lookup");
+    }
+
+    /** What reads {@code profile} outside Access Testing. */
+    public DataProfileUsers dataProfileUsers(DataProfile profile) {
+        return dataProfileUsers.apply(profile);
+    }
+
     private volatile java.util.function.Function<String, List<String>> linkedSessionNames = ignored -> List.of();
 
     /** Installs the lookup: Auth Profile id → names of the enabled Session Handler profiles linked to it. */

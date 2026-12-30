@@ -216,7 +216,7 @@ local Javadocs before implementation.
 Before any UI change, read and follow the UI contract; the first section of `CLAUDE.md` says where it is and what to do when it is missing.
 
 The root `CorestraRootPanel` uses **`JTabbedPane.TOP`** with tabs in this order:
-Flowise, Manual Testing, Scenarios, Authentication (a segmented control: Auth Providers, Auth Profiles, Session Handler), Access Testing, Project. Watch, Global Retry, Functions and Log are
+Flowise, Manual Testing, Scenarios, Authentication (a segmented control: Auth Providers, Auth Profiles, Data Profiles, Session Handler), Access Testing, Project. Watch, Global Retry, Functions and Log are
 not tabs: they are global views on the `ui.component.ViewRail` icon rail at Corestra's right edge (Ctrl+Alt+W/G/N),
 opened as drawers; per-tab views (Flowise Target, If/Then, Trigger; Manual Testing If/Then, Compare) follow the global ones on
 the same rail, with number badges (`ViewRail.setCount`); names show on hover, always or never (`ViewRail.Labels`). A click outside or Esc closes a drawer with nothing unsaved and
@@ -230,8 +230,8 @@ Flowise contains per-flow tabs; each has a left column (one-line reorderable/tog
 rows over the Rules tab; Target, If/Then and Trigger are rail views; If/Then rules are edited on an inline card page,
 `ConditionActionEditorPage`, and the view implements `ui.component.UnsavedChanges`) and Burp-native request | response editors
 at full height on the right. Authentication
-contains the shared Auth Providers (card grid) and Auth Profiles (avatar rows grouped by provider); both are painted
-JLists with an in-row switch (see `ui.component.ActorAvatar`). Access Testing contains Data Profiles,
+contains the shared Auth Providers (card grid) and Auth Profiles (avatar rows grouped by provider), both painted
+JLists with an in-row switch (see `ui.component.ActorAvatar`), and Data Profiles (a table). Access Testing contains
 Templates, Flow Targets, Evaluation Profiles, Matrix and Results tabs.
 
 - Use native editors from `createHttpRequestEditor` / `createHttpResponseEditor`.

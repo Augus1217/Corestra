@@ -18,7 +18,7 @@ final class AccessSteps {
     }
 
     enum Step {
-        DATA("Data Profiles", true), TEMPLATES("Templates", true), FLOW_TARGETS("Flow Targets", true),
+        TEMPLATES("Templates", true), FLOW_TARGETS("Flow Targets", true),
         EVALUATION("Evaluation", true), MATRIX("Matrix", false), RESULTS("Results", false), GUIDE("Guide", false);
 
         final String title;
@@ -32,7 +32,7 @@ final class AccessSteps {
     }
 
     /** Workspace numbers the meta lines are built from. */
-    record Counts(int dataProfiles, int templates, int disabledTemplates, int unresolvedTemplates, int flowTargets,
+    record Counts(int templates, int disabledTemplates, int unresolvedTemplates, int flowTargets,
                   int evaluationProfiles, int matrixRows, int enabledRows, int results, int suspicious, int errors) {
     }
 
@@ -43,7 +43,6 @@ final class AccessSteps {
     static Meta meta(Step step, Counts counts) {
         int number = step.ordinal() + 1;
         return switch (step) {
-            case DATA -> counted(number, counts.dataProfiles(), plural(counts.dataProfiles(), "profile"), "none yet");
             case TEMPLATES -> counts.templates() == 0 ? new Meta(String.valueOf(number), "none yet", false)
                     : counts.unresolvedTemplates() > 0
                     ? new Meta("!", counts.templates() + " · " + counts.unresolvedTemplates() + " unresolved", true)
@@ -90,7 +89,7 @@ final class AccessSteps {
         int enabledRows = (int) rows.stream().filter(AccessTestCase::enabled).count();
         int suspicious = (int) results.stream().filter(result -> result.verdict() == Verdict.SUSPICIOUS).count();
         int errors = (int) results.stream().filter(result -> result.verdict() == Verdict.ERROR).count();
-        return new Counts(dataProfiles.size(), templates.size(), disabled, unresolved, flowTargets, evaluationProfiles,
+        return new Counts(templates.size(), disabled, unresolved, flowTargets, evaluationProfiles,
                 rows.size(), enabledRows, results.size(), suspicious, errors);
     }
 

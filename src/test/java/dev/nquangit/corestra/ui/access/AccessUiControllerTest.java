@@ -139,14 +139,14 @@ class AccessUiControllerTest {
     }
 
     @Test
-    void authenticationIsASharedRootWorkspaceAndAccessTestingStartsWithDataProfiles() {
+    void authenticationIsASharedRootWorkspaceWithDataProfilesAndAccessTestingStartsWithTemplates() {
         AccessUiController controller = controller(new InMemoryAccessRepository());
         AuthenticationPanel authentication = new AuthenticationPanel(controller);
         AccessTestingPanel accessTesting = new AccessTestingPanel(controller);
 
         JPanel sessions = new JPanel();
         authentication.addSessionHandler(sessions);
-        assertEquals(List.of("Auth Providers", "Auth Profiles", "Session Handler"), authentication.pageTitles());
+        assertEquals(List.of("Auth Providers", "Auth Profiles", "Data Profiles", "Session Handler"), authentication.pageTitles());
         assertTrue(authentication.showSubTab("Auth Profiles").isVisible());
         assertSame(sessions, authentication.showSubTab("Session Handler"));
         assertTrue(sessions.isVisible());
@@ -154,7 +154,7 @@ class AccessUiControllerTest {
         assertTrue(sessions.isVisible(), "an unknown title changes nothing");
 
         assertEquals(List.of(
-                        "Data Profiles", "Templates", "Flow Targets", "Evaluation",
+                        "Templates", "Flow Targets", "Evaluation",
                         "Matrix", "Results", "Guide"),
                 accessTesting.stepTitles());
 

@@ -29,11 +29,10 @@ Hướng dẫn chuyên sâu:
 
 ## 1. Các tab và thứ tự thiết lập
 
-Auth Providers, Auth Profiles và Session Handler là ba trang của tab gốc **Authentication** (chọn bằng thanh nút ở đầu tab). Bên trong **Access Testing** có:
+Auth Providers, Auth Profiles, **Data Profiles** và Session Handler là bốn trang của tab gốc **Authentication** (chọn bằng thanh nút ở đầu tab), vì Flowise, Manual Testing và Access Testing cùng dùng. Data Profile lưu dữ liệu object và chủ sở hữu: accountId, documentId, tenantId… Bên trong **Access Testing** có:
 
 | Tab | Dùng để làm gì? | Chuẩn bị trước |
 | --- | --- | --- |
-| **Data Profiles** | Lưu dữ liệu object và chủ sở hữu: accountId, documentId, tenantId… | Actor nếu object có owner |
 | **Templates** | Lưu một request độc lập và thử render placeholder | Request mẫu; actor/data để preview |
 | **Flow Targets** | Lưu snapshot flow, chọn response của step cần đánh giá | Flowise flow có các request đúng thứ tự |
 | **Evaluation Profiles** | Định nghĩa dấu hiệu ALLOW/DENY, dữ liệu nhạy cảm và masking | Response thực tế của ứng dụng |
@@ -50,7 +49,7 @@ Toolbar chung:
 Thứ tự dễ làm nhất:
 
 ```text
-Authentication → Data Profiles → Templates hoặc Flow Targets
+Authentication (gồm Data Profiles) → Templates hoặc Flow Targets
 → Evaluation Profiles nếu cần → Matrix → Validate → Dry Run → Live → Results
 ```
 
@@ -96,7 +95,7 @@ Manual không tự login/refresh. Muốn kiểm tra anonymous, tạo profile `An
 
 ### 3.1. Tạo dữ liệu tài khoản của Alice
 
-1. Vào **Access Testing > Data Profiles > Add**.
+1. Vào **Authentication > Data Profiles > +**.
 2. Điền **Name**: `Alice account`.
 3. **Owner Auth Profile**: chọn `Alice`.
 4. Bật **Enabled**.
@@ -119,6 +118,8 @@ Trong **Values** nhập `accountId`, không nhập `data.accountId`. Khi render,
 Lặp lại với `Bob account`, owner Bob, `accountId = acct-bob-002`. Cùng schema key giúp một target chạy với nhiều object mà không sửa request.
 
 Để trống Owner khi dữ liệu không thuộc một actor cụ thể, ví dụ mã sản phẩm chung. Khi Setup/Post-check/Teardown dùng `DATA_OWNER`, phải có owner để runtime chọn được actor. Generator owner-vs-others cũng cần owner để suy luận quan hệ.
+
+Xoá hoặc tắt một Data Profile đang được dùng: Corestra hỏi trước và nêu các Matrix row, Auto Trigger, actor Manual Testing và flow (`{{profile.<tên>.data.<key>}}`) đang đọc nó. Request trong Burp dùng `{{profile.<tên>.data.<key>}}` thì Corestra không liệt kê được.
 
 ### 3.3. Nên chia profile như thế nào?
 
