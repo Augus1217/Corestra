@@ -2,6 +2,7 @@ package dev.nquangit.corestra.ui.flowise;
 
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.UiTheme;
 import dev.nquangit.corestra.ui.flowise.ValueGraph.Edge;
 import dev.nquangit.corestra.ui.flowise.ValueGraph.Origin;
 import dev.nquangit.corestra.ui.flowise.highlight.HighlightPalette;
@@ -146,7 +147,7 @@ final class ValueLanes extends JComponent {
         Rectangle view = getVisibleRect();
         Graphics2D g = (Graphics2D) graphics.create();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        UiTheme.smoothText(g);
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
         // Values that arrive use the upper half of the row, values that leave the lower half.
         double top = own.getY() + 6, half = (own.getHeight() - 12) / (out.isEmpty() ? 1.0 : 2.0);

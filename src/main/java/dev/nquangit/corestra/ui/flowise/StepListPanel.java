@@ -1205,6 +1205,7 @@ public final class StepListPanel extends JPanel {
             @Override protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                UiTheme.smoothText(g2);
                 g2.setFont(font); FontMetrics fm = g2.getFontMetrics();
                 var layout = layout(fm); var boxes = layout.boxes(); boolean named = layout.named();
                 Color ink = dark ? new Color(0xE1E8F0) : new Color(0x34435B);

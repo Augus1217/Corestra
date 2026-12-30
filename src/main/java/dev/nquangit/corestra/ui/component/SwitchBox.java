@@ -79,7 +79,7 @@ public class SwitchBox extends JCheckBox {
                 g.fillRect(0, 0, getWidth(), getHeight());
             }
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            UiTheme.smoothText(g);
             int fh = ActorAvatar.geometryFontHeight(this);
             Rectangle track = track(fh);
             ActorAvatar.paintSwitch(g, isSelected(), isEnabled(), track);

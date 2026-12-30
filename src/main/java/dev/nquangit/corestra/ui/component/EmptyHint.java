@@ -20,7 +20,6 @@ import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
-import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -202,7 +201,7 @@ public final class EmptyHint {
     private static void paintHint(JComponent component, Graphics graphics, String hint, Rectangle visible) {
         Graphics2D g = (Graphics2D) graphics.create();
         try {
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            UiTheme.smoothText(g);
             g.setColor(hintColor());
             g.setFont(component.getFont());
             java.awt.FontMetrics metrics = g.getFontMetrics();

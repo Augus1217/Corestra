@@ -12,6 +12,7 @@ import dev.nquangit.corestra.ui.component.EnumLabels;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.UiTheme;
 
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
@@ -335,6 +336,7 @@ public final class AccessTestingPanel extends JPanel {
             Graphics2D g = (Graphics2D) graphics.create();
             try {
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                UiTheme.smoothText(g);
                 if (selected) {
                     g.setColor(UiPalette.selectionBackground());
                     g.fillRect(0, 0, getWidth(), getHeight());

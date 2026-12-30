@@ -2,6 +2,8 @@ package dev.nquangit.corestra.ui.component;
 
 import javax.swing.UIManager;
 import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 
 /**
  * Lightweight helper for adapting UI colours to Burp Suite's active theme.
@@ -34,6 +36,15 @@ public final class UiTheme {
      */
     public static Color pick(Color light, Color dark) {
         return isDark() ? dark : light;
+    }
+
+    /** Painted text gets the strokes of Burp's own labels: call it before measuring and drawing text. */
+    public static void smoothText(Graphics2D g) {
+        Object smoothing = UIManager.get(RenderingHints.KEY_TEXT_ANTIALIASING);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
+                smoothing == null ? RenderingHints.VALUE_TEXT_ANTIALIAS_ON : smoothing);
+        Object contrast = UIManager.get(RenderingHints.KEY_TEXT_LCD_CONTRAST);
+        if (contrast != null) g.setRenderingHint(RenderingHints.KEY_TEXT_LCD_CONTRAST, contrast);
     }
 
     /**

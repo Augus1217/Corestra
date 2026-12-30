@@ -3,6 +3,7 @@ package dev.nquangit.corestra.ui.flowise.highlight;
 import dev.nquangit.corestra.ui.component.Tooltips;
 import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.UiTheme;
 import dev.nquangit.corestra.ui.flowise.highlight.HighlightText.Display;
 import dev.nquangit.corestra.ui.flowise.highlight.HighlightText.Placed;
 import dev.nquangit.corestra.ui.flowise.highlight.RuleHighlighter.Kind;
@@ -52,7 +53,6 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.Rectangle;
-import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
@@ -616,7 +616,7 @@ public final class HighlightView extends JPanel {
                 g.setColor(UiPalette.panel());
                 Rectangle clip = g.getClipBounds();
                 g.fillRect(clip.x, clip.y, clip.width, clip.height);
-                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                UiTheme.smoothText(g);
                 g.setFont(editorFont());
                 paintRows(g, clip);
             } finally {

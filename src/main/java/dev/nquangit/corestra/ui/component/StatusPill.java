@@ -102,7 +102,7 @@ public class StatusPill extends JComponent {
         Graphics2D g2 = (Graphics2D) g.create();
         try {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            UiTheme.smoothText(g2);
             g2.setFont(pillFont());
             paint(g2, text, tone, 0, 0, getWidth(), getHeight(), alignment);
         } finally {

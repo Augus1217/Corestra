@@ -394,7 +394,7 @@ final class ManualVariablesView {
         @Override public void paintIcon(Component c, Graphics g, int x, int y) {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            UiTheme.smoothText(g2);
             Color color = source.color();
             g2.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 45));
             g2.fillRoundRect(x, y, 14, 14, 5, 5);

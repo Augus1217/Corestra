@@ -126,7 +126,7 @@ public final class ProfileRowRenderer extends JComponent implements ListCellRend
         Graphics2D g = (Graphics2D) graphics.create();
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            UiTheme.smoothText(g);
             g.setColor(selected && !cards && !(value instanceof ProfileRows.Header) ? UiPalette.selectionBackground() : background);
             g.fillRect(0, 0, getWidth(), getHeight());
             if (zebra && !selected) {

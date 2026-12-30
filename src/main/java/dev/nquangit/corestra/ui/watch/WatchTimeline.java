@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.ui.watch;
 
 import dev.nquangit.corestra.ui.component.UiPalette;
+import dev.nquangit.corestra.ui.component.UiTheme;
 
 import javax.swing.AbstractAction;
 import javax.swing.JComponent;
@@ -153,6 +154,7 @@ final class WatchTimeline extends JComponent {
         Graphics2D g = (Graphics2D) graphics.create();
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            UiTheme.smoothText(g);
             int y = getHeight() / 2;
             g.setColor(UiPalette.line());
             g.fillRect(PAD, y, Math.max(0, getWidth() - 2 * PAD), 1);

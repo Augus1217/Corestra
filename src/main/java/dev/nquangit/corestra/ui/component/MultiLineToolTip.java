@@ -4,6 +4,7 @@ import javax.swing.JToolTip;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.Insets;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +34,7 @@ public final class MultiLineToolTip extends JToolTip {
     }
 
     @Override protected void paintComponent(Graphics g) {
+        UiTheme.smoothText((Graphics2D) g);
         g.setColor(getBackground());
         g.fillRect(0, 0, getWidth(), getHeight());
         g.setColor(getForeground());
