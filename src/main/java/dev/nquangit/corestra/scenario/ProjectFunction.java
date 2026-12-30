@@ -30,6 +30,16 @@ public record ProjectFunction(String id, String name, String flowId, Map<String,
         returns = returns == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(returns));
     }
 
+    /** {@code wanted}, or with the first number behind it that no function has yet: a request in Repeater calls a function by its name. */
+    public static String freeName(String wanted, java.util.Collection<ProjectFunction> known) {
+        java.util.Set<String> taken = known.stream().map(ProjectFunction::name).collect(java.util.stream.Collectors.toSet());
+        String name = wanted;
+        for (int n = 2; taken.contains(name); n++) name = wanted + " " + n;
+        return name;
+    }
+    /** This function as a new one with a name of its own. */
+    public ProjectFunction copy(java.util.Collection<ProjectFunction> known) { return new ProjectFunction(java.util.UUID.randomUUID().toString(), freeName(name, known), flowId, params, returns, decides, from, to); }
+
     public boolean whole() { return from.isEmpty() && to.isEmpty(); }
 
     /** The flow as this function runs it: every step outside its part is off. When the part no longer fits the flow all are, so that never the whole flow runs instead. */

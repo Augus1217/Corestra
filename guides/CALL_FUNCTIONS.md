@@ -2,7 +2,7 @@
 
 Một request thử trong Repeater thường cần chuẩn bị trước (tạo đơn mới) và dọn dẹp sau (hoàn tiền, huỷ đơn). Thay vì tự
 chạy từng bước, ghi vào request header gọi **hàm** của project. Hàm là một flow Flowise hoặc Manual Testing đã được đặt tên ở
-**Scenarios > Functions** (xem [Scenarios](SCENARIOS.md)); nó cũng có thể chỉ là vài bước liền nhau của flow (**Steps from … to …**).
+view **Functions** trên thanh icon, mở được từ mọi tab (xem [Scenarios](SCENARIOS.md)); nó cũng có thể chỉ là vài bước liền nhau của flow (**Steps from … to …**).
 
 ```
 POST /pay HTTP/2
@@ -41,7 +41,7 @@ Request đã có lời gọi thì ô **Call** cho chọn lời gọi cũ để s
 | --- | --- |
 | Khoá | Mã của project, do menu ghi. Nhờ nó, một request nhận từ người khác hoặc từ trang web không tự gọi được hàm của bạn |
 | Tên | Chữ cái đầu, sau đó chữ, số, `_`; mỗi lời gọi một tên. Không dùng: `request`, `response`, `auth`, `credentials`, `session`, `runtime`, `profile`, `totp`, `pkce`, `data`, `csrf` |
-| Hàm | Đúng tên trong **Functions**. Tên có dấu được ghi dạng `\u1ea1` vì header chỉ nhận ASCII; gõ tay thì dạng nào cũng đọc được |
+| Hàm | Đúng tên trong **Functions**, mỗi tên chỉ dùng cho một hàm. Tên có dấu được ghi dạng `\u1ea1` vì header chỉ nhận ASCII; gõ tay thì dạng nào cũng đọc được |
 | Tham số | Bỏ được khi hàm không có tham số. Phải đủ mọi tham số; muốn để trống thì ghi `""` |
 
 Nhiều lời gọi = nhiều header, chạy **từ trên xuống dưới**.

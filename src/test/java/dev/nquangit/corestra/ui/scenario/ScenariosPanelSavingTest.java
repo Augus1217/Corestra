@@ -46,7 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ScenariosPanelSavingTest {
     @TempDir Path temp;
     private final ScenariosPanelTest.MemoryProject project = new ScenariosPanelTest.MemoryProject();
-    private final FlowDefinition flow = new FlowDefinition("f", "Act", "", true, List.of(new FlowStep("s1", "Act", true, "",
+    private FlowDefinition flow = new FlowDefinition("f", "Act", "", true, List.of(new FlowStep("s1", "Act", true, "",
             new StoredRequestTemplate("GET", "https", "example.test", 443, "/", List.of(), ""), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW)), null, null, null);
     private final ProjectFunction act = new ProjectFunction("fn", "Act", "f", Map.of(), Map.of());
     private volatile FlowCaller caller = (sent, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "no answer");
@@ -433,6 +433,40 @@ class ScenariosPanelSavingTest {
         SwingUtilities.invokeAndWait(() -> panel.testsPage.storeAndBind(calling("any", "Any").functions().getFirst(), typed));
         until(() -> "new".equals(project.setup("mine").functions().get("act").functionId()));
     }
+    /** A request in Repeater gives a function exactly its parameters, so completing a test must not add one. */
+    @Test
+    void aStoredFunctionGetsNoParameterFromATest() throws Exception {
+        needsADisplay();
+        flow = new FlowDefinition("f", "Act", "", true, List.of(new FlowStep("s1", "Act", true, "", new StoredRequestTemplate("GET", "https", "example.test", 443, "/pay?amount=1&to=2", List.of(), ""),
+                List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW)), null, null, null);
+        file(calling("mine", "Mine"));
+        open("mine");
+        answer("Save function");
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.placeValues(new Scenario.Fn("act", List.of("amount"), List.of(), ""), act));
+        until(() -> !"fn".equals(project.setup("mine").functions().get("act").functionId()));
+        assertEquals(act, project.functions.get("fn"));
+        ProjectFunction made = project.functions.get(project.setup("mine").functions().get("act").functionId());
+        assertEquals("Act 2", made.name());
+        assertEquals(java.util.Set.of("amount"), made.params().keySet());
+        assertTrue(asked.stream().anyMatch(said -> said.contains("“Act” stays as it is, because requests in Repeater may call it without amount")), asked.toString());
+
+        // As many parameters as asked for, but another one.
+        asked.clear();
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.placeValues(new Scenario.Fn("act", List.of("to"), List.of(), ""), made));
+        until(() -> project.functions.size() == 3 && !project.setup("mine").functions().get("act").functionId().equals(made.id()));
+        assertEquals(made, project.functions.get(made.id()));
+
+        // The scenario gives "sum" as "amount": nothing is missing, so the function itself is edited.
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.choose(new Scenario.Fn("act", List.of("sum"), List.of(), ""), made, new ScenarioSetup.Passed(made.id(), Map.of("sum", "amount"))));
+        asked.clear();
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.placeValues(new Scenario.Fn("act", List.of("sum"), List.of(), ""), made));
+        until(() -> !asked.isEmpty());
+        settle();
+        assertEquals(3, project.functions.size());
+        assertEquals(java.util.Set.of("amount"), project.functions.get(made.id()).params().keySet());
+        until(() -> new ScenarioSetup.Passed(made.id(), Map.of("sum", "amount")).equals(project.setup("mine").functions().get("act")));
+    }
+
     private static boolean dialogShows(String text) {
         for (java.awt.Window window : java.awt.Window.getWindows()) if (window instanceof javax.swing.JDialog dialog && dialog.isShowing()
                 && (find(dialog, javax.swing.text.JTextComponent.class, each -> each.getText().contains(text)) != null

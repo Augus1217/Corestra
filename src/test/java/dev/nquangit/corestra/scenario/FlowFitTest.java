@@ -138,10 +138,32 @@ class FlowFitTest {
         FlowDefinition amounts = flow(order.withRequestTemplate(sent.with(sent.method(), sent.scheme(), sent.host(), sent.port(), sent.pathAndQuery(), List.of("Content-Type: application/json"), "{\"amount\":5}")));
         Scenario odd = bundled("odd-amounts"); String subject = FlowFit.subject(odd);
         FlowFit.Fit more = fit(odd, amounts);
-        assertEquals("fn", more.setup().functions().get(subject).functionId());
-        assertTrue(more.functions().getFirst().params().containsKey("amount"));
-        tests.add(new ScenarioTest("1", "s", REUSE, ScenarioSetup.empty().withBefore("fn")));
-        assertNotEquals("fn", fit(odd, amounts).setup().functions().get(subject).functionId(), "one that puts things back takes no parameter");
+        ProjectFunction made = more.functions().getFirst();
+        assertEquals(made.id(), more.setup().functions().get(subject).functionId());
+        assertNotEquals("fn", made.id(), "a request in Repeater that calls pay() would be stopped if it got a parameter");
+        assertEquals(java.util.Set.of("amount"), made.params().keySet());
+        known.add(made);
+        assertEquals(List.of(), fit(odd, amounts).functions(), "and the next test uses that one");
+    }
+
+    @Test void aFunctionMadeForATestHasANameOfItsOwn() {
+        known.add(new ProjectFunction("x", "Transfer", "F-2", Map.of(), Map.of()));
+        assertEquals("Transfer 2", fit(REUSE, transfer()).functions().getFirst().name());
+    }
+
+    /** Two scenarios prepared together: the second one needs a value, and nothing can call the first one's function yet. */
+    @Test void aFunctionThatIsNotStoredYetMayStillGetAParameter() {
+        FlowStep pay = step("Pay", "POST", "/pay"); var sent = pay.requestTemplate();
+        FlowDefinition amounts = flow(pay.withRequestTemplate(sent.with(sent.method(), sent.scheme(), sent.host(), sent.port(), sent.pathAndQuery(), List.of("Content-Type: application/json"), "{\"amount\":5}")));
+        FlowFit.Prepared made = new FlowFit(planner(amounts), known, tests, true).prepare(List.of(AT_ONCE, bundled("odd-amounts")), amounts);
+        assertEquals(2, made.tests().size());
+        assertEquals(1, made.functions().size());
+        assertEquals(java.util.Set.of("amount"), made.functions().getFirst().params().keySet());
+    }
+
+    @Test void nothingIsMadeWhenTheFlowHasNoPlaceForTheValue() {
+        known.add(new ProjectFunction("fn", "pay", "F-1", Map.of(), Map.of()));
+        assertEquals("fn", new FlowFit(planner(transfer()), known, tests, true).forFlow(bundled("odd-amounts").functions().getFirst(), transfer()).id());
     }
 
     @Test void severalTestsOfOneFlowShareItsFunction() {

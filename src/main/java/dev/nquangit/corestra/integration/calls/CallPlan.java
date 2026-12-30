@@ -53,8 +53,8 @@ public record CallPlan(List<Step> before, List<Step> after) {
                 problems.add(call.shown() + ": the function needs a value for “" + param + "”. Write \"\" for an empty one");
             return function;
         }
-        problems.add(named.isEmpty() ? call.name() + ": there is no function “" + call.function() + "” in this project. The functions are under Scenarios > Functions"
-                : call.name() + ": two functions are named “" + call.function() + "”. Rename one of them under Scenarios > Functions");
+        problems.add(named.isEmpty() ? call.name() + ": there is no function “" + call.function() + "” in this project. Functions, on Corestra's icon rail, lists them"
+                : call.name() + ": two functions are named “" + call.function() + "”. Rename one of them in Functions, on Corestra's icon rail");
         return null;
     }
 

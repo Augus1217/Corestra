@@ -38,7 +38,7 @@ class FunctionDialogPartTest {
         return value;
     }
     private static FunctionDialog.Editor open(ProjectFunction function) throws Exception {
-        FunctionDialog.Editor editor = onEdt(() -> new FunctionDialog.Editor(function, null, List.of(SHOP), new ScenarioFlows(() -> List.of(SHOP), List::of, List::of)));
+        FunctionDialog.Editor editor = onEdt(() -> new FunctionDialog.Editor(function, null, List.of(SHOP), new ScenarioFlows(() -> List.of(SHOP), List::of, List::of), List.of(), null));
         settle(editor);
         return editor;
     }
@@ -86,7 +86,7 @@ class FunctionDialogPartTest {
     @Test void aValueTheScenarioAsksForCanBeTakenAwayAndGivenBack() throws Exception {
         ProjectFunction part = new ProjectFunction("p", "Pay", "f", Map.of("cartId", ProjectFunction.Slot.variable("cartId")), Map.of()).withSteps("coupon", "pay");
         for (ProjectFunction function : Arrays.asList(part, null)) {
-            FunctionDialog.Editor editor = onEdt(() -> new FunctionDialog.Editor(function, new dev.nquangit.corestra.scenario.Scenario.Fn("pay", List.of("cartId"), List.of(), ""), List.of(SHOP), new ScenarioFlows(() -> List.of(SHOP), List::of, List::of)));
+            FunctionDialog.Editor editor = onEdt(() -> new FunctionDialog.Editor(function, new dev.nquangit.corestra.scenario.Scenario.Fn("pay", List.of("cartId"), List.of(), ""), List.of(SHOP), new ScenarioFlows(() -> List.of(SHOP), List::of, List::of), List.of(), null));
             settle(editor);
             if (function == null) choose(editor, 1, 2);
             assertTrue(onEdt(() -> tick(editor).isSelected()));
@@ -104,7 +104,7 @@ class FunctionDialogPartTest {
 
     @Test void aParameterOfAnotherNameIsGivenBackToo() throws Exception {
         ProjectFunction part = new ProjectFunction("p", "Pay", "f", Map.of("basket", ProjectFunction.Slot.variable("cartId")), Map.of()).withSteps("coupon", "pay");
-        FunctionDialog.Editor editor = onEdt(() -> new FunctionDialog.Editor(part, new dev.nquangit.corestra.scenario.Scenario.Fn("pay", List.of("basket"), List.of(), ""), List.of(SHOP), new ScenarioFlows(() -> List.of(SHOP), List::of, List::of)));
+        FunctionDialog.Editor editor = onEdt(() -> new FunctionDialog.Editor(part, new dev.nquangit.corestra.scenario.Scenario.Fn("pay", List.of("basket"), List.of(), ""), List.of(SHOP), new ScenarioFlows(() -> List.of(SHOP), List::of, List::of), List.of(), null));
         settle(editor);
         onEdt(() -> { tick(editor).doClick(); return null; });
         assertEquals("Connect parameter \u201cbasket\u201d.", onEdt(editor::problem));

@@ -44,8 +44,8 @@ Manual Testing. Flow được xếp dưới tên group (cả group đang thu g�
 Dải icon rộng 36 px, màu nền panel của Burp đậm hơn một chút, ở mép phải ngoài cùng của Corestra, có ở mọi tab. Từ trên xuống, giữa các nhóm có vạch ngăn (hoặc tiêu đề khi đang hiện tên):
 
 - Nút **kính lúp** mở command palette.
-- **Live traffic**: **Sessions** (`Ctrl+Alt+U`, xem [Session Scope](SESSION_SCOPE.md)), **Shadow** (xem [Shadow Replay](SHADOW_REPLAY.md)), **Global Retry** (`Ctrl+Alt+G`), **Watch** (`Ctrl+Alt+W`). **Diagnostics**: **Log** (`Ctrl+Alt+N`). **Help**: **Getting started**. Các mục này luôn có và giữ nguyên vị trí ở mọi tab. Phím đổi được trong Project > Hotkeys.
-- Nhóm mang tên **tab đang mở**: Flowise có **Target**, **If/Then**, **Trigger** của step đang chọn; Manual Testing có **Compare**, **If/Then**; Scenarios có **Functions** (xem [Scenarios](SCENARIOS.md)). Drawer cất tạm nằm tiếp theo, dưới nhóm **Waiting**.
+- **Live traffic**: **Sessions** (`Ctrl+Alt+U`, xem [Session Scope](SESSION_SCOPE.md)), **Shadow** (xem [Shadow Replay](SHADOW_REPLAY.md)), **Global Retry** (`Ctrl+Alt+G`), **Watch** (`Ctrl+Alt+W`). **Building blocks**: **Functions** (xem [Scenarios](SCENARIOS.md)). **Diagnostics**: **Log** (`Ctrl+Alt+N`). **Help**: **Getting started**. Các mục này luôn có và giữ nguyên vị trí ở mọi tab. Phím đổi được trong Project > Hotkeys.
+- Nhóm mang tên **tab đang mở**: Flowise có **Target**, **If/Then**, **Trigger** của step đang chọn; Manual Testing có **Compare**, **If/Then**. Drawer cất tạm nằm tiếp theo, dưới nhóm **Waiting**.
 - **View names** (nút cuối cùng của rail) chọn khi nào hiện tên cạnh icon, dùng chung cho mọi project:
   - **Show names on hover** (mặc định): dừng chuột trên rail thì tên mở sang trái, đè lên nội dung, nội dung không bị xê dịch; đưa chuột ra khỏi cả vùng đang mở thì đóng lại. Bấm thẳng vào icon thì view mở ra và tên không bung cho tới khi chuột rời rail.
   - **Always show names**: rail luôn mở, nội dung hẹp lại.

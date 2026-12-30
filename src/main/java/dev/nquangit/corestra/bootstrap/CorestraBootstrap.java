@@ -558,6 +558,11 @@ public final class CorestraBootstrap {
         java.util.function.Consumer<FlowDefinition> testFlow = flow -> scenariosPanel.testFlow(flow, () -> rootPanel.showTab("Scenarios"));
         flowisePanel.setTestAction(testFlow, scenariosPanel::testsOfFlow);
         manualPanel.setTestAction(testFlow, scenariosPanel::testsOfFlow);
+        sessionManager.addProfileChangeListener(event -> scenariosPanel.peopleChanged());
+        flowisePanel.setFunctionAction(flow -> scenariosPanel.makeFunction(flow, flowisePanel));
+        manualPanel.setFunctionAction(flow -> scenariosPanel.makeFunction(flow, manualPanel));
+        controller.addFlowChangeListener(scenariosPanel::flowsChanged);
+        manualController.addFlowChangeListener(scenariosPanel::flowsChanged);
         scenariosPanel.setOpenFlowise(() -> rootPanel.showTab("Flowise"));
         scenariosPanel.setOpenManual((flows, people, notes) -> {
             manualPanel.assertIdle();
@@ -627,6 +632,9 @@ public final class CorestraBootstrap {
                 accessUiController.templates().stream().map(template -> new dev.nquangit.corestra.ui.palette.CommandRegistry.Command(
                         dev.nquangit.corestra.ui.palette.CommandRegistry.RUN, template.name(), "Access template",
                         () -> actorTests.testTemplate(template.id(), rootPanel))).toList())));
+        commandPalette.register(() -> scenarioProject.functions().stream().map(function -> new dev.nquangit.corestra.ui.palette.CommandRegistry.Command(
+                dev.nquangit.corestra.ui.palette.CommandRegistry.GO_TO, "Functions › " + dev.nquangit.corestra.ui.scenario.ScenariosPanel.signature(function), "Function",
+                () -> scenariosPanel.showFunction(function.id()))).toList());
         rootPanel.installCommandPalette(commandPalette);
         dev.nquangit.corestra.ui.onboarding.Onboarding.install(rootPanel, commandPalette, controller, accessUiController,
                 sessionManager, api);

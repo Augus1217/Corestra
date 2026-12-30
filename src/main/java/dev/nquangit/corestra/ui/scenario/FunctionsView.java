@@ -2,6 +2,7 @@ package dev.nquangit.corestra.ui.scenario;
 
 import burp.api.montoya.MontoyaApi;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
+import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.scenario.ScenarioProject;
@@ -34,7 +35,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -42,8 +42,8 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
-/** The project's functions (flows used by scenarios): add, edit, delete, and try one on its own. */
-final class FunctionsView extends JPanel {
+/** The project's functions (flows with a name, called by scenario tests and by requests in Repeater): add, edit, delete, and try one on its own. */
+public final class FunctionsView extends JPanel {
     private final ScenarioProject project;
     private final ScenarioRunner runner;
     private final ScenarioFlows flows;
@@ -88,8 +88,12 @@ final class FunctionsView extends JPanel {
                 .remove("Delete…", this::delete).install();
         JPanel top = new JPanel(new BorderLayout());
         top.add(actions.headerBar("Functions of this project"), BorderLayout.NORTH);
-        top.add(EmptyHint.wrap(table, "A function is one of your flows with a name, such as transfer(amount) or checkBalance(). Scenarios call it.",
+        top.add(EmptyHint.wrap(table, "A function is one of your flows with a name, such as transfer(amount) or checkBalance(). Scenario tests and requests in Repeater call it.",
                 EmptyHint.action("+ New function", this::create)), BorderLayout.CENTER);
+        WrappedText callers = new WrappedText("Requests in Repeater call a function by its name. They are not listed here.", 320);
+        callers.setForeground(UiPalette.muted());
+        callers.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
+        top.add(callers, BorderLayout.SOUTH);
 
         JPanel form = new JPanel(new BorderLayout(0, 4));
         form.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
@@ -109,8 +113,15 @@ final class FunctionsView extends JPanel {
         add(split, BorderLayout.CENTER);
         // Flows, people and tests change elsewhere.
         addHierarchyListener(event -> { if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) refresh(); });
+        flowsChanged.setRepeats(false);
         refresh();
     }
+
+    private final javax.swing.Timer flowsChanged = new javax.swing.Timer(250, event -> refreshShown());
+    /** Flows changed, which may give a row another flow name; it can be open over any tab. Comes with every selection of a step too. */
+    public void flowsChanged() { if (isShowing()) flowsChanged.start(); }
+    /** Reads again when it is on screen and shows something else than the project holds now. */
+    void refreshShown() { if (isShowing() && !model.current()) refresh(); }
 
     /** Reads functions and people again; an unchanged function keeps its values and its last answer on screen. */
     void refresh() {
@@ -134,11 +145,25 @@ final class FunctionsView extends JPanel {
         return row < 0 || row >= model.rows.size() ? null : model.rows.get(row);
     }
 
-    private void create() { FunctionDialog.show(this, null, null, flows).ifPresent(this::save); }
+    private void create() { FunctionDialog.show(this, null, null, flows, project.functions()).ifPresent(this::save); }
+
+    /** Asks for the function a flow becomes; {@code shown} runs before it is stored. Sends nothing. */
+    void create(java.awt.Component anchor, String flowId, Runnable shown) {
+        FunctionDialog.show(anchor, null, null, flows, project.functions(), "", flowId).ifPresent(function -> { shown.run(); save(function); });
+    }
+
+    /** Selects a function, for example one picked in the command palette. */
+    void select(String id) {
+        refresh();
+        for (int i = 0; i < model.rows.size(); i++) if (model.rows.get(i).id().equals(id)) {
+            table.setRowSelectionInterval(i, i);
+            table.scrollRectToVisible(table.getCellRect(i, 0, true));
+        }
+    }
 
     private void edit() {
         ProjectFunction function = selected();
-        if (function != null) FunctionDialog.show(this, latest(function), null, flows).ifPresent(this::save);
+        if (function != null) FunctionDialog.show(this, latest(function), null, flows, project.functions()).ifPresent(this::save);
     }
 
     /** Stores off the EDT; {@code after} gets null, or why it failed. */
@@ -157,11 +182,10 @@ final class FunctionsView extends JPanel {
         store(function, failure -> {
             if (failure != null) {
                 failed("Could not store the function “" + function.name() + "”", failure);
-                FunctionDialog.show(this, function, null, flows, "Not stored: " + ScenariosPanel.message(failure)).ifPresent(this::save);
+                FunctionDialog.show(this, function, null, flows, project.functions(), "Not stored: " + ScenariosPanel.message(failure), null).ifPresent(this::save);
                 return;
             }
-            refresh();
-            for (int i = 0; i < model.rows.size(); i++) if (model.rows.get(i).id().equals(function.id())) table.setRowSelectionInterval(i, i);
+            select(function.id());
         });
     }
 
@@ -175,8 +199,8 @@ final class FunctionsView extends JPanel {
         ProjectFunction function = selected();
         if (function == null) return;
         List<String> users = usedBy.apply(function.id());
-        String consequence = users.isEmpty() ? "No test uses it." : "Used by " + String.join(", ", users) + ". They cannot run until you choose something else there.";
-        if (!MessageDialogs.confirm(this, "Delete “" + function.name() + "”? " + consequence + " Its flow is kept.",
+        String consequence = users.isEmpty() ? "No scenario test uses it." : "Used by " + String.join(", ", users) + ". They cannot run until you choose something else there.";
+        if (!MessageDialogs.confirm(this, "Delete “" + function.name() + "”? " + consequence + "\n\n" + FunctionDialog.callsWithout(function, project.functions(), "are stopped from then on") + " Corestra cannot list them.\n\nIts flow is kept.",
                 "Delete function", "Delete function", "Keep")) return;
         change.accept(() -> project.deleteFunction(function.id()), failure -> {
             if (failure != null) failed("Could not delete the function “" + function.name() + "”", failure);
@@ -256,17 +280,28 @@ final class FunctionsView extends JPanel {
 
     private final class Model extends AbstractTableModel {
         private List<ProjectFunction> rows = List.of();
-        private Map<String, String> flowNames = Map.of(); // by function
-        private List<String> users = List.of();
+        /** Flow and tests of each row, as text. */
+        private List<List<String>> about = List.of();
 
         void set(List<ProjectFunction> functions) {
-            Map<String, String> names = new HashMap<>();
-            for (var flow : flows.all()) for (ProjectFunction function : functions) if (flow.id().equals(function.flowId())) names.put(function.id(), flows.label(flow) + function.part(flow));
-            flowNames = names;
-            users = functions.stream().map(function -> String.join(", ", usedBy.apply(function.id()))).toList();
+            about = about(functions);
             rows = List.copyOf(functions);
             fireTableDataChanged();
         }
+        /** Whether the project still holds what is shown. */
+        boolean current() { List<ProjectFunction> now = project.functions(); return rows.equals(now) && about.equals(about(now)) && shownPeople().equals(ScenariosPanel.choices(people, "As captured")); }
+        private List<ScenariosPanel.Person> shownPeople() { return java.util.stream.IntStream.range(0, as.getItemCount()).mapToObj(as::getItemAt).toList(); }
+
+        private List<List<String>> about(List<ProjectFunction> functions) {
+            Map<String, FlowDefinition> byId = new HashMap<>();
+            for (FlowDefinition flow : flows.all()) byId.putIfAbsent(flow.id(), flow);
+            return functions.stream().map(function -> {
+                FlowDefinition flow = byId.get(function.flowId());
+                List<String> tests = usedBy.apply(function.id());
+                return List.of(flow == null ? "(flow missing)" : flows.label(flow) + function.part(flow), tests.isEmpty() ? "No test" : String.join(", ", tests));
+            }).toList();
+        }
+        private boolean twice(ProjectFunction function) { return rows.stream().filter(each -> each.name().equals(function.name())).count() > 1; }
 
         @Override public int getRowCount() { return rows.size(); }
         @Override public int getColumnCount() { return 3; }
@@ -274,9 +309,8 @@ final class FunctionsView extends JPanel {
         @Override public Object getValueAt(int row, int column) {
             ProjectFunction function = rows.get(row);
             return switch (column) {
-                case 0 -> ScenariosPanel.signature(function);
-                case 1 -> Optional.ofNullable(flowNames.get(function.id())).orElse("(flow missing)");
-                default -> users.get(row);
+                case 0 -> ScenariosPanel.signature(function) + (twice(function) ? " · name used twice, rename one" : "");
+                default -> about.get(row).get(column - 1);
             };
         }
     }
