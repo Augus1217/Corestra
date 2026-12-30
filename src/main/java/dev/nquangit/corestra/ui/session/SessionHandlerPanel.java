@@ -14,6 +14,7 @@ import dev.nquangit.corestra.util.UniqueLabels;
 import dev.nquangit.corestra.ui.component.FormDialogs;
 import dev.nquangit.corestra.ui.component.BulkDelete;
 import dev.nquangit.corestra.ui.component.RowActions;
+import dev.nquangit.corestra.ui.component.WrapLayout;
 import dev.nquangit.corestra.ui.component.WrappedText;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.LiveTrafficPanel;
@@ -230,7 +231,9 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
     private boolean bindUpdating;
     private JPanel injectionTab;
     private JPanel extractionTab;
-    private final StatusPill statePill = new StatusPill("no session", UiPalette.Tone.MUTED);
+    private final StatusPill statePill = new StatusPill("no session", UiPalette.Tone.MUTED) {
+        @Override public Dimension getMinimumSize() { return getPreferredSize(); } // a long name is cut, never the state
+    };
     private String statusText = " ";
     /** What the pill says while an action runs, by profile id: the list menu can start one next to another. */
     private final Map<String, String> running = new HashMap<>();
@@ -535,27 +538,50 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
             if (statePill.isShowing()) { refreshPills(); pillClock.start(); } else pillClock.stop();
         });
 
-        JPanel actions = new JPanel();
-        actions.setLayout(new BoxLayout(actions, BoxLayout.X_AXIS));
         pageName.setFont(pageName.getFont().deriveFont(java.awt.Font.BOLD, pageName.getFont().getSize2D() + 2f));
-        pageName.setMinimumSize(new Dimension(0, 0)); // the buttons stay on screen, the texts are cut
-        savedVersionNote.setMinimumSize(new Dimension(0, 0));
+        pageName.setMinimumSize(new Dimension(0, 0)); // only a name longer than the whole line is cut
         savedVersionNote.setToolTipText("Login actions run the saved profile, not the unsaved changes in the form");
         savedVersionNote.setVisible(false);
-        actions.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 0));
-        actions.add(pageName);
-        actions.add(Box.createHorizontalStrut(12));
-        actions.add(enabledCheck); // acts at once, so it does not stand in the form above Save
-        actions.add(Box.createHorizontalStrut(12));
-        actions.add(statePill);
-        actions.add(Box.createHorizontalStrut(12));
-        actions.add(Box.createHorizontalGlue());
-        actions.add(savedVersionNote);
-        actions.add(Box.createHorizontalStrut(6));
-        actions.add(runAuthButton);
-        actions.add(Box.createHorizontalStrut(2));
-        actions.add(actionsButton);
-        actions.add(Box.createHorizontalStrut(8));
+        JPanel runAuth = new JPanel();
+        runAuth.setLayout(new BoxLayout(runAuth, BoxLayout.X_AXIS));
+        runAuth.add(runAuthButton);
+        runAuth.add(Box.createHorizontalStrut(2));
+        runAuth.add(actionsButton);
+        JPanel actions = new JPanel(new WrapLayout(java.awt.FlowLayout.LEFT, 4, 2));
+        JPanel facts = new JPanel();
+        facts.setLayout(new BoxLayout(facts, BoxLayout.X_AXIS));
+        facts.add(pageName);
+        facts.add(Box.createHorizontalStrut(12));
+        facts.add(enabledCheck); // acts at once, so it does not stand in the form above Save
+        facts.add(Box.createHorizontalStrut(12));
+        facts.add(statePill);
+        JPanel title = new JPanel(new BorderLayout()) {
+            /** Pushes the buttons to the right edge, or below when they do not fit beside it. */
+            @Override public Dimension getPreferredSize() {
+                Dimension own = super.getPreferredSize();
+                java.awt.Insets insets = actions.getInsets();
+                int line = actions.getWidth() - insets.left - insets.right - 2 * 4;
+                if (line <= 0) return own;
+                int beside = line;
+                for (java.awt.Component part : actions.getComponents()) {
+                    if (part != this && part.isVisible()) beside -= part.getPreferredSize().width + 4;
+                }
+                return new Dimension(facts.getPreferredSize().width <= beside ? beside : line, own.height);
+            }
+
+            /** The note takes only room that is left, whole or not at all: the save bar says it too, and an edit moves no button. */
+            @Override public void doLayout() {
+                int own = Math.min(facts.getPreferredSize().width, getWidth());
+                int note = savedVersionNote.getPreferredSize().width;
+                facts.setBounds(0, 0, own, getHeight());
+                savedVersionNote.setBounds(getWidth() - note, 0, own + 12 + note <= getWidth() ? note : 0, getHeight());
+            }
+        };
+        title.add(facts, BorderLayout.CENTER);
+        title.add(savedVersionNote, BorderLayout.EAST);
+        actions.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 0)); // and the layout's gap of 4
+        actions.add(title);
+        actions.add(runAuth);
         if (settingsRepository != null) {
             JButton choose = StyledButton.neutral("Send with session…");
             choose.setToolTipText("Project-wide: ask which existing session to use for matching live requests.");
@@ -564,11 +590,10 @@ public final class SessionHandlerPanel extends JPanel implements UnsavedChanges 
             JButton pwnFox = StyledButton.neutral("PwnFox colours…");
             pwnFox.setToolTipText("Project-wide: send requests from a PwnFox container as the Auth Profile mapped to its colour.");
             pwnFox.addActionListener(event -> PwnFoxColoursDialog.open(this, settingsRepository, sessionManager));
-            actions.add(Box.createHorizontalStrut(4));
             actions.add(pwnFox);
         }
 
-        JPanel north = new JPanel(new BorderLayout(0, 4));
+        JPanel north = new JPanel(new BorderLayout(0, 2)); // and 2 of the line above
         north.add(actions, BorderLayout.NORTH);
         north.add(buildBindStrip(), BorderLayout.SOUTH);
         JPanel editor = new JPanel(new BorderLayout(0, 4));
