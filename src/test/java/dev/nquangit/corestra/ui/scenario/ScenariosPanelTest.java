@@ -303,6 +303,47 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
     }
 
+    /** A list that a function gives is read by the run, shown above the results and kept; the page asks for the person only that list needs. */
+    @Test
+    void aListFromAFunctionIsReadShownAndKept() throws Exception {
+        new ScenarioFolder(folder).save(null, calling("one", "One").withInputs(List.of(new Scenario.Input("ids", "1", ""))).withRules(List.of())
+                .withRun(List.of(Scenario.Block.vary("n", "{{ids}}", List.of(Scenario.Block.call("act", null, Map.of()))))), false);
+        var step = new dev.nquangit.corestra.flow.FlowStep("s1", "Act", true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("GET", "https", "example.test", 443, "/", List.of(), ""),
+                List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("f", "Act", "", true, List.of(step), null, null, null);
+        MemoryProject project = new MemoryProject();
+        project.put("one", readyToRun().withPeople("ann", "bob").withInputs(Map.of("ids", "each(Orders.ids as other)")));
+        ProjectFunction act = new ProjectFunction("fn", "Act", "f", Map.of(), Map.of());
+        ProjectFunction orders = new ProjectFunction("orders", "Orders", "f", Map.of(), Map.of("ids", ProjectFunction.Slot.variable("ids")));
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.of(id.equals("orders") ? orders : act), id -> Optional.of(flow), id -> false, () -> List.of(act, orders));
+        List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AtomicReference<String> gives = new AtomicReference<>("[7, 8]");
+        FlowCaller caller = (sent, profile, variables) -> {
+            asked.add(profile);
+            return new FlowCaller.Called(List.of(new dev.nquangit.corestra.flow.execution.StepExecutionRecord("s1", "GET / HTTP/1.1\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n", 200, true, "", 1, 1, Map.of(),
+                    dev.nquangit.corestra.flow.execution.ExecutionFailureType.NONE)), Map.of("ids", gives.get()), "");
+        };
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> ref.set(new ScenariosPanel(project, planner, new ScenarioRunner(planner, caller),
+                new ScenarioFlows(() -> List.of(flow), List::of, List::of), () -> List.of(new ScenariosPanel.Person("ann", "Ann"), new ScenariosPanel.Person("bob", "Bob")), () -> folder, ignored -> { }, null)));
+        ScenariosPanel panel = ref.get();
+        until(() -> panel.libraryLoaded() && panel.testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> assertNotNull(find(panel.testsPage, javax.swing.JLabel.class, label -> "and the other person".equals(label.getText()))));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(panel.testsPage.rows()));
+        until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
+        assertEquals(List.of("bob", "ann", "ann"), asked);
+        assertEquals(Map.of("each(Orders.ids as other)", List.of("7", "8")), project.runs.get("one").lists());
+        assertEquals(List.of("n = 7", "n = 8"), project.runs.get("one").rows().stream().map(dev.nquangit.corestra.scenario.ScenarioResult::label).toList());
+        until(() -> find(panel.testsPage, javax.swing.text.JTextComponent.class, text -> text.getText().startsWith("Orders.ids as other: 2 values")) != null);
+
+        gives.set("[8, 9]");
+        long first = project.runs.get("one").at();
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(panel.testsPage.rows()));
+        until(() -> project.runs.get("one").at() != first && !panel.testsPage.running());
+        assertEquals(List.of("7", "8"), project.runs.get("one").listsBefore().lists().get("each(Orders.ids as other)"));
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
     /** What an earlier run found is never lost to a run that was stopped, or to Corestra being closed during one. */
     @Test
     void anUnfinishedRunKeepsTheEarlierRowsAndIsStoredWhenThePanelCloses() throws Exception {
@@ -403,6 +444,81 @@ class ScenariosPanelTest {
         until(() -> panel.testsPage.rows().isEmpty() && project.tests().isEmpty());
         assertEquals(List.of(), project.functions());
         SwingUtilities.invokeAndWait(panel::close);
+    }
+
+    private static dev.nquangit.corestra.scenario.ScenarioResult observed(int number, String value) {
+        return new dev.nquangit.corestra.scenario.ScenarioResult(number, "n = " + value, "", dev.nquangit.corestra.scenario.ScenarioResult.Verdict.OBSERVED, List.of("Accepted (200)"), List.of(), List.of(), 0, List.of(), "", Map.of("n", value));
+    }
+
+    @Test
+    void chosenValuesBecomeATestBesideTheOldOneAndUndoTakesItBack() throws Exception {
+        Scenario written = calling("one", "One").withRun(List.of(Scenario.Block.vary("n", "1, 2, 3", List.of(Scenario.Block.call("act", Scenario.Who.OTHER, Map.of())))));
+        Scenario fed = written.withIdentity("two", "Two").withInputs(List.of(new Scenario.Input("list", "1, 2, 3", ""))).withRun(List.of(written.run().getFirst().withValues("{{list}}")));
+        ScenarioFolder files = new ScenarioFolder(folder);
+        files.save(null, written, false); files.save(null, fed, false);
+        MemoryProject project = new MemoryProject();
+        project.put("one", readyToRun()); project.put("two", readyToRun());
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> { throw new AssertionError("nothing may be sent"); });
+        List<Scenario> library = panel.scenarios();
+        until(() -> panel.testsPage.rows().size() == 2);
+
+        for (String old : List.of("one", "two")) {
+            SwingUtilities.invokeAndWait(() -> { panel.testsPage.open(old); panel.testsPage.newTest(List.of(observed(1, "2"), observed(3, "a, b"))); });
+            until(() -> project.tests.size() == 3 && !panel.testsPage.testForTest().id().equals(old));
+            ScenarioTest made = panel.testsPage.testForTest();
+            assertFalse(panel.testsPage.running()); assertEquals(project.tests.get(made.id()), made);
+            assertEquals(project.setup(old).functions(), made.setup().functions());
+            if (old.equals("two")) { assertEquals("two", made.scenarioId()); assertEquals(Map.of("list", "2, \"a, b\""), made.setup().inputs()); }
+            else {
+                assertFalse(made.scenarioId().equals("one")); assertEquals("One · 2 values", made.scenario().name());
+                assertEquals("2, \"a, b\"", made.scenario().run().getFirst().values());
+            }
+            SwingUtilities.invokeAndWait(() -> undo(panel));
+            until(() -> project.tests.size() == 2 && panel.testsPage.rows().size() == 2);
+            assertEquals(old, panel.testsPage.testForTest().id());
+        }
+        assertEquals(library, panel.scenarios(), "a test never writes the Library");
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
+    @Test
+    void aListThatWasReadCanBeKeptInTheTest() throws Exception {
+        String live = "each(act.ids)";
+        Scenario written = calling("one", "One").withRun(List.of(Scenario.Block.vary("n", live, List.of(Scenario.Block.call("act", Scenario.Who.OTHER, Map.of())))));
+        Scenario fed = written.withIdentity("two", "Two").withInputs(List.of(new Scenario.Input("list", "1", ""))).withRun(List.of(written.run().getFirst().withValues("{{list}}")));
+        ScenarioFolder files = new ScenarioFolder(folder);
+        files.save(null, written, false); files.save(null, fed, false);
+        MemoryProject project = new MemoryProject();
+        project.put("one", readyToRun()); project.put("two", readyToRun().withInputs(Map.of("list", live)));
+        for (String each : List.of("one", "two")) project.runs.put(each, new ScenarioRun(5, new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 2, 3, ""), List.of(observed(1, "7"), observed(2, "8")), Map.of(), "", Map.of(live, List.of("7", "8"))));
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> { throw new AssertionError("nothing may be sent"); });
+        List<Scenario> library = panel.scenarios();
+        until(() -> panel.testsPage.rows().size() == 2 && panel.testsPage.rows().stream().allMatch(row -> row.pill() != null && "Observed".equals(row.pill().text())));
+        java.util.function.Supplier<javax.swing.AbstractButton> keep = () -> find(panel.testsPage.results.lists, javax.swing.AbstractButton.class, each -> "Keep these values".equals(each.getText()));
+
+        for (String id : List.of("one", "two")) {
+            ScenarioTest before = project.tests.get(id);
+            SwingUtilities.invokeAndWait(() -> { panel.testsPage.open(id); assertTrue(panel.testsPage.results.lists.isVisible()); keep.get().doClick(); });
+            until(() -> keep.get() == null);
+            ScenarioTest now = project.tests.get(id);
+            if (id.equals("one")) { assertFalse(now.scenarioId().equals("one")); assertEquals("7, 8", now.scenario().run().getFirst().values()); }
+            else { assertEquals("two", now.scenarioId()); assertEquals("7, 8", now.setup().inputs().get("list")); }
+            SwingUtilities.invokeAndWait(() -> undo(panel));
+            until(() -> keep.get() != null);
+            assertEquals(before.scenarioId(), project.tests.get(id).scenarioId()); assertEquals(before.setup(), project.tests.get(id).setup());
+        }
+        assertEquals(library, panel.scenarios());
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
+    @Test
+    void aRunThatOnlyObservesSaysHowTheServerAnswered() {
+        java.util.function.BiFunction<Integer, String, dev.nquangit.corestra.scenario.ScenarioResult> row = (status, answer) -> new dev.nquangit.corestra.scenario.ScenarioResult(status, "n", "", dev.nquangit.corestra.scenario.ScenarioResult.Verdict.OBSERVED, List.of("x"), List.of(),
+                List.of(new dev.nquangit.corestra.scenario.ScenarioResult.Sent("1 Pay", "me", status, "", "", "", false, "", answer, 1, 1, "", "")), 0);
+        var rows = List.of(row.apply(403, "refused: 403"), row.apply(200, "accepted: 200"), row.apply(200, "accepted: 200"), row.apply(500, "unclear: 500"));
+        assertEquals("2 accepted, 1 refused, 1 unclear", TestsPage.counts(rows));
+        var outcome = TestsPage.outcome(new ScenarioRun(1, new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 4, 4, ""), rows, Map.of()));
+        assertEquals("Observed", outcome.text()); assertEquals(dev.nquangit.corestra.ui.component.UiPalette.Tone.MUTED, outcome.tone());
     }
 
     /** The results stay readable by the scenario they were judged by; the next run takes the newest one. */
@@ -622,6 +738,36 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
     }
 
+    /** "Run with many values…": what it made is stored although another test runs, and a check changed later is about other results. */
+    @Test
+    void aTestMadeFromARequestIsStoredDuringARunAndKnowsWhatItWasJudgedBy() throws Exception {
+        MemoryProject project = new MemoryProject();
+        new ScenarioFolder(folder).save(null, calling("one", "One"), false);
+        project.put("one", readyToRun());
+        project.save(List.of(new ProjectFunction("fn", "Act", "f", Map.of(), Map.of())), List.of());
+        java.util.concurrent.CountDownLatch hang = new java.util.concurrent.CountDownLatch(1);
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> {
+            try { hang.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            return new FlowCaller.Called(List.of(), Map.of(), "no answer");
+        });
+        until(() -> panel.testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> { panel.testsPage.manyValues(made -> () -> { throw new AssertionError("the flow stays"); }); panel.testsPage.startBatch(panel.testsPage.rows()); });
+        assertTrue(panel.testsPage.running());
+        Scenario own = calling("own", "Own");
+        ScenarioTest test = new ScenarioTest("made", "own", own, readyToRun());
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.made(new ManyValuesDialog.Made(pay(), null, new ProjectFunction("fn", "Act", "f", Map.of(), Map.of()), test, true), panel.testsPage));
+        until(() -> project.tests.containsKey("made") && panel.testsPage.rows().size() == 2);
+        hang.countDown();
+        until(() -> !panel.testsPage.running());
+
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(TestList.find(panel.testsPage.rows(), "made"))));
+        until(() -> project.runs.containsKey("made") && !panel.testsPage.running());
+        until(() -> !TestList.find(panel.testsPage.rows(), "made").detail().contains("changed since"));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.made(new ManyValuesDialog.Made(null, null, null, project.tests.get("made").withScenario(own.withRules(List.of())), false), panel.testsPage));
+        until(() -> TestList.find(panel.testsPage.rows(), "made").detail().endsWith("settings changed since"));
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
     /** The results of one flow are not those of the flow chosen since. */
     @Test
     void resultsOfOtherSettingsAreSaid() throws Exception {
@@ -657,7 +803,7 @@ class ScenariosPanelTest {
         MemoryProject project = new MemoryProject();
         ScenariosPanel panel = threeTests(project);
         assertEquals(List.of(), panel.testsOfFlow("other"));
-        assertTrue(panel.testsOfFlow("f").getFirst().endsWith(", with every request in Repeater that calls it"), panel.testsOfFlow("f").toString());
+        assertTrue(panel.testsOfFlow("f").getFirst().endsWith(", with every request in Repeater or Intruder that calls it"), panel.testsOfFlow("f").toString());
         assertTrue(panel.testsOfFlow("f").getLast().startsWith("3 scenario tests: The "), panel.testsOfFlow("f").toString());
         project.functions.clear();
         SwingUtilities.invokeAndWait(panel::projectChanged);

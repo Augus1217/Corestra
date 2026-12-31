@@ -348,7 +348,7 @@ class ScenarioRunnerTest {
         ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id)));
         List<ScenarioResult> results = new ArrayList<>();
 
-        assertEquals(new ScenarioPlanner.Estimate(List.of(), 3, 11, java.util.Map.of("First", 6L, "Second", 2L), java.util.Set.of(), List.of("When refusals are left at the end, one case that was accepted is run once more to see whether they count: up to 4 more requests. It may be one that was accepted against a rule, so that is really sent once more")), planner.estimate(scenario, setup));
+        assertEquals(new ScenarioPlanner.Estimate(List.of(), 3, 11, java.util.Map.of("First", 6L, "Second", 2L), java.util.Set.of(), List.of("When something was refused or failed, one accepted case is run once more at the end to see whether that counts: up to 4 more requests. It may be one that was accepted against a rule")), planner.estimate(scenario, setup));
         assertEquals(ScenarioRunner.End.DONE, runner(planner, caller).run(scenario, setup, results::add, ignored -> { }).end());
         assertEquals(List.of("first", "first → first", "first → second"), results.stream().map(ScenarioResult::label).toList());
         assertEquals(List.of("first", "first", "first", "first", "second"), calls);

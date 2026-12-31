@@ -48,7 +48,7 @@ public final class RoutingHttpClient implements HttpClient {
     /** Sends using the request override when present, otherwise current Project settings. */
     @Override
     public HttpResponse send(HttpRequest request, HttpSendMode sendModeOverride) {
-        // Corestra's actor marker only selects a session, a function call only means something in Repeater: neither reaches the target.
+        // Corestra's actor marker only selects a session, a function call only means something in Repeater and Intruder: neither reaches the target.
         request = CallHeaders.strip(CorestraSessionHttpHandler.stripActorHeader(request));
         HttpSendMode mode = sendModeOverride != null ? sendModeOverride
                 : Objects.requireNonNullElse(settingsSupplier.get(), ProjectSettings.defaults()).sendMode();

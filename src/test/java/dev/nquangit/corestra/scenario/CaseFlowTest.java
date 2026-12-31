@@ -47,7 +47,7 @@ class CaseFlowTest {
 
     @Test void theStepsOfACaseWithItsValuesAndWhatOneCallHandsToTheNext() {
         Scenario scenario = scenario(Scenario.Block.vary("n", "100, 200", List.of(new Scenario.Block(null, "buy", null, null, null, Scenario.Who.ME, Map.of("amount", "{{n}}"),
-                List.of(Scenario.Change.SKIP, Scenario.Change.REPEAT, Scenario.Change.SWAP), null, false, null, null, false, false, null, null, null, false), call("refund", Scenario.Who.OTHER, "id", "{{buy.order}}"))));
+                List.of(Scenario.Change.SKIP, Scenario.Change.REPEAT, Scenario.Change.SWAP), null, false, null, null, false, false, null, null, null, false, false), call("refund", Scenario.Who.OTHER, "id", "{{buy.order}}"))));
         CaseFlow made = made(scenario, setup, "n = 200, Swap 2 Apply and 3 Pay");
         assertEquals(List.of("alice", "bob"), made.people());
         assertTrue(made.left().stream().anyMatch(line -> line.startsWith("Two people take part")), made.left().toString());
@@ -67,6 +67,18 @@ class CaseFlowTest {
         assertEquals(List.of("Page · Alice", "Apply · Alice", "Pay · Alice", "Refund · Bob"), names(manual(made(scenario, setup, "At the end: n = 100, Normal run"))));
     }
     private List<String> scenarioCases(Scenario scenario) { return new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), flows::resolve, flows::manual), (flow, person, variables) -> null).cases(scenario, setup, 100); }
+
+    @Test void aValueInThePathStaysInItsPlace() {
+        FlowDefinition open = flow("open", step("Open", "GET", "/orders/7/view?x=1", ""));
+        ProjectFunction function = new ProjectFunction("open", "Open", "open", Map.of("id", new Slot("Open", "REQUEST_PATH_PART", "/orders/*/view")), Map.of());
+        ScenarioFlows own = new ScenarioFlows(() -> List.of(open), List::of, List::of);
+        CaseFlow made = new ScenarioRunner(new ScenarioPlanner(id -> Optional.of(function), own::resolve, own::manual), (flow, person, variables) -> { throw new AssertionError("sends nothing"); })
+                .caseFlow(Scenario.create("s", "Shop").withFunctions(List.of(new Scenario.Fn("open", List.of("id"), List.of(), ""))).withRun(List.of(Scenario.Block.call("open", null, Map.of("id", "a b/c")))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.ME))),
+                        ScenarioSetup.empty().withFunctions(Map.of("open", new ScenarioSetup.Passed("open", Map.of()))), "Whole scenario");
+        FlowDefinition manual = made.toManual(own).flows().getFirst();
+        assertEquals("a b/c", manual.rules().defaultVariables().get("id"));
+        assertEquals("/orders/a%20b%2Fc/view?x=1", ManualRequestTemplate.render(manual.steps().getFirst().requestTemplate(), manual.rules().defaultVariables()).pathAndQuery());
+    }
 
     @Test void twoCallsKeepTheirOwnValuesAndAManualFlowItsPlaceholders() {
         FlowDefinition flow = manual(made(scenario(call("typed", null, "amount", "5").withAllow("0"), call("typed", null, "amount", "7"), call("buy", null, "amount", "9"), call("buy", null, "amount", "9")), setup, "Whole scenario"));

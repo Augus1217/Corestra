@@ -50,7 +50,10 @@ public final class FlowFit {
     public static String subject(Scenario scenario) {
         Scenario.Block mutate = ScenarioPlanner.mutation(scenario);
         if (mutate != null) return mutate.mutate();
-        return ScenarioPlanner.flatten(scenario.run()).stream().map(Scenario.Block::function).filter(java.util.Objects::nonNull).findFirst()
+        List<Scenario.Block> calls = ScenarioPlanner.flatten(scenario.run()).stream().filter(block -> block.function() != null).toList();
+        java.util.Set<String> tried = ScenarioPlanner.flatten(scenario.run()).stream().flatMap(block -> block.varied().stream()).collect(java.util.stream.Collectors.toSet());
+        return java.util.stream.Stream.concat(calls.stream().filter(call -> call.with().values().stream().flatMap(text -> ScenarioPlanner.namesIn(text).stream()).anyMatch(tried::contains)), calls.stream()) // one that gets a value of a list, not one that prepares for it
+                .map(Scenario.Block::function).findFirst()
                 .orElse(scenario.functions().isEmpty() ? null : scenario.functions().getFirst().name());
     }
 
@@ -65,7 +68,7 @@ public final class FlowFit {
         Map<String, ScenarioSetup.Passed> functions = new LinkedHashMap<>();
         ProjectFunction own = forFlow(subject, flow, made);
         functions.put(subject.name(), new ScenarioSetup.Passed(own.id(), Map.of()));
-        if (!subject.params().isEmpty() && subject.params().stream().noneMatch(own.params()::containsKey) && FunctionSlots.params(flow, planner.manual(flow.id())).isEmpty())
+        if (!subject.params().isEmpty() && subject.params().stream().noneMatch(own.params()::containsKey) && FunctionSlots.params(flow, planner.manual(flow.id())).stream().allMatch(FunctionSlots.Choice::word))
             return no(scenario, "nothing in this flow can take " + String.join(" or ", subject.params()));
         List<ScenarioTest> sameFlow = tests.stream().filter(test -> flow.id().equals(flowOf(test))).toList();
         for (Scenario.Fn fn : scenario.functions()) if (!fn.equals(subject)) {

@@ -24,7 +24,7 @@ final class ScenarioScope {
         if (at >= list.size() || level + 1 >= path.size()) return;
         Scenario.Block parent = list.get(at);
         if (parent.kind() == Scenario.Block.Kind.VARY && parent.vary() != null && !parent.vary().isBlank()) {
-            names.add("{{" + parent.vary() + "}}");
+            parent.varied().forEach(name -> names.add("{{" + name + "}}"));
         }
         varyNames(parent.blocks(), path, level + 1, names);
     }

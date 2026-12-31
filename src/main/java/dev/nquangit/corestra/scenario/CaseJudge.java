@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +71,7 @@ final class CaseJudge {
 
     static Judged judge(CaseState state, Readings before, Readings after, boolean normal) {
         CaseJudge judge = new CaseJudge(state, before, after);
+        if (ScenarioPlanner.observes(state.run.scenario) && !judge.mustBeRefused()) return judge.observed();
         String unchanged = null;
         state.run.moved |= differ(state.run, before, after); // the values themselves: a sum such as sent + received may rightly stay the same
         if (normal) unchanged = judge.normalRun(); else judge.changedCase();
@@ -90,6 +92,37 @@ final class CaseJudge {
         return new Judged(verdict, List.copyOf(reasons), List.copyOf(new LinkedHashSet<>(judge.shown)), judge.measures, unchanged, List.copyOf(judge.findings), judge.unknown.isEmpty() ? "" : judge.unknown.getFirst(), context);
     }
 
+    /** Nothing says what must hold, so nothing is judged: what happened is told, and only what nobody can tell has no verdict. */
+    private Judged observed() {
+        control = control(); if (control != null) unknown.add(control + ", so nothing after it shows anything");
+        Map<String, Integer> said = new LinkedHashMap<>(); Map<ValueKey, ScenarioResult.Value> read = new LinkedHashMap<>(); List<String> told = new ArrayList<>();
+        for (Call call : state.calls) {
+            Answer answer = call.decision();
+            if (answer.is(SESSION_LOST) || answer.is(NO_ANSWER) || answer.is(NOT_SENT)) { unclear(call); continue; }
+            if (answer.is(REFUSED) && state.afterSignIn.contains(call.at())) unknown.add(refusedAfterSignIn(call));
+            inside(call);
+            StepSent earlier = answer.is(ACCEPTED) && !call.decides().chosen() ? refusedBefore(call) : null;
+            if (earlier != null) state.notes.add("Before it, " + earlier.label() + " was refused with " + effective(run, earlier).shown());
+            String what = answer.is(ACCEPTED) ? "accepted (" + answer.shown() + ")" : answer.is(REFUSED) ? "refused (" + answer.shown() + ")"
+                    : !tried(call).isEmpty() ? "server error 500 " + (state.calls.size() == 1 ? "on this value" : "with " + tried(call)) : (call.at().record().responseStatusCode() == 500 && !answer.ruled() ? "server error " : "answered ") + answer.shown();
+            said.merge((state.calls.size() == 1 ? "" : call.block().shown() + call.who().as() + (call.atOnce() > 1 ? ", at once: " : ": ")) + what + (call.decided() ? "" : " on " + call.label()), 1, Integer::sum);
+            if (call.outputs() != null) call.outputs().forEach((name, value) -> read.merge(new ValueKey(call.block().function(), call.args(), call.who(), name), new ScenarioResult.Value(call.block().function() + "." + name + call.who().as(), "", value == null ? "" : value),
+                    (old, now) -> new ScenarioResult.Value(old.label(), old.before().isEmpty() ? old.after() : old.before(), now.after())));
+        }
+        String all = String.join("; ", said.entrySet().stream().map(each -> each.getKey() + (each.getValue() > 1 ? " × " + each.getValue() : "")).toList());
+        if (!all.isEmpty()) told.add(state.calls.size() == 1 ? Character.toUpperCase(all.charAt(0)) + all.substring(1) : all);
+        read.values().stream().filter(value -> !value.before().isEmpty() && !value.before().equals(value.after())).forEach(value -> told.add(value.label() + ": " + few(value.before()) + " → " + few(value.after())));
+        unknown.addAll(state.problems);
+        if (state.calls.isEmpty() && unknown.isEmpty()) unknown.add("Nothing was called");
+        LinkedHashSet<String> reasons = new LinkedHashSet<>(unknown); reasons.addAll(told); reasons.addAll(checks); reasons.addAll(state.notes); reasons.addAll(state.how());
+        return new Judged(unknown.isEmpty() ? ScenarioResult.Verdict.OBSERVED : ScenarioResult.Verdict.NO_ANSWER, List.copyOf(reasons),
+                read.values().stream().map(value -> new ScenarioResult.Value(value.label(), few(value.before()), few(value.after()))).toList(), measures, null, List.of(), "", List.of());
+    }
+    /** Enough of a value to know it by; the answer that gave it is kept as a whole. */
+    private static String few(String value) { return value.length() <= 300 ? value : value.substring(0, 300) + "… (" + value.length() + " characters)"; }
+
+    private static String refusedAfterSignIn(Call call) { return call.label() + " was refused with " + call.decision().shown() + " after a sign-in in the middle of this case; the new session has not done what the old one did before, and that may be why. Run this case again on its own"; }
+
     private List<String> context() {
         List<String> context = new ArrayList<>();
         whatMoved(context); givenInputs(context);
@@ -98,8 +131,7 @@ final class CaseJudge {
 
     /** The inputs of the test: what was allowed with an amount of 1 is another finding with 1000000. */
     private void givenInputs(List<String> findings) {
-        Map<String, String> inputs = ScenarioPlanner.inputValues(run.scenario, run.setup);
-        run.scenario.inputs().forEach(input -> { if (!inputs.getOrDefault(input.name(), "").isBlank()) findings.add(Allowed.WITH + input.name() + " = " + inputs.get(input.name())); });
+        findings.addAll(run.asGiven);
     }
 
     /** What the values did in a case with a finding: the same answer that moves another amount is not the same finding. */
@@ -167,7 +199,7 @@ final class CaseJudge {
             unclear |= !call.decision().is(ACCEPTED) && !call.decision().is(REFUSED);
             if (call.mutation() == null) said(call); else changed(call);
             inside(call);
-            if (call.decision().is(REFUSED) && state.afterSignIn.contains(call.at()) && !countsTries(call)) unknown.add(call.label() + " was refused with " + call.decision().shown() + " after a sign-in in the middle of this case; the new session has not done what the old one did before, and that may be why. Run this case again on its own");
+            if (call.decision().is(REFUSED) && state.afterSignIn.contains(call.at()) && !countsTries(call)) unknown.add(refusedAfterSignIn(call));
         }
         for (int i = 0; i < run.scenario.rules().size(); i++) {
             Scenario.Rule rule = run.scenario.rules().get(i);
@@ -222,10 +254,18 @@ final class CaseJudge {
      */
     private boolean notMovedBecause(Scenario.Rule rule, String finding) {
         if (moved(rule) || rule.when() == Scenario.When.REFUSED || !rule.changes() && !java.util.Set.of(Scenario.Compare.IS, Scenario.Compare.AT_LEAST, Scenario.Compare.EXACTLY).contains(rule.must())) return false;
+        if (rule.when() == Scenario.When.ACCEPTED && !rule.againstNormal() && !state.cut && onlyPrepared()) { held.add("It was not accepted; " + finding + " (only checked when accepted)"); return true; } // only a call that prepared for it was
         List<Call> changing = state.calls.stream().filter(CaseJudge::changes).toList();
         Call failed = changing.stream().filter(call -> !call.decision().is(ACCEPTED) && !byDesign(call)).findFirst()
                 .orElse(changing.stream().noneMatch(call -> call.decision().is(ACCEPTED)) ? changing.stream().findFirst().orElse(null) : null);
-        if (failed == null && !state.cut) return false;
+        if (failed == null && !state.cut) {
+            Call refused = changing.stream().filter(call -> call.decision().is(REFUSED)).reduce((first, second) -> second).orElse(null);
+            if (rule.when() != Scenario.When.ACCEPTED || rule.againstNormal() || refused == null || changing.stream().anyMatch(call -> call.decision().is(ACCEPTED) && call.function().equals(refused.function()))) return false;
+            Call other = java.util.stream.Stream.concat(changing.stream(), state.calls.stream()).filter(call -> call.decision().is(ACCEPTED) && !prepares(call)).findFirst().orElse(null);
+            if (other == null) unknown.add(finding + ". That proves nothing: " + refused.label() + refused.who().as() + " was refused as it must be, and what was accepted only prepares the case");
+            else checks.add(finding + ", but " + refused.label() + refused.who().as() + " was refused as it must be. If " + other.name() + " is not expected to change the value, set it to “Must be accepted”: then this is no finding. If it is, this is one");
+            return true;
+        }
         unknown.add(finding + ". That proves nothing: " + (failed == null ? "not every call of this case was made" : failed.label() + failed.who().as() + " " + became(failed.decision()) + (failed.decision().is(SESSION_LOST) ? " and the session was lost" : "")) + ", so nothing may have been there to move it");
         return true;
     }
@@ -320,8 +360,9 @@ final class CaseJudge {
     /** "amount = null" when the server failed on a request that carried a value this scenario tries; else blank. */
     private String tried(Call call) {
         if (!call.decision().is(UNCLEAR) || call.at() == null || call.at().record().responseStatusCode() != 500 || call.decision().ruled() || call.block() == null) return "";
-        return ScenarioRunner.varies(state.planned()).stream().map(ScenarioRunner.Vary::name).distinct().filter(name -> call.block().with().values().stream().anyMatch(text -> ScenarioPlanner.holds(text, name)))
-                .map(name -> name + " = " + ScenarioRunner.shown(state.context, name)).collect(java.util.stream.Collectors.joining(", "));
+        Map<String, String> inside = state.triedWith.getOrDefault(call.at(), Map.of());
+        return java.util.stream.Stream.concat(ScenarioRunner.varies(state.planned()).stream().flatMap(vary -> vary.names().stream()), inside.keySet().stream().sorted()).distinct().filter(name -> call.block().with().values().stream().anyMatch(text -> ScenarioPlanner.holds(text, name)))
+                .map(name -> name + " = " + (inside.containsKey(name) ? inside.get(name) : ScenarioRunner.shown(state.context, name))).collect(java.util.stream.Collectors.joining(", "));
     }
 
     private String notHandled(Call call) { return call.label() + " answered " + call.decision().shown() + " with " + tried(call) + ": the server did not handle this value. Read its answer; when every value gets it, the request itself is broken"; }
@@ -399,6 +440,13 @@ final class CaseJudge {
         Call last = state.calls.stream().filter(CaseJudge::changes).reduce((first, second) -> second).orElse(null);
         return last != null && state.calls.stream().filter(call -> call == last || sameBurst(call, last)).allMatch(call -> call.decision().is(REFUSED));
     }
+
+    /** Whether the calls the case is about were all refused, and what was accepted only prepared for them, which the scenario itself says: “Must be accepted”. */
+    private boolean onlyPrepared() {
+        java.util.Map<Boolean, List<Call>> calls = state.calls.stream().collect(java.util.stream.Collectors.partitioningBy(CaseJudge::prepares));
+        return !calls.get(false).isEmpty() && calls.get(false).stream().allMatch(call -> call.decision().is(REFUSED) && calls.get(true).stream().noneMatch(before -> before.function().equals(call.function())));
+    }
+    private static boolean prepares(Call call) { return call.mutation() == null && call.block() != null && call.block().mustAccept(); }
 
     /** A value that moved although the last call was refused may have been moved by a call before it that was accepted: for a person to judge. */
     private boolean byRefused(Scenario.Rule rule, String finding) {

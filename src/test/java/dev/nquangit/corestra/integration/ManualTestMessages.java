@@ -18,7 +18,7 @@ public final class ManualTestMessages {
         return proxy(MontoyaObjectFactory.class,(p,m,a)->switch(m.getName()) {
             case "httpHeader" -> header((String)a[0],(String)a[1]);
             case "httpService" -> service((String)a[0],(int)a[1],(boolean)a[2]);
-            case "httpRequest" -> parse(a.length == 2 ? (HttpService)a[0] : service("api.test",443,true),a[a.length-1].toString());
+            case "httpRequest" -> parse(a.length == 2 ? (HttpService)a[0] : service("api.test",443,true),a[a.length-1] instanceof ByteArray raw ? new String(raw.getBytes(),StandardCharsets.ISO_8859_1) : a[a.length-1].toString());
             case "byteArray" -> bytes((byte[])a[0]);
             case "httpResponse" -> response(a[0].toString());
             default -> throw new UnsupportedOperationException(m.getName());
@@ -52,6 +52,7 @@ public final class ManualTestMessages {
             case "withAddedHeaders" -> { List<HttpHeader> updated=new ArrayList<>(headers);updated.addAll((List<HttpHeader>)a[0]);yield request(service,method,path,rest,updated,body); }
             case "withAddedHeader" -> { List<HttpHeader> updated=new ArrayList<>(headers);updated.add(a.length == 2 ? header((String)a[0], (String)a[1]) : (HttpHeader)a[0]);yield request(service,method,path,rest,updated,body); }
             case "withRemovedHeader" -> request(service,method,path,rest,headers.stream().filter(h->!h.name().equalsIgnoreCase((String)a[0])).toList(),body);
+            case "toByteArray" -> bytes(p.toString().getBytes(StandardCharsets.ISO_8859_1));
             case "toString" -> method+" "+path+" "+rest+"\r\n"+String.join("\r\n",headers.stream().map(Object::toString).toList())+"\r\n\r\n"+body;
             case "hashCode" -> System.identityHashCode(p);case "equals" -> p==a[0];default -> throw new UnsupportedOperationException(m.getName());
         });

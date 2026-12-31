@@ -520,7 +520,7 @@ public final class CorestraBootstrap {
         var scenarioFlows = new dev.nquangit.corestra.scenario.ScenarioFlows(controller::flows, manualController::flows,
                 () -> settingsRepo.load().manualFlowGroups());
         var scenarioProject = new dev.nquangit.corestra.scenario.StoredScenarioProject(api.persistence());
-        var scenarioPlanner = new dev.nquangit.corestra.scenario.ScenarioPlanner(scenarioProject::function, scenarioFlows::resolve, scenarioFlows::manual);
+        var scenarioPlanner = new dev.nquangit.corestra.scenario.ScenarioPlanner(scenarioProject::function, scenarioFlows::resolve, scenarioFlows::manual, scenarioProject::functions);
         String scenarioFolderPref = "corestra.scenarios.folder";
         // One runner for tests and one for single function calls (Repeater, "Try once"): the same, but each logs under its own area.
         java.util.function.Function<CorestraLog.Area, dev.nquangit.corestra.scenario.ScenarioRunner> runnerFor = area -> {
@@ -805,7 +805,7 @@ public final class CorestraBootstrap {
                 accessUiController::activeAuthProfiles, accessUiController::authProvider, controller::flows,
                 authenticationPanel::authStateChanged));
         java.util.function.Supplier<String> callKey = () -> dev.nquangit.corestra.integration.calls.CallHeaders.projectKey(api.persistence().extensionData());
-        var callDialog = new dev.nquangit.corestra.ui.scenario.CallDialog(scenarioProject::functions, callKey, () -> {
+        var callDialog = new dev.nquangit.corestra.ui.scenario.CallDialog(scenarioProject::functions, scenarioFlows::notGiven, callKey, () -> {
             dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel);
             rootPanel.viewRail().show("Functions");
         });
@@ -865,7 +865,7 @@ public final class CorestraBootstrap {
         registry.registerCloseable(sessionHttpHandler);
         // Functions called around a Repeater request: before() ahead of the Session Handler, so the session is read after
         // the calls and signs what they filled in; after() is registered last, below.
-        var functionCalls = new dev.nquangit.corestra.integration.FunctionCallHandlers(trafficOrigin, callKey, scenarioProject::functions,
+        var functionCalls = new dev.nquangit.corestra.integration.FunctionCallHandlers(trafficOrigin, callKey, scenarioProject::functions, scenarioFlows::notGiven,
                 functionRunner::tryFunction, sessionHttpHandler::personOf, java.time.Duration.ofSeconds(60));
         registry.registerCloseable(functionCalls);
         hotkeys.setQuickList(new dev.nquangit.corestra.actions.QuickListAction(flowSender, sessionManager::profilesAnonymousLast,
@@ -873,6 +873,13 @@ public final class CorestraBootstrap {
                 profile -> sessionManager.boundTarget(profile.id()).orElse(profile).linkedAuthProfileId(),
                 sessionHttpHandler::personOf, sessionHttpHandler::whyNotFilled, callDialog,
                 dev.nquangit.corestra.actions.CredentialCopyAction::toClipboard, System::currentTimeMillis));
+        contextMenu.setManyValues(scenariosPanel.manyValues(request -> {
+            var person = sessionHttpHandler.personOf(request, burp.api.montoya.core.ToolType.REPEATER.name());
+            return new dev.nquangit.corestra.ui.scenario.ManyValuesDialog.Sender(person.profileId(), person.problem());
+        }, dev.nquangit.corestra.actions.FlowSender::asFlow, flowSender::keep, callKey, () -> {
+            dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel);
+            rootPanel.showTab("Scenarios");
+        })::open);
         api.http().registerHttpHandler(functionCalls.before());
         api.http().registerHttpHandler(sessionHttpHandler);
 

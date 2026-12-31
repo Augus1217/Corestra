@@ -113,6 +113,15 @@ public final class FormDialogs {
         JDialog dialog = pane.createDialog(parent, title);
         java.beans.PropertyChangeListener okState = event -> showOkState(ok, content);
         content.addPropertyChangeListener(OK_BLOCKED, okState);
+        content.addPropertyChangeListener(OK_TEXT, okState);
+        if (content.getClientProperty(ALSO) instanceof String also) {
+            StyledButton second = StyledButton.neutral(also);
+            content.putClientProperty(ALSO_PRESSED, null);
+            second.addActionListener(event -> { content.putClientProperty(ALSO_PRESSED, true); pane.setValue(JOptionPane.OK_OPTION); });
+            content.addPropertyChangeListener(OK_BLOCKED, event -> second.setEnabled(content.getClientProperty(OK_BLOCKED) == null));
+            second.setEnabled(content.getClientProperty(OK_BLOCKED) == null);
+            pane.setOptions(new Object[]{ok, second, pane.getOptions()[1]});
+        }
         showOkState(ok, content);
         dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE); // setValue above decides
         dialog.setResizable(true);
@@ -120,17 +129,33 @@ public final class FormDialogs {
             dialog.setSize(Math.min(dialog.getWidth(), screen.width), Math.min(dialog.getHeight(), screen.height));
             dialog.setLocationRelativeTo(parent);
         }
-        autoFit(dialog, sizeKey);
+        Fit fit = autoFit(dialog, sizeKey);
+        int[] needed = {0};
+        java.beans.PropertyChangeListener refit = event -> SwingUtilities.invokeLater(() -> {
+            int before = needed[0]; needed[0] = content.getPreferredSize().height;
+            if (needed[0] > before || !userResized(dialog.getSize(), fit.lastAuto)) fitToContent(dialog, fit); // a height the user chose stays until the content needs more than it did
+        });
+        content.addPropertyChangeListener(REFIT, refit);
         dialog.setVisible(true);
         dialog.dispose();
+        content.removePropertyChangeListener(REFIT, refit);
         content.removePropertyChangeListener(OK_BLOCKED, okState);
+        content.removePropertyChangeListener(OK_TEXT, okState);
         Object value = pane.getValue();
         commitEdits(content);
         return value instanceof Integer option && option == JOptionPane.OK_OPTION;
     }
 
+    /** The field the typing starts in, when it is not the first one of the form. */
+    public static void startAt(JComponent content, JTextComponent field) { content.putClientProperty(START, field); }
+    private static final String START = "corestra.form.start", REFIT = "corestra.form.refit";
+
+    /** Gives the dialog of {@code content} the height it needs now; for a text that became longer or shorter, which no show or hide tells. */
+    public static void refit(JComponent content) { content.putClientProperty(REFIT, new Object()); }
+
     /** The text field a form begins with, or null when something else comes first. */
     static JTextComponent startsWithText(Component part) {
+        if (part instanceof JComponent form && form.getClientProperty(START) instanceof JTextComponent field) return field;
         List<Component> first = new ArrayList<>();
         firstInput(part, first);
         return !first.isEmpty() && first.getFirst() instanceof JTextComponent text ? text : null;
@@ -166,7 +191,17 @@ public final class FormDialogs {
         content.putClientProperty(OK_BLOCKED, reason);
     }
 
+    private static final String OK_TEXT = "corestra.form.okText", ALSO = "corestra.form.also", ALSO_PRESSED = "corestra.form.alsoPressed";
+
+    /** Changes what the OK button of the dialog showing {@code content} says, for example with a number that follows the form. */
+    public static void okText(JComponent content, String text) { content.putClientProperty(OK_TEXT, text); }
+
+    /** A second way to accept the form, beside OK; {@link #also} tells which one was pressed. */
+    public static void offerAlso(JComponent content, String text) { content.putClientProperty(ALSO, text); }
+    public static boolean also(JComponent content) { return content.getClientProperty(ALSO_PRESSED) != null; }
+
     private static void showOkState(JButton ok, JComponent content) {
+        if (content.getClientProperty(OK_TEXT) instanceof String text) ok.setText(text);
         String reason = (String) content.getClientProperty(OK_BLOCKED);
         ok.setEnabled(reason == null);
         ok.setToolTipText(Tooltips.text(reason));
@@ -262,8 +297,8 @@ public final class FormDialogs {
      * leaves its screen. The listener is removed when the window closes. Call after the window's
      * initial size is set; {@code sizeKey} as in {@link #rememberSize}.
      */
-    public static void autoFit(Window window, String sizeKey) {
-        if (window == null || GraphicsEnvironment.isHeadless()) return;
+    public static Fit autoFit(Window window, String sizeKey) {
+        if (window == null || GraphicsEnvironment.isHeadless()) return null;
         Fit fit = rememberSize(window, sizeKey);
         boolean[] pending = {false};
         AWTEventListener listener = event -> {
@@ -286,6 +321,7 @@ public final class FormDialogs {
                 Toolkit.getDefaultToolkit().removeAWTEventListener(listener);
             }
         });
+        return fit;
     }
 
     /**
@@ -322,6 +358,8 @@ public final class FormDialogs {
 
     static void fitToContent(Window window, Fit fit) {
         if (!window.isShowing()) return;
+        window.invalidate(); // revalidate() stops at the root pane: without this the window answers with its old preferred size
+        window.validate();
         boolean user = userResized(window.getSize(), fit.lastAuto);
         Rectangle bounds = fittedBounds(window.getBounds(), user ? null : fit.lastAuto, window.getPreferredSize(),
                 usableScreen(window));

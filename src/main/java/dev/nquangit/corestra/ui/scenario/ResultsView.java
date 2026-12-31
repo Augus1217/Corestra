@@ -12,13 +12,20 @@ import burp.api.montoya.scanner.audit.issues.AuditIssueSeverity;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.execution.OrganizerLog;
 import dev.nquangit.corestra.scenario.Allowed;
+import dev.nquangit.corestra.scenario.LiveList;
 import dev.nquangit.corestra.scenario.ScenarioReport;
 import dev.nquangit.corestra.scenario.ScenarioResult;
 import dev.nquangit.corestra.scenario.ScenarioRun;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
 import dev.nquangit.corestra.scenario.ScenarioSetup;
+import dev.nquangit.corestra.scenario.TriedValues;
+import dev.nquangit.corestra.ui.access.AccessTables;
 import dev.nquangit.corestra.ui.component.BurpIssueForm;
+import dev.nquangit.corestra.ui.component.ChipField;
+import dev.nquangit.corestra.ui.component.ChooserPopup;
 import dev.nquangit.corestra.ui.component.EmptyHint;
+import dev.nquangit.corestra.ui.component.FilterField;
+import dev.nquangit.corestra.ui.component.InlineMessage;
 import dev.nquangit.corestra.ui.component.MenuGroup;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.SegmentedControl;
@@ -38,17 +45,26 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
+import javax.swing.RowSorter;
+import javax.swing.SortOrder;
 import javax.swing.table.AbstractTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableColumn;
+import javax.swing.table.TableModel;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 
 /** Live scenario results list and the selected case's evidence. */
 final class ResultsView extends JPanel {
@@ -58,15 +74,28 @@ final class ResultsView extends JPanel {
     private final CardLayout cards = new CardLayout();
     private final JPanel card = new JPanel(cards);
     private final List<ScenarioResult> all = new ArrayList<>();
+    /** Number of a case → where it is in {@link #all}. */
+    private final Map<Integer, Integer> places = new HashMap<>();
     private final ResultModel model = new ResultModel();
     final JTable table = EmptyHint.table(model, () -> this.summary == null && this.all.isEmpty() ? "Running. Each case appears here once it is judged." : "No matching results.");
     final RowActions actions = RowActions.on(table);
     private enum Show { ALL, FINDINGS, CHANGED, ALLOWED }
     private final SegmentedControl<Show> filter = new SegmentedControl<Show>()
             .addSegment(Show.ALL, "All", "Every case")
-            .addSegment(Show.FINDINGS, "Findings", "Every case that is not OK")
+            .addSegment(Show.FINDINGS, "Findings", "Every case that is not OK, and not only observed")
             .addSegment(Show.CHANGED, "Changed", "Cases whose result is not the one they had before this run, or not what you allowed")
             .addSegment(Show.ALLOWED, "Allowed", "Cases that are OK because you allow what they found");
+    /** From {@link FilterField#FROM} rows on, like the answers below it. */
+    final FilterField find = new FilterField("Filter cases", card, text -> refreshRows(false));
+    private final JPanel answerRow = new JPanel(new BorderLayout(6, 0));
+    private Map<String, Integer> answers = Map.of();
+    /** One chip per answer; a new one when another answer comes up. */
+    ChipField answerChips = ChipField.toggle(List.of());
+    private final CardLayout rowCards = new CardLayout();
+    private final JPanel rowArea = new JPanel(rowCards);
+    private final JLabel filteredOut = new JLabel();
+    /** What the run read from functions. */
+    final JPanel lists = new JPanel();
     private final JLabel chosen = new JLabel();
     private final JLabel when = new JLabel();
     private String ran = "";
@@ -108,6 +137,14 @@ final class ResultsView extends JPanel {
         /** Writes the rows on screen to a file. */
         void saveReport();
         void openInManual(ScenarioResult row);
+        /** Makes a test like this one on nothing but the values of these cases. */
+        void newTest(List<ScenarioResult> rows);
+        /** Writes a table to a file. */
+        void saveCsv(String csv, int rows);
+        /** Whether the test would read this list ({@link LiveList#text()}) again. */
+        boolean reads(String list);
+        /** Puts the values a list gave into the test, in place of the list. */
+        void keep(String list, List<String> values);
     }
     private final Host host;
 
@@ -129,7 +166,14 @@ final class ResultsView extends JPanel {
     List<ScenarioResult> rows() { return List.copyOf(all); }
 
     /** As the user judges them: what is allowed is OK. */
-    List<ScenarioResult> judged() { return all.stream().map(this::judged).toList(); }
+    List<ScenarioResult> judged() {
+        List<Allowed> now = host.setup().allowed();
+        if (judgedRows == null || judgedBy != now) { judgedRows = now.isEmpty() ? rows() : all.stream().map(this::judged).toList(); judgedBy = now; }
+        return judgedRows;
+    }
+    /** Asked for several times after every block of rows; null = the rows changed. */
+    private List<ScenarioResult> judgedRows;
+    private List<Allowed> judgedBy;
     private ScenarioResult judged(ScenarioResult row) { return Allowed.judged(row, allowedFor(row)); }
 
     private List<Allowed> indexed = List.of();
@@ -154,9 +198,18 @@ final class ResultsView extends JPanel {
         long allowed = judged().stream().filter(Allowed::is).count();
         when.setText(ran + (allowed == 0 ? "" : (ran.isEmpty() ? "" : " · ") + allowed + " allowed"));
         filter.setSegmentEnabled(Show.ALLOWED, allowed > 0);
-        filter.setSegmentEnabled(Show.CHANGED, summary != null && changed() > 0);
+        long changed = summary == null ? 0 : changed();
+        filter.setSegmentEnabled(Show.CHANGED, changed > 0);
+        filter.setSegmentLabel(Show.ALL, counted("All", all.size()));
+        filter.setSegmentLabel(Show.FINDINGS, all.isEmpty() ? "Findings" : String.format(Locale.ENGLISH, "Findings %,d", judged().stream().filter(ResultsView::unsettled).count()));
+        filter.setSegmentLabel(Show.CHANGED, counted("Changed", changed));
+        filter.setSegmentLabel(Show.ALLOWED, counted("Allowed", allowed));
         if (allowed == 0 && filter.getSelected() == Show.ALLOWED) filter.setSelected(Show.ALL);
     }
+
+    private static String counted(String name, long rows) { return rows == 0 ? name : String.format(Locale.ENGLISH, "%s %,d", name, rows); }
+    /** A finding, or a case without a verdict; what was only observed is neither. */
+    private static boolean unsettled(ScenarioResult row) { return row.verdict() != ScenarioResult.Verdict.OK && row.verdict() != ScenarioResult.Verdict.OBSERVED; }
 
     /** @param before what was known of each case before this run, by label */
     void begin(String scenarioName, String about, Map<String, ScenarioResult.Verdict> before) {
@@ -168,14 +221,16 @@ final class ResultsView extends JPanel {
     }
 
     void clear() {
-        all.clear();
+        setRows(List.of());
+        model.order = null;
+        clearFilters();
+        showLists(Map.of(), null);
         selectedNumber = null;
         selectedNumbers = Set.of();
         userPicked = false;
         summary = null;
         before = Map.of();
         ran = "";
-        filter.setSelected(Show.ALL);
         showAllowed();
         save.setEnabled(false);
         warn(List.of());
@@ -188,10 +243,11 @@ final class ResultsView extends JPanel {
         if (rows.isEmpty()) return;
         boolean again = false; // a case that was judged once more replaces its row
         for (ScenarioResult row : rows) {
-            int at = -1;
-            for (int i = all.size() - 1; i >= 0 && at < 0; i--) if (all.get(i).number() == row.number()) at = i;
-            if (at < 0) all.add(row); else { all.set(at, row); again |= Objects.equals(selectedNumber, row.number()); }
+            Integer at = places.get(row.number());
+            if (at == null) { places.put(row.number(), all.size()); all.add(row); } else { all.set(at, row); again |= Objects.equals(selectedNumber, row.number()); }
+            model.learn(row);
         }
+        judgedRows = null;
         Integer previous = selectedNumber;
         selectedNumber = ResultOrder.selection(judged(), selectedNumber, userPicked);
         if (!Objects.equals(previous, selectedNumber)) selectedNumbers = Set.of();
@@ -204,10 +260,14 @@ final class ResultsView extends JPanel {
 
     /** The rows of a run that ended early, with those of the run before it for the cases it did not reach. */
     void replaceRows(List<ScenarioResult> rows) {
-        all.clear();
-        all.addAll(rows);
+        setRows(rows);
+        showAllowed();
         refreshRows(false);
         showDetail();
+    }
+    private void setRows(List<ScenarioResult> rows) {
+        all.clear(); places.clear(); model.names.clear(); model.more = model.answered = false; judgedRows = null;
+        for (ScenarioResult row : rows) { places.put(row.number(), all.size()); all.add(row); model.learn(row); }
     }
 
     /** Shows the rows of an earlier run again. */
@@ -215,6 +275,61 @@ final class ResultsView extends JPanel {
         begin(scenarioName, about, run.before());
         add(run.rows());
         finish(run.summary(), run.at());
+        showLists(run.lists(), run.listsBefore());
+    }
+
+    private Map<String, List<String>> read = Map.of();
+    private ScenarioRun.Lists readBefore;
+    /** The lists the test still reads. */
+    private List<String> keepable;
+    /** One line per list this run read from a function, with what changed since the run before; {@code before} may be null. */
+    void showLists(Map<String, List<String>> read, ScenarioRun.Lists before) {
+        this.read = read; readBefore = before; keepable = null;
+        refreshLists();
+    }
+
+    /** Also when the test changed: what it reads no more cannot be put in its place. */
+    void refreshLists() {
+        List<String> now = read.keySet().stream().filter(text -> !read.get(text).isEmpty() && host.reads(text)).toList();
+        if (now.equals(keepable)) return; // a button keeps the focus
+        keepable = now;
+        lists.removeAll();
+        read.forEach((text, values) -> {
+            StyledButton show = StyledButton.neutral("Show list"), keep = StyledButton.neutral("Keep these values");
+            show.addActionListener(event -> chooseValue(show, text, values));
+            keep.addActionListener(event -> host.keep(text, values));
+            keep.setToolTipText("Writes these " + values.size() + " values into the test, which then does not read the list again");
+            JPanel line = new JPanel(new BorderLayout());
+            line.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
+            line.add(now.contains(text) ? new InlineMessage(UiPalette.Tone.MUTED, listLine(text, values, readBefore), show, keep) : new InlineMessage(UiPalette.Tone.MUTED, listLine(text, values, readBefore), show));
+            lists.add(line);
+        });
+        lists.setVisible(!read.isEmpty());
+        lists.revalidate(); lists.repaint();
+    }
+
+    /** "list_orders.ids: 14 values · 3 new · 1 gone since 30 Dec". */
+    static String listLine(String text, List<String> values, ScenarioRun.Lists before) {
+        LiveList list = LiveList.of(text);
+        List<String> was = before == null ? null : before.lists().get(text);
+        String line = (list == null ? text : list.shown() + (list.as() == dev.nquangit.corestra.scenario.Scenario.Who.ME ? "" : " as " + list.as().name())) + ": "
+                + (list != null && list.limit() > 0 && values.size() >= list.limit() ? "the first " : "") + String.format(Locale.ENGLISH, "%,d", values.size()) + (values.size() == 1 ? " value" : " values");
+        if (was == null) return line;
+        int fresh = without(values, was).size(), gone = without(was, values).size();
+        return line + (fresh + gone == 0 ? " · nothing new or gone" : (fresh == 0 ? "" : String.format(Locale.ENGLISH, " · %,d new", fresh)) + (gone == 0 ? "" : String.format(Locale.ENGLISH, " · %,d gone", gone))) + " since " + TestsPage.when(before.at());
+    }
+    private static List<String> without(List<String> values, List<String> others) { Set<String> left = new LinkedHashSet<>(values); left.removeAll(new java.util.HashSet<>(others)); return List.copyOf(left); }
+
+    private void chooseValue(Component anchor, String text, List<String> values) {
+        List<String> was = readBefore == null || readBefore.lists().get(text) == null ? null : readBefore.lists().get(text);
+        Set<String> fresh = was == null ? Set.of() : Set.copyOf(without(values, was));
+        List<ChooserPopup.Option> options = new ArrayList<>();
+        for (String value : values) options.add(new ChooserPopup.Option(oneLine(value), fresh.contains(value) ? "new" : "", false, false, () -> showCaseOf(value)));
+        if (was != null) for (String value : without(was, values)) options.add(new ChooserPopup.Option(oneLine(value), "gone since " + TestsPage.when(readBefore.at()), false, false, null));
+        ChooserPopup.show(anchor, LiveList.of(text) == null ? text : LiveList.of(text).shown(), "Choose a value to see its case", options);
+    }
+    private void showCaseOf(String value) {
+        all.stream().filter(row -> row.tried().containsValue(value)).findFirst().ifPresentOrElse(row -> selectResult(row.number()), () -> Toast.info(table, "No case tried “" + ChooserPopup.clip(oneLine(value), 60) + "” in this run"));
     }
 
     Map<String, ScenarioResult.Verdict> before() { return before; }
@@ -232,7 +347,7 @@ final class ResultsView extends JPanel {
 
     void finish(ScenarioRunner.Summary summary, long at) {
         this.summary = summary;
-        ran = "Run " + java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()));
+        ran = "Run " + java.time.format.DateTimeFormatter.ofPattern(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).getYear() == java.time.Year.now().getValue() ? "d MMM, HH:mm" : "d MMM yyyy, HH:mm", Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()));
         showAllowed();
         save.setEnabled(!all.isEmpty());
         List<String> lines = new ArrayList<>(summary.warnings());
@@ -247,21 +362,59 @@ final class ResultsView extends JPanel {
         selectedNumber = number;
         selectedNumbers = Set.of();
         userPicked = true;
-        filter.setSelected(Show.ALL);
+        clearFilters();
         refreshRows(true);
         showDetail();
     }
 
+    private void clearFilters() {
+        if (!find.getText().isEmpty()) find.setText("");
+        if (!answerChips.getValues().isEmpty()) answerChips.setValues(List.of());
+        filter.setSelected(Show.ALL);
+    }
+
     /** Reloads the rows and keeps the selection; the detail (and the request being read) is left alone. */
     private void refreshRows(boolean scroll) {
+        if (refreshing) return;
         refreshing = true;
         try {
+            int y = table.getVisibleRect().y, first = table.rowAtPoint(new java.awt.Point(0, y));
+            ScenarioResult top = y > 0 ? model.row(first) : null;
+            int above = top == null ? 0 : y - table.getCellRect(first, 0, true).y;
             model.refresh();
             selectNumber(selectedNumber, scroll);
+            if (!scroll && top != null) model.find(top.number()).ifPresent(row -> scrollTo(row, above)); // rows that came in above it do not move what is read
+            boolean many = all.size() >= FilterField.FROM;
+            find.setVisible(many);
+            find.setCount(model.getRowCount(), all.size());
+            filteredOut.setText(String.format(Locale.ENGLISH, "%,d hidden by the filter", all.size()));
+            rowCards.show(rowArea, model.getRowCount() == 0 && !all.isEmpty() ? "filteredOut" : "rows");
+            showAnswers(many);
         } finally {
             refreshing = false;
         }
     }
+    private void scrollTo(int row, int above) {
+        if (table.getParent() instanceof javax.swing.JViewport view) { table.setSize(table.getWidth(), table.getPreferredSize().height); view.setViewPosition(new java.awt.Point(view.getViewPosition().x, table.getCellRect(row, 0, true).y + above)); }
+    }
+
+    /** The answers of the rows the segment shows. */
+    private void showAnswers(boolean many) {
+        boolean shown = many && (answers.size() > 1 || !answerChips.getValues().isEmpty());
+        answerRow.setVisible(shown);
+        if (!shown) return;
+        if (!answerNames.equals(List.copyOf(answers.keySet()))) {
+            answerNames = List.copyOf(answers.keySet());
+            List<String> on = answerChips.getValues();
+            answerRow.remove(answerChips);
+            answerChips = ChipField.toggle(answerNames);
+            answerChips.setValues(on);
+            answerChips.addChangeListener(ignored -> refreshRows(false));
+            answerRow.add(answerChips, BorderLayout.CENTER);
+        }
+        answerChips.labels(answer -> answer + " · " + String.format(Locale.ENGLISH, "%,d", answers.getOrDefault(answer, 0)));
+    }
+    private List<String> answerNames = List.of();
 
     /** What Test is about to run, shown until there are results; {@code total} may be more than the names. */
     void plan(List<String> names, long total) {
@@ -387,17 +540,16 @@ final class ResultsView extends JPanel {
         });
         JPanel filters = new JPanel(new WrapLayout());
         filters.add(filter);
+        find.setToolTipText("Looks in values, answers and reasons");
+        filters.add(find);
         chosen.setVisible(false);
         filters.add(chosen);
         filters.add(when);
         filters.add(save);
         table.setAutoCreateRowSorter(false);
-        table.getColumnModel().getColumn(1).setPreferredWidth(180);
-        table.getColumnModel().getColumn(3).setPreferredWidth(300);
+        table.setRowSorter(new HeaderOrder());
         sizeTable();
         table.addPropertyChangeListener("font", event -> sizeTable());
-        table.getColumnModel().getColumn(2).setCellRenderer(StatusPill.renderer(value -> tone(((ScenarioResult) value).verdict()),
-                value -> ScenarioReport.words((ScenarioResult) value)));
         table.getSelectionModel().addListSelectionListener(event -> {
             if (event.getValueIsAdjusting() || refreshing) return;
             Integer previous = selectedNumber;
@@ -411,6 +563,8 @@ final class ResultsView extends JPanel {
             if (!Objects.equals(previous, selectedNumber) || selected == null) showDetail(); // more rows leave the request being read alone
         });
         actions.item("Run this case again", this::runAgain).group(MenuGroup.RUN).shownAs(() -> selection().size() == 1 ? "Run this case again" : "Run " + selection().size() + " selected cases again")
+                .item("New test with these values…", () -> host.newTest(byNumber(tried()))).group(MenuGroup.RUN)
+                .shownAs(() -> TriedValues.count(tried()) == 1 ? "New test with this value…" : String.format(Locale.ENGLISH, "New test with these %,d values…", TriedValues.count(tried()))).hiddenWhen(() -> tried().isEmpty())
                 .item("This must be refused", () -> host.mustRefuse(changes(), !mustRefuse())).group(MenuGroup.EDIT)
                 .shownAs(() -> mustRefuse() ? several(changes(), "This need", "These %d need") + " not be refused" : several(changes(), "This", "These %d") + " must be refused")
                 .hiddenWhen(() -> changes().isEmpty())
@@ -425,13 +579,34 @@ final class ResultsView extends JPanel {
                 .item("Create Burp issue…", this::createIssue).group(MenuGroup.RUN).blockedBy(this::onlyOne).hiddenWhen(() -> selected() == null || !finding(judged(selected())))
                 .copy("Copy summary", row -> summary(model.row(row)))
                 .copyValue("Copy as report (Markdown)", row -> model.row(row) == null ? "" : ScenarioReport.result(model.row(row)))
+                .item("Copy values", this::copyValues).group(MenuGroup.CLIPBOARD).shownAs(() -> tried().size() == 1 ? "Copy value" : "Copy values").hiddenWhen(() -> tried().isEmpty())
+                .add("Save as CSV…", () -> host.saveCsv(csv(), model.getRowCount())).group(MenuGroup.CLIPBOARD)
+                .shownAs(() -> model.getRowCount() == all.size() ? "Save as CSV…" : String.format(Locale.ENGLISH, "Save the %,d shown rows as CSV…", model.getRowCount())).hiddenWhen(() -> model.getRowCount() == 0)
                 .install();
         JPanel left = new JPanel(new BorderLayout());
-        left.add(filters, BorderLayout.NORTH);
-        left.add(new JScrollPane(table), BorderLayout.CENTER);
+        JLabel answer = new JLabel("Answer");
+        answer.setForeground(UiPalette.muted());
+        answer.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 0));
+        answerRow.add(answer, BorderLayout.WEST);
+        answerRow.add(answerChips, BorderLayout.CENTER);
+        answerRow.setVisible(false);
+        JPanel bars = new JPanel(new BorderLayout());
+        bars.add(filters, BorderLayout.NORTH);
+        bars.add(answerRow, BorderLayout.SOUTH);
+        left.add(bars, BorderLayout.NORTH);
+        rowArea.add(new JScrollPane(table), "rows");
+        javax.swing.JButton showAll = StyledButton.neutral("Show all");
+        showAll.addActionListener(event -> { clearFilters(); refreshRows(false); });
+        JPanel none = new JPanel(new WrapLayout(java.awt.FlowLayout.CENTER, 8, 12));
+        none.add(filteredOut);
+        none.add(showAll);
+        rowArea.add(none, "filteredOut");
+        left.add(rowArea, BorderLayout.CENTER);
 
         reasons.setEditable(false);
         reasons.setOpaque(false);
+        triedText.setEditable(false);
+        triedText.setOpaque(false);
         values.setFillsViewportHeight(false);
         values.setRowHeight(values.getFontMetrics(values.getFont()).getHeight() + 7);
         JPanel right = new JPanel(new BorderLayout());
@@ -451,6 +626,8 @@ final class ResultsView extends JPanel {
         evidencePage.setBorder(BorderFactory.createEmptyBorder(5, 7, 5, 7));
         evidence.add(section("What happened"));
         evidence.add(reasons);
+        evidence.add(triedTitle);
+        evidence.add(triedText);
         evidence.add(section("Values"));
         JScrollPane valueScroll = new JScrollPane(values);
         valueScroll.setPreferredSize(new Dimension(250, values.getRowHeight() * 4)); // the header and three values
@@ -478,42 +655,62 @@ final class ResultsView extends JPanel {
                 if (stacked != null && stacked == narrow) return; // keep the place the user dragged the divider to
                 stacked = narrow;
                 split.setOrientation(narrow ? JSplitPane.VERTICAL_SPLIT : JSplitPane.HORIZONTAL_SPLIT);
-                split.setDividerLocation(0.4);
+                double needed = 43.0 * table.getFontMetrics(table.getFont()).charWidth('0') / split.getWidth(); // the row of segments at a bigger font
+                split.setDividerLocation(narrow ? 0.4 : Math.clamp(needed, 0.4, 0.5));
             }
         });
         warnings.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
         warnings.setVisible(false);
         JPanel page = new JPanel(new BorderLayout());
-        page.add(warnings, BorderLayout.NORTH);
+        JPanel top = new JPanel(new BorderLayout());
+        lists.setLayout(new javax.swing.BoxLayout(lists, javax.swing.BoxLayout.Y_AXIS));
+        lists.setVisible(false);
+        top.add(warnings, BorderLayout.NORTH);
+        top.add(lists, BorderLayout.CENTER);
+        page.add(top, BorderLayout.NORTH);
         page.add(split, BorderLayout.CENTER);
         return page;
     }
 
+    /** Widths and looks of the columns there are now. */
     private void sizeTable() {
         java.awt.FontMetrics metrics = table.getFontMetrics(table.getFont());
         table.setRowHeight(metrics.getHeight() + 8);
-        javax.swing.table.TableColumn number = table.getColumnModel().getColumn(0), result = table.getColumnModel().getColumn(2);
-        int digit = metrics.charWidth('0');
-        number.setMaxWidth(digit * 6 + 14);
-        number.setPreferredWidth(digit * 4 + 14);
-        int pill = 0; // never cut
+        int digit = metrics.charWidth('0'), pill = 0; // never cut
         for (String words : List.of(verdict(ScenarioResult.Verdict.PROVEN), verdict(ScenarioResult.Verdict.OK) + " · allowed")) {
             StatusPill longest = new StatusPill(words, UiPalette.Tone.BAD);
             longest.setFont(table.getFont());
             pill = Math.max(pill, longest.getPreferredSize().width + 16);
         }
-        result.setMaxWidth(pill + 40);
-        result.setMinWidth(pill);
-        result.setPreferredWidth(pill);
+        for (int i = 0; i < model.columns.size(); i++) {
+            Column its = model.columns.get(i);
+            TableColumn column = table.getColumnModel().getColumn(i);
+            switch (its.kind) {
+                case NUMBER -> { int digits = digit * model.digits + 14; column.setMaxWidth(digits + 2 * digit); column.setPreferredWidth(digits); column.setMinWidth(digits); column.setCellRenderer(numbers); }
+                case VALUE -> { column.setMinWidth(digit * 7 + 14); column.setPreferredWidth(digit * (model.names.size() > 1 ? 9 : 14) + 14); column.setCellRenderer(cut); }
+                case CASE -> { column.setMinWidth(digit * (model.names.isEmpty() ? 14 : 8)); column.setPreferredWidth(model.names.isEmpty() ? digit * 24 : digit * 16); column.setCellRenderer(cut); }
+                case ANSWER -> { int words = metrics.stringWidth("no answer") + 8; column.setMinWidth(words); column.setPreferredWidth(words); column.setMaxWidth(words * 2); }
+                case RESULT -> {
+                    column.setMaxWidth(pill + 40); column.setMinWidth(pill); column.setPreferredWidth(pill);
+                    column.setCellRenderer(StatusPill.renderer(value -> tone(((ScenarioResult) value).verdict()), value -> ScenarioReport.words((ScenarioResult) value)));
+                }
+                case WHAT -> { column.setMinWidth(digit * 5); column.setPreferredWidth(digit * 42); }
+            }
+        }
     }
+    private final DefaultTableCellRenderer cut = AccessTables.cutText(true), numbers = new DefaultTableCellRenderer();
+    { numbers.setHorizontalAlignment(javax.swing.SwingConstants.RIGHT); }
 
     /** Selects the cases chosen before, the one shown last. */
     private void selectNumber(Integer number, boolean scroll) {
         table.clearSelection();
-        int shown = -1;
-        for (int row = 0; row < model.getRowCount(); row++) {
-            int its = model.row(row).number();
-            if (number != null && its == number) shown = row; else if (selectedNumbers.contains(its)) table.addRowSelectionInterval(row, row);
+        int shown = -1, from = -1;
+        for (int row = 0, rows = model.getRowCount(); row <= rows; row++) {
+            int its = row == rows ? 0 : model.row(row).number();
+            boolean last = row < rows && number != null && its == number;
+            if (last) shown = row;
+            if (row < rows && !last && selectedNumbers.contains(its)) { if (from < 0) from = row; }
+            else if (from >= 0) { table.addRowSelectionInterval(from, row - 1); from = -1; }
         }
         if (shown >= 0) table.addRowSelectionInterval(shown, shown);
         if (shown >= 0 && scroll) table.scrollRectToVisible(table.getCellRect(shown, 0, true));
@@ -528,7 +725,26 @@ final class ResultsView extends JPanel {
 
     /** Every chosen case, as the run gave it. */
     private List<ScenarioResult> selection() { return java.util.Arrays.stream(table.getSelectedRows()).mapToObj(model::row).filter(Objects::nonNull).map(this::raw).toList(); }
-    private ScenarioResult raw(ScenarioResult shown) { return model.raw.getOrDefault(shown.number(), shown); }
+    private ScenarioResult raw(ScenarioResult shown) { Integer at = places.get(shown.number()); return at == null ? shown : all.get(at); }
+    /** The chosen cases that tried values of a list. */
+    private List<ScenarioResult> tried() { return selection().stream().filter(row -> !row.tried().isEmpty()).toList(); }
+    private static List<ScenarioResult> byNumber(List<ScenarioResult> rows) { return rows.stream().sorted(java.util.Comparator.comparingInt(ScenarioResult::number)).toList(); }
+
+    /** One line per case, several values of a case with a tab between them; as they were sent. */
+    private void copyValues() {
+        List<String> lines = tried().stream().map(row -> String.join("\t", row.tried().values())).distinct().toList();
+        java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(String.join("\n", lines)), null);
+        Toast.success(table, lines.size() == 1 ? "Copied the value" : "Copied the values of " + lines.size() + " cases, one per line");
+    }
+
+    /** The rows and columns shown, nothing cut (RFC 4180). */
+    String csv() {
+        StringBuilder out = new StringBuilder();
+        out.append(model.columns.stream().map(column -> quoted(column.name)).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
+        for (ScenarioResult row : model.shown) out.append(model.columns.stream().map(column -> quoted(text(row, column))).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
+        return out.toString();
+    }
+    private static String quoted(String field) { return field.chars().noneMatch(c -> c == ',' || c == '"' || c == '\n' || c == '\r') ? field : '"' + field.replace("\"", "\"\"") + '"'; }
 
     /** Those of them that change something: what the normal run does is what the others are compared with. */
     private List<ScenarioResult> changes() { return selection().stream().filter(row -> !label(row).endsWith(ScenarioRunner.NORMAL)).toList(); }
@@ -538,21 +754,36 @@ final class ResultsView extends JPanel {
     private static boolean finding(ScenarioResult row) { return row.verdict() == ScenarioResult.Verdict.PROVEN || row.verdict() == ScenarioResult.Verdict.CHECK; }
     private String onlyOne() { return table.getSelectedRowCount() > 1 ? "one case at a time" : null; }
     private static String several(List<ScenarioResult> rows, String one, String many) { return rows.size() == 1 ? one : String.format(many, rows.size()); }
-    private void countChosen() { int rows = table.getSelectedRowCount(); chosen.setText(rows > 1 ? rows + " selected" : ""); chosen.setVisible(rows > 1); }
+    private void countChosen() { int rows = table.getSelectedRowCount(); chosen.setText(rows > 1 ? String.format(Locale.ENGLISH, "%,d selected", rows) : ""); chosen.setVisible(rows > 1); }
 
     /** The case below the list, as the run gave it. */
     private ScenarioResult detail;
 
+    private static final String NOTHING = "Nothing broke a check.";
+    private final JLabel triedTitle = section("Values tried");
+    private final WrappedText triedText = new WrappedText("", 380);
+    /** Characters of one value the detail shows; “Copy values” takes all of it. */
+    private static final int VALUE_SHOWN = 4_000;
+    /** The values the title has only in part. */
+    private static String longValues(ScenarioResult row) {
+        return row.tried().entrySet().stream().filter(tried -> tried.getValue().length() > 60 || tried.getValue().contains("\n"))
+                .map(tried -> tried.getKey() + " = " + (tried.getValue().length() <= VALUE_SHOWN ? tried.getValue() : tried.getValue().substring(0, VALUE_SHOWN) + String.format(Locale.ENGLISH, "… (%,d characters; “Copy value” copies all)", tried.getValue().length())))
+                .collect(java.util.stream.Collectors.joining("\n"));
+    }
+
     private void showDetail() {
         ScenarioResult row = selected();
-        if (row == null && selectedNumber != null) row = all.stream().filter(result -> result.number() == selectedNumber).findFirst().orElse(null);
+        if (row == null && selectedNumber != null) row = places.containsKey(selectedNumber) ? all.get(places.get(selectedNumber)) : null;
         ScenarioResult.Verdict was = row == null ? null : was(row);
         detail = row == null ? null : raw(row);
         if (row != null) row = judged(row);
         detailTitle.setText(row == null ? "Result" : row.label());
         detailPill.setText(row == null ? "" : ScenarioReport.words(row));
         detailPill.setTone(row == null ? UiPalette.Tone.MUTED : tone(row.verdict()));
-        reasons.setText(row == null ? "" : (was == null ? "" : "Before this run: " + verdict(was) + "\n") + (row.reasons().isEmpty() ? "Nothing broke a check." : String.join("\n", row.reasons())));
+        reasons.setText(row == null ? "" : (was == null ? "" : "Before this run: " + verdict(was) + "\n") + (row.reasons().isEmpty() ? NOTHING : String.join("\n", row.reasons())));
+        String values = row == null ? "" : longValues(row);
+        triedText.setText(values);
+        triedTitle.setVisible(!values.isEmpty()); triedText.setVisible(!values.isEmpty());
         reasons.setCaretPosition(0);
         valuesModel.set(row == null ? List.of() : row.values());
         sent.show(row == null ? List.of() : row.sent(), row == null ? 0 : row.focus());
@@ -577,34 +808,141 @@ final class ResultsView extends JPanel {
     }
 
     static UiPalette.Tone tone(ScenarioResult.Verdict verdict) {
-        return switch (verdict) { case PROVEN -> UiPalette.Tone.BAD; case CHECK, NO_ANSWER -> UiPalette.Tone.WARN; case OK -> UiPalette.Tone.OK; };
+        return switch (verdict) { case PROVEN -> UiPalette.Tone.BAD; case CHECK, NO_ANSWER -> UiPalette.Tone.WARN; case OK -> UiPalette.Tone.OK; case OBSERVED -> UiPalette.Tone.MUTED; };
+    }
+
+    /** The status the case is about, that of its deciding request; empty when nothing was sent. */
+    static String answer(ScenarioResult row) {
+        ScenarioResult.Sent about = about(row);
+        return about == null ? "" : about.status() > 0 ? String.valueOf(about.status()) : "no answer";
+    }
+    /** The deciding request, or the last one of a case that has none. */
+    static ScenarioResult.Sent about(ScenarioResult row) { return row.sent().isEmpty() ? null : row.sent().get(row.focus() < 0 || row.focus() >= row.sent().size() ? row.sent().size() - 1 : row.focus()); }
+
+    private String what(ScenarioResult row) {
+        ScenarioResult.Verdict was = was(raw(row));
+        String rest = model.names.isEmpty() || model.more ? "" : TriedValues.rest(row); // no column says it
+        return (rest.isEmpty() ? "" : rest + ". ") + (ScenarioRun.earlier(row) ? "Earlier run. " : "") + (was == null ? "" : "Was " + verdict(was) + ". ")
+                + (row.reasons().isEmpty() ? "Nothing broke a check" : unsettled(row) ? row.reasons().getFirst() : String.join("; ", row.reasons()));
+    }
+
+    private enum Kind { NUMBER, VALUE, CASE, ANSWER, RESULT, WHAT }
+    private record Column(Kind kind, String name) { }
+
+    /** Everything a cell says. */
+    private String text(ScenarioResult row, Column column) {
+        return switch (column.kind) {
+            case NUMBER -> String.valueOf(row.number());
+            case VALUE -> TriedValues.shown(row, column.name);
+            case CASE -> TriedValues.rest(row);
+            case ANSWER -> answer(row);
+            case RESULT -> ScenarioReport.words(row);
+            case WHAT -> { String what = what(row); yield row.reasons().size() < 2 || !unsettled(row) ? what : what + "; " + String.join("; ", row.reasons().subList(1, row.reasons().size())); }
+        };
+    }
+    /** One line without the middle of a very long text: a cell has no room for it, and measuring it takes long. */
+    private static String oneLine(String text) {
+        String cut = text.length() <= 400 ? text : text.substring(0, 200) + "…" + text.substring(text.length() - 200);
+        return cut.replace("\r\n", "⏎").replace('\n', '⏎').replace('\r', '⏎');
     }
 
     private final class ResultModel extends AbstractTableModel {
         private List<ScenarioResult> shown = List.of();
-        /** By number, as the run gave them. */
-        private Map<Integer, ScenarioResult> raw = Map.of();
-        void refresh() {
-            Show show = filter.getSelected();
-            raw = all.stream().collect(java.util.stream.Collectors.toMap(ScenarioResult::number, row -> row, (one, other) -> one));
-            shown = ResultOrder.ordered(all.stream().filter(row -> show != Show.CHANGED || isChanged(row)).map(ResultsView.this::judged)
-                    .filter(row -> show == Show.FINDINGS ? row.verdict() != ScenarioResult.Verdict.OK : show != Show.ALLOWED || Allowed.is(row)).toList());
-            fireTableDataChanged();
+        private List<Column> columns = List.of(new Column(Kind.NUMBER, "#"), new Column(Kind.CASE, "Case"), new Column(Kind.RESULT, "Result"), new Column(Kind.WHAT, "What happened"));
+        /** The most digits a number has: 10,000 cases need five. */
+        private int digits = 4;
+        /** The lists the cases took values from; whether the labels name more than values, a change of the flow; whether something was sent. */
+        private final Set<String> names = new LinkedHashSet<>();
+        private boolean more, answered;
+        /** The column the user sorts by; null = findings first. */
+        private Column order;
+        private boolean down;
+
+        /** What a label may say beside its values without being about another change. */
+        private static final Set<String> AGAIN = Set.of("", ScenarioRun.AGAIN.replace(": ", ""), ScenarioRunner.AT_END.replace(": ", ""), ScenarioRun.AGAIN + ScenarioRunner.AT_END.replace(": ", ""));
+
+        void learn(ScenarioResult row) {
+            names.addAll(row.tried().keySet());
+            more = more || !row.tried().isEmpty() && !AGAIN.contains(TriedValues.rest(row));
+            answered = answered || !row.sent().isEmpty();
         }
+
+        void refresh() {
+            List<Column> next = new ArrayList<>(List.of(new Column(Kind.NUMBER, "#")));
+            names.forEach(name -> next.add(new Column(Kind.VALUE, name)));
+            if (more || names.isEmpty()) next.add(new Column(Kind.CASE, "Case"));
+            if (answered) next.add(new Column(Kind.ANSWER, "Answer"));
+            next.add(new Column(Kind.RESULT, "Result")); next.add(new Column(Kind.WHAT, "What happened"));
+            Show show = filter.getSelected();
+            String text = find.filter();
+            List<ScenarioResult> judged = judged(), rows = new ArrayList<>();
+            Map<String, Integer> counts = new TreeMap<>();
+            for (int i = 0; i < judged.size(); i++) {
+                ScenarioResult row = judged.get(i);
+                if (!switch (show) { case ALL -> true; case FINDINGS -> unsettled(row); case CHANGED -> isChanged(all.get(i)); case ALLOWED -> Allowed.is(row); }) continue;
+                String answer = answer(row);
+                if (!answer.isEmpty()) counts.merge(answer, 1, Integer::sum);
+                if (!text.isEmpty() && !contains(row, text)) continue;
+                rows.add(row);
+            }
+            answers = counts;
+            List<String> only = answerChips.getValues();
+            if (!only.isEmpty()) {
+                if (!counts.keySet().containsAll(only)) answerChips.setValues(only = only.stream().filter(counts::containsKey).toList()); // nothing on screen would say why the rows are gone
+                Set<String> chosen = Set.copyOf(only);
+                if (!chosen.isEmpty()) rows.removeIf(row -> !chosen.contains(answer(row)));
+            }
+            if (order != null && !next.contains(order)) order = null;
+            shown = order == null ? ResultOrder.ordered(rows) : ResultOrder.by(rows, row -> order.kind == Kind.RESULT ? String.valueOf(row.verdict().ordinal()) : text(row, order), down);
+            int longest = Math.max(4, String.valueOf(all.size()).length());
+            boolean same = next.equals(columns);
+            columns = List.copyOf(next);
+            if (same) fireTableDataChanged(); else fireTableStructureChanged();
+            if (!same || longest != digits) { digits = longest; sizeTable(); }
+        }
+        private boolean contains(ScenarioResult row, String text) {
+            return has(row.label(), text) || row.tried().values().stream().anyMatch(value -> has(value, text)) || has(answer(row), text) || about(row) != null && has(about(row).answer(), text) || row.reasons().stream().anyMatch(reason -> has(reason, text));
+        }
+        private static boolean has(String where, String text) { return where.toLowerCase(Locale.ROOT).contains(text); }
+
+        java.util.OptionalInt find(int number) { return java.util.stream.IntStream.range(0, shown.size()).filter(row -> shown.get(row).number() == number).findFirst(); }
         ScenarioResult row(int row) { return row < 0 || row >= shown.size() ? null : shown.get(row); }
         @Override public int getRowCount() { return shown.size(); }
-        @Override public int getColumnCount() { return 4; }
-        @Override public String getColumnName(int column) { return new String[]{"#", "Case", "Result", "What happened"}[column]; }
-        @Override public Class<?> getColumnClass(int column) { return column == 2 ? ScenarioResult.class : Object.class; }
+        @Override public int getColumnCount() { return columns.size(); }
+        @Override public String getColumnName(int column) { return columns.get(column).name; }
+        @Override public Class<?> getColumnClass(int column) { return columns.get(column).kind == Kind.RESULT ? ScenarioResult.class : Object.class; }
         @Override public Object getValueAt(int row, int column) {
-            ScenarioResult result = shown.get(row); ScenarioResult.Verdict was = column == 3 ? was(raw(result)) : null;
-            return switch (column) {
-                case 0 -> result.number();
-                case 1 -> result.label();
-                case 2 -> result;
-                default -> (ScenarioRun.earlier(result) ? "Earlier run. " : "") + (was == null ? "" : "Was " + verdict(was) + ". ") + (result.reasons().isEmpty() ? "Nothing broke a check" : result.verdict() == ScenarioResult.Verdict.OK ? String.join("; ", result.reasons()) : result.reasons().getFirst());
+            ScenarioResult result = shown.get(row);
+            return switch (columns.get(column).kind) {
+                case NUMBER -> result.number();
+                case RESULT -> result;
+                case WHAT -> what(result);
+                default -> oneLine(text(result, columns.get(column)));
             };
         }
+    }
+
+    /** A click on a header sorts, another one the other way, a third one brings the findings to the top again. The rows are sorted by the model: this only draws the arrow and hears the click. */
+    private final class HeaderOrder extends RowSorter<TableModel> {
+        @Override public TableModel getModel() { return model; }
+        @Override public void toggleSortOrder(int column) {
+            Column its = model.columns.get(column);
+            if (!its.equals(model.order)) { model.order = its; model.down = false; } else if (!model.down) model.down = true; else model.order = null;
+            refreshRows(false);
+            fireSortOrderChanged();
+        }
+        @Override public List<? extends SortKey> getSortKeys() { return model.order == null ? List.of() : List.of(new SortKey(model.columns.indexOf(model.order), model.down ? SortOrder.DESCENDING : SortOrder.ASCENDING)); }
+        @Override public void setSortKeys(List<? extends SortKey> keys) { }
+        @Override public int convertRowIndexToModel(int row) { return row; }
+        @Override public int convertRowIndexToView(int row) { return row; }
+        @Override public int getViewRowCount() { return model.getRowCount(); }
+        @Override public int getModelRowCount() { return model.getRowCount(); }
+        @Override public void modelStructureChanged() { }
+        @Override public void allRowsChanged() { }
+        @Override public void rowsInserted(int first, int last) { }
+        @Override public void rowsDeleted(int first, int last) { }
+        @Override public void rowsUpdated(int first, int last) { }
+        @Override public void rowsUpdated(int first, int last, int column) { }
     }
 
     private static final class ValuesModel extends AbstractTableModel {

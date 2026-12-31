@@ -44,9 +44,9 @@ public record NormalRun(ScenarioResult row, ScenarioResult.Sent sent, String why
     }
 
     private static int identity(List<ScenarioResult.Sent> all, ScenarioResult.Sent one) { for (int i = 0; i < all.size(); i++) if (all.get(i) == one) return i; return 0; }
-    private static String name(ScenarioResult row) { String label = ScenarioRun.label(row); return label.startsWith(ScenarioRunner.AT_END) ? label.substring(ScenarioRunner.AT_END.length()) : label; }
+    private static String name(ScenarioResult row) { String label = ScenarioRun.label(row); return ScenarioRunner.plain(label); }
     /** Not the one at the end: by then what the flow needs may be used up. */
-    private static boolean normal(ScenarioResult row) { String label = ScenarioRun.label(row); return row.cell().isBlank() && !label.startsWith(ScenarioRunner.AT_END) && (label.equals(ScenarioRunner.NORMAL) || label.endsWith(", " + ScenarioRunner.NORMAL)); }
+    private static boolean normal(ScenarioResult row) { String label = ScenarioRun.label(row); return row.cell().isBlank() && !ScenarioRunner.control(label) && (label.equals(ScenarioRunner.NORMAL) || label.endsWith(", " + ScenarioRunner.NORMAL)); }
     /** "n = 1, " of "n = 1, Normal run". */
     private static String values(ScenarioResult normal) { String label = ScenarioRun.label(normal); return label.substring(0, label.length() - ScenarioRunner.NORMAL.length()); }
 }

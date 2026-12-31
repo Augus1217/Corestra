@@ -71,6 +71,18 @@ class StoredScenarioProjectTest {
     }
 
     @Test
+    void whatTheListsOfARunGaveIsKeptWithTheRunBeforeIt() {
+        ScenarioRunner.Summary done = new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 0, 0, "");
+        ScenarioRun first = new ScenarioRun(5, done, List.of(), Map.of(), "", Map.of("each(a.ids)", List.of("1", "2")));
+        project.saveRun("t", new ScenarioRun(9, done, List.of(), Map.of(), "", Map.of("each(a.ids)", List.of("2")), first.lastLists()));
+        ScenarioRun read = new StoredScenarioProject(persistence()).lastRun("t").orElseThrow();
+        assertEquals(List.of("2"), read.lists().get("each(a.ids)"));
+        assertEquals(first.lastLists(), read.listsBefore()); assertEquals(5, read.withoutTexts().doubted("x").listsBefore().at());
+        assertEquals(9, read.lastLists().at());
+        assertEquals(5, new ScenarioRun(12, done, List.of(), Map.of(), "", Map.of(), first.lastLists()).lastLists().at(), "a run that read none does not forget them");
+    }
+
+    @Test
     void everySetupOfAnOlderVersionBecomesATestThatKeepsItsRun() {
         data.put(StoredScenarioProject.STORAGE_KEY, "{\"functions\":[],\"setups\":{\"a\":{\"me\":\"x\"},\"ran\":{},\"untouched\":{}}}");
         ScenarioRun run = new ScenarioRun(5, new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 0, 0, ""), List.of(), Map.of());

@@ -17,6 +17,7 @@ import dev.nquangit.corestra.integration.calls.CallHeaders;
 import dev.nquangit.corestra.integration.calls.CallPlaceholders;
 import dev.nquangit.corestra.integration.calls.CallPlan;
 import dev.nquangit.corestra.integration.calls.CallValues;
+import dev.nquangit.corestra.scenario.FunctionSlots;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.ScenarioResult;
 import dev.nquangit.corestra.scenario.ScenarioRunner.Tried;
@@ -38,10 +39,11 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * Project functions called around one Repeater request ({@link CallHeaders}). {@link #before} runs the Before calls and
+ * Project functions called around one request of Repeater or Intruder ({@link CallHeaders}). {@link #before} runs the Before calls and
  * fills the request; it is registered before the Session Handler, so the session is read after the calls. {@link #after}
  * is registered last: it runs the After calls on the response Burp shows. Whatever goes wrong before the request
  * leaves stops it with a 503 that says why; after that it is only told, the response stays the server's.
@@ -71,6 +73,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
     private final CorestraTrafficOrigin origin;
     private final Supplier<String> key;
     private final Supplier<List<ProjectFunction>> functions;
+    private final Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven;
     private final Caller caller;
     private final BiFunction<HttpRequest, String, CorestraSessionHttpHandler.Person> person;
     private final Duration limit;
@@ -85,14 +88,17 @@ public final class FunctionCallHandlers implements AutoCloseable {
     /**
      * @param origin what Corestra sends itself, which never calls functions (null = unknown)
      * @param key    the key of this project
+     * @param notGiven see {@link CallPlan#of}
      * @param person whom the Session Handler will send a request of a tool (its name) as
      * @param limit  how long one call may take
      */
-    public FunctionCallHandlers(CorestraTrafficOrigin origin, Supplier<String> key, Supplier<List<ProjectFunction>> functions, Caller caller,
+    public FunctionCallHandlers(CorestraTrafficOrigin origin, Supplier<String> key, Supplier<List<ProjectFunction>> functions,
+                                Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven, Caller caller,
                                 BiFunction<HttpRequest, String, CorestraSessionHttpHandler.Person> person, Duration limit) {
         this.origin = origin;
         this.key = Objects.requireNonNull(key);
         this.functions = Objects.requireNonNull(functions);
+        this.notGiven = Objects.requireNonNull(notGiven);
         this.caller = Objects.requireNonNull(caller);
         this.person = Objects.requireNonNull(person);
         this.limit = Objects.requireNonNull(limit);
@@ -129,15 +135,16 @@ public final class FunctionCallHandlers implements AutoCloseable {
                 return RequestToBeSentAction.continueWith(plain);
             }
             List<String> lines = request.headers().stream().filter(header -> CallHeaders.isCall(header.name())).map(header -> header.value()).toList();
-            boolean repeater = request.toolSource().toolType() == ToolType.REPEATER;
+            ToolType from = request.toolSource().toolType();
+            boolean calls = from == ToolType.REPEATER || from == ToolType.INTRUDER; // Intruder: once per payload
             String own = key.get();
-            if (!repeater && lines.stream().noneMatch(line -> CallHeaders.keyOf(line).equals(own))) {
+            if (!calls && lines.stream().noneMatch(line -> CallHeaders.keyOf(line).equals(own))) {
                 CorestraLog.warn(CorestraLog.Area.FUNCTIONS, "Function calls", "Removed a function call that was written for another project; nothing was called",
                         CorestraLog.details("Request", RequestLogText.of(request), "Tool", RequestLogText.tool(request), "Header", String.join("\n", lines)));
                 return RequestToBeSentAction.continueWith(plain);
             }
-            if (!repeater) throw new Stop("function calls work only in Repeater", "Function calls work only in Repeater, this request comes from "
-                    + request.toolSource().toolType().toolName() + ". Send it from Repeater, or remove the " + CallHeaders.BEFORE + " and " + CallHeaders.AFTER + " headers.");
+            if (!calls) throw new Stop("function calls work only in Repeater and Intruder", "Function calls work only in Repeater and Intruder, this request comes from "
+                    + from.toolName() + ". Send it from Repeater, or remove the " + CallHeaders.BEFORE + " and " + CallHeaders.AFTER + " headers.");
             if (closed) throw new Stop("Corestra is unloaded", "Corestra is being unloaded, so it cannot call functions.");
             if (lines.stream().anyMatch(line -> !CallHeaders.keyOf(line).equals(own))) throw new Stop("function call of another project",
                     "A function call of this request was written for another project, so nothing was called. Right-click the request > Extensions > Corestra > Call a function…, open that call and write it again.");
@@ -200,7 +207,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
             catch (IllegalArgumentException unreadable) { problems.add(unreadable.getMessage()); }
         });
         if (!problems.isEmpty()) { // a call that could not be read would only make others look wrong
-            CallPlan.of(calls, functions.get(), List.of(), problems);
+            CallPlan.of(calls, functions.get(), notGiven, List.of(), problems);
             return null;
         }
         List<String> known = CallPlaceholders.shown(path);
@@ -209,7 +216,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
         List<String> texts = new ArrayList<>(headers);
         texts.add(path);
         texts.add(body);
-        return CallPlan.of(calls, functions.get(), texts, problems);
+        return CallPlan.of(calls, functions.get(), notGiven, texts, problems);
     }
 
     private static String already(List<String> done) {
@@ -275,9 +282,10 @@ public final class FunctionCallHandlers implements AutoCloseable {
         Map<String, String> args;
         try { args = values.arguments(step.call()); }
         catch (IllegalArgumentException missing) { return new Failure("not run: " + missing.getMessage(), ""); }
+        String left = args.size() == step.function().params().size() ? "" : FunctionSlots.leftToCapture(notGiven.apply(step.function()), args.keySet(), "; ");
         long start = System.nanoTime();
         Tried tried = call(step, args, who);
-        String details = CorestraLog.details("Person", who.name() + " (" + who.why() + ")", "Arguments", CallHeaders.json(args), "Results", CallHeaders.json(tried.outputs()),
+        String details = CorestraLog.details("Person", who.name() + " (" + who.why() + ")", "Arguments", CallHeaders.json(args), "Not given", left, "Results", CallHeaders.json(tried.outputs()),
                 "Requests", String.join(", ", tried.sent().stream().map(FunctionCallHandlers::sent).toList()),
                 "Took", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) + " ms");
         if (!tried.problem().isBlank()) return new Failure((after ? "failed: " : "") + tried.problem()

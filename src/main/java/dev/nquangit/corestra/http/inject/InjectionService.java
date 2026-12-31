@@ -231,6 +231,13 @@ public final class InjectionService {
                     case REQUEST_QUERY_PARAMETER -> {
                         requestLine = injectQueryParam(requestLine, rule.targetSelector(), value, rule.writeStrategy(), rule.name(), diagnostics);
                     }
+                    case REQUEST_PATH_PART -> {
+                        int from = requestLine.indexOf(' ') + 1, to = requestLine.lastIndexOf(' ');
+                        String written = to < from ? null : PathPart.write(requestLine.substring(from, to), rule.targetSelector(), value);
+                        if (written != null) requestLine = requestLine.substring(0, from) + written + requestLine.substring(to);
+                        else if (mandatory) throw new IllegalArgumentException("Rule '" + rule.name() + "': the path has no part for " + rule.targetSelector());
+                        diagnostics.add("Rule '" + rule.name() + "': " + (written == null ? "the path has no part for " : "injected path part ") + rule.targetSelector());
+                    }
                     case REQUEST_FORM_FIELD -> body = injectFormField(body, headers, rule, value, mandatory, diagnostics);
                     case REQUEST_JSON_PATH -> {
                         JsonBodyInjector.InjectionOutcome outcome =

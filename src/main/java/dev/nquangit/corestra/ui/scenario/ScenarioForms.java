@@ -242,39 +242,20 @@ final class ScenarioForms {
                 }
             }
             case VARY -> {
-                form.add("Name", text(block.vary(), value -> replace(path, Scenario.Block.vary(value, block(path).values(),
-                        block(path).blocks()), "vary.name", true), "Value name"));
-                JTextArea values = area(new ValuesField.Area(block.values()), value -> replace(path, Scenario.Block.vary(block(path).vary(), value,
-                        block(path).blocks()), "vary.values", true));
-                JPanel line = new JPanel(new BorderLayout(4, 0));
-                line.setOpaque(false);
-                line.add(new JScrollPane(values), BorderLayout.CENTER);
-                JButton insert = StyledButton.neutral("Insert ▾");
-                insert.addActionListener(event -> ChooserPopup.show(insert, "Values", "Added to the list", List.of(
-                        preset(values, "A range", "1000..1400 step 25").inGroup("Made for you to change"),
-                        preset(values, "Where rounding pays", "rounding(1000, 25200, 0.01)").inGroup("Made for you to change"),
-                        preset(values, "Around a limit", "99, 100, 101").inGroup("Made for you to change"),
-                        preset(values, "Broken numbers", BROKEN_NUMBERS).inGroup("Ready sets"),
-                        preset(values, "Broken ids", BROKEN_IDS).inGroup("Ready sets"),
-                        preset(values, "Odd texts", ODD_TEXTS).inGroup("Ready sets"),
-                        preset(values, "Broken dates", BROKEN_DATES).inGroup("Ready sets"),
-                        preset(values, "Other JSON types", OTHER_TYPES).inGroup("Ready sets"))));
-                JPanel top = new JPanel(new BorderLayout());
-                top.setOpaque(false);
-                top.add(insert, BorderLayout.NORTH);
-                line.add(top, BorderLayout.EAST);
-                form.add("Values", line);
-                WrappedText count = new WrappedText("", 300);
-                Runnable counted = () -> {
-                    String says = dev.nquangit.corestra.scenario.ScenarioPlanner.valuesHint(values.getText());
-                    count.setText(says);
-                    count.setForeground(says.matches("\\d+ values?") ? UiPalette.muted() : UiPalette.Tone.WARN.foreground());
-                    count.setVisible(!says.isEmpty());
-                };
-                values.getDocument().addDocumentListener(new Documents(counted));
-                counted.run();
-                form.add("", count);
-                WrappedText help = new WrappedText("One case per value. Separate with commas or new lines; of several lines pasted, each is one value. null, true, [] and {} go into a JSON body as that type; in quotes they are a text. 1000..1400 step 25 is a range, long(5000) a text of that length, rounding(min, rate, unit) amounts just past a rounding edge, {{price}} * 2 + 1 a calculation (a space on both sides of + - * /). Use {{" + block.vary() + "}} in the steps inside.", 300);
+                form.add("Name", text(block.vary(), value -> replace(path, block(path).withVary(value), "vary.name", true),
+                        "Value name"));
+                ListBox values = new ListBox(block.values(), lists(), () -> block(path).varied().size());
+                Pending entry = new Pending(() -> replace(path, block(path).withValues(values.getText()), "vary.values", true));
+                pending.add(entry);
+                values.onChange(entry::typed);
+                values.area().addFocusListener(new FocusAdapter() { @Override public void focusLost(FocusEvent event) { entry.commit(); } });
+                form.add("Values", values);
+                SwitchBox one = new SwitchBox("All of them in one case", block.oneCase());
+                one.addActionListener(event -> replace(path, block(path).withOneCase(one.isSelected()), "vary.one", false));
+                form.add("", one);
+                WrappedText help = new WrappedText(block.oneCase()
+                        ? "The steps inside run once for each value, one after the other, and the case is judged at the end. At most 200 values."
+                        : "One case per value. " + LIST_HELP + " Use {{" + String.join("}} and {{", block.varied()) + "}} in the steps inside. Several names, such as user, password, take the values two by two.", 300);
                 help.setForeground(UiPalette.muted());
                 form.add("", help);
             }
@@ -290,11 +271,20 @@ final class ScenarioForms {
         return form.panel;
     }
 
-    private static ChooserPopup.Option preset(JTextArea field, String label, String values) {
-        return new ChooserPopup.Option(label, values, false, false, () -> {
-            field.setText(field.getText().isBlank() ? values : field.getText().strip() + ", " + values);
-            field.requestFocusInWindow();
-        });
+    private static final String LIST_HELP = "Separate with commas or new lines; of several lines pasted, each is one value. null, true, [] and {} go into a JSON body as that type; in quotes they are a text. 1000..1400 step 25 is a range, long(5000) a text of that length, rounding(min, rate, unit) amounts just past a rounding edge, {{price}} * 2 + 1 a calculation (a space on both sides of + - * /).";
+
+    /** The lists of the scenario itself: its own functions, whose flows only a test knows. */
+    private ListBox.Source lists() {
+        return new ListBox.Source() {
+            @Override public List<String> results() { return List.of(resultNames()); }
+            @Override public List<Scenario.Who> people() {
+                Set<Scenario.Who> all = new LinkedHashSet<>(List.of(Scenario.Who.ME, Scenario.Who.OTHER));
+                scenario.get().people().stream().filter(person -> !person.name().isBlank()).forEach(person -> all.add(Scenario.Who.of(person.name())));
+                return List.copyOf(all);
+            }
+            @Override public ListBox.Read read(dev.nquangit.corestra.scenario.LiveList list) { throw new IllegalStateException(cannotRead()); }
+            @Override public String cannotRead() { return "A scenario names its functions only. A test knows the flows behind them: read the list there."; }
+        };
     }
 
     static final String BROKEN_NUMBERS = "0, -1, -0.01, 0.001, 1.5, 1e3, 1e999, 2147483648, 9223372036854775808, 99999999999999999999, 007, 0x10, \"1,000\", \"1 \", NaN, Infinity, -Infinity, abc, null, \"\"";
@@ -302,6 +292,14 @@ final class ScenarioForms {
     static final String ODD_TEXTS = "\" \", \"null\", \"undefined\", long(300), long(5000), \"a, b\", 'say \"hi\"', \"it's\", \"<b>x</b>\", \"{{7*7}}\", \"%00\", \"Tiếng Việt\", \"👍\", null, \"\"";
     static final String BROKEN_DATES = "0000-00-00, 2025-02-29, 2025-13-01, 31/12/2025, 1970-01-01, 9999-12-31, 2025-01-01T25:00:00Z, 0, -1, now, null, \"\"";
     static final String OTHER_TYPES = "null, true, false, [], {}, [1], {\"a\": 1}, 1, \"1\", \"true\"";
+
+    /** Lists to start from, by name; the first ones are made to be changed. */
+    static final Map<String, String> READY = new LinkedHashMap<>();
+    static final Set<String> TO_CHANGE = Set.of("A range", "Where rounding pays", "Around a limit");
+    static {
+        READY.put("A range", "1000..1400 step 25"); READY.put("Where rounding pays", "rounding(1000, 25200, 0.01)"); READY.put("Around a limit", "99, 100, 101");
+        READY.put("Broken numbers", BROKEN_NUMBERS); READY.put("Broken ids", BROKEN_IDS); READY.put("Odd texts", ODD_TEXTS); READY.put("Broken dates", BROKEN_DATES); READY.put("Other JSON types", OTHER_TYPES);
+    }
 
     private void callFields(Form form, Scenario.Block block, List<Integer> path) {
         form.add("Function", used(functionNames(), block.call(), next -> {
@@ -661,19 +659,14 @@ final class ScenarioForms {
 
     private void editInput(Scenario.Input current, int index) {
         JTextField name = new JTextField(current == null ? "" : current.name(), 24);
-        ValuesField value = new ValuesField(current == null ? "" : current.value(), 24, current == null || TestsPage.isList(scenario.get(), current.name()));
-        WrappedText many = new WrappedText("", 300);
-        Runnable count = () -> {
-            String says = value.says();
-            many.setText(says.isEmpty() ? "One value, or a list for “For each value”: separate with commas, or paste one per line" : says);
-            many.setForeground(says.isEmpty() || says.matches("\\d+ values") ? UiPalette.muted() : UiPalette.Tone.WARN.foreground());
-        };
-        value.getDocument().addDocumentListener(new Documents(count));
-        count.run();
+        ListBox list = current == null || TestsPage.isList(scenario.get(), current.name()) ? new ListBox(current == null ? "" : current.value(), lists(), () -> 1) : null;
+        ValuesField one = new ValuesField(current == null ? "" : current.value(), 24, false);
+        WrappedText many = new WrappedText((list == null ? "One value." : "One value, or a list for “For each value”.") + " Empty = each test fills it in", 300);
+        many.setForeground(UiPalette.muted());
         JTextField about = new JTextField(current == null ? "" : current.about(), 24);
         Form form = new Form();
         form.add("Name", name);
-        form.add("Default", value);
+        form.add("Default", list == null ? one : list);
         form.add("", many);
         form.add("About", about);
         focusWhenShown(name);
@@ -684,8 +677,9 @@ final class ScenarioForms {
                         "Input", javax.swing.JOptionPane.WARNING_MESSAGE);
                 continue;
             }
+            if (list != null && list.reading()) { MessageDialogs.showMessageDialog(parent, list.problem(), "Input", javax.swing.JOptionPane.WARNING_MESSAGE); continue; }
             List<Scenario.Input> inputs = new ArrayList<>(scenario.get().inputs());
-            Scenario.Input next = new Scenario.Input(nextName, value.getText(), about.getText());
+            Scenario.Input next = new Scenario.Input(nextName, list == null ? one.getText() : list.getText(), about.getText());
             if (current == null) inputs.add(next); else inputs.set(index, next);
             actions.scenario(scenario.get().withInputs(inputs), "inputs", false);
             return;
@@ -842,7 +836,7 @@ final class ScenarioForms {
         @Override public void changedUpdate(javax.swing.event.DocumentEvent event) { changed.run(); }
     }
 
-    private static final class Form {
+    static final class Form {
         final JPanel panel = new JPanel(new dev.nquangit.corestra.ui.component.ShrinkingGridBagLayout()) {
             // The page is a BoxLayout: without a limit it stretches the form over the free height.
             @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }

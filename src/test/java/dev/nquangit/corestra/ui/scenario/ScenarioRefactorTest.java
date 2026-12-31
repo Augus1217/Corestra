@@ -96,4 +96,22 @@ class ScenarioRefactorTest {
         assertEquals("{{a.id}}", id(inside, 2));
         assertEquals("{{b.id}}", ScenarioRefactor.call(scenario, List.of(0), "b").run().get(1).blocks().get(1).with().get("id"));
     }
+
+    @Test
+    void aListFromAFunctionFollowsItsFunctionAndItsPerson() {
+        String list = "1, each(orders.ids as maker up to 5), \"each(orders.ids)\"";
+        Scenario scenario = Scenario.create("s", "S").withPeople(List.of(new Scenario.Person("maker", ""))).withInputs(List.of(new Scenario.Input("ids", list, "")))
+                .withRun(List.of(Scenario.Block.vary("id", list, List.of())));
+        var renamed = ScenarioRefactor.function(scenario, ScenarioSetup.empty().withInputs(Map.of("ids", list)), "orders", "invoices");
+        String now = "1, each(invoices.ids as maker up to 5), \"each(orders.ids)\"";
+        assertEquals(now, renamed.scenario().run().getFirst().values()); assertEquals(now, renamed.scenario().inputs().getFirst().value()); assertEquals(now, renamed.setup().inputs().get("ids"));
+        Scenario person = ScenarioRefactor.person(scenario, "maker", new Scenario.Person("author", ""));
+        assertEquals(list.replace("maker", "author"), person.run().getFirst().values()); assertEquals(list.replace("maker", "author"), person.inputs().getFirst().value());
+    }
+
+    @Test
+    void aRenameLeavesATextThatOnlyLooksLikeAPlaceholder() {
+        Scenario renamed = ScenarioRefactor.call(orders(order(), pay("\\{{order.id}} {{order.id}} \\\\{{order.id}}")), List.of(0), "a");
+        assertEquals("\\{{order.id}} {{a.id}} \\\\{{a.id}}", id(renamed, 1));
+    }
 }

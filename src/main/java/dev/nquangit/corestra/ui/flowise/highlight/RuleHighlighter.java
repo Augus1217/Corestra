@@ -287,6 +287,12 @@ public final class RuleHighlighter {
                 if (pair != null) found.add(at(pair, "query " + selector));
                 else found.add(new Loc(pathEnd, pathEnd, (hasQuery ? "&" : "?") + selector + "=" + label, false, "adds query " + selector));
             }
+            case REQUEST_PATH_PART -> {
+                int start = m.message.statusLine().indexOf(' ') + 1, end = m.message.statusLine().lastIndexOf(' ');
+                int[] part = end < start ? null : dev.nquangit.corestra.http.inject.PathPart.span(m.message.statusLine().substring(start, end), selector);
+                if (part != null) found.add(new Loc(start + part[0], start + part[1], null, false, "path " + selector));
+                else failure = "path " + selector + ": no match";
+            }
             case REQUEST_FORM_FIELD -> {
                 String notForm = InjectionService.notUrlencodedReason(m.message.headers(), m.message.body());
                 int[] pair = notForm != null ? null : pairValue(m.full, m.bodyStart, m.full.length(), '&', selector, true);

@@ -330,7 +330,7 @@ class ScenarioFormsTest {
             assertFalse(stored.callers.isVisible());
             stored.params.add(stored.new Row("amount", ProjectFunction.Slot.variable("amount"), false));
             stored.rebuildRows();
-            assertTrue(stored.callers.getText().contains("exactly these parameters"));
+            assertTrue(stored.callers.getText().contains("until they give amount a value"), stored.callers.getText());
         });
     }
 

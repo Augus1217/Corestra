@@ -3,6 +3,7 @@ package dev.nquangit.corestra.ui.scenario;
 import burp.api.montoya.MontoyaApi;
 import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.FlowDefinition;
+import dev.nquangit.corestra.scenario.FunctionSlots;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.scenario.ScenarioProject;
@@ -10,26 +11,19 @@ import dev.nquangit.corestra.scenario.ScenarioRunner;
 import dev.nquangit.corestra.ui.component.EmptyHint;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.RowActions;
-import dev.nquangit.corestra.ui.component.StyledButton;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.UiPalette;
-import dev.nquangit.corestra.ui.component.WrapLayout;
 import dev.nquangit.corestra.ui.component.WrappedText;
 
 import javax.swing.BorderFactory;
-import javax.swing.JComboBox;
-import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
-import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
-import javax.swing.SwingUtilities;
 import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.event.HierarchyEvent;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -40,30 +34,25 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
-/** The project's functions (flows with a name, called by scenario tests and by requests in Repeater): add, edit, delete, and try one on its own. */
+/** The project's functions (flows with a name, called by scenario tests and by requests in Repeater or Intruder): add, edit, delete, and try one on its own. */
 public final class FunctionsView extends JPanel {
     private final ScenarioProject project;
     private ScenarioRunner runner;
     private final ScenarioFlows flows;
     private final Supplier<List<ScenariosPanel.Person>> people;
+    private final TryOnce.Source source;
     private final Function<String, List<String>> usedBy;
-    private final BooleanSupplier busy;
     private final BiConsumer<Runnable, Consumer<RuntimeException>> change;
     private final Model model = new Model();
     private final JTable table = EmptyHint.table(model, "No functions yet.");
-    private final JPanel arguments = new JPanel(new WrapLayout(FlowLayout.LEFT, 6, 3));
-    private final JComboBox<ScenariosPanel.Person> as = new JComboBox<>();
-    private final StyledButton tryButton = StyledButton.neutral("▶ Try once");
-    private final WrappedText outcome = new WrappedText("", 320);
-    private final Map<String, JTextField> fields = new LinkedHashMap<>();
+    private final TryOnce once;
     private final Map<String, Map<String, String>> lastArguments = new HashMap<>();
     final SentView sent;
     private final Map<String, ProjectFunction> storing = new HashMap<>();
     private ProjectFunction shown;
+    private Map<String, FunctionSlots.NotGiven> shownLeft = Map.of();
     private boolean filling;
-    private Thread trying;
 
     /**
      * @param usedBy names of the tests that use a function
@@ -78,9 +67,10 @@ public final class FunctionsView extends JPanel {
         this.flows = flows;
         this.people = people;
         this.usedBy = usedBy;
-        this.busy = busy;
         this.change = change;
-        sent = new SentView(api, () -> selected() == null ? "function" : selected().name());
+        source = new TryOnce.Source(() -> this.runner, people, busy, flows::notGiven, api);
+        once = new TryOnce(source, this::selected, () -> selected() == null ? "" : selected().id(), () -> selected() == null ? "function" : selected().name());
+        sent = once.sent;
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setRowHeight(table.getFontMetrics(table.getFont()).getHeight() + 8);
         table.getSelectionModel().addListSelectionListener(event -> { if (!event.getValueIsAdjusting() && !filling) showSelected(); });
@@ -88,18 +78,17 @@ public final class FunctionsView extends JPanel {
                 .remove("Delete…", this::delete).install();
         JPanel top = new JPanel(new BorderLayout());
         top.add(actions.headerBar("Functions of this project"), BorderLayout.NORTH);
-        top.add(EmptyHint.wrap(table, "A function is one of your flows with a name, such as transfer(amount) or checkBalance(). Scenario tests and requests in Repeater call it.",
+        top.add(EmptyHint.wrap(table, "A function is one of your flows with a name, such as transfer(amount) or checkBalance(). Scenario tests and requests in Repeater or Intruder call it.",
                 EmptyHint.action("+ New function", this::create)), BorderLayout.CENTER);
-        WrappedText callers = new WrappedText("Requests in Repeater call a function by its name. They are not listed here.", 320);
+        WrappedText callers = new WrappedText("Requests in Repeater or Intruder call a function by its name. They are not listed here.", 320);
         callers.setForeground(UiPalette.muted());
         callers.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
         top.add(callers, BorderLayout.SOUTH);
 
         JPanel form = new JPanel(new BorderLayout(0, 4));
         form.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
-        form.add(arguments, BorderLayout.NORTH);
-        form.add(outcome, BorderLayout.CENTER);
-        tryButton.addActionListener(event -> { if (trying == null) start(); else trying.interrupt(); });
+        form.add(once.arguments, BorderLayout.NORTH);
+        form.add(once.outcome, BorderLayout.CENTER);
         JScrollPane requests = new JScrollPane(sent.list);
         requests.setPreferredSize(new Dimension(200, 90));
         JSplitPane evidence = new JSplitPane(JSplitPane.VERTICAL_SPLIT, requests, sent.messages);
@@ -132,10 +121,7 @@ public final class FunctionsView extends JPanel {
             int row = model.rows.isEmpty() ? -1 : 0;
             for (int i = 0; i < model.rows.size(); i++) if (model.rows.get(i).id().equals(keep)) row = i;
             if (row >= 0) table.setRowSelectionInterval(row, row);
-            ScenariosPanel.Person before = (ScenariosPanel.Person) as.getSelectedItem();
-            as.removeAllItems();
-            ScenariosPanel.choices(people, "As captured").forEach(as::addItem);
-            if (before != null) as.setSelectedItem(before);
+            once.fillPeople();
         } finally { filling = false; }
         showSelected();
     }
@@ -145,11 +131,14 @@ public final class FunctionsView extends JPanel {
         return row < 0 || row >= model.rows.size() ? null : model.rows.get(row);
     }
 
-    private void create() { FunctionDialog.show(this, null, null, flows, project.functions()).ifPresent(this::save); }
+    /** For Try once in the dialog, which must not run beside the one here. */
+    TryOnce.Source trial() { return new TryOnce.Source(source.runner(), source.people(), () -> source.busy().getAsBoolean() || trying(), source.notGiven(), source.api()); }
+
+    private void create() { FunctionDialog.show(this, null, null, flows, project.functions(), "", null, "", trial()).ifPresent(this::save); }
 
     /** Asks for the function a flow becomes; {@code shown} runs before it is stored. Sends nothing. */
     void create(java.awt.Component anchor, String flowId, Runnable shown) {
-        FunctionDialog.show(anchor, null, null, flows, project.functions(), "", flowId).ifPresent(function -> { shown.run(); save(function); });
+        FunctionDialog.show(anchor, null, null, flows, project.functions(), "", flowId, "", trial()).ifPresent(function -> { shown.run(); save(function); });
     }
 
     /** Selects a function, for example one picked in the command palette. */
@@ -163,7 +152,7 @@ public final class FunctionsView extends JPanel {
 
     private void edit() {
         ProjectFunction function = selected();
-        if (function != null) FunctionDialog.show(this, latest(function), null, flows, project.functions()).ifPresent(this::save);
+        if (function != null) FunctionDialog.show(this, latest(function), null, flows, project.functions(), "", null, "", trial()).ifPresent(this::save);
     }
 
     /** Stores off the EDT; {@code after} gets null, or why it failed. */
@@ -184,7 +173,7 @@ public final class FunctionsView extends JPanel {
         store(function, failure -> {
             if (failure != null) {
                 failed("Could not store the function “" + function.name() + "”", failure);
-                FunctionDialog.show(this, function, null, flows, project.functions(), "Not stored: " + ScenariosPanel.message(failure), null).ifPresent(this::save);
+                FunctionDialog.show(this, function, null, flows, project.functions(), "Not stored: " + ScenariosPanel.message(failure), null, "", trial()).ifPresent(this::save);
                 return;
             }
             select(function.id());
@@ -212,73 +201,32 @@ public final class FunctionsView extends JPanel {
 
     private void showSelected() {
         ProjectFunction function = selected();
-        if (function != null && function.equals(shown)) return;
+        Map<String, FunctionSlots.NotGiven> left = function == null ? Map.of() : flows.notGiven(function);
+        boolean same = function != null && function.equals(shown);
+        if (same && left.equals(shownLeft)) return;
         keepArguments();
         shown = function;
-        arguments.removeAll();
-        fields.clear();
-        outcome.setText(function == null ? "" : "Runs the flow once with these values and shows what comes back.");
-        outcome.setForeground(UiPalette.muted());
-        sent.show(List.of(), 0);
+        shownLeft = left;
+        if (!same) once.clear(); // only the flow was edited
+        once.arguments.setVisible(function != null);
+        once.outcome.setVisible(function != null);
+        Map<String, ArgumentField> fields = new LinkedHashMap<>();
         if (function != null) {
             Map<String, String> last = lastArguments.getOrDefault(function.id(), Map.of());
-            for (String param : function.params().keySet()) {
-                JTextField field = new JTextField(last.getOrDefault(param, ""), 9);
-                field.addActionListener(event -> { if (trying == null) start(); });
-                fields.put(param, field);
-                arguments.add(new JLabel(param));
-                arguments.add(field);
-            }
-            arguments.add(as);
-            arguments.add(tryButton);
+            for (String param : function.params().keySet()) fields.put(param, new ArgumentField(param, last.getOrDefault(param, ""), left.get(param), 12));
         }
-        arguments.revalidate();
-        arguments.repaint();
+        once.show(fields);
     }
 
-    private Map<String, String> keepArguments() {
+    private void keepArguments() {
         Map<String, String> values = new LinkedHashMap<>();
-        fields.forEach((name, field) -> values.put(name, field.getText()));
+        once.fields.forEach((name, field) -> values.put(name, field.getText()));
         if (shown != null && !values.isEmpty()) lastArguments.put(shown.id(), values);
-        return values;
     }
 
-    private void start() {
-        ProjectFunction function = selected();
-        if (function == null) return;
-        if (busy.getAsBoolean()) { Toast.warn(this, "Wait for the test, or stop it first"); return; } // it would change the values being compared
-        Map<String, String> values = keepArguments();
-        ScenariosPanel.Person person = (ScenariosPanel.Person) as.getSelectedItem();
-        tryButton.setText("■ Stop");
-        outcome.setForeground(UiPalette.muted());
-        outcome.setText("Running…");
-        Thread thread = new Thread(() -> {
-            ScenarioRunner.Tried tried = runner.tryFunction(function, values, person == null ? "" : person.id());
-            SwingUtilities.invokeLater(() -> done(function, tried));
-        }, "corestra-scenario-try");
-        thread.setDaemon(true);
-        trying = thread;
-        thread.start();
-    }
+    boolean trying() { return once.trying(); }
 
-    boolean trying() { return trying != null; }
-
-    private void done(ProjectFunction function, ScenarioRunner.Tried tried) {
-        trying = null;
-        tryButton.setText("▶ Try once");
-        if (selected() == null || !selected().id().equals(function.id())) { // another function is on screen now
-            Toast.info(this, function.name() + " was tried: " + (tried.problem().isBlank() ? "it answered" : tried.problem()));
-            return;
-        }
-        String values = tried.outputs().entrySet().stream().map(e -> e.getKey() + " = " + ScenarioRunner.readAs(e.getValue())).collect(Collectors.joining("\n"));
-        String problem = tried.problem();
-        boolean worked = problem.isBlank();
-        outcome.setForeground(worked ? UiPalette.Tone.OK.foreground() : UiPalette.Tone.BAD.foreground());
-        outcome.setText(worked ? values.isEmpty() ? "Worked. This function returns nothing." : values : problem + (values.isEmpty() ? "" : "\n" + values));
-        sent.show(tried.sent(), Math.max(0, tried.sent().size() - 1));
-    }
-
-    void close() { if (trying != null) trying.interrupt(); }
+    void close() { once.stop(); }
 
     private final class Model extends AbstractTableModel {
         private List<ProjectFunction> rows = List.of();
@@ -292,7 +240,7 @@ public final class FunctionsView extends JPanel {
         }
         /** Whether the project still holds what is shown. */
         boolean current() { List<ProjectFunction> now = project.functions(); return rows.equals(now) && about.equals(about(now)) && shownPeople().equals(ScenariosPanel.choices(people, "As captured")); }
-        private List<ScenariosPanel.Person> shownPeople() { return java.util.stream.IntStream.range(0, as.getItemCount()).mapToObj(as::getItemAt).toList(); }
+        private List<ScenariosPanel.Person> shownPeople() { return java.util.stream.IntStream.range(0, once.as.getItemCount()).mapToObj(once.as::getItemAt).toList(); }
 
         private List<List<String>> about(List<ProjectFunction> functions) {
             Map<String, FlowDefinition> byId = new HashMap<>();

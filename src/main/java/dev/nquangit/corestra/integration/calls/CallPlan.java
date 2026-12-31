@@ -3,6 +3,7 @@ package dev.nquangit.corestra.integration.calls;
 import dev.nquangit.corestra.http.json.JsonPathSelector;
 import dev.nquangit.corestra.http.transform.ValueTransformService;
 import dev.nquangit.corestra.integration.calls.CallHeaders.Call;
+import dev.nquangit.corestra.scenario.FunctionSlots;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 
 import java.util.ArrayList;
@@ -13,6 +14,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 /** The calls of one request with their functions, checked as far as that is possible before anything is sent. */
 public record CallPlan(List<Step> before, List<Step> after) {
@@ -24,16 +26,17 @@ public record CallPlan(List<Step> before, List<Step> after) {
 
     /**
      * @param calls     in the order of the headers
+     * @param notGiven  what goes out for the parameters of a function that a call leaves out; one that is missing there has to be given
      * @param request   the texts of the request that results may go into
      * @param problems  gets one line per mistake; with any, nothing may be called
      */
-    public static CallPlan of(List<Call> calls, List<ProjectFunction> functions, List<String> request, List<String> problems) {
+    public static CallPlan of(List<Call> calls, List<ProjectFunction> functions, Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven, List<String> request, List<String> problems) {
         List<Step> before = new ArrayList<>(), after = new ArrayList<>();
         Set<String> names = new HashSet<>(), seen = new HashSet<>();
         for (Call call : calls) {
             names.add(call.name());
             if (!seen.add(call.name().toLowerCase(Locale.ROOT))) problems.add("The name “" + call.name().toLowerCase(Locale.ROOT) + "” is used by two calls. Give each its own name");
-            ProjectFunction function = function(call, functions, problems);
+            ProjectFunction function = function(call, functions, notGiven, problems);
             if (function != null) (call.before() ? before : after).add(new Step(call, function));
         }
         Map<String, ProjectFunction> known = new HashMap<>();
@@ -43,14 +46,17 @@ public record CallPlan(List<Step> before, List<Step> after) {
         return new CallPlan(before, after);
     }
 
-    private static ProjectFunction function(Call call, List<ProjectFunction> functions, List<String> problems) {
+    private static ProjectFunction function(Call call, List<ProjectFunction> functions, Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven, List<String> problems) {
         List<ProjectFunction> named = functions.stream().filter(function -> function.name().equals(call.function())).toList();
         if (named.size() == 1) {
             ProjectFunction function = named.getFirst();
             for (String argument : call.args().keySet()) if (!function.params().containsKey(argument))
                 problems.add(call.shown() + ": the function has no parameter “" + argument + "”. It has " + list(function.params().keySet(), "none"));
-            for (String param : function.params().keySet()) if (!call.args().containsKey(param))
-                problems.add(call.shown() + ": the function needs a value for “" + param + "”. Write \"\" for an empty one");
+            if (!call.args().keySet().containsAll(function.params().keySet())) {
+                Map<String, FunctionSlots.NotGiven> captured = notGiven.apply(function);
+                for (String param : function.params().keySet()) if (!call.args().containsKey(param) && !captured.containsKey(param))
+                    problems.add(call.shown() + ": the function needs a value for “" + param + "”, which is a variable of its flow without a default. Write \"\" for an empty one");
+            }
             return function;
         }
         problems.add(named.isEmpty() ? call.name() + ": there is no function “" + call.function() + "” in this project. Functions, on Corestra's icon rail, lists them"

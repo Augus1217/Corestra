@@ -129,6 +129,25 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
         testsPage.create(flowId, scenarioId);
     }
 
+    /**
+     * "Run with many values…" of a request in Repeater.
+     *
+     * @param sender whose session a request has
+     * @param capture a request as a flow of Manual Testing with one step, not stored
+     * @param key    the key of this project in the calls of a request
+     * @param keep   stores such a flow in the group with that name, and returns what takes it back
+     */
+    public ManyValuesDialog manyValues(java.util.function.Function<burp.api.montoya.http.message.requests.HttpRequest, ManyValuesDialog.Sender> sender,
+                                       java.util.function.Function<burp.api.montoya.http.message.HttpRequestResponse, FlowDefinition> capture, KeepFlow keep, java.util.function.Supplier<String> key, Runnable showTab) {
+        showScenarios = showTab;
+        ManyValuesDialog dialog = testsPage.manyValues(made -> keep.keep(made.flow(), made.pair(), ManyValuesDialog.GROUP));
+        dialog.connect(sender, capture, key);
+        return dialog;
+    }
+    public interface KeepFlow { Runnable keep(FlowDefinition flow, burp.api.montoya.http.message.HttpRequestResponse pair, String group); }
+    private Runnable showScenarios = () -> { };
+    void showTests() { showScenarios.run(); showPage(Page.TESTS); }
+
     /** "Test this flow…": shows this tab and asks which scenarios to try. Sends nothing and changes no scenario. */
     public void testFlow(FlowDefinition flow, Runnable showTab) {
         showTab.run();
