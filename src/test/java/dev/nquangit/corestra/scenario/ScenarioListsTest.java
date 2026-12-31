@@ -337,4 +337,17 @@ class ScenarioListsTest {
         long kept = rows.values().stream().flatMap(row -> row.sent().stream()).mapToLong(each -> each.request().length() + each.response().length()).sum(); assertTrue(kept < 60_000_000, "" + kept);
         assertTimeout(java.time.Duration.ofSeconds(30), () -> run(orders(1, 10_000), setup(scenario).withLimits(50_000, 0), (name, who, values) -> values.get("id").equals("1") ? 200 : 403)); assertEquals(0, count(NO_ANSWER));
     }
+
+    // --- what was stored
+
+    @Test void whatWasStoredBeforeReadsTheSameAndWhatIsNewComesBack() throws Exception {
+        var json = dev.nquangit.corestra.persistence.StoredJson.mapper("test"); Scenario scenario = orders(1, 2, REFUSED); ScenarioSetup setup = setup(scenario);
+        var summary = run(scenario, setup, (name, who, values) -> 200); var now = new ScenarioRun(1, summary, List.copyOf(rows.values()), Map.of(), "", Map.of("each(a.b)", List.of("1")));
+        assertEquals(now, json.readValue(json.writeValueAsString(now), ScenarioRun.class));
+        com.fasterxml.jackson.databind.node.ObjectNode old = json.valueToTree(now); old.remove("lists"); old.get("rows").forEach(row -> ((com.fasterxml.jackson.databind.node.ObjectNode) row).remove("tried"));
+        ScenarioRun read = json.treeToValue(old, ScenarioRun.class); assertEquals(Map.of(), read.lists()); assertEquals(Map.of(), read.rows().getFirst().tried()); assertEquals(PROVEN, read.rows().getFirst().verdict());
+        com.fasterxml.jackson.databind.node.ObjectNode settings = json.valueToTree(setup.withRecheck(true)); assertEquals(setup.withRecheck(true), json.treeToValue(settings, ScenarioSetup.class)); settings.remove("recheck"); assertEquals(setup, json.treeToValue(settings, ScenarioSetup.class));
+        Scenario file = scenario.withVersion(2); assertEquals(file.run(), ScenarioFolder.read(ScenarioFolder.write(file)).run());
+        Scenario one = scenario(List.of(PAY), List.of(each("id", "1, 2", pay("{{id}}")).withOneCase(true))).withVersion(3); assertTrue(ScenarioFolder.write(one).contains("in-one-case: true")); assertEquals(one.run(), ScenarioFolder.read(ScenarioFolder.write(one)).run());
+    }
 }
