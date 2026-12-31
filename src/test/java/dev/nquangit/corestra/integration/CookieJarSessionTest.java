@@ -138,7 +138,7 @@ class CookieJarSessionTest {
                 "GET app.test/home | sid=s1; chunk.1=c1"), sent, "Alice's captured cookies never go out in Bob's login");
 
         HttpRequest live = send("GET /me HTTP/1.1\r\nHost: app.test\r\nCookie: lang=en; sid=alice; pre=alice; home=alice; access_token=alice\r\n\r\n");
-        assertEquals("lang=en; sid=s1; home=h1; chunk.1=c1", live.headerValue("Cookie"));
+        assertEquals("lang=en; home=h1; sid=s1; chunk.1=c1", live.headerValue("Cookie"));
     }
 
     @Test

@@ -117,8 +117,20 @@ class RequestTemplateRendererTest {
     }
 
     @Test
+    void saysWhyAKnownValueCouldNotBeWrittenAndNeverTheValue() {
+        Map<String, String> values = Map.of("auth.token", "secret-7", "auth.otp", "1!");
+        RequestTemplateRenderer.Rendered rendered = RequestTemplateRenderer.render(
+                "{{auth.token | jwtClaim:sub}} {{totp:auth.otp}} {{auth.token|}} {{auth.gone | jwtClaim:sub}} {{auth.token}}", values, 0);
+        assertEquals(3, rendered.failed().size(), rendered.failed().toString());
+        assertTrue(rendered.failed().getFirst().startsWith("Transform failed for 'auth.token': Transform #1 'jwtClaim:sub'"), rendered.failed().toString());
+        assertTrue(rendered.failed().get(1).startsWith("no TOTP code for 'auth.otp': "), rendered.failed().toString());
+        assertTrue(rendered.failed().stream().noneMatch(text -> text.contains("secret-7") || text.contains("auth.gone")), rendered.failed().toString());
+        assertEquals(4, rendered.unresolved().size());
+    }
+
+    @Test
     void treatsNullInputsAsEmpty() {
-        assertEquals(new RequestTemplateRenderer.Rendered("", List.of(), false),
+        assertEquals(new RequestTemplateRenderer.Rendered("", List.of(), false, List.of()),
                 RequestTemplateRenderer.render(null, null, 0));
     }
 }

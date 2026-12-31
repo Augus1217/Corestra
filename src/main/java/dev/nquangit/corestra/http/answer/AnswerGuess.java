@@ -180,6 +180,38 @@ public record AnswerGuess(String host, String selector, String value, int count,
      */
     public record Refused(String stepId, String text) { }
 
+    /** Starts the note of a send whose answer a failure rule of its session reads as the end of that session. */
+    public static final String LOST_NOTE = "Session lost: ";
+
+    /**
+     * The steps whose last answer says that nobody was signed in, with the words for it: "session lost (401)", or "not signed in (401)"
+     * when the request had no login to lose. Read from the answer rules, a failure rule of the session, or the status.
+     */
+    public static Map<String, String> sessionLost(AnswerRules rules, List<StepExecutionRecord> records) {
+        Map<String, String> lost = new LinkedHashMap<>();
+        for (StepExecutionRecord record : records) {
+            lost.remove(record.stepId()); // sent again: only the last answer counts
+            if (record.responseStatusCode() <= 0) continue;
+            Answer answer = rules.read(record.renderedRequest(), record.responseStatusCode(), record.receivedResponse());
+            String note = record.skippedRules().stream().filter(text -> text.startsWith(LOST_NOTE)).findFirst().orElse("");
+            if (!answer.is(Answer.Meaning.SESSION_LOST) && (note.isEmpty() || answer.ruled())) continue;
+            boolean login = java.util.regex.Pattern.compile("(?im)^(authorization|cookie):").matcher(java.util.Objects.requireNonNullElse(record.renderedRequest(), "").split("\\r?\\n\\r?\\n", 2)[0]).find();
+            lost.put(record.stepId(), (answer.byStatus() && record.responseStatusCode() == 401 && !login ? "not signed in (" : "session lost (") + answer.shown()
+                    + (answer.is(Answer.Meaning.SESSION_LOST) ? "" : ", " + note.substring(LOST_NOTE.length())) + ")");
+        }
+        return lost;
+    }
+
+    /** The first of {@link #sessionLost} in the order of the flow: "step 2 approve: session lost (401)". */
+    public static Optional<Refused> firstLost(FlowDefinition flow, Map<String, String> lost) {
+        for (int i = 0; i < flow.steps().size(); i++) {
+            FlowStep step = flow.steps().get(i);
+            if (lost.containsKey(step.id())) return Optional.of(new Refused(step.id(), "step " + (i + 1) + " " + step.name() + ": " + lost.get(step.id())
+                    + (lost.size() == 1 ? "" : " (and " + (lost.size() - 1) + " more)")));
+        }
+        return Optional.empty();
+    }
+
     /** Empty when every answer reads as accepted, or no answer rule covers it: then the status on screen says all there is. */
     public static Optional<Refused> refused(AnswerRules rules, FlowDefinition flow, List<StepExecutionRecord> records) {
         if (rules.rules().isEmpty()) return Optional.empty();

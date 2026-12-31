@@ -289,10 +289,22 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 decision.why = "requests from other extensions are not handled here";
                 return RequestToBeSentAction.continueWith(withoutActorHeader(requestToBeSent));
             }
+            // An Auto Trigger rule that inherits the session keeps its legacy path: any matching profile, whatever its sources.
+            boolean inheritedByTrigger = extension && captureSession.test(context);
+            SessionSelectionConfig choiceConfig = sessionSelector == null ? null : sessionSelector.configuration();
+            choosingSession = choiceConfig != null && choiceConfig.matches(context);
+            SessionProfileSelection selection = pwnFox.kind() == SessionManager.PwnFoxKind.USE ? SessionProfileSelection.of(pwnFox.profile(), List.of())
+                    : choosingSession || pwnFox.kind() != SessionManager.PwnFoxKind.NONE ? SessionProfileSelection.none()
+                    : inheritedByTrigger ? sessionManager.selectProfile(context) : sessionManager.selectLiveProfile(context);
+            // Before any {{…}} is filled: what the user wrote as one is not captured. The body stays: a page in use sends one-time
+            // values under names such as "token".
+            if (decision.namesActor && !choosingSession) selection.profile().flatMap(sessionManager::othersIdentity).ifPresent(others ->
+                    decision.request = HttpRequestMutationAdapter.scrub(requestToBeSent, others, null));
+            boolean othersRemoved = decision.request != requestToBeSent;
             // Before the session's rules: their signature must cover the filled values, and what they inject is not filled.
             ProfileVariableFill fill = profileVariables;
             if (fill != null) {
-                ProfileVariableFill.Result filled = fill.fill(requestToBeSent, context, clock.millis());
+                ProfileVariableFill.Result filled = fill.fill(decision.request, context, clock.millis());
                 if (filled.problem() != null) {
                     log(CorestraLog.Level.WARN, "Request stopped: profile variables — " + filled.problem(),
                             () -> CorestraLog.details("Request", describe(requestToBeSent), "Message", requestToBeSent.messageId()));
@@ -305,10 +317,6 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 decision.request = filled.request();
                 decision.skipped = filled.left();
             }
-            // An Auto Trigger rule that inherits the session keeps its legacy path: any matching profile, whatever its sources.
-            boolean inheritedByTrigger = extension && captureSession.test(context);
-            SessionSelectionConfig choiceConfig = sessionSelector == null ? null : sessionSelector.configuration();
-            choosingSession = choiceConfig != null && choiceConfig.matches(context);
             SessionInjectionPlan plan;
             String selectedId;
             if (choosingSession) {
@@ -330,9 +338,6 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                     decision.response = notReadyResponse("no session for PwnFox " + pwnFox.colour(), pwnFox.problem());
                     return RequestToBeSentAction.spoof(decision.response);
                 }
-                SessionProfileSelection selection = pwnFox.kind() == SessionManager.PwnFoxKind.USE
-                        ? SessionProfileSelection.of(pwnFox.profile(), List.of())
-                        : inheritedByTrigger ? sessionManager.selectProfile(context) : sessionManager.selectLiveProfile(context);
                 decision.why = pwnFox.kind() == SessionManager.PwnFoxKind.USE
                         ? "PwnFox " + pwnFox.colour() + " → " + pwnFox.profile().name()
                         : why(context, selection.profile().orElse(null));
@@ -363,12 +368,17 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                     RequestToBeSentAction stopped = notReady(plan, requestToBeSent, decision);
                     if (stopped != null) return stopped;
                     decision.outcome = "sent anyway: session not ready (" + plan.notReady() + ")";
+                    if (othersRemoved) { // the user chose to send it as captured then
+                        othersRemoved = false;
+                        decision.request = fill == null ? requestToBeSent : Optional.ofNullable(fill.fill(requestToBeSent, context, clock.millis()).request()).orElse(decision.request);
+                    }
                 }
             }
             decision.profileId = plan.profileId();
             decision.selectedId = selectedId;
             long epoch = sessionManager.csrf().epoch(plan.profileId());
             List<InjectRule> rules = plan.rules();
+            List<String> removed = othersRemoved ? List.of("Other identity removed: the request names a user") : List.of();
             MutableHttpRequest mutable = new MutableHttpRequest(
                     decision.request.method() + " " + requestPath(decision.request) + " "
                             + requestVersion(decision.request),
@@ -379,8 +389,8 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
             // CSRF fields first, so a value the user typed as {{…}} or an injection rule sets wins over the automatic one.
             CsrfTokens.Applied csrf = sessionManager.csrf().apply(plan.profileId(), csrfHost(context), mutable, rules,
                     context.toolTypeName().equals("PROXY"), true);
-            noteCsrf(requestToBeSent.messageId(), context.toolTypeName(), csrf);
             Templated rendered = renderTemplates(csrf.request(), plan.profileId(), context);
+            noteCsrf(requestToBeSent.messageId(), context.toolTypeName(), csrf);
             MutableHttpRequest templated = rendered.request();
             if (rules.isEmpty() && templated == mutable) {
                 noteDebug(requestToBeSent.messageId(), debugNote(plan, selectedId, choosingSession, context, 0, List.of(), false));
@@ -388,7 +398,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 rememberGeneration(requestToBeSent.messageId(), plan, epoch, context, stripped, !sessionManager.csrf().enabled(plan.profileId()) ? null
                         : BeforeSession.of(mutable, RequestMutationResult.of(mutable.requestLine(), mutable.headers(), mutable.body(), List.of())));
                 debugApplied("Session selected; nothing to inject", plan, requestToBeSent);
-                decision.rules = csrfNotes(csrf);
+                decision.rules = Stream.concat(removed.stream(), csrfNotes(csrf).stream()).toList();
                 decision.skipped = Stream.concat(decision.skipped.stream(), notApplied(csrf, rendered, List.of()).stream()).toList();
                 if (decision.outcome == null) decision.outcome = "sent with session (nothing to inject)";
                 return RequestToBeSentAction.continueWith(stripped);
@@ -400,7 +410,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                     : injectionService.apply(rules, java.util.Map.of(), templated));
             warnProblems(mutated, plan.profileId(), requestToBeSent.messageId(), context.host());
             decision.rules = rules.stream().map(rule -> rule.name().isBlank() ? String.valueOf(rule.target()) : rule.name()).toList();
-            decision.rules = Stream.concat(csrfNotes(csrf).stream(), decision.rules.stream()).toList();
+            decision.rules = Stream.of(removed, csrfNotes(csrf), decision.rules).flatMap(List::stream).toList();
             decision.skipped = Stream.concat(decision.skipped.stream(), notApplied(csrf, rendered, mutated.problems()).stream()).toList();
             noteDebug(requestToBeSent.messageId(), debugNote(plan, selectedId, choosingSession, context,
                     rules.size() - mutated.problems().size(), mutated.problems(), templated != mutable));
@@ -410,6 +420,12 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
             warnIfLogoutLike(plan.profileId(), requestToBeSent);
             debugApplied("Session applied", plan, requestToBeSent);
             return RequestToBeSentAction.continueWith(modified);
+        } catch (UnfilledException unfilled) {
+            log(CorestraLog.Level.WARN, "Request stopped: session variables — " + unfilled.getMessage(),
+                    () -> CorestraLog.details("Request", describe(requestToBeSent), "Message", requestToBeSent.messageId()));
+            decision.outcome = "stopped: Corestra 503 (" + unfilled.getMessage() + ")";
+            decision.response = notReadyResponse("session variables could not be filled", unfilled.getMessage());
+            return RequestToBeSentAction.spoof(decision.response);
         } catch (InteractionAbortedException exception) {
             reportStopped(exception.getMessage());
             decision.outcome = "dropped (" + exception.getMessage() + ")";
@@ -539,6 +555,11 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         } catch (RuntimeException ignored) { /* Logging must not affect live traffic. */ }
     }
 
+    /** A value of the session is there, but a transform of its placeholder failed: such a request is not sent half filled. */
+    private static final class UnfilledException extends IllegalStateException {
+        UnfilledException(java.util.Collection<String> failed) { super(String.join("; ", failed)); }
+    }
+
     /** A request with its placeholders rendered, and in words those left as written on purpose. */
     private record Templated(MutableHttpRequest request, List<String> left) { }
 
@@ -548,7 +569,11 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 .flatMap(notes -> notes).toList();
     }
 
-    /** {@code request} with session placeholders rendered (the same instance when none was), except those Proxy leaves out. */
+    /**
+     * {@code request} with session placeholders rendered (the same instance when none was), except those Proxy leaves out.
+     *
+     * @throws UnfilledException when a transform of a value the session has failed; an unknown name stays text
+     */
     private Templated renderTemplates(MutableHttpRequest request, String profileId, SessionTrafficContext context) {
         boolean inLine = RequestTemplateRenderer.hasPlaceholder(request.requestLine());
         boolean inHeaders = request.headers().stream().anyMatch(RequestTemplateRenderer::hasPlaceholder);
@@ -573,10 +598,11 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         Map<String, String> values = new dev.nquangit.corestra.http.transform.DynamicValues()
                 .overlay(sessionManager.requestTemplateValues(profileId));
         long now = clock.millis();
-        java.util.LinkedHashSet<String> unresolved = new java.util.LinkedHashSet<>();
+        java.util.LinkedHashSet<String> unresolved = new java.util.LinkedHashSet<>(), failed = new java.util.LinkedHashSet<>();
         java.util.function.Function<RequestTemplateRenderer.Rendered, String> keep = rendered -> {
             changed[0] |= rendered.changed();
             unresolved.addAll(rendered.unresolved());
+            failed.addAll(rendered.failed());
             return rendered.text();
         };
         java.util.function.UnaryOperator<String> render = text -> keep.apply(RequestTemplateRenderer.render(text, values, now, allowed));
@@ -587,6 +613,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
         MutableHttpRequest result = new MutableHttpRequest(render.apply(line),
                 request.headers().stream().map(render).toList(),
                 WireText.edited(request.body(), render.apply(body)), request.defaultAuthority());
+        if (!failed.isEmpty()) throw new UnfilledException(failed);
         if (!unresolved.isEmpty()) {
             try {
                 diagnostics.accept("Corestra: request template left unresolved for this session: " + String.join(", ", unresolved));

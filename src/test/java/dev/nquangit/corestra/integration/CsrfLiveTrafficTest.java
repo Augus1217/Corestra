@@ -447,7 +447,7 @@ class CsrfLiveTrafficTest {
         HttpRequest sent = send("Alice", APP, "POST /save HTTP/1.1\r\nCookie: __RequestVerificationToken=x\r\n"
                 + "Content-Type: application/x-www-form-urlencoded\r\n\r\n__RequestVerificationToken=old");
         assertEquals("__RequestVerificationToken=fresh", sent.bodyToString());
-        assertTrue(sent.headerValue("Cookie").startsWith("__RequestVerificationToken=alice;"), sent.toString());
+        assertEquals("token=alice; __RequestVerificationToken=alice", sent.headerValue("Cookie"));
         assertFalse(decisions.snapshot().getFirst().rules().toString().contains("which goes with"), "the rule writes that cookie");
     }
 

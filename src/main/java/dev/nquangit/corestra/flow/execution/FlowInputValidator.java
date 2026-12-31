@@ -108,6 +108,57 @@ public final class FlowInputValidator {
         return aliased;
     }
 
+    /**
+     * Why a step of a Flowise or Manual run that changes something must stay unsent: an earlier step of this run was to set a
+     * value it uses and did not, and nothing else gives one, so the captured value (somebody else's record) would go out.
+     *
+     * @param step the step with the flow settings merged in
+     * @param records what this run of the flow has sent so far
+     * @return the reason to show, or null when the step may be sent
+     */
+    static String notGiven(FlowDefinition flow, FlowStep step, ExecutionContext context, List<StepExecutionRecord> records) {
+        String area = context.metadata().get(OrganizerLog.AREA);
+        if (area == null || records.isEmpty() || !changesSomething(step) || step.id().equals(context.metadata().get(StepExecutor.RENDER_ONLY_STEP))
+                || step.id().equals(context.metadata().get(StepExecutor.REQUEST_OVERRIDE_STEP))) return null;
+        boolean manual = OrganizerLog.MANUAL.equals(area);
+        LinkedHashSet<String> keys = new LinkedHashSet<>();
+        if (manual) keys.addAll(dev.nquangit.corestra.flow.ManualRequestTemplate.variableKeys(step.requestTemplate()));
+        else if (step.targetRule() != null && step.targetRule().enabled()) keys.addAll(step.targetRule().variableKeys());
+        if (!manual || step.manualInjectRulesEnabled()) for (InjectRule rule : step.injectRules()) if (rule.enabled()) {
+            keys.addAll(rule.referencedVariableKeys());
+            for (String transform : rule.transformChain()) {
+                try { keys.addAll(dev.nquangit.corestra.flow.rule.InjectValueTemplate.variableKeys(transform)); }
+                catch (IllegalArgumentException malformed) { /* the rule itself reports it when it is applied */ }
+            }
+        }
+        keys.removeIf(key -> context.variables().get(key) != null);
+        if (keys.isEmpty()) return null;
+        for (int i = records.size() - 1; i >= 0; i--) {
+            StepExecutionRecord record = records.get(i);
+            FlowStep giver = flow.steps().stream().filter(other -> other.id().equals(record.stepId())).findFirst().orElse(null);
+            if (giver == null || giver.id().equals(step.id())) continue;
+            String key = dev.nquangit.corestra.flow.FlowStepEffective.of(flow, giver).extractRules().stream().filter(ExtractRule::enabled)
+                    .map(ExtractRule::targetVariableName).filter(keys::contains).findFirst().orElse(null);
+            if (key == null) continue;
+            String from = flow.stepLabel(giver), how = record.responseStatusCode() > 0 ? "it answered " + record.responseStatusCode()
+                    : record.renderedRequest().isEmpty() ? "it was not sent" : "it got no answer";
+            return flow.stepLabel(step.id()) + " was not sent: " + from + " gave no " + key + " (" + how + ")"
+                    + (manual ? ". Fix " + from + ", or give " + key + " a value in Variables"
+                    : ", and the captured " + key + " could be somebody else's. Fix " + from + ", or give " + key + " a default value in Flow settings");
+        }
+        return null;
+    }
+
+    /** By method; a GraphQL query sent with POST only reads. */
+    private static boolean changesSomething(FlowStep step) {
+        var request = step.requestTemplate();
+        String method = request.method().strip().toUpperCase(java.util.Locale.ROOT);
+        if (Set.of("GET", "HEAD", "OPTIONS").contains(method)) return false;
+        String type = request.headerLines().stream().filter(line -> line.regionMatches(true, 0, "Content-Type:", 0, 13)).map(line -> line.substring(13).strip()).findFirst().orElse("");
+        var operations = dev.nquangit.corestra.http.graphql.GraphQl.parseRequest(method, request.pathAndQuery(), type, request.body());
+        return operations.isEmpty() || operations.stream().anyMatch(operation -> operation.type().isEmpty() || operation.type().equals("mutation"));
+    }
+
     private static Set<String> referencedKeys(FlowStep step) {
         LinkedHashSet<String> keys = new LinkedHashSet<>();
         for (InjectRule rule : step.injectRules()) {

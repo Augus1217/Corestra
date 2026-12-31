@@ -339,6 +339,8 @@ final class FlowToolbar extends JPanel {
 
     void execute(Run task, ManualRunProgress progress, String runningStatus) {
         String flowId = controller.activeFlow().id();
+        lastProgress = progress;
+        lost.set(Map.of()); // of the run before
         progressSink.accept(flowId, progress.snapshot());
         stopRequested = false;
         running = new SwingWorker<>() {
@@ -379,6 +381,7 @@ final class FlowToolbar extends JPanel {
                     // After the queued progress events, so a late event cannot repaint a finished run.
                     SwingUtilities.invokeLater(() -> {
                         progress.finish(stopped);
+                        progress.markCheck(lost.get());
                         progressSink.accept(flowId, progress.snapshot());
                     });
                     updateButtons();
@@ -393,6 +396,9 @@ final class FlowToolbar extends JPanel {
 
     private dev.nquangit.corestra.http.answer.AnswerRules.Store answerRules;
     private final java.util.concurrent.atomic.AtomicReference<dev.nquangit.corestra.http.answer.AnswerGuess.Refused> refused = new java.util.concurrent.atomic.AtomicReference<>();
+    /** Why a step of the last run was not signed in, by step id. */
+    private final java.util.concurrent.atomic.AtomicReference<Map<String, String>> lost = new java.util.concurrent.atomic.AtomicReference<>(Map.of());
+    private ManualRunProgress lastProgress;
     private java.util.function.Consumer<ExecutionResult> afterRun = result -> { };
 
     /** @param afterRun gets every finished run on the EDT */
@@ -401,10 +407,11 @@ final class FlowToolbar extends JPanel {
         this.afterRun = afterRun;
     }
 
-    /** What the server refused in a 200 answer, by the user's own answer rules; read on the run's thread. */
+    /** What the server refused in a 200 answer, by the user's own answer rules, and which answers lost the session; read on the run's thread. */
     private ExecutionResult readAnswers(ExecutionResult result) {
         FlowDefinition ran = controller.flows().stream().filter(flow -> flow.id().equals(result.flowId())).findFirst().orElse(null);
         refused.set(answerRules == null || ran == null ? null : dev.nquangit.corestra.http.answer.AnswerGuess.refused(answerRules.rules(), ran, result.stepRecords()).orElse(null));
+        lost.set(dev.nquangit.corestra.http.answer.AnswerGuess.sessionLost(answerRules == null ? dev.nquangit.corestra.http.answer.AnswerRules.NONE : answerRules.rules(), result.stepRecords()));
         return result;
     }
 
@@ -417,7 +424,11 @@ final class FlowToolbar extends JPanel {
         if (mine == null || running != null) return;
         new SwingWorker<Void, Void>() {
             @Override protected Void doInBackground() { readAnswers(mine.result()); return null; }
-            @Override protected void done() { if (last == mine && running == null) showResult(mine.flowId(), mine.result(), mine.at()); }
+            @Override protected void done() { 
+                if (last != mine || running != null) return;
+                if (lastProgress != null) { lastProgress.markCheck(lost.get()); progressSink.accept(mine.flowId(), lastProgress.snapshot()); }
+                showResult(mine.flowId(), mine.result(), mine.at());
+            }
         }.execute();
     }
 
@@ -426,10 +437,17 @@ final class FlowToolbar extends JPanel {
 
     private void showResult(String flowId, ExecutionResult result, java.time.LocalTime at) {
         last = new Last(flowId, result, at); // also when it failed: the cause may be a refusal some steps earlier
+        FlowDefinition ran = controller.flows().stream().filter(flow -> flow.id().equals(result.flowId())).findFirst().orElse(null);
+        var gone = ran == null ? null : dev.nquangit.corestra.http.answer.AnswerGuess.firstLost(ran, lost.get()).orElse(null);
         if (result.success()) {
             String reason = completionText(result.completionReason());
             int steps = result.stepRecords().size();
             var no = refused.get(); // the flow itself went on: only what it says about the run changes
+            if (gone != null) {
+                showStatus(flowId, ChooserPopup.clip("Finished · " + gone.text(), 200) + " · " + at.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) + " · " + steps + (steps == 1 ? " step" : " steps")
+                        + (no == null ? "" : " · " + ChooserPopup.clip(no.text(), 200)), "click to select the step", true, gone.stepId());
+                return;
+            }
             showStatus(flowId, "Last run: " + (no == null ? "OK" : ChooserPopup.clip(no.text(), 200)) + " · " + at.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
                     + " · " + steps + (steps == 1 ? " step" : " steps") + (reason.isEmpty() ? "" : " · " + reason), no == null ? null : "read by your answer rule; click to select the step", no != null, no == null ? null : no.stepId());
             return;
@@ -437,9 +455,8 @@ final class FlowToolbar extends JPanel {
         StepExecutionRecord failed = result.stepRecords().stream().filter(record -> !record.success()).reduce((a, b) -> b)
                 .orElse(result.stepRecords().isEmpty() ? null : result.stepRecords().getLast());
         String message = java.util.Objects.requireNonNullElse(result.failureMessage(), "failed");
-        FlowDefinition ran = controller.flows().stream().filter(flow -> flow.id().equals(result.flowId())).findFirst().orElse(null);
         String where = failed == null || ran == null ? "" : " at " + FlowLabels.stepLabel(ran, failed.stepId());
-        showStatus(flowId, ChooserPopup.clip("Failed" + where + ": " + message.replaceAll("\\R", " "), 300) + (refused.get() == null ? "" : " · " + ChooserPopup.clip(refused.get().text(), 200)),
+        showStatus(flowId, ChooserPopup.clip("Failed" + where + ": " + message.replaceAll("\\R", " "), 300) + (gone == null ? "" : " · " + ChooserPopup.clip(gone.text(), 200)) + (refused.get() == null ? "" : " · " + ChooserPopup.clip(refused.get().text(), 200)),
                 failed == null ? "" : "click to select the step", true,
                 failed == null ? null : failed.stepId());
     }

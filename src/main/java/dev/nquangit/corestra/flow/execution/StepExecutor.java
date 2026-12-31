@@ -216,6 +216,8 @@ public class StepExecutor {
                 : cookies.apply(step, template, renderedRequestLine, mutationResult.headers());
         String renderedBody = mutationResult.body();
 
+        List<String> written = renderedHeaders;
+        String writtenLine = renderedRequestLine;
         // Build rendered request text for recording
         String renderedRequest = buildRenderedRequest(renderedRequestLine, renderedHeaders, renderedBody);
 
@@ -226,6 +228,7 @@ public class StepExecutor {
         int statusCode;
         boolean sending = false;
         Set<String> sessionNotes = new java.util.LinkedHashSet<>();
+        String named = "";
 
         try {
             montoyaRequest = exact // a breakpoint edit is sent verbatim: no Host added, Content-Length kept as typed
@@ -237,6 +240,7 @@ public class StepExecutor {
                 var prepared = dev.nquangit.corestra.integration.TransportOptions.capturingSent(() -> httpClient.prepareForExecution(built, context));
                 montoyaRequest = prepared.value();
                 sessionNotes.addAll(prepared.notes());
+                named = prepared.named();
             }
             if (step.id().equals(context.metadata().get(RENDER_ONLY_STEP))) {
                 long completedAt = System.currentTimeMillis();
@@ -254,11 +258,12 @@ public class StepExecutor {
             var mode = step.sendModeOverride();
             String sendSni = sni;
             FlowCookies.Answer answered = cookies == null ? null : cookies.answered(step);
-            var sent = answered != null ? new dev.nquangit.corestra.integration.TransportOptions.Sent<>(answered.response(), answered.request(), Set.of())
+            var sent = answered != null ? new dev.nquangit.corestra.integration.TransportOptions.Sent<>(answered.response(), answered.request(), Set.of(), "")
                     : dev.nquangit.corestra.integration.TransportOptions.capturingSent(() ->
                     dev.nquangit.corestra.integration.TransportOptions.withSni(sendSni, () -> httpClient.send(toSend, mode, sendContext)));
             response = sent.value();
             sessionNotes.addAll(sent.notes());
+            if (!sent.named().isEmpty()) named = sent.named();
             if (sent.request() != null && sent.request() != montoyaRequest) {
                 // Session injection on unbound runs and Burp's session rules change the request after rendering:
                 // the Flow Log and request-side extractors must show what was actually sent.
@@ -311,6 +316,7 @@ public class StepExecutor {
         Map<String, String> extractedVariables = new LinkedHashMap<>();
         List<String> skipped = new java.util.ArrayList<>(problems);
         skipped.addAll(sessionNotes);
+        if (!named.isEmpty()) skipped.addAll(replacedForNamed(named, step, context, writtenLine, written, renderedRequestLine, renderedHeaders));
         for (ExtractRule rule : step.extractRules()) {
             if (!rule.enabled()) continue;
             ExtractionResult result = extractionService.extract(rule, requestSnapshot, responseSnapshot);
@@ -337,6 +343,50 @@ public class StepExecutor {
                 startedAt,
                 Math.max(completedAt, startedAt),
                 extractedVariables, ExecutionFailureType.NONE, target).withSkippedRules(skipped);
+    }
+
+    /**
+     * The headers, cookies and query parameters this step wrote itself (inject rules; in Manual also {@code {{…}}}) that the
+     * session of the person it names replaced or removed.
+     */
+    private static List<String> replacedForNamed(String named, FlowStep step, ExecutionContext context, String line, List<String> headers, String sentLine, List<String> sentHeaders) {
+        Set<String> own = new java.util.LinkedHashSet<>();
+        for (InjectRule rule : step.injectRules()) if (rule.enabled()) switch (rule.target()) {
+            case REQUEST_HEADER -> own.add(rule.targetSelector().strip().toLowerCase(java.util.Locale.ROOT));
+            case REQUEST_COOKIE -> own.add("cookie " + rule.targetSelector().strip());
+            case REQUEST_QUERY_PARAMETER -> own.add("query parameter " + rule.targetSelector().strip());
+            default -> { }
+        }
+        if ("true".equals(context.metadata().get(ManualRequestTemplate.ENABLED)))
+            fields(step.requestTemplate().pathAndQuery(), step.requestTemplate().headerLines()).forEach((name, value) -> { if (value.contains("{{")) own.add(name); });
+        Map<String, String> before = fields(target(line), headers), after = fields(target(sentLine), sentHeaders);
+        List<String> notes = new ArrayList<>();
+        before.forEach((name, value) -> {
+            if (value.equals(after.get(name)) || !own.contains(name) && !(name.startsWith("cookie ") && own.contains("cookie"))) return;
+            String shown = name.contains(" ") ? name : headers.stream().map(header -> header.split(":", 2)[0].strip()).filter(name::equalsIgnoreCase).findFirst().orElse(name);
+            notes.add(Character.toUpperCase(shown.charAt(0)) + shown.substring(1) + " of the flow was " + (after.containsKey(name) ? "replaced" : "left out") + ": this step names " + named);
+        });
+        return notes;
+    }
+
+    private static String target(String requestLine) {
+        String[] parts = requestLine.split(" ", 3);
+        return parts.length > 1 ? parts[1] : "";
+    }
+
+    /** Lower-case header name, {@code cookie NAME} or {@code query parameter NAME} → value; Corestra's own headers left out. */
+    private static Map<String, String> fields(String target, List<String> headers) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        for (String header : headers) {
+            int colon = header.indexOf(':');
+            if (colon <= 0) continue;
+            String name = header.substring(0, colon).strip().toLowerCase(java.util.Locale.ROOT), value = header.substring(colon + 1).strip();
+            if (name.equals("cookie")) for (String pair : value.split(";")) { String[] parts = pair.strip().split("=", 2); if (parts.length == 2) fields.put("cookie " + parts[0].strip(), parts[1]); }
+            else if (!name.startsWith("x-corestra-") && !name.equals("content-length")) fields.put(name, value);
+        }
+        int query = target.indexOf('?');
+        if (query >= 0) for (String pair : target.substring(query + 1).split("&")) { String[] parts = pair.split("=", 2); if (parts.length == 2) fields.put("query parameter " + parts[0], parts[1]); }
+        return fields;
     }
 
     private static String ruleLabel(TargetRule rule) {
@@ -425,6 +475,12 @@ public class StepExecutor {
         metadata.remove(REQUEST_OVERRIDE); metadata.put(SEND_EXACT, "true");
         return new ExecutionContext(context.runId(), context.flowId(), metadata, context.variables(), context.aggregationBuffer(),
                 context.stepHistory(), context.startedAtEpochMillis(), context.completedAtEpochMillis());
+    }
+
+    /** A step held back before anything was prepared; If/Then and the error strategy treat it as any failed step. */
+    static StepExecutionRecord notSent(FlowStep step, String reason) {
+        long now = System.currentTimeMillis();
+        return new StepExecutionRecord(step.id(), "", "", 0, false, reason, now, now, Map.of(), ExecutionFailureType.REQUEST_PREPARATION);
     }
 
     private StepExecutionRecord injectionFailure(FlowStep step, long startedAt, String reason) {

@@ -111,6 +111,22 @@ class AnswerGuessTest {
         assertTrue(AnswerGuess.refused(AnswerRules.NONE, flow, List.of(record("b", "E409"))).isEmpty());
     }
 
+    @Test void aRunNamesTheStepsThatHadNoSession() {
+        FlowDefinition flow = new FlowDefinition("f", "F", "", true, List.of(step("a", "Login"), step("b", "Quote"), step("c", "Submit")), null, null, null);
+        String signedIn = REQUEST.replaceFirst("\r\n", "\r\nCookie: sid=1\r\n"), unauthorized = "HTTP/1.1 401 Unauthorized\r\n\r\n";
+        Map<String, String> lost = AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("a", signedIn, 200, "HTTP/1.1 200 OK\r\n\r\n"),
+                answered("b", signedIn, 401, unauthorized), answered("c", signedIn, 302, "HTTP/1.1 302 Found\r\nLocation: /login\r\n\r\n")));
+        assertEquals(Map.of("b", "session lost (401)", "c", "session lost (302, sent to /login)"), lost);
+        assertEquals(new AnswerGuess.Refused("b", "step 2 Quote: session lost (401) (and 1 more)"), AnswerGuess.firstLost(flow, lost).orElseThrow());
+        assertEquals(Map.of("a", "not signed in (401)"), AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("a", REQUEST, 401, unauthorized))), "there was no session to lose");
+        assertEquals(Map.of(), AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("b", signedIn, 401, unauthorized), answered("b", signedIn, 200, "HTTP/1.1 200 OK\r\n\r\n"),
+                answered("c", signedIn, 403, "HTTP/1.1 403 Forbidden\r\n\r\n"))), "the last try counts, and a 403 is a refusal");
+        assertTrue(AnswerGuess.firstLost(flow, Map.of()).isEmpty());
+    }
+    private static StepExecutionRecord answered(String step, String request, int status, String response) {
+        return new StepExecutionRecord(step, request, response, status, true, "", 1, 1, Map.of(), ExecutionFailureType.NONE);
+    }
+
     private static FlowStep step(String id, String name) {
         return new FlowStep(id, name, true, "", new StoredRequestTemplate("POST", "http", "bank.test", 8898, "/" + id, List.of(), ""), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
     }

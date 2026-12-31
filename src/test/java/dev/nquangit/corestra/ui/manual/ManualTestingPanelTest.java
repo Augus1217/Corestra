@@ -492,6 +492,20 @@ class ManualTestingPanelTest {
             var second=validFlow("second");manual.addFlow(second);manual.setActiveFlow(second);
             assertFalse(field("status",JTextField.class).getText().contains("Completed"));});
     }
+    @Test void aRunThatLostItsSessionOrNamedSomebodyElseIsNotSimplyCompleted() throws Exception {
+        responder.set(r->r.path().equals("/two")?ManualTestMessages.response("HTTP/1.1 302 Found\r\nLocation: /login\r\n\r\n"):ManualTestMessages.response("ok"));
+        SwingUtilities.invokeAndWait(()->{copy();invokeRun(2);});
+        waitIdle();
+        SwingUtilities.invokeAndWait(()->{
+            assertEquals("Finished · step 2 Two: session lost (302, sent to /login), 2 requests",field("status",JTextField.class).getText());
+            var chip=(JLabel)findLabelWith(panel,"1✓ 1!");
+            assertTrue(chip.getToolTipText().contains("1 to check"),chip.getToolTipText());
+            var pills=findAllNamed(panel,"requestHttpStatus").stream().map(c->((JLabel)c).getToolTipText()).toList();
+            assertTrue(pills.getLast().contains("session lost (302, sent to /login)"),pills.toString());});
+    }
+    private static java.awt.Component findLabelWith(java.awt.Component c,String text){
+        if(c instanceof JLabel l&&text.equals(l.getText()))return l;
+        if(c instanceof java.awt.Container k)for(var child:k.getComponents()){var found=findLabelWith(child,text);if(found!=null)return found;}return null;}
     @Test void deletingAFlowOrResettingAsksWithTheVerb() throws Exception {
         SwingUtilities.invokeAndWait(()->{copy();List<String> asked=new ArrayList<>();
             panel.confirm=(message,verb)->{asked.add(verb);return false;};

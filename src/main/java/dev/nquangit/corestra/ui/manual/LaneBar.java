@@ -379,7 +379,7 @@ final class LaneBar extends JPanel {
             summary.setForeground(switch (state) {
                 case FAILED -> UiPalette.Tone.BAD.foreground();
                 case COMPLETED -> UiPalette.Tone.OK.foreground();
-                case RUNNING -> UiPalette.Tone.WARN.foreground();
+                case RUNNING, CHECK -> UiPalette.Tone.WARN.foreground();
                 default -> UiPalette.Tone.MUTED.foreground();
             });
             revalidate(); repaint();
