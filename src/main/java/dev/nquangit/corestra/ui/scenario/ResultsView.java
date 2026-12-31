@@ -86,7 +86,7 @@ final class ResultsView extends JPanel {
             .addSegment(Show.CHANGED, "Changed", "Cases whose result is not the one they had before this run, or not what you allowed")
             .addSegment(Show.ALLOWED, "Allowed", "Cases that are OK because you allow what they found");
     /** From {@link FilterField#FROM} rows on, like the answers below it. */
-    final FilterField find = new FilterField("Filter values, answers, reasons", card, text -> refreshRows(false));
+    final FilterField find = new FilterField("Filter cases", card, text -> refreshRows(false));
     private final JPanel answerRow = new JPanel(new BorderLayout(6, 0));
     private Map<String, Integer> answers = Map.of();
     /** One chip per answer; a new one when another answer comes up. */
@@ -347,7 +347,7 @@ final class ResultsView extends JPanel {
 
     void finish(ScenarioRunner.Summary summary, long at) {
         this.summary = summary;
-        ran = "Run " + java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()));
+        ran = "Run " + java.time.format.DateTimeFormatter.ofPattern(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).getYear() == java.time.Year.now().getValue() ? "d MMM, HH:mm" : "d MMM yyyy, HH:mm", Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()));
         showAllowed();
         save.setEnabled(!all.isEmpty());
         List<String> lines = new ArrayList<>(summary.warnings());
@@ -540,6 +540,7 @@ final class ResultsView extends JPanel {
         });
         JPanel filters = new JPanel(new WrapLayout());
         filters.add(filter);
+        find.setToolTipText("Looks in values, answers and reasons");
         filters.add(find);
         chosen.setVisible(false);
         filters.add(chosen);
@@ -654,7 +655,8 @@ final class ResultsView extends JPanel {
                 if (stacked != null && stacked == narrow) return; // keep the place the user dragged the divider to
                 stacked = narrow;
                 split.setOrientation(narrow ? JSplitPane.VERTICAL_SPLIT : JSplitPane.HORIZONTAL_SPLIT);
-                split.setDividerLocation(0.4);
+                double needed = 43.0 * table.getFontMetrics(table.getFont()).charWidth('0') / split.getWidth(); // the row of segments at a bigger font
+                split.setDividerLocation(narrow ? 0.4 : Math.clamp(needed, 0.4, 0.5));
             }
         });
         warnings.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
@@ -684,15 +686,15 @@ final class ResultsView extends JPanel {
             Column its = model.columns.get(i);
             TableColumn column = table.getColumnModel().getColumn(i);
             switch (its.kind) {
-                case NUMBER -> { column.setMaxWidth(digit * 6 + 14); column.setPreferredWidth(digit * 4 + 14); column.setCellRenderer(numbers); }
-                case VALUE -> { column.setMinWidth(digit * 6 + 14); column.setPreferredWidth(digit * 14 + 14); column.setCellRenderer(cut); }
-                case CASE -> { column.setPreferredWidth(model.names.isEmpty() ? digit * 24 : digit * 16); column.setCellRenderer(cut); }
-                case ANSWER -> { int words = metrics.stringWidth("no answer") + 14; column.setMinWidth(words); column.setPreferredWidth(words); column.setMaxWidth(words * 2); }
+                case NUMBER -> { int digits = digit * model.digits + 14; column.setMaxWidth(digits + 2 * digit); column.setPreferredWidth(digits); column.setMinWidth(digits); column.setCellRenderer(numbers); }
+                case VALUE -> { column.setMinWidth(digit * 7 + 14); column.setPreferredWidth(digit * (model.names.size() > 1 ? 9 : 14) + 14); column.setCellRenderer(cut); }
+                case CASE -> { column.setMinWidth(digit * (model.names.isEmpty() ? 14 : 8)); column.setPreferredWidth(model.names.isEmpty() ? digit * 24 : digit * 16); column.setCellRenderer(cut); }
+                case ANSWER -> { int words = metrics.stringWidth("no answer") + 8; column.setMinWidth(words); column.setPreferredWidth(words); column.setMaxWidth(words * 2); }
                 case RESULT -> {
                     column.setMaxWidth(pill + 40); column.setMinWidth(pill); column.setPreferredWidth(pill);
                     column.setCellRenderer(StatusPill.renderer(value -> tone(((ScenarioResult) value).verdict()), value -> ScenarioReport.words((ScenarioResult) value)));
                 }
-                case WHAT -> column.setPreferredWidth(digit * 42);
+                case WHAT -> { column.setMinWidth(digit * 5); column.setPreferredWidth(digit * 42); }
             }
         }
     }
@@ -819,7 +821,8 @@ final class ResultsView extends JPanel {
 
     private String what(ScenarioResult row) {
         ScenarioResult.Verdict was = was(raw(row));
-        return (ScenarioRun.earlier(row) ? "Earlier run. " : "") + (was == null ? "" : "Was " + verdict(was) + ". ")
+        String rest = model.names.isEmpty() || model.more ? "" : TriedValues.rest(row); // no column says it
+        return (rest.isEmpty() ? "" : rest + ". ") + (ScenarioRun.earlier(row) ? "Earlier run. " : "") + (was == null ? "" : "Was " + verdict(was) + ". ")
                 + (row.reasons().isEmpty() ? "Nothing broke a check" : unsettled(row) ? row.reasons().getFirst() : String.join("; ", row.reasons()));
     }
 
@@ -846,16 +849,21 @@ final class ResultsView extends JPanel {
     private final class ResultModel extends AbstractTableModel {
         private List<ScenarioResult> shown = List.of();
         private List<Column> columns = List.of(new Column(Kind.NUMBER, "#"), new Column(Kind.CASE, "Case"), new Column(Kind.RESULT, "Result"), new Column(Kind.WHAT, "What happened"));
-        /** The lists the cases took values from; whether a label says more than its values; whether something was sent. */
+        /** The most digits a number has: 10,000 cases need five. */
+        private int digits = 4;
+        /** The lists the cases took values from; whether the labels name more than values, a change of the flow; whether something was sent. */
         private final Set<String> names = new LinkedHashSet<>();
         private boolean more, answered;
         /** The column the user sorts by; null = findings first. */
         private Column order;
         private boolean down;
 
+        /** What a label may say beside its values without being about another change. */
+        private static final Set<String> AGAIN = Set.of("", ScenarioRun.AGAIN.replace(": ", ""), ScenarioRunner.AT_END.replace(": ", ""), ScenarioRun.AGAIN + ScenarioRunner.AT_END.replace(": ", ""));
+
         void learn(ScenarioResult row) {
             names.addAll(row.tried().keySet());
-            more = more || !TriedValues.rest(row).isEmpty();
+            more = more || !row.tried().isEmpty() && !AGAIN.contains(TriedValues.rest(row));
             answered = answered || !row.sent().isEmpty();
         }
 
@@ -886,10 +894,11 @@ final class ResultsView extends JPanel {
             }
             if (order != null && !next.contains(order)) order = null;
             shown = order == null ? ResultOrder.ordered(rows) : ResultOrder.by(rows, row -> order.kind == Kind.RESULT ? String.valueOf(row.verdict().ordinal()) : text(row, order), down);
-            if (next.equals(columns)) { fireTableDataChanged(); return; }
+            int longest = Math.max(4, String.valueOf(all.size()).length());
+            boolean same = next.equals(columns);
             columns = List.copyOf(next);
-            fireTableStructureChanged();
-            sizeTable();
+            if (same) fireTableDataChanged(); else fireTableStructureChanged();
+            if (!same || longest != digits) { digits = longest; sizeTable(); }
         }
         private boolean contains(ScenarioResult row, String text) {
             return has(row.label(), text) || row.tried().values().stream().anyMatch(value -> has(value, text)) || has(answer(row), text) || about(row) != null && has(about(row).answer(), text) || row.reasons().stream().anyMatch(reason -> has(reason, text));

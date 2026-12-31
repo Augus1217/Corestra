@@ -121,10 +121,11 @@ class ResultsViewTest {
     @Test void eachListHasAColumnAndTheAnswersFilter() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             Host host = new Host(); ResultsView view = many(host, 20);
-            assertEquals(List.of("#", "id", "Case", "Answer", "Result", "What happened"), columns(view), "the normal run has no value, so its name needs a column");
+            assertEquals(List.of("#", "id", "Answer", "Result", "What happened"), columns(view));
             assertEquals("All 20 | Findings 0 | Changed | Allowed", segments(view), "observed is no finding");
-            assertEquals(List.of(1, "", "Normal run", "200"), java.util.stream.IntStream.range(0, 4).mapToObj(i -> view.table.getValueAt(0, i)).toList());
-            assertEquals(List.of(2, "998", "", "200"), java.util.stream.IntStream.range(0, 4).mapToObj(i -> view.table.getValueAt(1, i)).toList());
+            assertEquals(List.of(1, "", "200"), java.util.stream.IntStream.range(0, 3).mapToObj(i -> view.table.getValueAt(0, i)).toList());
+            assertEquals("Normal run. The unchanged flow works", view.table.getValueAt(0, 4), "it has no value: its name is said here");
+            assertEquals(List.of(2, "998", "200"), java.util.stream.IntStream.range(0, 3).mapToObj(i -> view.table.getValueAt(1, i)).toList());
             assertEquals(List.of("200", "403"), java.util.Arrays.stream(view.answerChips.getComponents()).map(each -> ((AbstractButton) each).getText().split(" · ")[0]).toList());
             ((AbstractButton) view.answerChips.getComponent(1)).doClick();
             assertEquals(List.of(3, 6, 9, 12, 15, 18), numbers(view));
@@ -169,6 +170,7 @@ class ResultsViewTest {
         SwingUtilities.invokeAndWait(() -> {
             Host host = new Host(); ResultsView view = many(host, 5);
             view.add(List.of(new ScenarioResult(6, "id = \"a, b\", Skip 1", "", CHECK, List.of("Said \"no\"", "two"), List.of(), List.of(), 0, List.of(), "", Map.of("id", "a, b"))));
+            assertEquals(List.of("#", "id", "Case", "Answer", "Result", "What happened"), columns(view), "a change of the flow beside the value has a column");
             choose(view, 1);
             assertFalse(menu(view).stream().anyMatch(item -> item.startsWith("New test") || item.startsWith("Copy value")), menu(view).toString());
             choose(view, 1, 4, 3);
