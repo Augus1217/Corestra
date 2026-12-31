@@ -17,7 +17,7 @@ class ScenarioListsTest {
 
     private final Map<String, FlowDefinition> flows = new HashMap<>();
     private final Map<String, ProjectFunction> functions = new LinkedHashMap<>();
-    private final List<String> sent = new ArrayList<>();
+    private final List<String> sent = java.util.Collections.synchronizedList(new ArrayList<>());
     private final Map<Integer, ScenarioResult> rows = new LinkedHashMap<>();
     private final Map<String, List<String>> lists = new LinkedHashMap<>();
     private Set<String> only;
@@ -30,6 +30,7 @@ class ScenarioListsTest {
         params.forEach(each -> in.put(each, ProjectFunction.Slot.variable(each))); for (String each : returns) out.put(each, ProjectFunction.Slot.variable(each));
         functions.put(name, new ProjectFunction(name, name, name, in, out));
     }
+    private String answer = "";
     private ScenarioPlanner planner() { return new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id)), id -> false, () -> List.copyOf(functions.values())); }
     private ScenarioRunner runner(Server server) {
         FlowCaller caller = new FlowCaller() {
@@ -37,7 +38,7 @@ class ScenarioListsTest {
                 Map<String, String> values = new HashMap<>(variables); String name = flow.steps().getFirst().name();
                 sent.add(name + "/" + who + (variables.isEmpty() ? "" : new TreeMap<>(variables)));
                 int status = server.answer(name, who, values);
-                return new Called(List.of(new StepExecutionRecord(name, "GET /" + name, "HTTP/1.1 " + status + " X\r\n\r\n", status, status > 0, "", 1, 1, Map.of(), status > 0 ? ExecutionFailureType.NONE : ExecutionFailureType.NO_RESPONSE)), values, status == 0 ? "no answer" : "");
+                return new Called(List.of(new StepExecutionRecord(name, "GET /" + name, "HTTP/1.1 " + status + " X\r\n\r\n" + answer, status, status > 0, "", 1, 1, Map.of(), status > 0 ? ExecutionFailureType.NONE : ExecutionFailureType.NO_RESPONSE)), values, status == 0 ? "no answer" : "");
             }
             @Override public String renew(String who) { return "no login"; }
         };
@@ -248,5 +249,92 @@ class ScenarioListsTest {
         lists.clear(); var summary = read(scenario, setup(scenario).withBefore("reset").withLimits(1, 0), orders("[1, 2]")); assertEquals(ScenarioRunner.End.REQUEST_LIMIT, summary.end()); assertEquals(List.of("reset/alice"), sent);
         is(NO_ANSWER, ScenarioRunner.NOTHING, "was reached while list_orders.ids was read");
         lists.clear(); read(scenario, setup(scenario), orders("[" + "1,".repeat(3) + String.join(",", java.util.stream.IntStream.range(0, 10_001).mapToObj(String::valueOf).toList()) + "]")); is(NO_ANSWER, ScenarioRunner.NOTHING, "gave 10001 values");
+    }
+
+    // --- long lists: the control on the way, broken once more, what is kept
+
+    private Scenario orders(int from, int to, Scenario.Rule... rules) { shop(); return scenario(List.of(PAY), List.of(each("id", from + ".." + to, pay("{{id}}"))), rules); }
+    private long count(ScenarioResult.Verdict verdict) { return rows.values().stream().filter(row -> row.verdict() == verdict).count(); }
+
+    @Test void aControlThatFailsOnTheWayTakesTheRefusalsBackAndStops() {
+        for (Scenario scenario : List.of(orders(1, 200), orders(1, 200, REFUSED))) { // the second: what was accepted broke a rule, so the control is a finding itself
+            int[] asked = {0};
+            var summary = run(scenario, setup(scenario).withRecheck(false), (name, who, values) -> ++asked[0] <= 60 ? values.get("id").equals("20") ? 403 : 200 : 403); // a firewall from the 61st request on
+            assertEquals(ScenarioRunner.End.FAILED, summary.end()); assertTrue(summary.note().endsWith("100 cases were not tried"), summary.note());
+            assertEquals(101, asked[0]); assertFalse(row("id = 20").verdict() == NO_ANSWER); is(NO_ANSWER, "id = 61", "was refused as well when it was run again after 100 cases"); is(NO_ANSWER, "id = 100", "Its refusal proves nothing");
+            is(NO_ANSWER, "After 100 cases: id = " + (scenario.rules().isEmpty() ? 60 : 1), "");
+        }
+    }
+
+    @Test void refusalsBeforeAGoodControlKeepTheirVerdict() {
+        Scenario scenario = orders(1, 200); int[] asked = {0};
+        var summary = run(scenario, setup(scenario), (name, who, values) -> ++asked[0] == 1 || values.get("id").equals("1") && asked[0] < 90 ? 200 : 403);
+        is(OBSERVED, "After 50 cases: id = 1", "it does, so the refusals before it count"); is(OBSERVED, "id = 50", "Refused (403)"); is(NO_ANSWER, "id = 51", "after 100 cases"); assertTrue(summary.note().contains("100 cases were not tried"), summary.note());
+        run(scenario, setup(scenario), (name, who, values) -> values.get("id").equals("1") ? 200 : 403);
+        assertEquals(204, rows.size()); assertEquals(0, count(NO_ANSWER)); assertEquals(1, rows.values().stream().filter(row -> row.label().startsWith(ScenarioRunner.AT_END)).count());
+        only = Set.of("After 50 cases: id = 1"); run(scenario, setup(scenario), (name, who, values) -> 200); assertEquals(List.of("id = 1"), rows.values().stream().map(ScenarioResult::label).toList());
+    }
+
+    @Test void aShortListHasNoControlOnTheWay() {
+        Scenario scenario = orders(1, 50); run(scenario, setup(scenario), (name, who, values) -> values.get("id").equals("1") ? 200 : 403);
+        assertEquals(51, rows.size()); assertTrue(rows.containsKey(51) && rows.get(51).label().startsWith(ScenarioRunner.AT_END));
+    }
+
+    private static final Scenario.Rule REFUSED = Scenario.Rule.refused(Scenario.Who.ME);
+
+    @Test void whatDoesNotBreakAgainIsForAPersonToJudge() {
+        Scenario scenario = orders(1, 3, REFUSED); ScenarioSetup setup = setup(scenario).withRecheck(true); Set<String> once = new HashSet<>();
+        assertTrue(planner().estimate(scenario, setup).notes().contains("A case that breaks a rule is run once more: up to 3 more requests if rules break"));
+        run(scenario, setup, (name, who, values) -> switch (values.get("id")) { case "1" -> 200; case "2" -> once.add("2") ? 200 : 403; default -> 403; });
+        is(PROVEN, "id = 1", "Broken again when run once more"); assertEquals(2, row("id = 1").sent().size());
+        is(CHECK, "id = 2", "The second time: "); assertEquals("Broken once, but not when it was run again", row("id = 2").reasons().getFirst()); assertEquals(List.of(200, 403), row("id = 2").sent().stream().map(ScenarioResult.Sent::status).toList());
+        assertEquals("1 pay · run again", row("id = 2").sent().getLast().step()); assertEquals(Map.of("id", "2"), row("id = 2").tried());
+        run(scenario, setup(scenario), (name, who, values) -> 200); assertEquals(3, sent.size()); assertEquals(3, count(PROVEN)); // a short list: only when the test says so
+        run(scenario, setup, (name, who, values) -> sent.stream().filter(each -> each.contains("id=1")).count() > 1 ? 0 : 200); is(CHECK, "id = 1", "Broken once"); assertFalse(row("id = 1").open().isBlank());
+    }
+
+    @Test void brokenOnceMoreIsDoneFiftyTimesAndAutomaticallyOnlyForLongLists() {
+        Scenario scenario = orders(1, 60, REFUSED); var summary = run(scenario, setup(scenario), (name, who, values) -> 200);
+        assertEquals(110, sent.size()); assertEquals(60, count(PROVEN)); is(PROVEN, "id = 51", "Not run once more"); assertTrue(summary.note().contains("Only the first 50 cases"), summary.note());
+        run(scenario, setup(scenario).withRecheck(false), (name, who, values) -> 200); assertEquals(60, sent.size());
+    }
+
+    @Test void theResetRunsBeforeTheSecondTimeAndTheLimitStopsItInTheMiddle() {
+        Scenario scenario = orders(1, 2, REFUSED); function("reset", "POST", List.of()); ScenarioSetup setup = setup(scenario).withRecheck(true).withBefore("reset");
+        run(scenario, setup, (name, who, values) -> 200); assertEquals(List.of("reset/alice", "pay/alice{id=1}", "reset/alice", "pay/alice{id=1}"), sent.subList(0, 4));
+        var summary = run(scenario, setup.withLimits(3, 0), (name, who, values) -> 200); assertEquals(ScenarioRunner.End.REQUEST_LIMIT, summary.end()); assertEquals(3, sent.size());
+        assertEquals(1, rows.size()); is(PROVEN, "id = 1", "It was not run once more to the end"); assertEquals(3, row("id = 1").sent().size());
+    }
+
+    @Test void theLimitStopsTheControlOnTheWay() {
+        Scenario scenario = orders(1, 200); var summary = run(scenario, setup(scenario).withLimits(50, 0), (name, who, values) -> values.get("id").equals("1") ? 200 : 403);
+        assertEquals(ScenarioRunner.End.REQUEST_LIMIT, summary.end()); assertEquals(50, sent.size()); is(OBSERVED, "id = 50", "Not checked: whether");
+    }
+
+    @Test void callsAtTheSameTimeAreNotRunOnceMore() {
+        shop(); Scenario scenario = scenario(List.of(PAY), List.of(Scenario.Block.repeat("3", List.of(pay("1"))).withTogether(true).withAllow("1")), REFUSED);
+        run(scenario, setup(scenario).withRecheck(true), (name, who, values) -> 200); assertEquals(3, sent.size()); is(PROVEN, "Whole scenario", "");
+    }
+
+    @Test void changesOfTheFlowWithManyValuesStopWhenTheUnchangedFlowFailsTwice() {
+        shop(); // an id in the path is what makes "sent as the other person" a change
+        flows.computeIfPresent("pay", (id, flow) -> new FlowDefinition(id, id, "", true, List.of(flow.steps().getFirst().withRequestTemplate(new StoredRequestTemplate("POST", "https", "shop.test", 443, "/orders/1001/pay", List.of(), ""))), null, null, null));
+        Scenario scenario = scenario(List.of(PAY), List.of(each("id", "1..60", Scenario.Block.mutate("pay", List.of(Scenario.Change.OTHER_PERSON)).withArgs(Map.of("id", "{{id}}"))))); int[] asked = {0};
+        var summary = run(scenario, setup(scenario), (name, who, values) -> ++asked[0] <= 1 ? 200 : 403);
+        assertEquals(ScenarioRunner.End.FAILED, summary.end()); assertTrue(asked[0] < 8, sent + " " + rows.values().stream().map(row -> row.label() + " " + row.verdict() + row.reasons()).toList()); assertTrue(summary.note().endsWith("cases were not tried"), summary.note());
+    }
+
+    @Test void everyCaseNamesTheValuesItTried() {
+        Scenario scenario = login("user, password", "ann, 1\nbob, 2"); run(scenario, setup(scenario), (name, who, values) -> 200);
+        assertEquals(Map.of("user", "bob", "password", "2"), row("user = bob, password = 2").tried());
+        run(scenario, setup(scenario).withLimits(1, 0), (name, who, values) -> 200); assertTrue(rows.values().stream().allMatch(row -> row.tried().size() == 2), rows.values().toString());
+    }
+
+    @Test void tenThousandCasesRunInSecondsAndALateFindingHasItsTexts() {
+        Scenario scenario = orders(1, 10_000, REFUSED); String page = "x".repeat(20_000);
+        assertTimeout(java.time.Duration.ofSeconds(30), () -> run(scenario, setup(scenario).withRecheck(false).withLimits(50_000, 0), (name, who, values) -> { answer = page; return 200; })); answer = "";
+        assertEquals(10_000, count(PROVEN)); var late = rows.get(9_000).sent().getFirst(); assertFalse(late.request().isBlank()); assertFalse(late.response().isBlank());
+        long kept = rows.values().stream().flatMap(row -> row.sent().stream()).mapToLong(each -> each.request().length() + each.response().length()).sum(); assertTrue(kept < 60_000_000, "" + kept);
+        assertTimeout(java.time.Duration.ofSeconds(30), () -> run(orders(1, 10_000), setup(scenario).withLimits(50_000, 0), (name, who, values) -> values.get("id").equals("1") ? 200 : 403)); assertEquals(0, count(NO_ANSWER));
     }
 }

@@ -36,6 +36,7 @@ public record ScenarioResult(int number, String label, String cell, Verdict verd
     ScenarioResult withSent(List<Sent> sent) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, sent.isEmpty() ? 0 : focus, findings, open, tried); }
     ScenarioResult withOpen(String open) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open, tried); }
 
+    ScenarioResult withFindings(List<String> findings) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open, tried); }
     ScenarioResult withTried(java.util.Map<String, String> tried) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open, tried); }
 
     /** PROVEN = a rule was broken; CHECK = accepted where a person has to say whether that is right; NO_ANSWER = could not run, read or tell; OBSERVED = nothing says what must hold, so it is only shown. */
@@ -62,6 +63,11 @@ public record ScenarioResult(int number, String label, String cell, Verdict verd
         public Sent(String step, String who, int status, String request, String response, String problem, boolean dropped, String origin) {
             this(step, who, status, request, response, problem, dropped, origin, "", 0, 0, "", "");
         }
+        /** The same request under another name. */
+        Sent named(String step) { return new Sent(step, who, status, request, response, problem, dropped, origin, answer, at, millis, person, stepId); }
+        /** The same request with only the beginning of its texts, which say so. */
+        Sent shortened(int most) { return new Sent(step, who, status, begin(request, most), begin(response, most), problem, dropped, origin, answer, at, millis, person, stepId); }
+        private static String begin(String text, int most) { return text.length() <= most ? text : text.substring(0, most) + "… cut to save memory"; }
         /** The same request without its texts. */
         Sent bare() { return new Sent(step, who, status, "", "", problem, true, origin, answer, at, millis, person, stepId); }
         /** "me (Alice)": who a reader of the report has to look for. */
