@@ -71,7 +71,7 @@ public final class TriedValues {
     private static String input(Scenario scenario, Scenario.Block list) {
         Matcher only = INPUT.matcher(list.values());
         if (!only.matches() || scenario.inputs().stream().noneMatch(input -> input.name().equals(only.group(1)))) return null;
-        return lists(scenario).stream().filter(other -> ScenarioPlanner.names(other.values()).contains(only.group(1))).count() == 1 ? only.group(1) : null;
+        return lists(scenario).stream().filter(other -> ScenarioPlanner.namesIn(other.values()).contains(only.group(1))).count() == 1 ? only.group(1) : null;
     }
 
     private static List<Scenario.Block> changed(List<Scenario.Block> blocks, UnaryOperator<Scenario.Block> change) {
@@ -81,10 +81,11 @@ public final class TriedValues {
     /** The value as a list reads it; what was a text in the run, as its label shows, stays one. */
     private static String item(ScenarioResult row, String name) {
         String value = row.tried().get(name);
-        return !isText(row, name) || value.contains("\"") && value.contains("'") ? asItem(value) : value.contains("\"") ? "'" + value + "'" : "\"" + value + "\"";
+        if (!isText(row, name) || value.contains("\"") && value.contains("'")) return asItem(value);
+        String quote = value.contains("\"") ? "'" : "\""; return quote + ScenarioPlanner.literal(value) + quote;
     }
-    /** A tried text that looks like a list of a function is not one. */
-    private static String asItem(String value) { return LiveList.of(value) == null ? ScenarioPlanner.asItem(value) : "\"" + value + "\""; }
+    /** What was sent is a text: {{name}} in it stands for nothing. One that looks like a list of a function is not one. */
+    private static String asItem(String value) { return LiveList.of(value) == null ? ScenarioPlanner.asReadItem(value) : "\"" + value + "\""; }
 
     /** The value of a case for a table: as it was sent, in quotes where the label has them ("5" and 5 are two values). Empty without one. */
     public static String shown(ScenarioResult row, String name) {

@@ -215,6 +215,24 @@ class ScenarioListsTest {
         assertEquals(odd, ScenarioPlanner.values(filled.scenario().run().getFirst().values(), Map.of()));
     }
 
+    private static final List<String> NAMES = List.of("{{id}}", "a {{ note }} b", "\\{{note}}", "\\\\{{note}}\"", "{{7*7}}", "\\{{7*7}}", "{{note}} * 2", "{{gone}}, \"'", "{{list_orders.ids}}", "C:\\x");
+
+    @Test void aNameInWhatAFunctionGaveStaysText() throws Exception {
+        String answer = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(NAMES), live = "each(list_orders.ids)"; shop();
+        for (String values : List.of(live, "{{ids}}")) {
+            Scenario scenario = scenario(List.of(PAY, ORDERS), List.of(each("id", values, pay("{{id}}")))).withInputs(List.of(new Scenario.Input("note", "SECRET", ""), new Scenario.Input("ids", live, ""))); lists.clear();
+            read(scenario, setup(scenario), orders(answer)); List<String> asked = List.copyOf(sent).subList(1, sent.size()); assertEquals(NAMES.stream().map(name -> "pay/alice{id=" + name + "}").toList(), asked, rows.values().toString());
+            var kept = TriedValues.keep(scenario, setup(scenario), live, NAMES); read(kept.scenario(), kept.setup(), orders("[]")); assertEquals(asked, sent); // kept, they go out the same way
+            var again = TriedValues.only(scenario, setup(scenario), List.copyOf(rows.values())); read(again.scenario(), again.setup(), orders("[]")); assertEquals(asked, sent);
+        }
+    }
+
+    @Test void aTypedNameKeepsItsMeaning() {
+        Map<String, String> context = Map.of("note", "x"); assertEquals(List.of("x", "a x", "{{note}}", "\\{{note}}", "\\\\x", "{{gone}}"), ScenarioPlanner.values("{{note}}, \"a {{note}}\", \\{{note}}, \"\\\\\\{{note}}\", \\\\{{note}}, \"{{gone}}\"", context));
+        assertEquals("{{note}}", ScenarioPlanner.asItem("{{note}}")); assertEquals("\"\\{{note}}\"", ScenarioPlanner.asReadItem("{{note}}"));
+        assertEquals(1, ScenarioPlanner.tuples(List.of("a", "b"), "{{note}}, \\{{gone}}", context).size());
+    }
+
     @Test void aListThatGivesNothingEndsTheRunWithItsRequest() {
         Scenario scenario = everyOrder("each(list_orders.ids)");
         for (var each : Map.<Server, String>of(orders("[]"), "list_orders gave no ids (200)", (name, who, values) -> 403, "list_orders gave no ids: ", (name, who, values) -> 0, "list_orders gave no ids: ", (name, who, values) -> 200, "list_orders gave no ids").entrySet()) {
