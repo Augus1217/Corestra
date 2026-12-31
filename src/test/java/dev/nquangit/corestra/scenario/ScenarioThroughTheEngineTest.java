@@ -198,12 +198,12 @@ class ScenarioThroughTheEngineTest {
 
     @Test void aRepeatDoesNotUseTheIdOfTheRoundBefore() {
         flow("create", get("make", "id")); functions.put("create", new ProjectFunction("create", "create", "create", Map.of(), Map.of("id", ProjectFunction.Slot.variable("id")), ""));
-        flow("pay", post("submit")); functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of("order", new ProjectFunction.Slot("submit", "REQUEST_JSON_PATH", "order")), Map.of(), ""));
+        flow("pay", post("submit").withRequestTemplate(new StoredRequestTemplate("POST", "https", "api.test", 443, "/submit", List.of("Content-Type: application/json"), "{\"order\":1}"))); functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of("order", new ProjectFunction.Slot("submit", "REQUEST_JSON_PATH", "order")), Map.of(), ""));
         Scenario scenario = Scenario.create("s", "S").withFunctions(List.of(new Scenario.Fn("create", List.of(), List.of("id"), ""), new Scenario.Fn("pay", List.of("order"), List.of(), "")))
                 .withRun(List.of(Scenario.Block.repeat("3", List.of(Scenario.Block.call("create", null, Map.of()), Scenario.Block.call("pay", null, Map.of("order", "{{create.id}}")).withAllow("3")))));
         ScenarioSetup setup = ScenarioSetup.empty().withFunctions(Map.of("create", new ScenarioSetup.Passed("create", Map.of()), "pay", new ScenarioSetup.Passed("pay", Map.of())));
-        runner(step -> step.equals("make") ? ++count == 2 ? "200 {}" : "200 {\"id\":" + count + "}" : "200").run(scenario, setup, rows::add, ignored -> { });
-        assertEquals(List.of("make 200", "submit 200", "make 200"), wire);
+        end = runner(step -> step.equals("make") ? ++count == 2 ? "200 {}" : "200 {\"id\":" + count + "}" : "200").run(scenario, setup, rows::add, ignored -> { });
+        assertEquals(List.of("make 200", "submit 200", "make 200"), wire, end.toString());
         has(why(NO_ANSWER), "{{create.id}} has no value: create gave none in this round");
     }
 

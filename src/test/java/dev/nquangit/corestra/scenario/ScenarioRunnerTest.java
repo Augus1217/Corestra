@@ -781,7 +781,7 @@ class ScenarioRunnerTest {
     }
 
     private static FlowDefinition flow(String id, String name) {
-        var request = new StoredRequestTemplate("POST", "https", "example.test", 443, "/" + id, List.of(), "");
+        var request = new StoredRequestTemplate(id.equals("balance") ? "GET" : "POST", "https", "example.test", 443, "/" + id, List.of(), "");
         var step = new FlowStep(id + "-step", name, true, "", request, List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
         return new FlowDefinition(id + "-flow", id, "", true, List.of(step), null, null, null);
     }
