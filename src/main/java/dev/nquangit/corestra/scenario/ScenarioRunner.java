@@ -456,8 +456,9 @@ public final class ScenarioRunner {
     private static final Units NO_DECIMALS = new Units("đ|₫|đồng|vn[dđ]|rp\\.?|idr|clp|pyg|isk|jpy|krw|₩"), THREE_DECIMALS = new Units("bhd|jod|kwd|lyd|omr|tnd");
     static final java.util.regex.Pattern ONE_DOT = java.util.regex.Pattern.compile("[+-]?[1-9]\\d{0,2}\\.\\d{3}");
 
-    /** A plain number, or null; also for one such as 1e99999999, which nobody means and which would take minutes to write out. */
+    /** A plain number, or null; also for one such as 1e99999999, which nobody means and which would take minutes to write out, or one of thousands of digits, which is slow to read. */
     static BigDecimal decimal(String text) {
+        if (text.length() > 1_000) return null;
         try { BigDecimal value = new BigDecimal(text.strip()); return Math.abs((long) value.scale()) > 100 ? null : value; }
         catch (NumberFormatException none) { return null; }
     }
