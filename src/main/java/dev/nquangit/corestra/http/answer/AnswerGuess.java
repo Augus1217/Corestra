@@ -183,6 +183,15 @@ public record AnswerGuess(String host, String selector, String value, int count,
     /** Starts the note of a send whose answer a failure rule of its session reads as the end of that session. */
     public static final String LOST_NOTE = "Session lost: ";
 
+    private static final java.util.regex.Pattern LOGIN = java.util.regex.Pattern.compile("(?im)^(authorization|cookie):"), OWN_LOGIN = java.util.regex.Pattern.compile("(?im)^authorization:(?!\\s*basic\\b)"),
+            PASSWORD = java.util.regex.Pattern.compile("(?i)(?:passw(?:or)?d|passcode|\\bpwd|\\bpass)\"?\\s*[:=]");
+
+    /** Whether a raw request looks signed in; one that hands in a password is a login: a cookie or a client's Basic header beside it is none. */
+    public static boolean hasLogin(String request) {
+        String[] parts = java.util.Objects.requireNonNullElse(request, "").split("\\r?\\n\\r?\\n", 2);
+        return (parts.length > 1 && PASSWORD.matcher(parts[1]).find() ? OWN_LOGIN : LOGIN).matcher(parts[0]).find();
+    }
+
     /**
      * The steps whose last answer says that nobody was signed in, with the words for it: "session lost (401)", or "not signed in (401)"
      * when the request had no login to lose. Read from the answer rules, a failure rule of the session, or the status.
@@ -195,7 +204,7 @@ public record AnswerGuess(String host, String selector, String value, int count,
             Answer answer = rules.read(record.renderedRequest(), record.responseStatusCode(), record.receivedResponse());
             String note = record.skippedRules().stream().filter(text -> text.startsWith(LOST_NOTE)).findFirst().orElse("");
             if (!answer.is(Answer.Meaning.SESSION_LOST) && (note.isEmpty() || answer.ruled())) continue;
-            boolean login = java.util.regex.Pattern.compile("(?im)^(authorization|cookie):").matcher(java.util.Objects.requireNonNullElse(record.renderedRequest(), "").split("\\r?\\n\\r?\\n", 2)[0]).find();
+            boolean login = !note.isEmpty() || hasLogin(record.renderedRequest());
             lost.put(record.stepId(), (answer.byStatus() && record.responseStatusCode() == 401 && !login ? "not signed in (" : "session lost (") + answer.shown()
                     + (answer.is(Answer.Meaning.SESSION_LOST) ? "" : ", " + note.substring(LOST_NOTE.length())) + ")");
         }

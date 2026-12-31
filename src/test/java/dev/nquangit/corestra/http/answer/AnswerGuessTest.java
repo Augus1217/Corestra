@@ -123,6 +123,15 @@ class AnswerGuessTest {
                 answered("c", signedIn, 403, "HTTP/1.1 403 Forbidden\r\n\r\n"))), "the last try counts, and a 403 is a refusal");
         assertTrue(AnswerGuess.firstLost(flow, Map.of()).isEmpty());
     }
+
+    @Test void aLoginThatFailedLostNoSession() {
+        String unauthorized = "HTTP/1.1 401 Unauthorized\r\n\r\n";
+        for (String head : List.of("Cookie: lang=vi", "Cookie: JSESSIONID=before-login", "Authorization: Basic Y2xpZW50OnNlY3JldA=="))
+            for (String body : List.of("{\"user\":\"a\",\"password\":\"wrong\"}", "user=a&passwd=wrong", "grant_type=password&username=a&pwd=wrong"))
+                assertEquals(Map.of("a", "not signed in (401)"), AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("a", "POST /login HTTP/1.1\r\nHost: h\r\n" + head + "\r\n\r\n" + body, 401, unauthorized))), head + " " + body);
+        String change = "POST /password HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer t\r\n\r\n{\"password\":\"new\"}";
+        assertEquals(Map.of("a", "session lost (401)"), AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("a", change, 401, unauthorized))));
+    }
     private static StepExecutionRecord answered(String step, String request, int status, String response) {
         return new StepExecutionRecord(step, request, response, status, true, "", 1, 1, Map.of(), ExecutionFailureType.NONE);
     }
