@@ -72,14 +72,17 @@ class NamedPersonIdentityTest {
         FlowStep flowise = body(step("register", "POST", "/register?api_key=APP", captured, List.of(), as("checker")), body);
         List<String> named = new ArrayList<>(captured); named.add("X-Corestra-User: checker");
         FlowStep manual = body(step("register", "POST", "/register?api_key=APP", named, List.of()), body);
-        for (ExecutionResult result : List.of(rig.flowise(flow(flowise)), rig.manual(flow(manual), options(SCOPED, "")))) {
+        for (boolean typed : List.of(false, true)) {
+            ExecutionResult result = typed ? rig.manual(flow(manual), options(SCOPED, "")) : rig.flowise(flow(flowise));
             assertTrue(result.success(), result.failureMessage());
             isChecker(rig.sent.getLast());
             assertNull(rig.sent.getLast().headerValue("X-Amz-Date"));
             assertEquals("mobile-app-key", rig.sent.getLast().headerValue("X-API-Key"), "an application's key is nobody's login");
             assertEquals("/register?api_key=APP", rig.sent.getLast().path());
             assertEquals(body, rig.sent.getLast().bodyToString());
-            assertEquals(List.of(), result.stepRecords().getFirst().skippedRules(), "wanted, so nothing to check");
+            // In Manual Testing it may have been typed by hand, so the step says it.
+            assertEquals(!typed ? List.of() : List.of("Not sent: Authorization, X-Amz-Date. It is written in this request, but this step names checker. To send it, remove the X-Corestra-User header"),
+                    result.stepRecords().getFirst().skippedRules());
         }
         assertEquals(2, rig.infos().stream().filter("Authorization, X-Amz-Date left out: captured with the request, and this step names checker"::equals).count(), rig.infos().toString());
     }

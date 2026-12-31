@@ -367,14 +367,17 @@ public class StepExecutor {
     /** What went out beside the session of the person {@code step} names: the Log says what was taken out, the step what it wrote itself. */
     private List<String> aboutNamed(FlowStep step, ExecutionContext context, TransportOptions.About about, Map<String, Got> got) {
         if (about.named().isEmpty()) return List.of();
+        boolean manual = "true".equals(context.metadata().get(ManualRequestTemplate.ENABLED));
+        List<String> notes = new ArrayList<>();
         if (!about.removed().isEmpty()) {
             String removed = String.join(", ", about.removed());
             dev.nquangit.corestra.diagnostics.CorestraLog.info(logArea, step.name(), Character.toUpperCase(removed.charAt(0)) + removed.substring(1)
                     + " left out: captured with the request, and this step names " + about.named(), null);
+            // A request of Manual Testing can be typed by hand, so it may be a value the user wants to try.
+            if (manual) notes.add("Not sent: " + removed + ". It is written in this request, but this step names " + about.named() + ". To send it, remove the X-Corestra-User header");
         }
-        Map<String, String> template = "true".equals(context.metadata().get(ManualRequestTemplate.ENABLED))
+        Map<String, String> template = manual
                 ? IdentityScrubber.fields("GET " + step.requestTemplate().pathAndQuery() + " HTTP/1.1", step.requestTemplate().headerLines()) : Map.of();
-        List<String> notes = new ArrayList<>();
         for (String field : about.kept()) {
             // What a signature adds beside Authorization is no second identity.
             if (field.regionMatches(true, 0, "X-Amz-", 0, 6) && about.kept().contains("Authorization")) continue;
