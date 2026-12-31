@@ -25,7 +25,7 @@ def main() -> int:
         "com/fasterxml/jackson/dataformat/yaml/YAMLFactory.class",
         "dev/nquangit/corestra/shaded/snakeyaml/LoaderOptions.class",
         # Scenarios: the bundled templates.
-        *(f"scenarios/{name}.yaml" for name in ("break-the-flow", "swap-people", "odd-amounts", "currency-rounding", "same-time", "profit-loop")),
+        *(f"scenarios/{file.name}" for file in (Path(__file__).parents[2] / "src/main/resources/scenarios").glob("*.yaml")),
     }
     missing = sorted(required - names)
     forbidden_prefixes = (

@@ -19,20 +19,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The bundled scenarios about a request that one person makes and another one approves, on a small server with roles. */
 class MakerCheckerScenarioTest {
-    private static final Map<String, String> ROLES = Map.of("mia", "create", "carl", "approve", "rita", "release", "bo", "create approve");
-    private final Map<String, String> owner = new HashMap<>(), state = new HashMap<>();
+    private static final Map<String, String> ROLES = Map.of("mia", "create edit", "carl", "approve", "rita", "release", "bo", "create approve");
+    private final Map<String, String> owner = new HashMap<>(), state = new HashMap<>(), amount = new HashMap<>();
     private final List<String> sent = new ArrayList<>();
-    /** What the server forgets to check: roles, own or approval. */
+    /** What the server forgets to check: roles, own, approval or edit. */
     private String forgets = "";
 
     private int answer(String step, String who, Map<String, String> values) {
         String id = values.get("id");
         if (step.equals("status")) { values.put("status", state.get(id)); return 200; }
+        if (step.equals("details")) { values.put("amount", amount.get(id)); return 200; }
         sent.add(step + "/" + who);
         if (!forgets.equals("roles") && !ROLES.get(who).contains(step)) return 403;
         switch (step) {
             case "create" -> { id = "R" + (owner.size() + 1); owner.put(id, who); state.put(id, "PENDING"); values.put("id", id); }
             case "approve" -> { if (!forgets.equals("own") && owner.get(id).equals(who)) return 403; state.put(id, "APPROVED"); }
+            case "edit" -> { if (!forgets.equals("edit") && !state.get(id).equals("PENDING")) return 409; amount.put(id, values.get("amount")); }
             default -> { if (!forgets.equals("approval") && !state.get(id).equals("APPROVED")) return 409; state.put(id, "RELEASED"); }
         }
         return 200;
@@ -42,10 +44,11 @@ class MakerCheckerScenarioTest {
         owner.clear(); state.clear(); sent.clear();
         Scenario scenario = FlowFitTest.bundled(template);
         Map<String, FlowDefinition> flows = new HashMap<>(); Map<String, ProjectFunction> functions = new HashMap<>();
-        for (String name : List.of("create", "approve", "release", "status")) {
-            flows.put(name, new FlowDefinition(name, name, "", true, List.of(new FlowStep(name, name, true, "", new StoredRequestTemplate(name.equals("status") ? "GET" : "POST", "https", "bank.test", 443, "/" + name, List.of(), ""), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW)), null, null, null));
-            functions.put(name, new ProjectFunction(name, name, name, name.equals("create") ? Map.of() : Map.of("id", ProjectFunction.Slot.variable("id")),
-                    name.equals("create") ? Map.of("id", ProjectFunction.Slot.variable("id")) : name.equals("status") ? Map.of("status", ProjectFunction.Slot.variable("status")) : Map.of()));
+        for (String name : List.of("create", "edit", "approve", "release", "status", "details")) {
+            boolean read = name.equals("status") || name.equals("details");
+            flows.put(name, new FlowDefinition(name, name, "", true, List.of(new FlowStep(name, name, true, "", new StoredRequestTemplate(read ? "GET" : "POST", "https", "bank.test", 443, "/" + name, List.of(), ""), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW)), null, null, null));
+            functions.put(name, new ProjectFunction(name, name, name, name.equals("create") ? Map.of() : name.equals("edit") ? Map.of("id", ProjectFunction.Slot.variable("id"), "amount", ProjectFunction.Slot.variable("amount")) : Map.of("id", ProjectFunction.Slot.variable("id")),
+                    name.equals("create") ? Map.of("id", ProjectFunction.Slot.variable("id")) : name.equals("details") ? Map.of("amount", ProjectFunction.Slot.variable("amount")) : name.equals("status") ? Map.of("status", ProjectFunction.Slot.variable("status")) : Map.of()));
         }
         Map<String, ScenarioSetup.Passed> passed = new HashMap<>();
         scenario.functions().forEach(fn -> { if (reads || !fn.optional()) passed.put(fn.name(), new ScenarioSetup.Passed(fn.name(), Map.of())); });
@@ -75,6 +78,8 @@ class MakerCheckerScenarioTest {
             assertEquals(List.of("create/mia", "approve/bo", "create/bo", "approve/bo"), sent);
             assertEquals(ScenarioResult.Verdict.OK, run("skip-approval", reads, THREE).verdict());
             assertEquals(List.of("create/mia", "approve/carl", "release/rita", "create/mia", "release/rita"), sent);
+            assertEquals(ScenarioResult.Verdict.OK, run("edit-after-approval", reads, TWO).verdict());
+            assertEquals(List.of("create/mia", "edit/mia", "approve/carl", "edit/mia"), sent);
         }
     }
 
@@ -93,5 +98,7 @@ class MakerCheckerScenarioTest {
         ScenarioResult skipped = run("skip-approval", true, THREE);
         assertEquals(ScenarioResult.Verdict.PROVEN, skipped.verdict(), skipped.toString());
         assertTrue(skipped.reasons().toString().contains("release"), skipped.toString());
+        forgets = "edit";
+        for (boolean reads : List.of(true, false)) assertEquals(ScenarioResult.Verdict.PROVEN, run("edit-after-approval", reads, TWO).verdict());
     }
 }

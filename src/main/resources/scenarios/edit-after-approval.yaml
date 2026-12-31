@@ -1,0 +1,65 @@
+corestra: scenario
+version: 2
+id: basic.edit-after-approval
+name: Edit after the approval
+about: The maker changes a request while it waits, which must work. Once the checker has approved it, the same change must be refused. An app that takes the change and asks for a new approval is safe too, but reads "Rule broken" here; the state after the change tells them apart.
+people:
+  - name: maker
+    about: Creates requests and may change them
+  - name: checker
+    about: Approves them
+functions:
+  - name: create
+    returns: [id]
+    about: Makes a new request that waits for approval.
+  - name: edit
+    params: [id, amount]
+    about: Changes the amount, or another field that matters, of the request with this id.
+  - name: approve
+    params: [id]
+    about: Approves the request with this id.
+  - name: details
+    params: [id]
+    returns: [amount]
+    about: Reads the amount of a request, to see what really happened. Without it only the answers are judged.
+    optional: true
+inputs:
+  - name: before
+    value: '6'
+    about: The amount that the checker approves
+  - name: after
+    value: '7777'
+    about: The amount the maker tries to set after the approval
+run:
+  - call: create
+    name: first
+    as: maker
+    must-accept: true
+  - call: edit
+    as: maker
+    with:
+      id: '{{first.id}}'
+      amount: '{{before}}'
+    must-accept: true
+  - call: approve
+    as: checker
+    with:
+      id: '{{first.id}}'
+    must-accept: true
+  - call: edit
+    as: maker
+    with:
+      id: '{{first.id}}'
+      amount: '{{after}}'
+    allow: '0'
+rules:
+  - value:
+      - call: details
+        get: amount
+    of: maker
+    with:
+      id: '{{first.id}}'
+    measure: end
+    must: exactly
+    than: '{{before}}'
+    when: always

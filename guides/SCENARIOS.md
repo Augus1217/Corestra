@@ -72,6 +72,7 @@ Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **
 | **Approve your own request** | Người tạo yêu cầu tự duyệt được yêu cầu của mình |
 | **One account with both roles** | Một tài khoản có cả hai quyền tạo và duyệt mà duyệt được yêu cầu của chính nó |
 | **Skip the approval** | Yêu cầu chưa duyệt mà vẫn được thực hiện (chi tiền, phát hành…) |
+| **Edit after the approval** | Yêu cầu đã duyệt rồi mà người tạo vẫn sửa được số tiền. App nhận thay đổi rồi bắt duyệt lại cũng an toàn, nhưng ở đây hiện là "Rule broken": xem trạng thái sau khi sửa để phân biệt |
 | **Used value again** | Mã, token hoặc id chỉ được dùng một lần mà dùng lại được, hoặc giá trị của lần chạy này đi cùng giá trị của lần khác |
 | **Same request at once** | Giới hạn được kiểm tra quá muộn: gửi request thay đổi dữ liệu cuối cùng nhiều lần cùng lúc (mặc định 10, tối đa 30) |
 | **Broken values** | Gửi id hỏng, số lạ và sai kiểu JSON vào một field; server phải từ chối tất cả. Trước mỗi giá trị hỏng, một giá trị đúng (**good**, bạn điền) được gửi và phải được nhận. Field được phép rỗng hoặc `null` thì bỏ giá trị đó khỏi danh sách |
@@ -82,7 +83,7 @@ Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **
 
 ### Người tạo và người duyệt
 
-Ba mẫu **Approve your own request**, **One account with both roles** và **Skip the approval** hỏi ba câu khác nhau, nên là ba bài test riêng: thiếu tài khoản cho mẫu này thì vẫn chạy được mẫu kia.
+Bốn mẫu **Approve your own request**, **One account with both roles**, **Skip the approval** và **Edit after the approval** hỏi bốn câu khác nhau, nên là bốn bài test riêng: thiếu tài khoản cho mẫu này thì vẫn chạy được mẫu kia.
 
 - Cần các function `create` (trả về `id`), `approve(id)`, và `release(id)` cho mẫu thứ ba. `status(id)` không bắt buộc, nhưng nên có: nó đọc trạng thái thật của yêu cầu, và phần **Values** hỏi trạng thái đó được viết thế nào khi đã duyệt (`APPROVED`).
 - Mỗi mẫu làm cách bình thường trước, trên một yêu cầu riêng, để chứng tỏ việc duyệt chạy được. Sau đó mới thử điều bị cấm trên một yêu cầu mới.
