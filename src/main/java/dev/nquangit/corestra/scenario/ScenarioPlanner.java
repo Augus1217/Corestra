@@ -663,6 +663,11 @@ public final class ScenarioPlanner {
         catch (IllegalArgumentException problem) { return problem.getMessage(); }
     }
 
+    /** The same for values that belong together: "2 rows", or the line that has too few. */
+    public static String valuesHint(String source, int together) { return valuesHint(source); }
+    /** Whether a hint counts values and does not name a problem. */
+    public static boolean counts(String hint) { return hint.matches("[\\d,]+ (?:values?|rows?)(?: .*)?"); }
+
     /** One value to try; {@code text} = it was in quotes, so {@code "null"} is sent as that text and {@code "5"} not as a number. */
     record Item(String value, boolean text, Map<String, String> marks) {
         Item(String value, boolean text) { this(value, text, Map.of()); }

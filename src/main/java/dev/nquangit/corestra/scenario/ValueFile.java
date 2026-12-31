@@ -1,7 +1,8 @@
 package dev.nquangit.corestra.scenario;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -23,7 +24,6 @@ import java.util.Set;
  */
 public record ValueFile(String text, String says) {
     private static final long MAX_BYTES = 10L * 1024 * 1024;
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     /** @param together how many values one line holds: 1, or more for a list whose values belong together */
     public static ValueFile read(Path file, int together) throws IOException {
@@ -60,14 +60,14 @@ public record ValueFile(String text, String says) {
     /** The items of a JSON array of plain values, or null when the file is something else. */
     private static List<String> json(String content) {
         if (!content.stripLeading().startsWith("[")) return null;
-        try {
-            JsonNode array = JSON.readerFor(JsonNode.class).with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(content);
+        try (JsonParser json = new JsonFactory().createParser(content)) {
             List<String> items = new ArrayList<>();
-            for (JsonNode item : array) {
-                if (item.isContainerNode()) return null;
-                items.add(!item.isTextual() ? item.asText() : typed(item.textValue()));
+            json.nextToken();
+            for (JsonToken item = json.nextToken(); item != JsonToken.END_ARRAY; item = json.nextToken()) {
+                if (item == null || item.isStructStart()) return null;
+                items.add(item == JsonToken.VALUE_STRING ? typed(json.getText()) : json.getText()); // a number as it is written: 1.50
             }
-            return items;
+            return json.nextToken() == null ? items : null;
         } catch (IOException noJson) { return null; }
     }
     /** A text of a JSON array stays a text, also "5" or "null". */

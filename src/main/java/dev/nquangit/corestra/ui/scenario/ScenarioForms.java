@@ -255,7 +255,7 @@ final class ScenarioForms {
                 form.add("", one);
                 WrappedText help = new WrappedText(block.oneCase()
                         ? "The steps inside run once for each value, one after the other, and the case is judged at the end. At most 200 values."
-                        : "One case per value. " + LIST_HELP, 300);
+                        : "One case per value. " + LIST_HELP + " Use {{" + String.join("}} and {{", block.varied()) + "}} in the steps inside.", 300);
                 help.setForeground(UiPalette.muted());
                 form.add("", help);
             }
@@ -271,7 +271,7 @@ final class ScenarioForms {
         return form.panel;
     }
 
-    private static final String LIST_HELP = "Separate with commas or new lines; of several lines pasted, each is one value. null, true, [] and {} go into a JSON body as that type; in quotes they are a text. 1000..1400 step 25 is a range, long(5000) a text of that length, rounding(min, rate, unit) amounts just past a rounding edge, {{price}} * 2 + 1 a calculation (a space on both sides of + - * /). Use {{" + block.vary() + "}} in the steps inside.";
+    private static final String LIST_HELP = "Separate with commas or new lines; of several lines pasted, each is one value. null, true, [] and {} go into a JSON body as that type; in quotes they are a text. 1000..1400 step 25 is a range, long(5000) a text of that length, rounding(min, rate, unit) amounts just past a rounding edge, {{price}} * 2 + 1 a calculation (a space on both sides of + - * /).";
 
     /** The lists of the scenario itself: its own functions, whose flows only a test knows. */
     private ListBox.Source lists() {
