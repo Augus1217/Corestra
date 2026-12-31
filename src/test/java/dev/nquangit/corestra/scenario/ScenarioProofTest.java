@@ -185,7 +185,7 @@ class ScenarioProofTest {
         });
         is(PROVEN, 8, "Run once more to see whether “n = 0” still works: it does, so the refusals before it count", "BROKEN");
         Scenario scenario = scenario(list, "");
-        assertEquals(List.of("When something was refused, one accepted case is run once more at the end to see whether the refusals count: up to 1 more request. It may be one that was accepted against a rule"), planner().estimate(scenario, setup(scenario)).notes());
+        assertEquals(List.of("When something was refused or failed, one accepted case is run once more at the end to see whether that counts: up to 1 more request. It may be one that was accepted against a rule"), planner().estimate(scenario, setup(scenario)).notes());
     }
 
     // --- a rule is broken only on proof

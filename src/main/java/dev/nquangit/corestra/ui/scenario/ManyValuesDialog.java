@@ -339,6 +339,7 @@ public final class ManyValuesDialog {
             add(foot, BorderLayout.SOUTH);
             values.onChange(() -> { if (otherRow.isVisible() != readByOther()) { otherRow.setVisible(readByOther()); revalidate(); } changed(); });
             offerGiven();
+            goes.addActionListener(event -> { if (!offering) chosenByHand = true; });
             for (JComboBox<?> box : List.of(me, other, read, compare, when, given, goes)) box.addActionListener(event -> changed());
             for (JTextField field : List.of(param, than)) field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
                 @Override public void insertUpdate(javax.swing.event.DocumentEvent event) { changed(); }
@@ -349,33 +350,49 @@ public final class ManyValuesDialog {
             count();
         }
 
-        private boolean offering;
-        /** Offers what the calls before give and the places it may go to. */
+        private boolean offering, chosenByHand;
+        private Given placed;
+        /** Offers what the calls before give and the places it may go to. What the user chose stays while it is offered. */
         void offerGiven() {
             if (source == null || offering) return;
             offering = true;
-            List<Given> results = before.stream().flatMap(step -> step.function().returns().keySet().stream().map(result -> new Given(step, result))).filter(each -> !source.filled().containsKey(each.name())).toList();
-            boolean fresh = !results.equals(items(given)); Object now = goes.getSelectedItem();
-            if (fresh) { given.removeAllItems(); results.forEach(given::addItem); }
-            Function<ProjectFunction.Slot, String> there = source.markedFlow() == null ? null : FunctionSlots.capturedTexts(source.markedFlow());
-            List<Object> places = new ArrayList<>(List.of(NOWHERE));
-            if (place.getSelectedItem() instanceof Place varied) source.places().stream().filter(each -> each != varied && !each.marked() && !each.now().contains("{{")
-                    && !(varied.marked() && java.util.Objects.requireNonNullElse(there.apply(new ProjectFunction.Slot(source.markedFlow().steps().getFirst().id(), each.choice().slot().kind(), each.choice().slot().selector())), "").contains("{{" + MARKED + "}}"))).forEach(places::add);
-            if (fresh || !places.equals(items(goes))) {
-                goes.removeAllItems(); places.forEach(goes::addItem);
-                List<Object> fits = given.getSelectedItem() instanceof Given first ? places.stream().filter(each -> each instanceof Place other && fits(first.result(), other)).toList() : List.of();
-                goes.setSelectedItem(!fresh && places.contains(now) ? now : fits.size() == 1 ? fits.getFirst() : NOWHERE);
+            Map<String, Given> byName = new LinkedHashMap<>(); // of two calls under one name, {{name.result}} is the last one's
+            for (ManyValues.Step step : before) for (String result : step.function().returns().keySet()) { Given each = new Given(step, result); if (!source.filled().containsKey(each.name())) byName.put(each.name(), each); }
+            List<Given> results = List.copyOf(byName.values());
+            if (!results.equals(items(given))) {
+                Object was = given.getSelectedItem();
+                given.removeAllItems(); results.forEach(given::addItem);
+                if (was != null && results.contains(was)) given.setSelectedItem(was); else chosenByHand = false;
             }
+            Object now = goes.getSelectedItem();
+            List<Object> places = new ArrayList<>(List.of(NOWHERE));
+            if (place.getSelectedItem() instanceof Place varied) source.places().stream().filter(each -> each != varied && !each.marked() && !each.now().contains("{{") && !(varied.marked() && holdsMark(each, varied))).forEach(places::add);
+            if (!places.equals(items(goes))) { goes.removeAllItems(); places.forEach(goes::addItem); }
+            Given from = (Given) given.getSelectedItem();
+            if (!places.contains(now) || !chosenByHand && !java.util.Objects.equals(from, placed)) {
+                List<Object> fits = from == null ? List.of() : places.stream().filter(each -> each instanceof Place other && fits(from, other)).toList();
+                goes.setSelectedItem(fits.size() == 1 ? fits.getFirst() : NOWHERE);
+                chosenByHand = false;
+            } else goes.setSelectedItem(now);
+            placed = from;
             givenRow.setVisible(!results.isEmpty());
             offering = false;
         }
-        private static List<Object> items(JComboBox<?> box) { List<Object> all = new ArrayList<>(); for (int i = 0; i < box.getItemCount(); i++) all.add(box.getItemAt(i)); return all; }
-        /** An id fits an id, a code a field of the same name. */
-        private static boolean fits(String result, Place place) {
-            String from = lastWord(result), to = lastWord(place.choice().name());
-            return from.equals(to) || from.equals("id") && place.choice().slot().kind().equals("REQUEST_PATH_PART") && place.now().matches(".*\\d.*");
+        private Function<ProjectFunction.Slot, String> there;
+        /** Whether the marked text is a part of what stands there. Within a number the body is no JSON until the value is in: then every place with that text may be the one. */
+        private boolean holdsMark(Place each, Place varied) {
+            if (there == null) there = FunctionSlots.capturedTexts(source.markedFlow());
+            String text = java.util.Objects.requireNonNullElse(there.apply(new ProjectFunction.Slot(source.markedFlow().steps().getFirst().id(), each.choice().slot().kind(), each.choice().slot().selector())), "");
+            return text.contains("{{" + MARKED + "}}") || text.isEmpty() && each.now().contains(varied.now());
         }
-        private static String lastWord(String name) { String[] words = name.replaceAll("([a-z0-9])([A-Z])", "$1 $2").toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\d]+"); return words.length == 0 ? "" : words[words.length - 1]; }
+        private static List<Object> items(JComboBox<?> box) { List<Object> all = new ArrayList<>(); for (int i = 0; i < box.getItemCount(); i++) all.add(box.getItemAt(i)); return all; }
+        /** Only the same name, or for create_order.id the id of an order: a wrong place would change what is sent. Never a header. */
+        private static boolean fits(Given from, Place place) {
+            if (place.choice().slot().kind().contains("HEADER")) return false;
+            List<String> gives = nameWords(from.result()), takes = nameWords(place.choice().name());
+            return takes.equals(gives) || takes.size() == gives.size() + 1 && takes.subList(1, takes.size()).equals(gives) && nameWords(from.step().function().name()).contains(takes.getFirst());
+        }
+        private static List<String> nameWords(String name) { return java.util.Arrays.stream(name.replaceAll("([a-z0-9])([A-Z])", "$1 $2").toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\d]+")).filter(word -> !word.isEmpty()).map(word -> word.replaceAll("(?<=...)s$", "")).toList(); }
         /** The parameter that takes it, or null. */
         private String givenParam() { return source == null || !(given.getSelectedItem() instanceof Given from) || !(goes.getSelectedItem() instanceof Place) ? null
                 : dev.nquangit.corestra.scenario.SuggestedPlaces.free(ManyValues.word(from.result()), new java.util.HashSet<>(java.util.stream.Stream.concat(source.filled().keySet().stream(), java.util.stream.Stream.of(param.getText().strip())).toList())); }

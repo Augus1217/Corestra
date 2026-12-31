@@ -254,7 +254,7 @@ final class CaseJudge {
      */
     private boolean notMovedBecause(Scenario.Rule rule, String finding) {
         if (moved(rule) || rule.when() == Scenario.When.REFUSED || !rule.changes() && !java.util.Set.of(Scenario.Compare.IS, Scenario.Compare.AT_LEAST, Scenario.Compare.EXACTLY).contains(rule.must())) return false;
-        if (rule.when() == Scenario.When.ACCEPTED && !state.cut && lastRefused()) { held.add("It was not accepted; " + finding + " (only checked when accepted)"); return true; } // only a call that prepared for it was
+        if (rule.when() == Scenario.When.ACCEPTED && !rule.againstNormal() && !state.cut && onlyPrepared()) { held.add("It was not accepted; " + finding + " (only checked when accepted)"); return true; } // only a call that prepared for it was
         List<Call> changing = state.calls.stream().filter(CaseJudge::changes).toList();
         Call failed = changing.stream().filter(call -> !call.decision().is(ACCEPTED) && !byDesign(call)).findFirst()
                 .orElse(changing.stream().noneMatch(call -> call.decision().is(ACCEPTED)) ? changing.stream().findFirst().orElse(null) : null);
@@ -432,6 +432,13 @@ final class CaseJudge {
     private boolean lastRefused() {
         Call last = state.calls.stream().filter(CaseJudge::changes).reduce((first, second) -> second).orElse(null);
         return last != null && state.calls.stream().filter(call -> call == last || sameBurst(call, last)).allMatch(call -> call.decision().is(REFUSED));
+    }
+
+    /** Whether the calls the case is about were all refused, so that what was accepted only prepared for them: those that get a value of a list, or are changed. */
+    private boolean onlyPrepared() {
+        List<String> tried = ScenarioRunner.varies(state.planned()).stream().flatMap(vary -> vary.names().stream()).toList();
+        List<Call> about = state.calls.stream().filter(call -> call.mutation() != null || call.block() != null && call.block().with().values().stream().anyMatch(text -> ScenarioPlanner.namesIn(text).stream().anyMatch(tried::contains))).toList();
+        return !about.isEmpty() && lastRefused() && about.stream().allMatch(call -> call.decision().is(REFUSED));
     }
 
     /** A value that moved although the last call was refused may have been moved by a call before it that was accepted: for a person to judge. */

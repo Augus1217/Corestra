@@ -167,4 +167,41 @@ class ManyValuesDialogTest {
         }
         assertTrue(ManyValues.of(make(source(raw, "SALE10"), form -> { form.before.add(new ManyValues.Step(ORDER, "", Map.of())); form.offerGiven(); form.goes.setSelectedIndex(0); }).test(), id -> Optional.of(ORDER)).filled().isEmpty());
     }
+
+    private static final ProjectFunction BOTH = new ProjectFunction("o", "create_order", "f", Map.of(), new java.util.TreeMap<>(Map.of("id", ProjectFunction.Slot.variable("id"), "token", ProjectFunction.Slot.variable("token"))));
+    private static final ProjectFunction LOGIN = new ProjectFunction("l", "sign_in", "g", Map.of(), Map.of("code", ProjectFunction.Slot.variable("code")));
+    private static void before(ManyValuesDialog.Form form, ProjectFunction function) { form.before.add(new ManyValues.Step(function, "", Map.of())); form.offerGiven(); }
+    private static void into(ManyValuesDialog.Form form, String place) { assertTrue(form.goes.getSelectedItem().toString().startsWith(place), form.given.getSelectedItem() + " into " + form.goes.getSelectedItem()); }
+
+    @Test void aResultIsPutOnlyWhereItsNameFits() throws Exception {
+        String host = " HTTP/1.1\r\nHost: shop.test\r\nX-Request-Id: abc\r\nContent-Type: application/json\r\n\r\n";
+        for (var each : Map.of("POST /pay" + host + "{\"coupon\": \"SALE10\", \"user_id\": \"7\"}", "Nowhere", "POST /users/5/pay" + host + "{\"coupon\": \"SALE10\"}", "Nowhere",
+                "POST /orders/88202/pay" + host + "{\"coupon\": \"SALE10\"}", "Path · part 2", "POST /pay" + host + "{\"coupon\": \"SALE10\", \"order_id\": \"7\", \"user_id\": \"7\"}", "JSON order_id").entrySet())
+            make(source(each.getKey(), "SALE10"), form -> { before(form, ORDER); into(form, each.getValue()); });
+    }
+
+    @Test void whereAResultGoesStaysAsTheUserChoseIt() throws Exception {
+        String raw = "POST /orders/88202/pay HTTP/1.1\r\nHost: shop.test\r\nContent-Type: application/json\r\n\r\n{\"coupon\": \"SALE10\", \"token\": \"tok1\", \"ref\": \"x\"}";
+        make(source(raw, "SALE10"), form -> {
+            before(form, BOTH); into(form, "Path · part 2");
+            form.given.setSelectedIndex(1); into(form, "JSON token"); // not the token into the path
+            for (int i = 0; i < form.goes.getItemCount(); i++) if (form.goes.getItemAt(i).toString().startsWith("JSON ref")) form.goes.setSelectedIndex(i);
+            before(form, LOGIN); into(form, "JSON ref"); assertEquals("create_order.token", form.given.getSelectedItem().toString());
+            before(form, BOTH); assertEquals(3, form.given.getItemCount(), "a second call of the same name gives nothing more");
+            form.before.clear(); before(form, ORDER); into(form, "Path · part 2");
+        });
+        make(source(raw, "SALE10"), form -> { before(form, ORDER); form.goes.setSelectedIndex(0); before(form, LOGIN); into(form, "Nowhere"); });
+    }
+
+    @Test void aMarkInsideANumberOfALargeBodyIsLookedUpOnce() throws Exception {
+        StringBuilder body = new StringBuilder("{\"amount\": 1999770, \"blob\": \"" + "a".repeat(400_000) + "\"");
+        for (int i = 0; i < 280; i++) body.append(", \"f").append(i).append("\": ").append(i);
+        make(source("POST /orders/88202/pay HTTP/1.1\r\nHost: shop.test\r\nContent-Type: application/json\r\n\r\n" + body.append('}'), "99977"), form -> {
+            before(form, ORDER); into(form, "Path · part 2");
+            for (int i = 0; i < form.goes.getItemCount(); i++) assertFalse(form.goes.getItemAt(i).toString().startsWith("JSON amount"), "the mark is in it");
+            long from = System.nanoTime();
+            for (int i = 0; i < 5; i++) form.param.setText("other" + i);
+            assertTrue(System.nanoTime() - from < 1_000_000_000L, "typing waited " + (System.nanoTime() - from) / 1_000_000 + " ms");
+        });
+    }
 }

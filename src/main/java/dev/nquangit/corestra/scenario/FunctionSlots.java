@@ -28,6 +28,7 @@ public final class FunctionSlots {
     private static final int MAX = 300;
     private static final ObjectMapper JSON = new ObjectMapper();
     private FunctionSlots() { }
+    private static final Map<String, String> NOT_JSON = new java.util.HashMap<>();
 
     /** @param label e.g. "Step 2 Pay · JSON amount" or "Variable amount"; preview = current value */
     public record Choice(ProjectFunction.Slot slot, String label, String preview, String name) {
@@ -313,10 +314,10 @@ public final class FunctionSlots {
         return slot -> {
             String found = !slot.kind().equals("REQUEST_JSON_PATH") ? null : bodies.computeIfAbsent(slot.stepId(), id -> {
                 Map<String, String> leaves = new java.util.HashMap<>();
-                for (FlowStep step : flow.steps()) if (step.id().equals(id)) try { jsonLeaves(JSON.readTree(step.requestTemplate().body()), "", leaves::put); } catch (Exception notJson) { }
+                for (FlowStep step : flow.steps()) if (step.id().equals(id)) try { jsonLeaves(JSON.readTree(step.requestTemplate().body()), "", leaves::put); } catch (Exception notJson) { return NOT_JSON; }
                 return leaves;
             }).get(slot.selector());
-            return found != null ? found : capturedText(flow, slot);
+            return found != null ? found : slot.kind().equals("REQUEST_JSON_PATH") && bodies.get(slot.stepId()) == NOT_JSON ? "" : capturedText(flow, slot); // not parsed again for every place
         };
     }
 

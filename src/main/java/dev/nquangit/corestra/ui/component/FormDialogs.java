@@ -130,7 +130,7 @@ public final class FormDialogs {
             dialog.setLocationRelativeTo(parent);
         }
         Fit fit = autoFit(dialog, sizeKey);
-        java.beans.PropertyChangeListener refit = event -> SwingUtilities.invokeLater(() -> fitToContent(dialog, fit));
+        java.beans.PropertyChangeListener refit = event -> SwingUtilities.invokeLater(() -> { if (!userResized(dialog.getSize(), fit.lastAuto)) fitToContent(dialog, fit); }); // a height the user chose stays
         content.addPropertyChangeListener(REFIT, refit);
         dialog.setVisible(true);
         dialog.dispose();
