@@ -131,8 +131,7 @@ final class CaseJudge {
 
     /** The inputs of the test: what was allowed with an amount of 1 is another finding with 1000000. */
     private void givenInputs(List<String> findings) {
-        Map<String, String> inputs = ScenarioPlanner.inputValues(run.scenario, run.setup);
-        run.scenario.inputs().forEach(input -> { if (!inputs.getOrDefault(input.name(), "").isBlank()) findings.add(Allowed.WITH + input.name() + " = " + inputs.get(input.name())); });
+        findings.addAll(run.asGiven);
     }
 
     /** What the values did in a case with a finding: the same answer that moves another amount is not the same finding. */

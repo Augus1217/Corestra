@@ -30,7 +30,7 @@ class ScenarioListsTest {
         params.forEach(each -> in.put(each, ProjectFunction.Slot.variable(each))); for (String each : returns) out.put(each, ProjectFunction.Slot.variable(each));
         functions.put(name, new ProjectFunction(name, name, name, in, out));
     }
-    private ScenarioPlanner planner() { return new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id))); }
+    private ScenarioPlanner planner() { return new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id)), id -> false, () -> List.copyOf(functions.values())); }
     private ScenarioRunner runner(Server server) {
         FlowCaller caller = new FlowCaller() {
             @Override public Called call(FlowDefinition flow, String who, Map<String, String> variables) {
@@ -179,5 +179,74 @@ class ScenarioListsTest {
         shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("v", "1, 2", pay("{{v}}")).withOneCase(true))); String yaml = ScenarioFolder.write(scenario);
         assertTrue(yaml.contains("version: 3") && yaml.contains("in-one-case: true"), yaml); assertTrue(ScenarioFolder.read(yaml).run().getFirst().oneCase());
         assertThrows(java.io.IOException.class, () -> ScenarioFolder.read(yaml.replace("in-one-case: true\n", "").replace("- call: pay", "- in-one-case: true\n    call: pay").replace("- call: \"pay\"", "- in-one-case: true\n    call: \"pay\"")));
+    }
+
+    // --- lists from a function
+
+    private static final Scenario.Fn ORDERS = new Scenario.Fn("list_orders", List.of(), List.of("ids"), "");
+    private Scenario everyOrder(String values) { shop(); return scenario(List.of(PAY, ORDERS), List.of(each("id", values, pay("{{id}}")))); }
+    private static Server orders(String ids) { return (name, who, values) -> { if (name.equals("list_orders")) values.put("ids", ids); return 200; }; }
+    private ScenarioRunner.Summary read(Scenario scenario, ScenarioSetup setup, Server server) {
+        rows.clear(); sent.clear();
+        return runner(server).run(scenario, setup, only, lists, row -> rows.put(row.number(), row), ignored -> { });
+    }
+
+    @Test void aListIsReadOnceWhenTheRunStarts() {
+        Scenario scenario = everyOrder("each(list_orders.ids), 99"); fine(scenario);
+        var plan = planner().estimate(scenario, setup(scenario)); assertEquals(2, plan.cases()); assertEquals(3, plan.requests());
+        assertTrue(plan.notes().stream().anyMatch(line -> line.startsWith("list_orders.ids is read when the test runs")), plan.notes().toString());
+        var summary = read(scenario, setup(scenario), orders("[7, \"8, 9\", null, 7, \"\", 1.50, {\"a\": 1}]"));
+        assertEquals(List.of("list_orders/alice", "pay/alice{id=7}", "pay/alice{id=8, 9}", "pay/alice{id=1.50}", "pay/alice{id={\"a\":1}}", "pay/alice{id=99}"), sent);
+        assertEquals(Map.of("each(list_orders.ids)", List.of("7", "8, 9", "1.50", "{\"a\":1}")), lists);
+        assertEquals(6, summary.requests()); assertEquals("list_orders.ids: 3 blank or double values were left out", summary.note()); assertFalse(summary.doubtful());
+    }
+
+    @Test void chosenCasesRunAgainWithTheListTheyHad() {
+        Scenario scenario = everyOrder("each(list_orders.ids up to 2)"); read(scenario, setup(scenario), orders("[1, 2, 3]")); assertEquals(List.of("1", "2"), lists.get("each(list_orders.ids up to 2)"));
+        only = Set.of("id = 2"); read(scenario, setup(scenario), orders("[5, 6]")); assertEquals(List.of("pay/alice{id=2}"), sent);
+        var made = runner(orders("")).caseFlow(scenario, setup(scenario), lists, "id = 2"); assertNotNull(made);
+    }
+
+    @Test void whatIsNoListOfJsonIsOneValueAndNoValueIsReadAsMoreThanItself() {
+        assertEquals(List.of("a, b"), ScenarioRunner.listed("a, b")); assertEquals(List.of("[1] x"), ScenarioRunner.listed("[1] x")); assertEquals(List.of("12345678901234567890", "true"), ScenarioRunner.listed("[12345678901234567890, true]"));
+        List<String> odd = List.of("each(a.b)", "1..5", "5 * 3", "a, b", "x\ny", "'", "\"q\"", "(", " pad "); Scenario scenario = everyOrder("each(list_orders.ids)");
+        var filled = ScenarioPlanner.filled(scenario, setup(scenario), Map.of("each(list_orders.ids)", odd));
+        assertEquals(odd, ScenarioPlanner.values(filled.scenario().run().getFirst().values(), Map.of()));
+    }
+
+    @Test void aListThatGivesNothingEndsTheRunWithItsRequest() {
+        Scenario scenario = everyOrder("each(list_orders.ids)");
+        for (var each : Map.<Server, String>of(orders("[]"), "list_orders gave no ids (200)", (name, who, values) -> 403, "list_orders gave no ids: ", (name, who, values) -> 0, "list_orders gave no ids: ", (name, who, values) -> 200, "list_orders gave no ids").entrySet()) {
+            lists.clear(); var summary = read(scenario, setup(scenario), each.getKey());
+            assertEquals(ScenarioRunner.End.FAILED, summary.end()); assertEquals(1, rows.size()); is(NO_ANSWER, ScenarioRunner.NOTHING, each.getValue());
+            assertEquals(1, row(ScenarioRunner.NOTHING).sent().size()); assertEquals(1, sent.size()); assertTrue(lists.isEmpty());
+        }
+    }
+
+    @Test void aTestMayReadItsListFromAnyFunctionOfTheProject() {
+        shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("id", "{{ids}}", pay("{{id}}")))).withInputs(List.of(new Scenario.Input("ids", "", "")));
+        ScenarioSetup setup = setup(scenario).withInputs(Map.of("ids", "each(list_orders.ids as other)"));
+        assertEquals(List.of(), problems(scenario, setup)); read(scenario, setup, orders("[1]")); assertEquals(List.of("list_orders/bob", "pay/alice{id=1}"), sent);
+        assertTrue(ScenarioPlanner.people(ScenarioPlanner.asked(scenario, setup)).contains(Scenario.Who.OTHER));
+        for (var each : Map.of("each(nothing.ids)", "there is no function nothing", "each(list_orders.names)", "list_orders has no result names", "each(list_orders.ids as carol)", "no such person", "each(list_orders.ids upto 3)", "cannot be read").entrySet())
+            assertTrue(problems(scenario, setup.withInputs(Map.of("ids", each.getKey()))).toString().contains(each.getValue()), problems(scenario, setup.withInputs(Map.of("ids", each.getKey()))).toString());
+        assertTrue(problems(scenario, setup.withPeople("alice", "")).toString().contains("Choose who the other person is"));
+        var now = runner(orders("[1, 1, 2]")).readList(LiveList.of("each(list_orders.ids)"), scenario, setup); assertEquals(List.of("1", "2"), now.values()); assertEquals(1, now.leftOut()); assertEquals(1, now.sent().size()); assertEquals("", now.problem());
+        assertTrue(runner(orders("[]")).readList(LiveList.of("each(gone.ids)"), scenario, setup).problem().contains("there is no function gone"));
+    }
+
+    @Test void aListStandsOnlyWhereValuesAreTried() {
+        shop(); Scenario scenario = scenario(List.of(PAY, ORDERS), List.of(pay("{{ids}}"))).withInputs(List.of(new Scenario.Input("ids", "each(list_orders.ids)", "")));
+        problem(scenario, "only a For each value can take its values from it");
+        problem(login("user, password", "each(list_orders.ids)"), "only works with typed values"); problem(everyOrder("each(list_orders.names)"), "list_orders has no result names");
+        shop(); problem(scenario(List.of(PAY), List.of(each("id", "each(list_orders.ids)", pay("{{id}}")))), "the scenario has no function list_orders");
+    }
+
+    @Test void theListIsReadAfterTheResetAndWithinTheLimits() {
+        Scenario scenario = everyOrder("each(list_orders.ids)"); function("reset", "POST", List.of());
+        read(scenario, setup(scenario).withBefore("reset"), orders("[1, 2]")); assertEquals(List.of("reset/alice", "list_orders/alice", "reset/alice", "pay/alice{id=1}", "reset/alice", "pay/alice{id=2}"), sent);
+        lists.clear(); var summary = read(scenario, setup(scenario).withBefore("reset").withLimits(1, 0), orders("[1, 2]")); assertEquals(ScenarioRunner.End.REQUEST_LIMIT, summary.end()); assertEquals(List.of("reset/alice"), sent);
+        is(NO_ANSWER, ScenarioRunner.NOTHING, "was reached while list_orders.ids was read");
+        lists.clear(); read(scenario, setup(scenario), orders("[" + "1,".repeat(3) + String.join(",", java.util.stream.IntStream.range(0, 10_001).mapToObj(String::valueOf).toList()) + "]")); is(NO_ANSWER, ScenarioRunner.NOTHING, "gave 10001 values");
     }
 }

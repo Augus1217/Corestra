@@ -754,10 +754,10 @@ final class TestsPage extends JPanel {
     void openInManual(ScenarioResult row) {
         commitSetupFields();
         Scenario its = scenario; ScenarioSetup now = setup;
-        boolean changed = changedSinceRun(test) || settingsChangedSinceRun(test);
+        boolean changed = changedSinceRun(test) || settingsChangedSinceRun(test); Map<String, List<String>> lists = kept.containsKey(test.id()) ? kept.get(test.id()).lists() : Map.of();
         background.execute(() -> {
             try {
-                CaseFlow made = runner.caseFlow(its, now, ScenarioRun.label(row));
+                CaseFlow made = runner.caseFlow(its, now, lists, ScenarioRun.label(row));
                 var copy = made.toManual(flows);
                 List<String> notes = new ArrayList<>(made.left());
                 if (changed) notes.addFirst("The scenario or the settings changed after this run. This flow is made from what they are now");
@@ -1589,6 +1589,9 @@ final class TestsPage extends JPanel {
         return "“" + String.join("”, “", labels.subList(0, Math.min(3, labels.size()))) + "”" + (labels.size() > 3 ? " and " + (labels.size() - 3) + " more" : "");
     }
 
+    /** What the lists of the run that runs, or ran last, gave. Written by its thread, read here once that has ended. */
+    private Map<String, List<String>> listsRead = Map.of();
+
     private void startRun(List<String> only) {
         if (running || test == null) return;
         int offset = rowsBefore = only == null ? 0 : results.rows().stream().mapToInt(ScenarioResult::number).max().orElse(0);
@@ -1600,6 +1603,8 @@ final class TestsPage extends JPanel {
         usedNow = ScenarioRun.settings(snapshot, setupSnapshot, project::function);
         if (only == null || test.scenario() == null) test = test.withScenario(snapshot); // the results are judged by this one
         tested = test;
+        // Chosen cases run again with the values they had; a whole run reads its lists anew.
+        Map<String, List<String>> lists = listsRead = new LinkedHashMap<>(only == null || !kept.containsKey(tested.id()) ? Map.of() : kept.get(tested.id()).lists());
         ScenarioTest judgedBy = tested.withSetup(setup);
         writeProject(() -> {
             try { if (!project.test(judgedBy.id()).equals(java.util.Optional.of(judgedBy))) project.saveTest(judgedBy); }
@@ -1621,7 +1626,7 @@ final class TestsPage extends JPanel {
         runThread = new Thread(() -> {
             ScenarioRunner.Summary summary;
             try {
-                summary = runner.run(snapshot, setupSnapshot, only,
+                summary = runner.run(snapshot, setupSnapshot, only, lists,
                         result -> runEvents.add(new RunEvent.Result(id, only == null ? result : result.named(offset + result.number(), ScenarioRun.AGAIN + result.label()))),
                         value -> runEvents.add(new RunEvent.Progress(id, value)));
             } catch (Throwable failure) { // whatever it was, the page must not stay on "Running"
@@ -1720,7 +1725,7 @@ final class TestsPage extends JPanel {
     /** The run as it is kept: one that ended early keeps the earlier rows of the cases it did not reach. */
     private ScenarioRun ended(ScenarioRunner.Summary summary, long now) {
         ScenarioRun partOf = runningOnly == null ? null : kept.get(tested.id()); // most rows are still those of that run
-        ScenarioRun run = new ScenarioRun(now, summary, results.rows(), results.before(), partOf == null ? usedNow : partOf.used());
+        ScenarioRun run = new ScenarioRun(now, summary, results.rows(), results.before(), partOf == null ? usedNow : partOf.used(), listsRead);
         if (runningOnly != null || summary.end() == ScenarioRunner.End.DONE || earlier == null) return run;
         ScenarioRun whole = run.over(earlier, java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(earlier.at()).atZone(java.time.ZoneId.systemDefault()))
                 + (earlier.used().isEmpty() || earlier.used().equals(usedNow) ? "" : ", with other settings"));
@@ -1729,7 +1734,7 @@ final class TestsPage extends JPanel {
         List<String> said = new ArrayList<>(summary.warnings());
         said.add("This run did not reach " + left + (left == 1 ? " case; its row is" : " cases; their rows are") + " from an earlier run");
         results.replaceRows(whole.rows());
-        return new ScenarioRun(now, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), said), whole.rows(), run.before(), run.used());
+        return new ScenarioRun(now, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), said), whole.rows(), run.before(), run.used(), run.lists());
     }
 
     private static String counts(List<ScenarioResult> judged) {

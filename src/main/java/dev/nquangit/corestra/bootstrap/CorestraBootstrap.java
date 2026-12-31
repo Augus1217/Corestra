@@ -520,7 +520,7 @@ public final class CorestraBootstrap {
         var scenarioFlows = new dev.nquangit.corestra.scenario.ScenarioFlows(controller::flows, manualController::flows,
                 () -> settingsRepo.load().manualFlowGroups());
         var scenarioProject = new dev.nquangit.corestra.scenario.StoredScenarioProject(api.persistence());
-        var scenarioPlanner = new dev.nquangit.corestra.scenario.ScenarioPlanner(scenarioProject::function, scenarioFlows::resolve, scenarioFlows::manual);
+        var scenarioPlanner = new dev.nquangit.corestra.scenario.ScenarioPlanner(scenarioProject::function, scenarioFlows::resolve, scenarioFlows::manual, scenarioProject::functions);
         String scenarioFolderPref = "corestra.scenarios.folder";
         // One runner for tests and one for single function calls (Repeater, "Try once"): the same, but each logs under its own area.
         java.util.function.Function<CorestraLog.Area, dev.nquangit.corestra.scenario.ScenarioRunner> runnerFor = area -> {
