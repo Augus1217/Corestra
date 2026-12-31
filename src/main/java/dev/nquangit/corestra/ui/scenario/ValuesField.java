@@ -91,7 +91,9 @@ final class ValuesField extends JTextField {
     private static int jsonEnd(String text, int from, int end) {
         String line = text.substring(from, end).stripLeading();
         if (!line.startsWith("{") && !line.startsWith("[")) return -1;
-        try (JsonParser parser = JSON.createParser(text.substring(from))) {
+        try (var rest = new java.io.StringReader(text)) {
+            rest.skip(from); // no copy of the rest for each line
+            JsonParser parser = JSON.createParser(rest);
             parser.nextToken();
             parser.skipChildren();
             return parser.currentToken() == null ? -1 : from + (int) parser.currentLocation().getCharOffset();

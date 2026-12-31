@@ -25,6 +25,9 @@ class ValuesFieldTest {
                 "{\"a\": \"(\"}", " x ", "1,000", "007", "1e3", "null", "7*7", "{{7*7}}", "'\"><img src=x onerror=alert(\"1\")>",
                 "1) OR (1=1", "1)) OR ((1=1", "admin", "' OR ''='", "\" OR \"\"=\"", "'||''||'", "\"it's\"", "\"\"\"'", "'''\"", "]{", "{{a}} (", "it's \"\"\"x\"\"\"");
         assertEquals(lines, sent(ValuesField.list(String.join("\n", lines))));
+        assertEquals(List.of("\"\"\"", "--\"\"\"", "7"), sent(ValuesField.list("\"\"\"\n--\"\"\"\n7")));
+        String large = "{\"a\": 1}\n[x\n{{a}}\n".repeat(50_000);
+        org.junit.jupiter.api.Assertions.assertTimeout(java.time.Duration.ofSeconds(3), () -> ValuesField.list(large));
         List<String> many = java.util.stream.IntStream.range(0, 1000).mapToObj(i -> "{" + i + "\"'").toList();
         assertEquals(many, sent(ValuesField.list(String.join("\n", many))));
     }

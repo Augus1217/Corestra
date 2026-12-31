@@ -1129,8 +1129,8 @@ public final class ScenarioPlanner {
 
     /** {@code text} written so that a list reads it as exactly this one value: as it is where that works, else in quotes. */
     public static String asItem(String text) {
-        List<String> alone = splitValues(text + ","); // an open bracket would take the values after it too
-        if (alone.size() == 2 && alone.getFirst().equals(text) && (hasTemplate(text) ? !text.contains("..") && text.equals(text.strip()) && !text.startsWith("\"") && !text.startsWith("'") : readsAs(text, text))) return text;
+        List<String> alone = splitValues(text + ","); // an open bracket would take the values after it too, and so would three quotes
+        if (!text.stripLeading().startsWith("\"\"\"") && !text.stripLeading().startsWith("'''") && alone.size() == 2 && alone.getFirst().equals(text) && (hasTemplate(text) ? !text.contains("..") && text.equals(text.strip()) && !text.startsWith("\"") && !text.startsWith("'") : readsAs(text, text))) return text;
         return quote(text);
     }
     private static boolean readsAs(String list, String value) {
