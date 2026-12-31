@@ -174,6 +174,135 @@ class ManualTestingPanelTest {
             assertEquals("original",source.flows().getFirst().steps().getFirst().requestTemplate().body());
             manual.setSelectedStep(manual.activeFlow().steps().getFirst());assertTrue(edited.get().contains("{{value}}"));assertEquals(first,manual.selectedStep().id());assertEquals(0,sends.get());});
     }
+    private FlowStep step(int at){return manual.activeFlow().steps().get(at);}
+    private JMenuItem version(int number,String label){
+        for(var c:panel.versions.menu().getComponents())if(c instanceof JMenu m&&("version"+number).equals(m.getName()))
+            for(var i:m.getMenuComponents())if(i instanceof JMenuItem item&&item.getText().startsWith(label))return item;
+        throw new AssertionError("no \""+label+"\" for v"+number);}
+    private JMenuItem saveVersion(){return java.util.Arrays.stream(panel.versions.menu().getComponents()).filter(c->"saveVersion".equals(c.getName())).map(JMenuItem.class::cast).findFirst().orElseThrow();}
+    private void call(String name,Object... args){try{var m=java.util.Arrays.stream(ManualTestingPanel.class.getDeclaredMethods()).filter(x->x.getName().equals(name)).findFirst().orElseThrow();
+        m.setAccessible(true);m.invoke(panel,args);}catch(ReflectiveOperationException e){throw new AssertionError(e);}}
+    private boolean rowSays(String text){return any(field("steps",java.awt.Container.class),c->c instanceof JLabel l&&l.getText()!=null&&l.getText().contains(text));}
+    private static boolean any(java.awt.Container root,java.util.function.Predicate<java.awt.Component> test){
+        for(var c:root.getComponents())if(test.test(c)||c instanceof java.awt.Container k&&any(k,test))return true;return false;}
+
+    @Test void theFirstEditKeepsV1AndARestoreCanBeUndone() throws Exception {
+        SwingUtilities.invokeAndWait(()->{copy();
+            assertFalse(panel.versions.button.isVisible(),"never edited: nothing to say");
+            edit("broken");assertTrue(panel.commitDisplayed(true));
+            assertEquals("v1 · edited ▾",panel.versions.button.getText());assertTrue(panel.versions.button.isVisible());assertTrue(rowSays("edited"));
+            version(1,"Restore this request").doClick();
+            assertEquals("original",step(0).requestTemplate().body());assertEquals("/one",step(0).requestTemplate().pathAndQuery());
+            assertTrue(edited.get().endsWith("original"),"the editor shows it: "+edited.get());
+            assertEquals("v1 ▾",panel.versions.button.getText());assertFalse(rowSays("edited"));
+            assertFalse(version(1,"Restore this request").isEnabled(),"nothing to restore");
+            panel.versions.undo(manual.activeFlow().id());
+            assertEquals("broken",step(0).requestTemplate().body());assertTrue(edited.get().endsWith("broken"));
+            assertEquals("v1 · edited ▾",panel.versions.button.getText());assertEquals(0,sends.get());
+        });
+    }
+    @Test void typedTextCountsBeforeItIsSaved() throws Exception {
+        SwingUtilities.invokeAndWait(()->{copy();edit("one");panel.commitDisplayed(true);modified.set(false);
+            saveVersion().doClick();assertFalse(saveVersion().isEnabled(),saveVersion().getText());
+            edit("typed");
+            assertTrue(saveVersion().isEnabled());assertTrue(version(2,"Restore this request").isEnabled());
+            version(2,"Restore this request").doClick();
+            assertEquals("one",step(0).requestTemplate().body());
+            panel.versions.undo(manual.activeFlow().id());assertEquals("typed",step(0).requestTemplate().body(),"typed text is saved before it is replaced");
+        });
+    }
+    @Test void aRequestThatCannotBeSavedIsRestoredAfterAQuestion() throws Exception {
+        SwingUtilities.invokeAndWait(()->{copy();edit("good");panel.commitDisplayed(true);modified.set(false);saveVersion().doClick();
+            String bad="GET /a b c HTTP/1.1\r\nHost: x\r\n\r\n";edited.set(bad);modified.set(true);
+            assertFalse(panel.commitDisplayed(false));
+            List<String> asked=new ArrayList<>();
+            panel.confirm=(message,verb)->{asked.add(message+"|"+verb);return false;};
+            version(2,"Restore this request").doClick();
+            assertEquals(bad,edited.get(),"Keep leaves the text");assertTrue(asked.getFirst().contains("request-line placeholders")&&asked.getFirst().endsWith("|Restore v2"),asked.toString());
+            panel.confirm=(message,verb)->true;
+            version(2,"Restore this request").doClick();
+            assertTrue(edited.get().endsWith("good"),edited.get());assertFalse(modified.get());assertTrue(panel.commitDisplayed(true));
+            assertEquals("v2 ▾",panel.versions.button.getText());
+        });
+    }
+    @Test void restoringAllLeavesRulesOrderSwitchesAndNewRequestsAlone() throws Exception {
+        SwingUtilities.invokeAndWait(()->{copy();edit("a");panel.commitDisplayed(true);modified.set(false);saveVersion().doClick();
+            edit("b");panel.commitDisplayed(true);modified.set(false);
+            manual.setSelectedStep(step(1));edit("c");panel.commitDisplayed(true);modified.set(false);
+            var f=manual.activeFlow();var added=validFlow("x").steps().getFirst();
+            manual.updateFlow(new FlowDefinition(f.id(),f.name(),"",true,List.of(f.steps().get(1).withEnabled(false),f.steps().get(0),
+                    new FlowStep("added","Added",true,"",added.requestTemplate(),List.of(),List.of(),List.of(),FlowStep.StepErrorStrategy.FAIL_FLOW)),f.rules(),null,null));
+            version(2,"Restore all requests · 2 differ").doClick();
+            assertEquals(List.of("Two","One","Added"),manual.activeFlow().steps().stream().map(FlowStep::name).toList());
+            assertFalse(step(0).enabled());assertEquals("/two",step(0).requestTemplate().pathAndQuery());assertEquals("a",step(1).requestTemplate().body());
+            assertTrue(panel.versions.undoLabel().contains("Restored 2 requests to v2 · 1 added later stays"),panel.versions.undoLabel());
+            manual.setSelectedStep(step(2));assertEquals("new ▾",panel.versions.button.getText());
+            assertFalse(version(2,"Restore this request (not in v2)").isEnabled());
+            manual.setSelectedStep(step(1));edit("later");panel.commitDisplayed(true);modified.set(false);
+            List<String> asked=new ArrayList<>();
+            panel.confirm=(message,verb)->{asked.add(message+"|"+verb);return false;};
+            panel.versions.undo(manual.activeFlow().id());
+            assertEquals("later",step(1).requestTemplate().body(),"Keep changes nothing");assertEquals("/two",step(0).requestTemplate().pathAndQuery());
+            assertTrue(asked.getFirst().endsWith("• One|Replace"),asked.toString());
+            assertNotNull(panel.versions.undoLabel(),"and the older text can still come back");
+            panel.confirm=(message,verb)->true;
+            panel.versions.undo(manual.activeFlow().id());
+            assertEquals("b",step(1).requestTemplate().body());assertEquals("/modified?path=/login.php",step(0).requestTemplate().pathAndQuery());
+        });
+    }
+    @Test void lookingAtSeveralVersionsNeverCostsTheTextThereWas() throws Exception {
+        SwingUtilities.invokeAndWait(()->{copy();edit("a");panel.commitDisplayed(true);modified.set(false);saveVersion().doClick();
+            edit("unsaved");panel.commitDisplayed(true);modified.set(false);
+            version(1,"Restore this request").doClick();version(2,"Restore this request").doClick();version(2,"Delete v2").doClick();
+            String flow=manual.activeFlow().id();
+            for(int i=0;i<3;i++)panel.versions.undo(flow);
+            assertEquals("unsaved",step(0).requestTemplate().body());assertEquals("v2 · edited ▾",panel.versions.button.getText());assertNull(panel.versions.undoLabel());
+        });
+    }
+    @Test void aRequestAddedAfterV1IsLeftAloneByRestoreAll() throws Exception {
+        SwingUtilities.invokeAndWait(()->{copy();edit("a");panel.commitDisplayed(true);modified.set(false);
+            call("addRequest");edit("written");panel.commitDisplayed(true);modified.set(false);
+            int added=manual.activeFlow().steps().size()-1;
+            assertTrue(version(1,"Restore this request").isEnabled());
+            version(1,"Restore all requests · 1 differs").doClick();
+            assertEquals("original",step(0).requestTemplate().body());assertEquals("written",step(added).requestTemplate().body());
+        });
+    }
+    @Test void aRequestSavedSinceTheRestoreCountsFromThatVersionAfterTheUndo() throws Exception {
+        SwingUtilities.invokeAndWait(()->{copy();edit("a");panel.commitDisplayed(true);modified.set(false);saveVersion().doClick();
+            version(1,"Restore all").doClick(); // the second request is equal in both versions
+            edit("kept by v3");panel.commitDisplayed(true);modified.set(false);
+            manual.setSelectedStep(step(1));edit("x");panel.commitDisplayed(true);modified.set(false);saveVersion().doClick();
+            panel.confirm=(message,verb)->{throw new AssertionError("nothing would be lost: "+message);};
+            panel.versions.undo(manual.activeFlow().id());
+            assertEquals("v3 ▾",panel.versions.button.getText());assertEquals("a",step(0).requestTemplate().body());
+        });
+    }
+    @Test void aFlowThatIsOnlyMissingKeepsItsVersions() throws Exception {
+        SwingUtilities.invokeAndWait(()->{copy();edit("a");panel.commitDisplayed(true);modified.set(false);
+            var all=manual.flows();
+            manual.replaceAll(List.of());manual.replaceAll(all);manual.setActiveFlow(manual.flows().getFirst());
+            assertEquals("v1 · edited ▾",panel.versions.button.getText(),"an undone import brings them back");
+            panel.confirm=(message,verb)->true;call("deleteDraft",manual.activeFlow());panel.versionSaves().flush();
+            assertFalse(saved.containsKey(ManualVersionStore.STORAGE_KEY),"a deleted flow takes them along");
+        });
+    }
+    @Test void versionsAreNamedComparedDeletedAndSurviveAReload() throws Exception {
+        SwingUtilities.invokeAndWait(()->{copy();edit("a");panel.commitDisplayed(true);modified.set(false);saveVersion().doClick();
+            panel.versions.askName=now->"Clean";version(2,"Rename").doClick();
+            version(1,"Compare").doClick();
+            assertTrue(new String(comparerCalls.getFirst().get(0)).endsWith("original"));assertTrue(new String(comparerCalls.getFirst().get(1)).endsWith("a"));
+            version(2,"Delete v2").doClick();
+            assertEquals("v1 · edited ▾",panel.versions.button.getText());assertEquals("Save as v3",saveVersion().getText());
+            panel.versions.undo(manual.activeFlow().id());assertEquals("v2 ▾",panel.versions.button.getText());
+            assertThrows(AssertionError.class,()->version(1,"Delete"));
+            panel.close();panel=newPanel.get();
+            assertEquals("v2 ▾",panel.versions.button.getText());
+            assertTrue(java.util.Arrays.stream(panel.versions.menu().getComponents()).anyMatch(c->c instanceof JMenu m&&m.getText().startsWith("✓ v2 · Clean · ")));
+            panel.clearWorkspace();panel.versionSaves().flush();
+            assertFalse(saved.containsKey(ManualVersionStore.STORAGE_KEY));
+        });
+    }
     private static List<String> menuLabels(JPopupMenu menu){return java.util.Arrays.stream(menu.getComponents()).map(c->c instanceof JMenuItem item?item.getText():"-").toList();}
     @Test void flowsAndRequestsCreateFromContextMenusInsteadOfButtons() throws Exception {
         SwingUtilities.invokeAndWait(()->{

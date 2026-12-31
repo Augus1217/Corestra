@@ -85,6 +85,7 @@ public final class StepListPanel extends JPanel {
     private final FlowWorkspaceController controller;
     private final AccessUiController accessController;
     private final Presentation presentation;
+    private Set<String> edited = Set.of(), renderedEdited = Set.of();
     private final JPanel listContainer;
     private final JPanel settingsRow;
     private final JLabel settingsLabel = new JLabel("\u2699 Flow settings");
@@ -246,6 +247,13 @@ public final class StepListPanel extends JPanel {
         setStatuses(flowId, statuses, Map.of(), List.of());
     }
 
+    /** Marks the requests that differ from the version they count from (Manual Testing). Call on the EDT. */
+    public void setEditedSteps(Set<String> stepIds) {
+        if (edited.equals(stepIds)) return;
+        edited = Set.copyOf(stepIds);
+        refresh();
+    }
+
     /** Run when the "⑂ If" badge of a Flowise row is clicked (after selecting that step), e.g. to show the If/Then tab. */
     public void setConditionHintAction(Consumer<FlowStep> action) {
         conditionHintAction = Objects.requireNonNull(action, "action");
@@ -379,13 +387,14 @@ public final class StepListPanel extends JPanel {
                         || !Objects.equals(renderedStatuses.get(id), executionStatuses.get(id))
                         || !Objects.equals(renderedLaneStatuses.get(id), laneStatuses.get(id))
                         || !Objects.equals(tagsBefore.get(id), tags.get(id))
+                        || renderedEdited.contains(id) != edited.contains(id)
                         || rowChanged(renderedFlow, active, i)) {
                     replaceRow(i, buildRow(steps.get(i), i, dark, listBg));
                     replaced = true;
                 }
             }
             renderedFlow = active;
-            renderedStatuses = executionStatuses; renderedLaneStatuses = laneStatuses;
+            renderedStatuses = executionStatuses; renderedLaneStatuses = laneStatuses; renderedEdited = edited;
             if (!replaced) return;
             showMatching();
             listContainer.revalidate();
@@ -395,7 +404,7 @@ public final class StepListPanel extends JPanel {
         renderedFlow = active;
         renderedDark = dark;
         renderedBackground = listBg;
-        renderedStatuses = executionStatuses; renderedLaneStatuses = laneStatuses;
+        renderedStatuses = executionStatuses; renderedLaneStatuses = laneStatuses; renderedEdited = edited;
         listContainer.removeAll(); // an in-progress rename commits when its row is removed
         nameLabels.clear();
         listContainer.setBackground(listBg);
@@ -581,6 +590,7 @@ public final class StepListPanel extends JPanel {
         JPanel dotsLine = null;
         metadata.add(badge, BorderLayout.WEST);
         List<String> rules = new ArrayList<>();
+        if (edited.contains(step.id())) rules.add("edited");
         if (!step.extractRules().isEmpty()) rules.add("E" + step.extractRules().size());
         if (!step.injectRules().isEmpty()) rules.add("I" + step.injectRules().size());
         if (!step.conditionActionRules().isEmpty()) rules.add("C" + step.conditionActionRules().size());
@@ -589,7 +599,7 @@ public final class StepListPanel extends JPanel {
                 ? (dark ? new Color(0xC2D9F5) : new Color(0x35557A))
                 : (dark ? new Color(0xA6B0BD) : new Color(0x697586)));
         if (base != null) counts.setFont(base.deriveFont(base.getSize2D() - 1f));
-        counts.setToolTipText(Tooltips.text("Extract: " + step.extractRules().size() + " · Inject: " + step.injectRules().size() + " · Conditions/actions: " + step.conditionActionRules().size()));
+        counts.setToolTipText(Tooltips.text((edited.contains(step.id()) ? "Edited since its version · " : "") + "Extract: " + step.extractRules().size() + " · Inject: " + step.injectRules().size() + " · Conditions/actions: " + step.conditionActionRules().size()));
         metadata.add(counts, BorderLayout.CENTER);
         if (progress != null) {
             JLabel state = new JLabel(progress.state().label() + (progress.attempt() > 1 ? " #" + progress.attempt() : ""));

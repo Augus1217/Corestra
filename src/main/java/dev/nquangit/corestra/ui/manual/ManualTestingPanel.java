@@ -78,6 +78,10 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     private final Map<String, List<ManualSwapModel.SwapEvent>> swapEventsByFlow = new ConcurrentHashMap<>();
     /** The tester's own marks and notes, persisted per project (flow + step). */
     private final ManualMarkStore markStore;
+    /** Versions of the requests of each flow and the button over the request. */
+    private final ManualVersionStore versionStore;
+    final ManualVersionButton versions;
+    final java.util.function.Consumer<List<byte[]>> comparer;
     java.util.function.BiFunction<FlowDefinition, java.util.function.Consumer<List<ManualSwapModel.SwapEvent>>, ManualLaneRunner.PauseHandler> pauseHandlers;
     private final Map<String, List<ManualLane>> laneCache = new HashMap<>();
     private final Map<String, String> selectedLanes = new HashMap<>();
@@ -245,6 +249,9 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         renderedLeft = api.userInterface().createHttpRequestEditor(EditorOptions.READ_ONLY);
         renderedRight = api.userInterface().createHttpRequestEditor(EditorOptions.READ_ONLY);
         prefs = api.persistence().preferences();
+        this.comparer = comparer;
+        versionStore = new ManualVersionStore(api.persistence().extensionData());
+        versions = new ManualVersionButton(this, controller, versionStore); idleButtons.add(versions.button);
         fullValueEditor = (key, value) -> editFullValue(api, key, value);
         compareView = new ManualCompareView(comparer, stepId -> guarded(() -> promoteStep(stepId)).run(), api.persistence().extensionData());
         compareView.setEmptyActions(guarded(this::newDraft), guarded(this::addLane), guarded(() -> run(2)));
@@ -297,7 +304,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         leftCards.add(request.uiComponent(), "Template"); leftCards.add(renderedLeft.uiComponent(), "Rendered");
         rightCards.add(response.uiComponent(), "Response"); rightCards.add(renderedRight.uiComponent(), "Rendered");
         var leftHeader = new dev.nquangit.corestra.ui.component.EditorBar(new BorderLayout());
-        JPanel leftViewRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0)); leftViewRow.add(new JLabel("Request")); leftViewRow.add(leftView); leftViewRow.add(renderedInfoLeft);
+        JPanel leftViewRow = new JPanel(new dev.nquangit.corestra.ui.component.WrapLayout(FlowLayout.LEFT, 8, 0)); leftViewRow.add(new JLabel("Request")); leftViewRow.add(leftView); leftViewRow.add(versions.button); leftViewRow.add(renderedInfoLeft);
         JPanel targetRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0)); targetRow.add(targetButton);
         leftHeader.add(leftViewRow, BorderLayout.CENTER); leftHeader.add(targetRow, BorderLayout.EAST);
         JPanel requestView = new JPanel(new BorderLayout()); requestView.add(leftCards, BorderLayout.CENTER); requestView.add(leftHeader, BorderLayout.NORTH);
@@ -912,7 +919,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
 
     private Optional<FlowDefinition> current(FlowDefinition flow) { return controller.flows().stream().filter(f -> f.id().equals(flow.id())).findFirst(); }
 
-    private JMenuItem menuItem(String label, Runnable action) {
+    JMenuItem menuItem(String label, Runnable action) {
         JMenuItem item = new JMenuItem(label); item.addActionListener(e -> guarded(action).run()); return item;
     }
     /** Ignores actions while a run is active and reports failures in the status bar. */
@@ -1051,7 +1058,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     private void deleteDraft(FlowDefinition flow) {
         var f = current(flow).orElse(null); if (f == null) return;
         List<String> users = flowTabs.usersOf(f.id());
-        if (confirm.test("Delete manual flow ‘" + f.name() + "’ with its actors, variables and marks? This cannot be undone." + (users.isEmpty() ? "" : "\n\nStops working without it:\n• " + String.join("\n• ", users)), "Delete flow")) controller.removeFlow(f);
+        if (confirm.test("Delete manual flow ‘" + f.name() + "’ with its actors, variables, marks and versions? This cannot be undone." + (users.isEmpty() ? "" : "\n\nStops working without it:\n• " + String.join("\n• ", users)), "Delete flow")) { controller.removeFlow(f); versions.forget(f.id()); }
     }
     private void addRequest() {
         var f = controller.activeFlow(); if (f == null || !commitDisplayed(true)) return; f = controller.activeFlow();
@@ -1063,20 +1070,34 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         controller.updateFlow(new FlowDefinition(f.id(), f.name(), f.description(), f.enabled(), list, f.rules(), f.aggregation(), f.triggerConfig()));
     }
 
-    private boolean commitDisplayed(boolean show) {
+    /** The request as typed in the editor, not saved; the stored one when nothing was typed. Throws when it is no request. */
+    private StoredRequestTemplate typed(FlowStep step) {
+        if (!request.isModified() && Objects.equals(target.getText(), ManualRequestCodec.origin(step.requestTemplate()))) return step.requestTemplate();
+        var edited = request.getRequest(); if (edited == null) throw new IllegalArgumentException("No valid request in the editor");
+        return ManualRequestCodec.parse(target.getText(), edited.toString(), step.requestTemplate());
+    }
+    /** The request of a step as the user sees it now, typed text included; null when the typed text cannot be saved. */
+    StoredRequestTemplate shown(FlowStep step) {
+        if (!step.id().equals(displayedStep)) return step.requestTemplate();
+        try { return typed(step); } catch (RuntimeException unreadable) { return null; }
+    }
+    /** Puts the stored request into the editor, over anything typed there. */
+    void dropTyped() { displayedTemplate = null; refresh(); }
+
+    boolean commitDisplayed(boolean show) {
         if (displayedFlow == null || displayedStep == null) return true;
         var flow = controller.flows().stream().filter(f -> f.id().equals(displayedFlow)).findFirst().orElse(null);
         if (flow == null) return true;
         var step = flow.steps().stream().filter(s -> s.id().equals(displayedStep)).findFirst().orElse(null); if (step == null) return true;
         var previous = displayedTemplate;
         try {
-            if (!request.isModified() && Objects.equals(target.getText(), ManualRequestCodec.origin(step.requestTemplate()))) return true;
-            var edited = request.getRequest(); if (edited == null) throw new IllegalArgumentException("No valid request in the editor");
-            var template = ManualRequestCodec.parse(target.getText(), edited.toString(), step.requestTemplate());
+            var template = typed(step);
+            if (template == step.requestTemplate()) return true;
             var updated = step.withRequestTemplate(template);
             // Set first: the refresh that updateSteps triggers must not rewrite the editor (caret, undo history).
             displayedTemplate = template;
             committing = true;
+            if (!ManualRequestCodec.same(template, step.requestTemplate())) versionStore.keepFirst(flow, step.id());
             if (!updated.equals(step)) updateSteps(flow, flow.steps().stream().map(s -> s.id().equals(updated.id()) ? updated : s).toList());
             return true;
         } catch (RuntimeException e) { displayedTemplate = previous; status("Template not saved: " + e.getMessage()); if (show) error(e); return false; }
@@ -1485,6 +1506,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
                 displayedTemplate = selected.requestTemplate(); target.setText(ManualRequestCodec.origin(displayedTemplate));
             }
             refreshTargetButton();
+            versions.refresh();
             refreshInjectionGate();
             ((CardLayout) cards.getLayout()).show(cards, controller.flows().isEmpty() ? "empty" : "work");
             var ids = new HashSet<>(controller.flows().stream().map(FlowDefinition::id).toList());
@@ -1598,7 +1620,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         String left = (String) leftView.getSelectedItem(), right = (String) rightView.getSelectedItem();
         ((CardLayout) leftCards.getLayout()).show(leftCards, left); ((CardLayout) rightCards.getLayout()).show(rightCards, right);
         rightTitle.setText("Rendered".equals(right) ? "Request" : "Response");
-        renderedInfoLeft.setVisible("Rendered".equals(left)); showRightInfo();
+        renderedInfoLeft.setVisible("Rendered".equals(left)); versions.refresh(); showRightInfo();
         prefs.setString(LEFT_VIEW_PREF, left); prefs.setString(RIGHT_VIEW_PREF, right);
     }
     /** Ctrl+Alt+L: Template│Response → Template│Rendered → Rendered│Response → … */
@@ -2161,7 +2183,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     public void clearWorkspace() {
         assertIdle(); displayedFlow = null; displayedStep = null; displayedLane = null;
         states.clear(); profileKeys.clear(); progressByLane.clear(); runLanes.clear(); selectedLanes.clear();
-        breakpointsByFlow.clear(); swapEventsByFlow.clear(); markStore.clear(); log.clear();
+        breakpointsByFlow.clear(); swapEventsByFlow.clear(); markStore.clear(); versions.clear(); log.clear();
         controller.replaceAll(List.of()); controller.setActiveFlow(null); showVariables(Map.of()); showProgress();
     }
     /** After an import or its undo: drops results, variables and breakpoints of every flow but those left as they were. */
@@ -2177,9 +2199,14 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         showLane(); showProgress(); showResponse();
         if (!unread.isEmpty()) status("Unfinished edits in Variables were dropped: " + unread);
     }
-    private void status(String text) { status(text, false); }
+    /** The background writer of the versions, for bootstrap (flush, problem banner). */
+    public dev.nquangit.corestra.persistence.BackgroundSave<?> versionSaves() { return versionStore.saves(); }
+    boolean templateShown() { return "Template".equals(leftView.getSelectedItem()); }
+    void setEditedSteps(Set<String> ids) { steps.setEditedSteps(ids); }
+    String statusText() { return status.getText(); }
+    void status(String text) { status(text, false); }
     private void status(String text, boolean bad) { resultFlow = null; ((RunBar.Status) status).show(text, bad); }
-    private void error(RuntimeException e) {
+    void error(RuntimeException e) {
         String message = Objects.requireNonNullElse(e.getMessage(), e.toString());
         status(message, true); MessageDialogs.showMessageDialog(this, message, "Manual Testing", JOptionPane.ERROR_MESSAGE);
     }
@@ -2188,6 +2215,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removePropertyChangeListener("permanentFocusOwner", focusSaver);
         Runnable cleanup = () -> { leftColumn.dispose(); states.clear(); progressByLane.clear(); runLanes.clear(); breakpointsByFlow.clear(); swapEventsByFlow.clear();
             log.clear(); refreshInjectionGate(); status("Manual Testing closed"); };
+        versionStore.close();
         if (SwingUtilities.isEventDispatchThread()) cleanup.run(); else SwingUtilities.invokeLater(cleanup);
     }
     private void showProgress() {

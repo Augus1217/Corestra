@@ -27,6 +27,19 @@ Flowise dùng cùng cột trái nhưng mỗi step chỉ một dòng (số thứ 
 
 Template dùng mô hình request HTTP/1.1 của flow hiện tại. Phiên bản trong request line được chuẩn hoá; đây không phải raw socket editor để giữ nguyên mọi byte framing. `Content-Length` được Montoya cập nhật khi chuẩn bị body thực tế. Override **Send via** vẫn thuộc từng request và ưu tiên hơn Project.
 
+### Version của request: v1, v2…
+
+Mỗi manual flow giữ các version được đánh số cho **nội dung request** (method, path, header, body và target), để bạn phá request thoải mái rồi quay lại.
+
+- **v1** được giữ tự động ngay trước lần sửa tay đầu tiên của flow. Từ lúc đó phía trên editor request có nút version: `v1` = request đúng như trong v1, `v1 · edited` = đã sửa; request đã sửa cũng có chữ **edited** trong danh sách.
+- Khi request đang ở trạng thái muốn giữ: bấm nút đó → **Save as v2**. Version gồm mọi request của flow. Số không dùng lại, kể cả khi đã xoá version.
+- Trỏ vào một version để **Restore this request** (chỉ request đang mở), **Restore all requests** (ghi rõ bao nhiêu request khác), **Compare this request in Comparer**, **Rename…**, **Delete** (trừ version đầu).
+- Mọi lần khôi phục và xoá đều có **Undo** (trên thông báo, sau đó ở đầu menu version, tối đa 20 lần gần nhất mỗi flow, tới khi đóng Burp). Nếu request đã được sửa tiếp sau lần khôi phục, Undo hỏi trước khi thay.
+- Nội dung không phải request hợp lệ nên không lưu được thì Undo không lấy lại được: Corestra hỏi trước khi khôi phục đè lên.
+- Khôi phục **không đổi** rule, If/Then, thứ tự, bật/tắt, biến, response và Flow Log. **Restore all** để yên request được thêm sau version đó.
+
+Version lưu trong Burp project, mất khi xoá flow, không nằm trong file export và không được chép khi Duplicate flow.
+
 ## 2. Inject rule được chuyển như thế nào?
 
 Các rule chuyển được an toàn sẽ trở thành nội dung ngay trong request:
