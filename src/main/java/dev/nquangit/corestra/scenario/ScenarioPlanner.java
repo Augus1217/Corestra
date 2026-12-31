@@ -280,10 +280,15 @@ public final class ScenarioPlanner {
                 times += saturatingMultiply(runs, valueReads(scenario, name -> steps(name, setup).stream().filter(step -> step.id().equals(decider.id())).count()));
             }
             deciding.merge(decider.name(), times, Long::sum);
-            String repeats = sendsAgain(own, decider);
-            if (repeats != null) again.add(decider.name());
-            if (repeats != null && setup.maxDeciding() > 0) out.add("If/Then on " + repeats + " can send " + decider.name() + " again, so its limit cannot be kept. Turn that rule off, or clear the limit");
+            if (sendsAgain(own, decider)) again.add(decider.name());
             if (flatten(scenario.run()).stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.REPEAT && fromAnswer(block.repeat(), scenario, inputs))) again.add(decider.name());
+        }
+        for (String function : scenario.rules().stream().filter(rule -> rule.refuse() == null).flatMap(rule -> rule.value().stream()).map(Scenario.Term::call).distinct().toList()) {
+            FlowStep changes = decider(function, setup); if (changes == null || !changesState(changes)) continue;
+            // before and after each case, twice before the first one, and once more at the end; while a late change is waited for, more often
+            long looks = valueReads(scenario, name -> name.equals(function) ? 1 : 0) / 2, times = looks * 3 + (counted.contains(changes.id()) ? 0 : saturatingMultiply(runs, looks * 2));
+            deciding.merge(changes.name(), times, Long::sum); again.add(changes.name());
+            notes.add("Each look at a value of " + function + " sends " + changes.name() + ", which changes something: " + (looks * 3 + saturatingMultiply(runs, looks * 2)) + " times in this run, or more. Read the value with a function that only reads");
         }
         if (cases > MAX_CASES) out.add("Scenario makes more than 5000 cases");
         if (!setup.before().isBlank()) {
@@ -414,12 +419,12 @@ public final class ScenarioPlanner {
     }
     public static FlowStep decider(List<FlowStep> steps) { return steps.stream().filter(ScenarioPlanner::changesState).reduce((first, second) -> second).orElse(null); }
 
-    /** The step whose If/Then rule may send {@code decider} once more; null = none. */
-    private static String sendsAgain(List<FlowStep> steps, FlowStep decider) {
+    /** Whether an If/Then rule may send {@code decider} once more. */
+    private static boolean sendsAgain(List<FlowStep> steps, FlowStep decider) {
         for (FlowStep step : steps.subList(steps.indexOf(decider), steps.size())) for (var rule : step.conditionActionRules()) if (rule.enabled()) for (var action : rule.actions())
             if (action.enabled() && (action.type() == dev.nquangit.corestra.flow.control.StepActionType.RETRY_FLOW_FROM_START
-                    || step == decider && action.type() == dev.nquangit.corestra.flow.control.StepActionType.RETRY_CURRENT_STEP)) return step.name();
-        return null;
+                    || step == decider && action.type() == dev.nquangit.corestra.flow.control.StepActionType.RETRY_CURRENT_STEP)) return true;
+        return false;
     }
 
     private static boolean fromAnswer(String repeat, Scenario scenario, Map<String, String> inputs) {
@@ -1090,6 +1095,12 @@ public final class ScenarioPlanner {
     static List<String> texts(String source) {
         return splitValues(source).stream().map(String::strip).filter(item -> !item.isEmpty()).map(item -> QUOTED.matcher(item).matches() ? item.substring(1, item.length() - 1) : item).toList();
     }
+    /** The same with its values filled in: what an answer gave is one text, whatever commas are in it. */
+    static List<String> texts(String list, Map<String, String> context) {
+        return splitValues(list).stream().flatMap(part -> !OF_ANSWER.matcher(part).find() ? texts(renderList(part, context)).stream()
+                : java.util.stream.Stream.of(render(QUOTED.matcher(part.strip()).matches() ? part.strip().substring(1, part.strip().length() - 1) : part, context).strip())).toList();
+    }
+    private static final Pattern OF_ANSWER = Pattern.compile("\\{\\{\\s*[^{}.]+\\.[^{}]+}}");
     /** A whole number from 0 on, or -1. */
     static int whole(String text) { try { return Math.max(-1, new BigDecimal(text.strip()).intValueExact()); } catch (ArithmeticException | NumberFormatException other) { return -1; } }
 
