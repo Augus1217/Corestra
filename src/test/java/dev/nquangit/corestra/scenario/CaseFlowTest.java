@@ -73,7 +73,7 @@ class CaseFlowTest {
         ProjectFunction function = new ProjectFunction("open", "Open", "open", Map.of("id", new Slot("Open", "REQUEST_PATH_PART", "/orders/*/view")), Map.of());
         ScenarioFlows own = new ScenarioFlows(() -> List.of(open), List::of, List::of);
         CaseFlow made = new ScenarioRunner(new ScenarioPlanner(id -> Optional.of(function), own::resolve, own::manual), (flow, person, variables) -> { throw new AssertionError("sends nothing"); })
-                .caseFlow(Scenario.create("s", "Shop").withFunctions(List.of(new Scenario.Fn("open", List.of("id"), List.of(), ""))).withRun(List.of(Scenario.Block.call("open", null, Map.of("id", "a b/c")))),
+                .caseFlow(Scenario.create("s", "Shop").withFunctions(List.of(new Scenario.Fn("open", List.of("id"), List.of(), ""))).withRun(List.of(Scenario.Block.call("open", null, Map.of("id", "a b/c")))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.ME))),
                         ScenarioSetup.empty().withFunctions(Map.of("open", new ScenarioSetup.Passed("open", Map.of()))), "Whole scenario");
         FlowDefinition manual = made.toManual(own).flows().getFirst();
         assertEquals("a b/c", manual.rules().defaultVariables().get("id"));
