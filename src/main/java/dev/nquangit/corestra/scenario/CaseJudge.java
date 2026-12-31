@@ -155,7 +155,7 @@ final class CaseJudge {
             Scenario.Rule rule = run.scenario.rules().get(i);
             if (rule.refuse() == null) value(i, rule, through, allRefused, unclear);
             else if (rule.refuse() == Scenario.Who.OTHER) otherPerson();
-            else meRefused();
+            else refused(rule.refuse());
         }
         allowed();
         blockedAfter();
@@ -220,7 +220,7 @@ final class CaseJudge {
     private String notHandled(Call call) { return call.label() + " answered " + call.decision().shown() + " with " + tried(call) + ": the server did not handle this value. Read its answer; when every value gets it, the request itself is broken"; }
 
     private String sessionGone(Scenario.Who who) {
-        String person = who == Scenario.Who.OTHER ? "the other person" : "me", failed = run.renewalFailed.get(who);
+        String person = who.shown(), failed = run.renewalFailed.get(who);
         return "The session of " + person + " looks lost" + (failed == null ? "" : ": " + failed) + ". If this answer means “refused” here, " + ASK_RULE;
     }
 
@@ -355,7 +355,7 @@ final class CaseJudge {
     private boolean oneSide(Scenario.Rule rule, String finding) {
         List<Scenario.Who> moved = rule.value().stream().filter(term -> { ValueKey key = keyOf(rule, term, state.context); BigDecimal from = run.number(key, ScenarioRunner.value(before, rule, term, state.context)), to = run.number(key, ScenarioRunner.value(after, rule, term, state.context)); return from != null && to != null && from.compareTo(to) != 0; })
                 .map(rule::person).distinct().toList();
-        if (rule.twoPeople() && moved.size() == 1) { checks.add("Only " + (moved.getFirst() == Scenario.Who.ME ? "my" : "the other person's") + " value moved: " + finding + ". The other side may need more time (raise the wait under Limits), or the money went somewhere else"); return true; }
+        if (rule.twoPeople() && moved.size() == 1) { checks.add("Only " + moved.getFirst().whose() + " value moved: " + finding + ". The other side may need more time (raise the wait under Limits), or the money went somewhere else"); return true; }
         return false;
     }
 
@@ -455,9 +455,9 @@ final class CaseJudge {
     }
 
     /** Which calls they are, without how often each was made. */
-    private static String callers(List<Call> calls) { return calls.stream().map(call -> call.name() + (call.who() == Scenario.Who.OTHER ? " as other" : "")).distinct().sorted().collect(java.util.stream.Collectors.joining(", ")); }
+    private static String callers(List<Call> calls) { return calls.stream().map(call -> call.name() + call.who().as()).distinct().sorted().collect(java.util.stream.Collectors.joining(", ")); }
 
-    private static String acceptedAnyway(Call call) { return call.label() + (call.who() == Scenario.Who.OTHER ? " as other" : "") + " was accepted (" + call.decision().shown() + "), and it must be refused"; }
+    private static String acceptedAnyway(Call call) { return call.label() + call.who().as() + " was accepted (" + call.decision().shown() + "), and it must be refused"; }
 
     /** Whether none of these calls may be accepted: said at the call, or at the burst it was part of. */
     static boolean mustRefuse(CaseState state, Call call) {
@@ -565,26 +565,27 @@ final class CaseJudge {
     }
 
     /**
-     * "I must be refused": the last thing I did may not have been accepted, e.g. approving my own request. Calls at once are one
+     * "I must be refused" (or one of the scenario's own people): the last thing that person did may not have been accepted, e.g. approving my own request. Calls at once are one
      * thing; when the same call was accepted earlier, only a person knows whether the first one was allowed.
      */
-    private void meRefused() {
-        List<Call> mine = state.calls.stream().filter(call -> call.who() == Scenario.Who.ME).toList();
-        if (mine.isEmpty()) { unknown.add("Nothing was sent as me"); return; }
+    private void refused(Scenario.Who who) {
+        String i = who == Scenario.Who.ME ? "I" : who.name();
+        List<Call> mine = state.calls.stream().filter(call -> call.who() == who).toList();
+        if (mine.isEmpty()) { unknown.add("Nothing was sent as " + who.shown()); return; }
         Call last = mine.getLast(); int at = mine.size() - 1;
         while (at >= 0 && !(mine.get(at).name().equals(last.name()) && mine.get(at).decision().is(ACCEPTED))) at--;
         Call found = at < 0 ? null : mine.get(at);
         List<Call> together = mine.stream().filter(call -> sameBurst(last, call)).toList(), passed = together.stream().filter(call -> call.decision().is(ACCEPTED)).toList();
         if (!state.cut && !passed.isEmpty() && together.stream().anyMatch(call -> mustRefuse(state, call))) return; // allowed() judges the calls that say so
         if (!state.cut && !passed.isEmpty() && !passed.stream().map(Call::name).toList().containsAll(together.stream().map(Call::name).toList())) { // which of them is the last is only the order they are written in
-            checks.add("Of my different calls at once, " + String.join(", ", passed.stream().map(Call::name).distinct().toList()) + " was accepted and " + String.join(", ", together.stream().filter(call -> !passed.contains(call)).map(Call::name).distinct().toList()) + " was not. Only you know which of them must be refused: set “Must be refused” at that call");
+            checks.add("Of " + who.whose() + " different calls at once, " + String.join(", ", passed.stream().map(Call::name).distinct().toList()) + " was accepted and " + String.join(", ", together.stream().filter(call -> !passed.contains(call)).map(Call::name).distinct().toList()) + " was not. Only you know which of them must be refused: set “Must be refused” at that call");
             return;
         }
         boolean atEnd = found != null && (found == last || sameBurst(last, found)); // the last call, or one sent at the same time
-        if (state.cut && (at < 0 || atEnd)) unknown.add("The last call was not made, so nothing shows whether I would be refused there");
+        if (state.cut && (at < 0 || atEnd)) unknown.add("The last call was not made, so nothing shows whether " + i + " would be refused there");
         if (at < 0 || state.cut && atEnd) return;
         String said = mine.get(at).label() + " answered " + mine.get(at).decision().shown();
-        if (atEnd) proved(mine.get(at), "I was not refused: " + said);
+        if (atEnd) proved(mine.get(at), i + " was not refused: " + said);
         else checks.add("The last call was " + (last.decision().is(REFUSED) ? "refused" : "not accepted") + ", but the same call was accepted before: " + said + ". If no such call may be accepted, this breaks the rule");
     }
 

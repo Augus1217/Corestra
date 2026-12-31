@@ -222,7 +222,7 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
         return new CaseFlow(flow, people.stream().map(who -> id(setup, who)).distinct().toList(), List.copyOf(left));
     }
 
-    private static String id(ScenarioSetup setup, Scenario.Who who) { return who == Scenario.Who.OTHER ? setup.other() : setup.me(); }
+    private static String id(ScenarioSetup setup, Scenario.Who who) { return setup.person(who); }
 
     /** A new manual flow, and copies of the flows its If/Then rules run. Nothing is stored. */
     public ManualFlowImporter.Result toManual(ScenarioFlows flows) {

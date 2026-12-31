@@ -90,7 +90,7 @@ public final class ScenarioPlanner {
         List<String> out = new ArrayList<>();
         if (scenario == null) return List.of("Choose a scenario");
         if (!Scenario.KIND.equals(scenario.corestra())) out.add("This is not a Corestra scenario");
-        if (scenario.version() != Scenario.VERSION) out.add("Scenario version must be 1");
+        if (scenario.version() < 1 || scenario.version() > Scenario.VERSION) out.add("Scenario version must be 1 or " + Scenario.VERSION);
         if (!ID.matcher(scenario.id()).matches()) out.add("Scenario id has invalid characters");
         names(scenario.functions().stream().map(Scenario.Fn::name).toList(), "function", out);
         names(scenario.inputs().stream().map(Scenario.Input::name).toList(), "input", out);
@@ -310,7 +310,43 @@ public final class ScenarioPlanner {
         boolean other = usesOther(scenario);
         if (other && setup.other().isBlank()) out.add("Choose who the other person is");
         if (!setup.me().isBlank() && setup.me().equals(setup.other())) out.add("Me and the other person must be different");
+        people(scenario, setup, out);
         return new Estimate(distinct(out), Math.min(cases, Long.MAX_VALUE), Math.min(requests, Long.MAX_VALUE), java.util.Collections.unmodifiableMap(deciding), again);
+    }
+
+    private static void people(Scenario scenario, ScenarioSetup setup, List<String> out) {
+        Set<String> declared = new HashSet<>();
+        for (Scenario.Person person : scenario.people()) {
+            if (person.name().isBlank()) out.add("A person of the scenario has no name");
+            else if (!Scenario.Who.of(person.name()).named()) out.add("A person cannot be called “" + person.name() + "”: that name is taken by " + Scenario.Who.of(person.name()).shown());
+            else if (!declared.add(person.name())) out.add("Two people are called “" + person.name() + "”");
+        }
+        List<Scenario.Who> used = people(scenario);
+        for (Scenario.Who who : used) if (who.named()) {
+            if (!declared.contains(who.name())) out.add("“" + who + "” is used, but the scenario has no such person");
+            else if (setup.person(who).isBlank()) out.add("Choose who " + who + " is");
+        }
+        for (int i = 0; i < used.size(); i++) for (int k = i + 1; k < used.size(); k++) {
+            Scenario.Who one = used.get(i), two = used.get(k);
+            if ((one.named() || two.named()) && !setup.person(one).isBlank() && setup.person(one).equals(setup.person(two)))
+                out.add((one == Scenario.Who.ME ? "Me" : one.shown()) + " and " + two.shown() + " must be different");
+        }
+    }
+
+    /** Everybody the scenario sends as or reads a value of: me and the other person first, then its own people as it lists them. Never empty. */
+    public static List<Scenario.Who> people(Scenario scenario) {
+        LinkedHashSet<Scenario.Who> used = new LinkedHashSet<>();
+        for (Scenario.Block block : flatten(scenario.run())) if (block.function() != null) used.add(block.as() == null ? Scenario.Who.ME : block.as());
+        for (Scenario.Rule rule : scenario.rules()) {
+            if (rule.refuse() != null) used.add(rule.refuse());
+            rule.value().forEach(term -> used.add(rule.person(term)));
+        }
+        if (usesOther(scenario)) used.add(Scenario.Who.OTHER);
+        List<Scenario.Who> out = new ArrayList<>();
+        for (Scenario.Who who : List.of(Scenario.Who.ME, Scenario.Who.OTHER)) if (used.remove(who)) out.add(who);
+        for (Scenario.Person person : scenario.people()) if (used.remove(Scenario.Who.of(person.name()))) out.add(Scenario.Who.of(person.name()));
+        out.addAll(used);
+        return out.isEmpty() ? List.of(Scenario.Who.ME) : List.copyOf(out);
     }
 
     /** A rate or limit that is still open would leave every case without a verdict, after everything was sent. */

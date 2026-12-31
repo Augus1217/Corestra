@@ -24,7 +24,7 @@ final class ScenarioSentences {
     }
 
     static String rule(Scenario.Rule rule) {
-        if (rule.refuse() != null) return rule.refuse() == Scenario.Who.OTHER ? "The other person must be refused" : "I must be refused";
+        if (rule.refuse() != null) return rule.refuse() == Scenario.Who.OTHER ? "The other person must be refused" : (rule.refuse() == Scenario.Who.ME ? "I" : rule.refuse().name()) + " must be refused";
         boolean mixed = rule.value().stream().map(rule::person).distinct().count() > 1;
         String value = rule.value().stream().map(term -> term(term) + (mixed ? " of " + who(rule.person(term)) : "")).collect(Collectors.joining(" + "))
                 + (mixed ? "" : " of " + who(rule.value().isEmpty() ? rule.of() : rule.person(rule.value().getFirst())));
@@ -52,11 +52,11 @@ final class ScenarioSentences {
     }
 
     private static String person(Scenario.Who who) {
-        return who == Scenario.Who.OTHER ? "As other" : "As me";
+        return "As " + (who == null ? Scenario.Who.ME : who);
     }
 
     private static String who(Scenario.Who who) {
-        return who == Scenario.Who.OTHER ? "other" : "me";
+        return (who == null ? Scenario.Who.ME : who).name();
     }
 
     private static String childCount(Scenario.Block block) {

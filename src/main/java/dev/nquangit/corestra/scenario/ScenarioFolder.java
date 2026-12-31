@@ -219,7 +219,7 @@ public final class ScenarioFolder {
             if (scenario == null) throw new IOException("Empty scenario");
             if (!Scenario.KIND.equals(scenario.corestra())) throw new IOException("This is not a Corestra scenario");
             if (scenario.version() > Scenario.VERSION) throw new IOException("This scenario was made by a newer Corestra");
-            if (scenario.version() != Scenario.VERSION) throw new IOException("Unsupported scenario version");
+            if (scenario.version() < 1) throw new IOException("Unsupported scenario version");
             for (Scenario.Block block : ScenarioPlanner.flatten(scenario.run())) if (block.kind() == null)
                 throw new IOException("Every block needs exactly one of call, mutate, repeat or vary");
             return scenario;
@@ -228,7 +228,7 @@ public final class ScenarioFolder {
     }
 
     public static String write(Scenario scenario) throws IOException {
-        String yaml = YAML.writeValueAsString(Objects.requireNonNull(scenario));
+        String yaml = YAML.writeValueAsString(scenario.withVersion(scenario.fileVersion()));
         if (yaml.startsWith("---")) yaml = yaml.substring(yaml.indexOf('\n') + 1);
         return yaml.endsWith("\n") ? yaml : yaml + "\n";
     }

@@ -103,9 +103,9 @@ class StoredScenarioProjectTest {
 
     @Test
     void aScenarioCopyOfANewerVersionCostsOnlyThatCopy() {
-        Scenario scenario = Scenario.create("s", "Swap").withRules(List.of(Scenario.Rule.refused(Scenario.Who.OTHER)));
+        Scenario scenario = Scenario.create("s", "Swap").withRules(List.of(Scenario.Rule.change("f", "v", Scenario.Compare.AT_MOST, "0", null)));
         project.save(List.of(PAY), List.of(new ScenarioTest("1", "s", scenario, ScenarioSetup.empty().withPeople("x", "")), new ScenarioTest("2", "s", Scenario.create("s", "Swap"), null)));
-        data.compute(StoredScenarioProject.STORAGE_KEY, (key, text) -> text.replaceFirst("\"refuse\"\\s*:\\s*\"other\"", "\"refuse\":\"SOMEBODY\""));
+        data.compute(StoredScenarioProject.STORAGE_KEY, (key, text) -> text.replaceFirst("\"must\"\\s*:\\s*\"at-most\"", "\"must\":\"SOMEBODY\""));
         assertTrue(data.get(StoredScenarioProject.STORAGE_KEY).contains("SOMEBODY"), data.get(StoredScenarioProject.STORAGE_KEY));
         StoredScenarioProject again = new StoredScenarioProject(persistence());
         assertEquals("x", again.test("1").orElseThrow().setup().me());

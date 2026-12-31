@@ -314,7 +314,7 @@ public final class ScenarioRunner {
         ProjectFunction function = planner.projectFunction(setup.before()).orElseThrow();
         Prepared prepared = prepare(planner.flow(function).orElseThrow(), new Scenario.Fn(function.name(), List.of(), List.of(), ""),
                 function, new ScenarioSetup.Passed(function.id(), Map.of()), Map.of());
-        var called = invoke(state, prepared.flow, Scenario.Who.ME, prepared.variables, false, " · before the case");
+        var called = invoke(state, prepared.flow, ScenarioPlanner.people(state.run.scenario).getFirst(), prepared.variables, false, " · before the case");
         Answer answer = state.lastAnswer;
         // An answer rule that knows nothing about this request is no reason to stop; a refusal, a lost session or an error is.
         boolean worked = answer.is(Answer.Meaning.ACCEPTED) || answer.is(Answer.Meaning.UNCLEAR) && !called.records().isEmpty() && called.records().getLast().responseStatusCode() < 400;
@@ -929,7 +929,7 @@ public final class ScenarioRunner {
         for (Lane lane : lanes) outputs(lane.fn, lane.project, lane.passed, last.getOrDefault(lane, lane.prepared.variables)).forEach((name, value) -> state.gave(lane.block, Map.of(), lane.who, name, value));
     }
 
-    private static String named(List<Scenario.Who> people) { return people.stream().map(who -> who == Scenario.Who.OTHER ? "the other person" : "me").collect(java.util.stream.Collectors.joining(" and ")); }
+    private static String named(List<Scenario.Who> people) { return people.stream().map(Scenario.Who::shown).collect(java.util.stream.Collectors.joining(" and ")); }
 
     private FlowCaller.Called record(CaseState state, Unit unit, FlowCaller.Called called, int at, int planned) {
         state.endRefused = unit.lane.block.endRefused(); state.named = unit.lane.block.name();
@@ -1101,7 +1101,7 @@ public final class ScenarioRunner {
         return outputs;
     }
 
-    private static String person(CaseState state, Scenario.Who who) { return who == Scenario.Who.OTHER ? state.run.setup.other() : state.run.setup.me(); }
+    private static String person(CaseState state, Scenario.Who who) { return state.run.setup.person(who); }
 
     private FlowCaller.Called invoke(CaseState state, FlowDefinition flow, Scenario.Who who, Map<String, String> variables, boolean blocks) {
         return invoke(state, flow, who, variables, blocks, "");
@@ -1127,7 +1127,7 @@ public final class ScenarioRunner {
         if (before && cell.isEmpty()) state.run.renewalFailed.putIfAbsent(who, STAYED);
         boolean again = !before && signIn(state.run, who, person(state, who));
         if (again) { state.run.renewedFor.add(step); if (blocks) state.renewed(who); }
-        state.problems.add("The session of " + (who == Scenario.Who.OTHER ? "the other person" : "me") + " was lost at " + gone.label + " (it answered " + gone.answer.shown() + "). A later request may have been carried out all the same, so nothing was sent again"
+        state.problems.add("The session of " + who.shown() + " was lost at " + gone.label + " (it answered " + gone.answer.shown() + "). A later request may have been carried out all the same, so nothing was sent again"
                 + (again ? "; signed in again for what comes next. Run this case again on its own" : before && !cell.isEmpty() ? "; signing in again was not tried: it did not help this change earlier in this run" : "; signing in again did not help: " + state.run.renewalFailed.get(who)));
         return called;
     }
@@ -1167,7 +1167,7 @@ public final class ScenarioRunner {
         var again = record(state, rest, who, caller.call(rest, profile, called.variables()), blocks, suffix);
         if (cancelled(again)) throw new Stopped();
         if (lostFrom(state.answered.subList(from, state.answered.size()), rest) >= 0) run.renewalFailed.put(who, STAYED);
-        state.notes.add("Signed in again as " + (who == Scenario.Who.OTHER ? "the other person" : "me") + " before " + gone.label + " (it answered " + gone.answer.shown() + "); " + (called.records().size() - lost > 1 ? "the flow was sent again from there" : "that request was sent once more"));
+        state.notes.add("Signed in again as " + who.shown() + " before " + gone.label + " (it answered " + gone.answer.shown() + "); " + (called.records().size() - lost > 1 ? "the flow was sent again from there" : "that request was sent once more"));
         List<StepExecutionRecord> records = new ArrayList<>(called.records().subList(0, lost)); records.addAll(again.records());
         return new FlowCaller.Called(List.copyOf(records), again.variables(), again.problem());
     }
@@ -1249,11 +1249,11 @@ public final class ScenarioRunner {
             else if (answer.is(Answer.Meaning.SESSION_LOST)) state.run.alive.remove(who);
             else if (answer.why().equals(ENDED)) {
                 state.run.ended.add(who);
-                if (!state.run.alive.contains(who)) state.problems.add("The session of " + (who == Scenario.Who.OTHER ? "the other person" : "me") + " had ended (" + answer.shown() + "), but it was not seen working before, so nothing shows that this case ended it. Add a call as " + (who == Scenario.Who.OTHER ? "other" : "me") + " that is accepted first");
+                if (!state.run.alive.contains(who)) state.problems.add("The session of " + who.shown() + " had ended (" + answer.shown() + "), but it was not seen working before, so nothing shows that this case ended it. Add a call as " + (who == Scenario.Who.OTHER ? "other" : "me") + " that is accepted first");
             }
             if (who == Scenario.Who.OTHER) { state.run.otherAsked = true; state.run.otherAccepted |= answer.is(Answer.Meaning.ACCEPTED); }
             String label = step == null ? "request" : label(flow, step) + (blocks && state.named != null ? " (" + state.named + ")" : "") + suffix;
-            state.sent.add(new ScenarioResult.Sent(label, who == Scenario.Who.OTHER ? "other" : "me", record.responseStatusCode(), cut(record.renderedRequest()), cut(record.receivedResponse()), record.errorMessage(), false, origin(record, step), record.responseStatusCode() > 0 ? answer.why().equals(BLOCKED) ? answer.words().replaceFirst("^refused", "blocked") : answer.words() : "", record.startedAtEpochMillis(), Math.max(0, record.completedAtEpochMillis() - record.startedAtEpochMillis()), state.run.name(person(state, who)), CaseJudge.base(record.stepId())));
+            state.sent.add(new ScenarioResult.Sent(label, who.name(), record.responseStatusCode(), cut(record.renderedRequest()), cut(record.receivedResponse()), record.errorMessage(), false, origin(record, step), record.responseStatusCode() > 0 ? answer.why().equals(BLOCKED) ? answer.words().replaceFirst("^refused", "blocked") : answer.words() : "", record.startedAtEpochMillis(), Math.max(0, record.completedAtEpochMillis() - record.startedAtEpochMillis()), state.run.name(person(state, who)), CaseJudge.base(record.stepId())));
             StepSent known = new StepSent(record, who, label, answer);
             if (blocks && state.newSession.contains(who)) state.afterSignIn.add(known);
             if (!doubt.isEmpty()) (state.run.inNormal ? state.notes : state.problems).add(label + " was refused with " + answer.shown() + ", but that proves nothing: " + doubt);
@@ -1364,7 +1364,7 @@ public final class ScenarioRunner {
 
     private static String name(Scenario.Block block, boolean arguments) {
         if (block.kind() == Scenario.Block.Kind.REPEAT) return block.repeat() + " × " + block.blocks().stream().map(child -> name(child, arguments)).collect(java.util.stream.Collectors.joining(", ")) + (block.together() ? " at once" : "");
-        return block.function() + (arguments && !block.with().isEmpty() ? "(" + String.join(", ", block.with().values()) + ")" : "") + (block.name() != null ? " (" + block.name() + ")" : "") + (block.as() == Scenario.Who.OTHER ? " as other" : "");
+        return block.function() + (arguments && !block.with().isEmpty() ? "(" + String.join(", ", block.with().values()) + ")" : "") + (block.name() != null ? " (" + block.name() + ")" : "") + (block.as() == null ? "" : block.as().as());
     }
 
     static List<Vary> varies(List<Scenario.Block> blocks) { List<Vary> out = new ArrayList<>(); for (var block : blocks) { if (block.kind() == Scenario.Block.Kind.VARY) out.add(new Vary(block.vary(), block.values())); out.addAll(varies(block.blocks())); } return out; }
@@ -1466,9 +1466,9 @@ public final class ScenarioRunner {
                 String times; try { times = ScenarioPlanner.render(term.times(), context); } catch (IllegalArgumentException missing) { times = term.times(); }
                 out.append(" × ").append(times);
             }
-            if (mixed) out.append(rule.person(term) == Scenario.Who.ME ? " of me" : " of other");
+            if (mixed) out.append(" of " + rule.person(term));
         }
-        return mixed ? out.toString() : out + (rule.value().isEmpty() || rule.person(rule.value().getFirst()) == Scenario.Who.ME ? " of me" : " of other");
+        return mixed ? out.toString() : out + (" of " + (rule.value().isEmpty() ? Scenario.Who.ME : rule.person(rule.value().getFirst())));
     }
     /** The smallest step each value of the rule was seen in, added up: what rounding once on every side can cost. */
     static BigDecimal unit(RunState run, Scenario.Rule rule, Map<String, String> context, Readings... all) {
@@ -1582,7 +1582,7 @@ public final class ScenarioRunner {
         /** The call that runs takes an ended session as the refusal it looks for. */
         boolean endRefused;
         /** People signed in again after something of this case had worked for them, and what was sent as them since: another session, which has not done what the old one did. */
-        final Set<Scenario.Who> newSession = EnumSet.noneOf(Scenario.Who.class); final Set<StepSent> afterSignIn = Collections.newSetFromMap(new IdentityHashMap<>());
+        final Set<Scenario.Who> newSession = new HashSet<>(); final Set<StepSent> afterSignIn = Collections.newSetFromMap(new IdentityHashMap<>());
         /** Such a sign-in came at another function than the ones that had worked: one of those may have ended the session on purpose. */
         Blocking blocking; /** Position in {@code calls} of each call during which somebody was signed in again. */ final List<Integer> signIns = new ArrayList<>();
         boolean endedByCall; String calling = ""; /** Name of the call that runs, or null. */ String named;
@@ -1614,9 +1614,9 @@ public final class ScenarioRunner {
         DiffIgnoreRules ignore = DiffIgnoreRules.builtIn();
         final List<String> warnings = new ArrayList<>(); final Map<String, Integer> refusals = new TreeMap<>(); int accepted; boolean steady;
         /** Why a person could not be signed in again. */
-        final Map<Scenario.Who, String> renewalFailed = new EnumMap<>(Scenario.Who.class);
+        final Map<Scenario.Who, String> renewalFailed = new HashMap<>();
         /** Until when (nanoTime) the session of a person is known to work. */
-        private final Map<Scenario.Who, Long> works = new EnumMap<>(Scenario.Who.class);
+        private final Map<Scenario.Who, Long> works = new HashMap<>();
         void works(Scenario.Who who, long millis) { works.merge(who, System.nanoTime() + millis * 1_000_000, (a, b) -> a - b > 0 ? a : b); }
         boolean works(Scenario.Who who) { Long until = works.get(who); return until != null && until - System.nanoTime() > 0; }
         /** settled = the wait for late values is known ({@code lateBy}); moved = some accepted case has changed a value. */
@@ -1748,7 +1748,7 @@ public final class ScenarioRunner {
             unconfirmed.clear();
         }
         /** People whose session was seen working, and those whose session has ended in the case that runs. */
-        final Set<Scenario.Who> alive = EnumSet.noneOf(Scenario.Who.class), ended = EnumSet.noneOf(Scenario.Who.class);
+        final Set<Scenario.Who> alive = new HashSet<>(), ended = new HashSet<>();
         void emit(ScenarioResult result) { current = null; results.accept(result); cases++; }
         void count(CaseState state) {
             for (Call call : state.calls) if (call.decision.is(Answer.Meaning.ACCEPTED)) worked.add(call.key());

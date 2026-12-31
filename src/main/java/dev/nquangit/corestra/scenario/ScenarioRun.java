@@ -19,6 +19,7 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
     /** What a result is about: whose sessions, which values, and which places of which flows. Limits and switched off changes only decide how much was tried; “must be refused” is about one case, and offers to run it again. */
     public static String settings(Scenario scenario, ScenarioSetup setup, java.util.function.Function<String, java.util.Optional<ProjectFunction>> functions) {
         List<String> parts = new ArrayList<>(List.of(setup.me(), ScenarioPlanner.usesOther(scenario) ? setup.other() : ""));
+        for (Scenario.Who who : ScenarioPlanner.people(scenario)) if (who.named()) parts.add(who + "=" + setup.person(who));
         for (Scenario.Input input : scenario.inputs()) parts.add(input.name() + "=" + setup.inputs().getOrDefault(input.name(), input.value()));
         for (Scenario.Fn fn : scenario.functions()) {
             ScenarioSetup.Passed passed = setup.functions().get(fn.name());
