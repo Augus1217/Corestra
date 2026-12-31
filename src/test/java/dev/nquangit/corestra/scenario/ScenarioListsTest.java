@@ -290,7 +290,32 @@ class ScenarioListsTest {
         is(CHECK, "id = 2", "The second time: "); assertEquals("Broken once, but not when it was run again", row("id = 2").reasons().getFirst()); assertEquals(List.of(200, 403), row("id = 2").sent().stream().map(ScenarioResult.Sent::status).toList());
         assertEquals("1 pay · run again", row("id = 2").sent().getLast().step()); assertEquals(Map.of("id", "2"), row("id = 2").tried());
         run(scenario, setup(scenario), (name, who, values) -> 200); assertEquals(3, sent.size()); assertEquals(3, count(PROVEN)); // a short list: only when the test says so
-        run(scenario, setup, (name, who, values) -> sent.stream().filter(each -> each.contains("id=1")).count() > 1 ? 0 : 200); is(CHECK, "id = 1", "Broken once"); assertFalse(row("id = 1").open().isBlank());
+        run(scenario, setup, (name, who, values) -> sent.stream().filter(each -> each.contains("id=1")).count() > 1 ? 0 : 200); is(PROVEN, "id = 1", "It could not be checked by running it once more: "); assertEquals("", row("id = 1").open());
+    }
+
+    @Test void aFindingWhoseSecondRunWasRefusedMakesNoRefusalCount() {
+        for (int second : new int[]{403, 401}) {
+            Scenario scenario = orders(1, 120, REFUSED); int[] asked = {0};
+            var summary = run(scenario, setup(scenario), (name, who, values) -> ++asked[0] == 1 ? 200 : asked[0] == 2 ? second : 403);
+            assertEquals(0, count(OK), rows.values().toString()); assertEquals(ScenarioRunner.End.FAILED, summary.end()); assertTrue(summary.note().contains("70 cases were not tried"), summary.note());
+            is(second == 403 ? CHECK : PROVEN, "id = 1", second == 403 ? "Broken once" : "It could not be checked by running it once more: "); is(NO_ANSWER, "id = 2", "was refused as well when it was run again after 50 cases");
+            Scenario few = orders(1, 3, REFUSED); asked[0] = 0;
+            run(few, setup(few).withRecheck(true), (name, who, values) -> ++asked[0] == 1 ? 200 : asked[0] == 2 ? second : 403);
+            assertEquals(0, count(OK), rows.values().toString()); is(CHECK, "id = 3", "Its refusal proves nothing");
+        }
+    }
+
+    @Test void theControlTakesAFindingThatWentThroughTwiceFirst() {
+        Scenario scenario = orders(1, 4, REFUSED); int[] first = {0};
+        run(scenario, setup(scenario).withRecheck(true), (name, who, values) -> switch (values.get("id")) { case "1" -> ++first[0] == 1 ? 200 : 403; case "2" -> 200; default -> 403; });
+        is(OK, "id = 4", ""); is(OK, "At the end: id = 2", "Accepted again");
+    }
+
+    @Test void aSecondRunThatShowsNothingLeavesTheFinding() {
+        shop(); Scenario.Fn role = new Scenario.Fn("balance", List.of(), List.of("role"), ""); function("balance", "GET", List.of(), "role"); String[] now = {"user"};
+        Scenario scenario = scenario(List.of(PAY, role), List.of(each("id", "admin", pay("{{id}}"))), new Scenario.Rule(List.of(new Scenario.Term("balance", "role", "")), null, null, Scenario.Measure.END, Scenario.Compare.IS, "user", null, null));
+        run(scenario, setup(scenario).withRecheck(true), (name, who, values) -> { if (name.equals("pay")) now[0] = values.get("id"); else values.put("role", now[0]); return 200; });
+        is(PROVEN, "id = admin", "It could not be checked by running it once more: "); is(PROVEN, "id = admin", "it was already “admin” before this case");
     }
 
     @Test void brokenOnceMoreIsDoneFiftyTimesAndAutomaticallyOnlyForLongLists() {

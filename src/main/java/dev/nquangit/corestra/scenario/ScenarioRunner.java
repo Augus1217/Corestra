@@ -156,9 +156,9 @@ public final class ScenarioRunner {
                         CaseOutcome outcome = executeCase(run, values, variant, label, false); boolean together = !run.current.bursts.isEmpty() || run.current.calls.stream().anyMatch(call -> call.atOnce > 0);
                         run.emit(outcome.result);
                         if (outcome.whole) run.unconfirmed.values().removeIf(outcome.called::containsAll); else if (!outcome.refusal.isEmpty()) run.unconfirmed.put(outcome.result, outcome.refusal);
-                        Good once = new Good(label, when -> confirm(run, values, variant, label, outcome.called, outcome.result, when));
                         boolean stays = !recheck || together || outcome.result.verdict() != ScenarioResult.Verdict.PROVEN || again(run, values, variant, label, outcome.result); // calls at the same time go another way each time, so not breaking again says nothing
-                        if (outcome.whole && stays && !mutates) if (fine(outcome.result)) run.good.put(outcome.called, once); else run.good.putIfAbsent(outcome.called, once); // a finding is sent again only when nothing better was accepted
+                        Good once = new Good(label, stays, when -> confirm(run, values, variant, label, outcome.called, outcome.result, when)), had = run.good.get(outcome.called);
+                        if (outcome.whole && !mutates && (fine(outcome.result) || had == null || stays && !had.stays)) run.good.put(outcome.called, once); // a finding is sent again only when nothing better was accepted; one that did not go through again as well: the refusals after it rest on it
                         run.runtimeFailures = 0;
                         run.blind = outcome.blind ? run.blind + 1 : 0;
                         if (run.blind >= MAX_BLIND) return run.end(End.FAILED, MAX_BLIND + " cases in a row went nowhere, so nothing more was sent. The last one: " + outcome.result.reasons().getFirst());
@@ -237,12 +237,14 @@ public final class ScenarioRunner {
             boolean same = Allowed.again(first, row); reasons.add(BROKEN_AGAIN);
             if (!same) row.reasons().stream().filter(line -> !first.reasons().contains(line)).forEach(line -> reasons.add("The second time: " + line));
             merged = with(first, first.verdict(), reasons); if (!same) merged = merged.withFindings(java.util.stream.Stream.concat(first.findings().stream(), row.findings().stream()).distinct().toList());
+        } else if (row.verdict() == ScenarioResult.Verdict.NO_ANSWER) { // the second run shows nothing, so it takes nothing back
+            reasons.add("It could not be checked by running it once more: " + (row.reasons().isEmpty() ? "it has no verdict" : row.reasons().getFirst())); merged = with(first, first.verdict(), reasons);
         } else {
             reasons.addFirst("The second time: " + (row.reasons().isEmpty() ? "nothing was found" : row.reasons().getFirst())); reasons.addFirst(NOT_AGAIN);
             if (run.setup.before().isBlank()) reasons.add("If the case uses something up, such as a one-time code, choose a function under “Reset” that puts it back, and run it again");
             merged = with(first, ScenarioResult.Verdict.CHECK, reasons);
         }
-        String open = !first.open().isBlank() ? first.open() : row.verdict() == ScenarioResult.Verdict.NO_ANSWER ? reasons.get(1) : row.open();
+        String open = !first.open().isBlank() ? first.open() : row.verdict() == ScenarioResult.Verdict.NO_ANSWER ? "" : row.open();
         ScenarioResult shown = both(merged.withOpen(run.movedLater.contains(first.number()) ? RunState.LATE : open), row.sent());
         run.quietRows.computeIfPresent(label, (any, old) -> new ArrayList<>(List.of(shown)));
         run.replace(shown);
@@ -305,8 +307,8 @@ public final class ScenarioRunner {
     /** Nothing was found in it and nothing is open. */
     private static boolean fine(ScenarioResult row) { return row.verdict() == ScenarioResult.Verdict.OK || row.verdict() == ScenarioResult.Verdict.OBSERVED; }
     private static final String SAID = "What was found in it is said at ";
-    /** A case that was accepted, to be run once more later ({@code when}); true = it did not work any more. */
-    private record Good(String label, java.util.function.Predicate<String> once) { }
+    /** A case that was accepted, to be run once more later ({@code when}); true = it did not work any more. {@code stays} = it is not known to have failed since. */
+    private record Good(String label, boolean stays, java.util.function.Predicate<String> once) { }
 
     private static ScenarioResult with(ScenarioResult row, ScenarioResult.Verdict verdict, List<String> reasons) {
         return row.judged(verdict, reasons);
