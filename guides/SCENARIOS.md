@@ -85,7 +85,7 @@ Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **
 
 Bốn mẫu **Approve your own request**, **One account with both roles**, **Skip the approval** và **Edit after the approval** hỏi bốn câu khác nhau, nên là bốn bài test riêng: thiếu tài khoản cho mẫu này thì vẫn chạy được mẫu kia.
 
-- Cần các function `create` (trả về `id`), `approve(id)`, và `release(id)` cho mẫu thứ ba. `status(id)` không bắt buộc, nhưng nên có: nó đọc trạng thái thật của yêu cầu, và phần **Values** hỏi trạng thái đó được viết thế nào khi đã duyệt (`APPROVED`).
+- Cần các function `create` (trả về `id`), `approve(id)`, và `release(id)` cho mẫu thứ ba; mẫu thứ tư cần `edit(id, amount)`, và nên có `details(id)` để đọc lại số tiền. `status(id)` không bắt buộc, nhưng nên có: nó đọc trạng thái thật của yêu cầu, và phần **Values** hỏi trạng thái đó được viết thế nào khi đã duyệt (`APPROVED`).
 - Mỗi mẫu làm cách bình thường trước, trên một yêu cầu riêng, để chứng tỏ việc duyệt chạy được. Sau đó mới thử điều bị cấm trên một yêu cầu mới.
 - Tài khoản tạo mà không có quyền duyệt thì server từ chối vì thiếu quyền; điều đó chưa nói gì về việc tự duyệt. Muốn thử đúng chỗ đó, dùng **One account with both roles** với một tài khoản có cả hai quyền.
 
