@@ -154,6 +154,24 @@ Muốn flow **không** nhận session: tắt hoặc thu hẹp scope profile (ví
 target scope), hoặc đảm bảo General không khớp. Step còn mang header `X-Corestra-User` của user không có profile bật
 hoặc session chưa sẵn sàng thì flow **dừng** chứ không gửi: xoá header đó khỏi step nếu muốn gửi nguyên trạng.
 
+### Mỗi bước của flow do một người khác nhau gửi thì làm sao?
+
+Thêm header `X-Corestra-User: <tên Auth Profile>` vào từng bước: một inject rule **Request header** trong Flowise, hoặc
+viết thẳng vào request trong Manual Testing (actor để **Session Handler scope / selection**). Mỗi bước đi bằng session của
+đúng người đó.
+
+- Danh tính ghi lại lúc capture (`Authorization`, cookie session) của bước đó bị gỡ, kể cả khi provider tắt **Strip captured
+  identity**. API key của app và body giữ nguyên. Log ghi đã gỡ gì; Manual Testing ghi ngay trên bước.
+- Giá trị do rule hay `{{…}}` của chính bước viết ra thì giữ lại. Nếu đó là `Authorization` mà session của người đó không
+  ghi đè, bước có dòng nhắc kiểm tra nó là của ai.
+- Actor cố định (hoặc **as captured**) trong Manual Testing thì header này không có tác dụng: bước ghi rõ đã gửi bằng ai.
+
+### Vì sao một bước không được gửi: "step 1 create gave no id"?
+
+Bước này thay đổi dữ liệu và lấy `id` từ bước trước, nhưng bước trước không trả về `id` (ví dụ nhận 401). Nếu vẫn gửi thì
+`id` ghi lúc capture sẽ đi ra, và đó có thể là bản ghi của người khác. Sửa bước trước, hoặc đặt giá trị mặc định cho `id` trong
+Flow settings. Bước GET vẫn được gửi như cũ; bật **Strict** thì flow dừng ở mọi bước thiếu giá trị.
+
 ### Step trong flow nhận 401 giữa chừng thì Corestra có login lại không?
 
 Không tự động. Login lại theo Failure rule chỉ chạy cho traffic **live** (Repeater, Proxy, …). Trong flow, bạn
