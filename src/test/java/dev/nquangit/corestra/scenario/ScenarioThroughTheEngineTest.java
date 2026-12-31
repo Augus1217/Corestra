@@ -86,7 +86,7 @@ class ScenarioThroughTheEngineTest {
         wire.clear(); rows = new ArrayList<>(); count = 0; money = 100;
         StringBuilder named = new StringBuilder(); Map<String, ScenarioSetup.Passed> passed = new HashMap<>();
         functions.values().stream().filter(function -> run.contains(": " + function.name() + "\n") || rules.contains(": " + function.name() + "\n")).forEach(function -> {
-            named.append("  - name: ").append(function.name()).append(function.returns().isEmpty() ? "\n" : "\n    returns: [" + String.join(", ", function.returns().keySet()) + "]\n"); passed.put(function.name(), new ScenarioSetup.Passed(function.id(), Map.of())); });
+            named.append("  - name: ").append(function.name()).append(function.params().isEmpty() ? "" : "\n    params: " + function.params().keySet()).append(function.returns().isEmpty() ? "\n" : "\n    returns: [" + String.join(", ", function.returns().keySet()) + "]\n"); passed.put(function.name(), new ScenarioSetup.Passed(function.id(), Map.of())); });
         Scenario scenario;
         try { scenario = ScenarioFolder.read("corestra: scenario\nversion: 1\nid: p.x\nname: X\nfunctions:\n" + named + "run:\n" + run + (rules.isEmpty() ? "rules: []\n" : "rules:\n" + rules)); }
         catch (java.io.IOException bad) { throw new AssertionError(bad); }
@@ -236,6 +236,58 @@ class ScenarioThroughTheEngineTest {
         flow("cached", get("old", "money")); flow("balance", get("me", "money", run("200", "cached"))); flow("pay", post("submit"));
         run("  - call: pay\n", GAIN, ScenarioSetup.empty(), step -> { if (step.equals("submit")) money -= 7; return "200 {\"money\":100}"; });
         has(why(PROVEN), "money of me changed by -7");
+    }
+
+    /** What a call gives to the next one is what the flow itself would go on with, also when an If/Then rule fetched it. */
+    @Test void aCallGivesWhatTheFlowEndedWith() {
+        flow("fetch", get("real", "id")); flow("create", get("create", "id", run("202", "fetch")).withRequestTemplate(post("create").requestTemplate())); header("approve", "id", "X-Id");
+        functions.put("create", new ProjectFunction("create", "create", "create", Map.of(), Map.of("id", ProjectFunction.Slot.variable("id")), ""));
+        Function<String, String> server = step -> switch (step) { case "create" -> "202 {\"id\":\"TEMP\"}"; case "real" -> "200 {\"id\":\"REAL\"}"; default -> "REAL".equals(asked.headerValue("X-Id")) || "1".equals(asked.headerValue("X-Id")) ? "200" : "403"; };
+        String mine = "  - call: approve\n    name: mine\n    with: {id: '1'}\n", next = "  - call: approve\n    with: {id: '{{create.id}}'}\n" + REFUSED;
+        run(mine + "  - call: create\n" + next, "", ScenarioSetup.empty(), server);
+        has(why(PROVEN), "1 approve was accepted (200), and it must be refused");
+        run(mine + "  - repeat: '2'\n    together: true\n    do:\n      - call: create\n" + next, "", ScenarioSetup.empty(), server);
+        has(why(PROVEN), "1 approve was accepted (200), and it must be refused");
+        assertEquals("REAL", runner(server).tryFunction(functions.get("create"), Map.of(), "").outputs().get("id"), "Try once and Repeater");
+    }
+    /** A function of one POST request that sends its argument in a header. */
+    private void header(String id, String param, String header, String... more) {
+        FlowStep step = post(id); var old = step.requestTemplate(); List<String> lines = new ArrayList<>(List.of(more)); lines.add(header + ": captured");
+        flow(id, step.withRequestTemplate(old.with(old.method(), old.scheme(), old.host(), old.port(), old.pathAndQuery(), lines, "{}")));
+        functions.put(id, new ProjectFunction(id, id, id, Map.of(param, new ProjectFunction.Slot(id, "REQUEST_HEADER", header)), Map.of(), ""));
+    }
+
+    @Test void aRepeatOfAnArgumentIsMeant() {
+        header("pay", "key", "Idempotency-Key"); String key = "  - call: pay\n    with: {key: 'K1'}\n";
+        run(key + key + REFUSED, "", ScenarioSetup.empty(), step -> ++count > 1 ? "409" : "200");
+        has(why(OK), "It was refused with 409 on 1 pay");
+        header("pay", "token", "X-CSRF-Token"); flow("form", get("form", "token")); functions.put("form", new ProjectFunction("form", "form", "form", Map.of(), Map.of("token", ProjectFunction.Slot.variable("token")), ""));
+        run("  - call: form\n  - repeat: '3'\n    do:\n      - call: pay\n        with: {token: '{{form.token}}'}\n        allow: '1'\n", "", ScenarioSetup.empty(), step -> step.equals("form") ? "200 {\"token\":\"t1\"}" : ++count > 1 ? "403" : "200");
+        has(why(NO_ANSWER), "its X-CSRF-Token is the one an accepted request had sent as well"); // the server gave it, so it may be what was used up
+    }
+
+    @Test void anIdForTracingIsNoOneTimeValue() {
+        String three = "  - repeat: '3'\n    do:\n      - call: pay\n        with: {n: '5'}\n        allow: '1'\n";
+        for (String id : List.of("X-Correlation-Id", "Correlation-Id", "Trace-Id", "X-B3-TraceId", "traceparent", "X-Request-Id", "Request-Id")) {
+            header("pay", "n", "X-N", id + ": s-1");
+            run(three, "", ScenarioSetup.empty(), step -> ++count > 1 ? "409" : "200");
+            String why = why(OK); has(why, "1 of 3 calls of pay was accepted");
+            assertEquals(id.contains("Request-Id") ? 1 : 0, rows.getLast().reasons().stream().filter(reason -> reason.contains("carried the same " + id + " as an accepted request")).count(), id + ": " + why);
+        }
+        run(three.replace("allow: '1'", "allow: '3'"), "", ScenarioSetup.empty(), step -> ++count > 2 ? "409" : "200"); // it was taken twice, so it is no key
+        assertFalse(rows.getLast().reasons().toString().contains("carried the same"), rows.toString());
+    }
+
+    @Test void aLimitBeforeTheClosingRunNamesTheCase() {
+        header("pay", "id", "X-Id"); header("log", "id", "X-Id");
+        String list = "  - vary: n\n    values: '0..3'\n    do:\n      - call: pay\n        with: {id: '{{n}}'}\n        allow: '0'\n", more = "      - call: log\n        with: {id: '{{n}}'}\n";
+        Function<String, String> server = step -> step.equals("log") || "0".equals(asked.headerValue("X-Id")) ? "200" : "403";
+        run(list, "", ScenarioSetup.empty().withLimits(4, 0), server);
+        has(why(OK), "Not checked: whether “n = 0” is still accepted after it (Request limit reached)"); has(end.warnings().toString(), "3 refusals were not checked by running “n = 0” once more");
+        assertFalse((rows + " " + end).contains("unchanged flow") || end.toString().contains("normal run"), rows + " " + end);
+        run(list + more, "", ScenarioSetup.empty().withLimits(9, 0), server); // the limit is reached inside it: what it did again is no second finding
+        assertEquals(1, rows.stream().filter(row -> row.verdict() == PROVEN).count(), rows.toString());
+        has(why(NO_ANSWER, last("At the end: n = 0")), "What was found in it is said at “n = 0”"); has(why(OK, last("n = 3")), "whether “n = 0” is still accepted after it");
     }
 
     @Test void whatAnIfThenRuleRunsIsNamedBeforeTheRun() {
