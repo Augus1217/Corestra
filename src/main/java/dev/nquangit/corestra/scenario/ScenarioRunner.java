@@ -1827,8 +1827,8 @@ public final class ScenarioRunner {
         for (Scenario.Term term : rule.value()) {
             String raw = value(readings, rule, term, context); if (raw == null) return null;
             BigDecimal value = run.number(keyOf(rule, term, context), raw); if (value == null) { reasons.add(notANumber(term, raw)); return null; }
-            BigDecimal times; try { times = term.times().isBlank() ? BigDecimal.ONE : number(term.times(), context, null); } catch (IllegalArgumentException missing) { reasons.add(missing.getMessage()); return null; }
-            if (times == null) { reasons.add("Term times is not a number"); return null; }
+            BigDecimal times; try { times = term.times().isBlank() ? BigDecimal.ONE : run.number(term.times(), context, null); } catch (IllegalArgumentException missing) { reasons.add(missing.getMessage()); return null; }
+            if (times == null) { reasons.add("The factor of " + term.get() + " is not a number that can be read for certain (" + ScenarioPlanner.render(term.times(), context) + ")"); return null; }
             String factor = ScenarioPlanner.render(term.times(), context).strip();
             if (ONE_DOT.matcher(factor).matches() && !Calculation.made(term.times(), context) && Boolean.TRUE.equals(run.dotsOf(rule, context))) { reasons.add("“" + factor + "” may mean " + plain(number(factor, true)) + " or " + plain(times) + ", because the values beside it group thousands with dots. Write " + plain(number(factor, true)) + " or " + plain(times)); return null; }
             sum = sum.add(value.multiply(times));
@@ -2108,7 +2108,7 @@ public final class ScenarioRunner {
         /** A limit written with decimals (-1.0) says that a bare 950.125 beside it has decimals as well. */
         void readsLikeItsLimit(Scenario.Rule rule, Map<String, String> context) {
             if (rule.refuse() != null || rule.must().text() || rule.againstNormal()) return;
-            if (Calculation.made(rule.than(), context)) return; // Corestra wrote it, so it shows nothing
+            if (Calculation.made(rule.than(), context) || tries(rule.than(), context)) return; // Corestra wrote it, so it shows nothing
             try { if (!Boolean.FALSE.equals(ScenarioRunner.dots(ScenarioPlanner.render(rule.than(), context)))) return; } catch (IllegalArgumentException missing) { return; } // the judge says so
             for (Scenario.Term term : rule.value()) { ValueKey key = keyOf(rule, term, context); if (key != null) dots.computeIfAbsent(places(key).getFirst(), ignored -> new Dots()).decimals = true; }
         }
@@ -2117,7 +2117,11 @@ public final class ScenarioRunner {
             List<Boolean> all = rule.value().stream().map(term -> dotsOf(keyOf(rule, term, context))).toList();
             return all.contains(true) ? Boolean.TRUE : all.contains(false) ? Boolean.FALSE : null;
         }
-        BigDecimal limit(Scenario.Rule rule, String text, Map<String, String> context) { return ScenarioRunner.number(text, context, dotsOf(rule, context)); }
+        BigDecimal limit(Scenario.Rule rule, String text, Map<String, String> context) { return number(text, context, dotsOf(rule, context)); }
+        /** The same as {@link ScenarioRunner#number}, but of a value this run tries only what is clearly one number counts: how the server reads 1.000 or 10% is what is tested. */
+        BigDecimal number(String text, Map<String, String> context, Boolean dots) { return tries(text, context) ? Calculation.clear(ScenarioPlanner.render(text, context).strip(), null) : ScenarioRunner.number(text, context, dots); }
+        /** Whether a value of a list stands in it as somebody typed it, not calculated. */
+        private boolean tries(String text, Map<String, String> context) { return !Calculation.is(text) && ScenarioPlanner.names(text).stream().anyMatch(name -> triedNames().contains(name) && !"false".equals(context.get(Calculation.DOTS + name))); }
         /** Cases that were accepted and moved nothing, and when (nanoTime), while their change may still come. */
         final Map<String, Long> quiet = new LinkedHashMap<>();
         /** Those of them that got a verdict. */
@@ -2300,10 +2304,10 @@ public final class ScenarioRunner {
             return why == null ? verdict : ScenarioResult.Verdict.CHECK;
         }
         private List<String> triedNames;
+        private List<String> triedNames() { if (triedNames == null) triedNames = varies(scenario.run()).stream().flatMap(vary -> vary.names.stream()).distinct().toList(); return triedNames; }
         /** What the lists that make the cases gave to this one. */
         Map<String, String> tried(CaseState state) {
-            if (triedNames == null) triedNames = varies(scenario.run()).stream().flatMap(vary -> vary.names.stream()).distinct().toList();
-            Map<String, String> values = new LinkedHashMap<>(); for (String name : triedNames) if (state.context.get(name) instanceof String value) values.put(name, value);
+            Map<String, String> values = new LinkedHashMap<>(); for (String name : triedNames()) if (state.context.get(name) instanceof String value) values.put(name, value);
             return values;
         }
         List<ScenarioResult.Sent> keep(CaseState state, boolean hit) { return memory.keep(state.sent, hit, Math.max(0, state.focus), planned <= ScenarioPlanner.LONG_LIST ? 1 : Math.min(1, done / (double) planned)); }

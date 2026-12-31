@@ -169,6 +169,16 @@ class ScenarioListsTest {
         problem(scenario.withFunctions(List.of(new Scenario.Fn("pay", List.of("id"), List.of("x"), ""))).withRules(List.of(asks)), "cannot say which object a check reads");
     }
 
+    @Test void aTriedValueIsOnlyALimitWhenItIsClearlyANumber() {
+        shop(); int[] money = {1000}; Server takesFive = (name, who, values) -> { if (name.equals("pay")) money[0] += 5; else values.put("money", "" + money[0]); return 200; };
+        Scenario scenario = scenario(List.of(PAY, BALANCE), List.of(each("n", "1.000, 10%, 007, 3, 10, 2.5, x", pay("{{n}}"))), Scenario.Rule.change("balance", "money", Scenario.Compare.AT_MOST, "{{n}}", Scenario.When.ALWAYS));
+        run(scenario, setup(scenario), takesFive);
+        for (String odd : List.of("1.000", "10%", "007", "x")) is(NO_ANSWER, "n = " + odd, "is not a number that can be read for certain (" + odd + ")");
+        is(PROVEN, "n = 3", ""); is(OK, "n = 10", ""); is(PROVEN, "n = 2.5", "");
+        Scenario times = scenario.withRules(List.of(new Scenario.Rule(List.of(new Scenario.Term("balance", "money", "{{n}}")), null, null, null, Scenario.Compare.AT_MOST, "4", null, null)));
+        run(times, setup(times), takesFive); is(NO_ANSWER, "n = 10%", "The factor of money is not a number that can be read for certain (10%)"); is(PROVEN, "n = 3", "");
+    }
+
     @Test void aListWithoutADefaultIsAskedOfTheTest() {
         shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("id", "{{ids}}", pay("{{id}}")))).withInputs(List.of(new Scenario.Input("ids", "", "")));
         assertEquals(List.of(), ScenarioPlanner.problems(scenario)); assertEquals(List.of("Enter the values of “ids”"), problems(scenario, setup(scenario)));
