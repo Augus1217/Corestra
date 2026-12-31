@@ -1,5 +1,5 @@
 corestra: scenario
-version: 1
+version: 2
 id: basic.currency-rounding
 name: Currency rounding
 about: Probe conversion edges for rounding that creates value across repeated transfers.
@@ -27,6 +27,7 @@ run:
           - call: transfer
             with:
               amount: '{{amount}}'
+            must-accept: true
 rules:
   - value:
       - call: balance

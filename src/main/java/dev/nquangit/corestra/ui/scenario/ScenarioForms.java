@@ -51,6 +51,8 @@ final class ScenarioForms {
         void rule(int index, Scenario.Rule next, String field, boolean typing);
         void renameFunction(String oldName, String newName, Scenario.Fn replacement);
         void removeFunction(String name);
+        void renamePerson(String oldName, Scenario.Person person);
+        void removePerson(String name);
     }
 
     static final List<Scenario.Change> CHANGES = List.of(Scenario.Change.SKIP, Scenario.Change.REPEAT,
@@ -164,6 +166,14 @@ final class ScenarioForms {
         addFunction.addActionListener(event -> editFunction(null));
         functions.add(addFunction);
         form.add("Functions", functions);
+        JPanel people = chips();
+        for (Scenario.Person person : current.people())
+            people.add(chip(person.name(), person.about(), () -> editPerson(person), () -> actions.removePerson(person.name())));
+        JButton addPerson = StyledButton.ghost("+ Person");
+        addPerson.setToolTipText(Tooltips.text("Somebody besides me and the other person, by the part they play, such as maker or checker. Every test chooses who that is."));
+        addPerson.addActionListener(event -> editPerson(null));
+        people.add(addPerson);
+        form.add("People", people);
         JPanel inputs = chips();
         for (int i = 0; i < current.inputs().size(); i++) {
             Scenario.Input input = current.inputs().get(i);
@@ -299,11 +309,9 @@ final class ScenarioForms {
             Scenario.Fn fn = scenario.get().function(next);
             Map<String, String> args = new LinkedHashMap<>();
             if (fn != null) fn.params().forEach(param -> args.put(param, block(path).with().getOrDefault(param, "")));
-            replace(path, Scenario.Block.call(next, block(path).as(), args).withAllow(block(path).allow()).withEndRefused(block(path).endRefused()).withName(block(path).name()).withBlocked(block(path).blockedAfter(), block(path).blockedText()), "call.function", false);
+            replace(path, Scenario.Block.call(next, block(path).as(), args).withAllow(block(path).allow()).withMustAccept(block(path).mustAccept()).withEndRefused(block(path).endRefused()).withName(block(path).name()).withBlocked(block(path).blockedAfter(), block(path).blockedText()), "call.function", false);
         }));
-        SegmentedControl<Scenario.Who> who = who(block.as());
-        who.addChangeListener(value -> replace(path, block(path).withAs(value), "call.person", false));
-        form.add("Person", who);
+        form.add("Person", who(block.as(), value -> replace(path, block(path).withAs(value), "call.person", false)));
         allowed(form, block, path);
         Scenario.Fn fn = scenario.get().function(block.call());
         if (fn != null) for (String param : fn.params()) {
@@ -327,6 +335,10 @@ final class ScenarioForms {
         must.setToolTipText(Tooltips.text("For guessing a code, a coupon or a password. OK = the server blocked in time (429, 423, or the text below); never blocked = Check, because a server may block without saying so."));
         must.addActionListener(event -> replace(path, block(path).withBlocked(must.isSelected() ? "5" : null, null), "call.blocked", false));
         form.add("", must);
+        if (block.mustAccept() && !set) {
+            must.setEnabled(false);
+            must.setToolTipText(Tooltips.text("This call “Must be accepted” (above), so its tries cannot be refused until it is blocked"));
+        }
         if (!set) return;
         List<String> names = ScenarioScope.names(scenario.get(), path);
         form.add("Refused tries", commit(expression(Objects.requireNonNullElse(block.blockedAfter(), ""), names), next -> replace(path, block(path).withBlocked(next, block(path).blockedText()), "call.blocked.after", true)));
@@ -362,19 +374,28 @@ final class ScenarioForms {
         say.accept(name.getText());
     }
 
-    private enum Allowed { ANY, NONE, SOME }
+    private enum Allowed { ANY, MUST, NONE, SOME }
 
-    /** How many of the calls of this block, or of all calls at the same time, may be accepted in one case. */
+    /** Whether this call has to be accepted, or how many of the calls of this block, or of all calls at the same time, may be in one case. */
     private void allowed(Form form, Scenario.Block block, List<Integer> path) {
-        Allowed now = block.allow() == null ? Allowed.ANY : block.allow().strip().equals("0") ? Allowed.NONE : Allowed.SOME;
+        Allowed now = block.mustAccept() ? Allowed.MUST : block.allow() == null ? Allowed.ANY : block.allow().strip().equals("0") ? Allowed.NONE : Allowed.SOME;
         SegmentedControl<Allowed> choice = new SegmentedControl<Allowed>()
-                .addSegment(Allowed.ANY, "Not judged", "Only the checks decide")
-                .addSegment(Allowed.NONE, "Must be refused", "Accepted once = Rule broken")
+                .addSegment(Allowed.ANY, "Not judged", "Only the checks decide");
+        boolean blocks = block.blockedAfter() != null || block.blockedText() != null;
+        if (block.call() != null) choice.addSegment(Allowed.MUST, "Must be accepted", blocks && now != Allowed.MUST ? "Not together with “Must be blocked after refused tries” (below): turn that off first" : "For a call that prepares the case, or shows that the request works at all");
+        choice.addSegment(Allowed.NONE, "Must be refused", "Accepted once = Rule broken")
                 .addSegment(Allowed.SOME, "At most…", "More accepted calls than this in one case are marked to check, or broken when a value proves it");
         choice.setSelected(now);
-        choice.addChangeListener(value -> replace(path, block(path).withAllow(switch (value) { case ANY -> null; case NONE -> "0"; case SOME -> "1"; }), "call.allow", false));
+        if (blocks && now != Allowed.MUST) choice.setSegmentEnabled(Allowed.MUST, false);
+        choice.addChangeListener(value -> replace(path, block(path).withAllow(switch (value) { case ANY, MUST -> null; case NONE -> "0"; case SOME -> "1"; })
+                .withMustAccept(value == Allowed.MUST).withEndRefused(value != Allowed.MUST && block(path).endRefused()), "call.allow", false));
         form.add("Accepted", choice);
-        if (block.call() != null && (now != Allowed.ANY || block.endRefused())) {
+        if (now == Allowed.MUST) {
+            WrappedText help = new WrappedText("If it is not accepted, the case has no verdict.", 300);
+            help.setForeground(UiPalette.muted());
+            form.add("", help);
+        }
+        if (block.call() != null && (now == Allowed.NONE || now == Allowed.SOME || block.endRefused())) {
             SwitchBox ended = new SwitchBox("An ended session counts as refused", block.endRefused());
             ended.setToolTipText(Tooltips.text("For a logout or a changed password: the old session has to stop working. Corestra then does not sign in again at this call. The session must have worked earlier in the case."));
             ended.addActionListener(event -> replace(path, block(path).withEndRefused(ended.isSelected()), "call.ended", false));
@@ -409,9 +430,7 @@ final class ScenarioForms {
     private void mutateFields(Form form, Scenario.Block block, List<Integer> path) {
         form.add("Function", used(functionNames(), block.mutate(), next -> replace(path, Scenario.Block.mutate(next,
                 block(path).changes()).withAs(block(path).as()).withArgs(block(path).with()), "mutate.function", false)));
-        SegmentedControl<Scenario.Who> who = who(block.as());
-        who.addChangeListener(value -> replace(path, block(path).withAs(value), "mutate.person", false));
-        form.add("Person", who);
+        form.add("Person", who(block.as(), value -> replace(path, block(path).withAs(value), "mutate.person", false)));
         Scenario.Fn fn = scenario.get().function(block.mutate());
         if (fn != null) for (String param : fn.params()) {
             JComboBox<String> value = commit(expression(block.with().getOrDefault(param, ""), ScenarioScope.names(scenario.get(), path)),
@@ -431,9 +450,12 @@ final class ScenarioForms {
         JPanel body = column();
         if (rule.refuse() != null) {
             Form form = new Form();
-            SegmentedControl<Scenario.Who> who = who(rule.refuse());
-            who.addChangeListener(value -> actions.rule(index, Scenario.Rule.refused(value), "rule.refuse", false));
-            form.add("Person", who);
+            form.add("Person", who(rule.refuse(), value -> actions.rule(index, Scenario.Rule.refused(value), "rule.refuse", false)));
+            if (rule.refuse() != Scenario.Who.OTHER) {
+                WrappedText help = new WrappedText("The last call made as " + rule.refuse().shown() + " in a case must be refused.", 300);
+                help.setForeground(UiPalette.muted());
+                form.add("", help);
+            }
             body.add(form.panel);
             return body;
         }
@@ -466,12 +488,10 @@ final class ScenarioForms {
             });
             form.add(param, argument);
         }
-        SegmentedControl<Scenario.Who> who = who(rule.of());
-        who.addChangeListener(value -> {
+        if (rule.value().size() < 2) form.add("Of", who(rule.value().isEmpty() ? rule.of() : rule.person(rule.value().getFirst()), value -> { // else every value has its own
             Scenario.Rule now = rule(index);
-            actions.rule(index, copy(now.value(), value, now.with(), now.measure(), now.must(), now.than(), now.when(), now.fee()), "rule.person", false);
-        });
-        if (rule.value().size() < 2) form.add("Of", who); // else every value has its own
+            actions.rule(index, copy(now.value().stream().map(term -> new Scenario.Term(term.call(), term.get(), term.times(), null)).toList(), value, now.with(), now.measure(), now.must(), now.than(), now.when(), now.fee()), "rule.person", false);
+        }));
         JComboBox<Scenario.Measure> measure = new JComboBox<>(Scenario.Measure.values());
         measure.setSelectedItem(rule.measure());
         measure.setRenderer(new LabelRenderer<Scenario.Measure>(value -> value == Scenario.Measure.END ? "value at the end" : "change since before the case"));
@@ -531,13 +551,11 @@ final class ScenarioForms {
                     rule(ruleIndex).value().get(termIndex).times(), rule(ruleIndex).value().get(termIndex).of()), false);
         }));
         if (rule.value().size() > 1) {
-            SegmentedControl<Scenario.Who> who = who(rule.person(term));
-            who.addChangeListener(value -> {
+            row.add(new JLabel("of"));
+            row.add(who(rule.person(term), value -> {
                 Scenario.Term now = rule(ruleIndex).value().get(termIndex);
                 replaceTerm(ruleIndex, termIndex, new Scenario.Term(now.call(), now.get(), now.times(), value), false);
-            });
-            row.add(new JLabel("of"));
-            row.add(who);
+            }));
         }
         if (!rule.must().text()) row.add(new JLabel("times"));
         JTextField times = text(term.times(), value -> {
@@ -612,13 +630,52 @@ final class ScenarioForms {
         });
     }
 
+    private void editPerson(Scenario.Person current) {
+        JTextField name = new JTextField(current == null ? "" : current.name(), 24);
+        JTextField about = new JTextField(current == null ? "" : current.about(), 24);
+        Form form = new Form();
+        form.add("Name", name);
+        form.add("About", about);
+        focusWhenShown(name);
+        while (FormDialogs.showForm(parent, form.panel, current == null ? "Add person" : "Edit person", "scenario.person")) {
+            Scenario.Person next = new Scenario.Person(name.getText().strip(), about.getText().strip());
+            String problem = personProblem(current, next.name());
+            if (!problem.isEmpty()) {
+                MessageDialogs.showMessageDialog(parent, problem, "Person", javax.swing.JOptionPane.WARNING_MESSAGE);
+                continue;
+            }
+            if (current == null) {
+                List<Scenario.Person> people = new ArrayList<>(scenario.get().people());
+                people.add(next);
+                actions.scenario(scenario.get().withPeople(people), "people", false);
+            } else actions.renamePerson(current.name(), next);
+            return;
+        }
+    }
+
+    /** Blank, or why the person cannot have this name; {@code current} null = a new one. */
+    String personProblem(Scenario.Person current, String name) {
+        if (name.isBlank()) return "Give the person a name.";
+        if (name.equalsIgnoreCase("me") || name.equalsIgnoreCase("other")) return "“" + name + "” is taken: every scenario has me and the other person.";
+        return scenario.get().people().stream().anyMatch(each -> each != current && each.name().equals(name)) ? "Another person already has that name." : "";
+    }
+
     private void editInput(Scenario.Input current, int index) {
         JTextField name = new JTextField(current == null ? "" : current.name(), 24);
-        JTextField value = new JTextField(current == null ? "" : current.value(), 24);
+        ValuesField value = new ValuesField(current == null ? "" : current.value(), 24);
+        WrappedText many = new WrappedText("", 300);
+        Runnable count = () -> {
+            String says = value.says();
+            many.setText(says.isEmpty() ? "One value, or a list for “For each value”: separate with commas, or paste one per line" : says);
+            many.setForeground(says.isEmpty() || says.matches("\\d+ values") ? UiPalette.muted() : UiPalette.Tone.WARN.foreground());
+        };
+        value.getDocument().addDocumentListener(new Documents(count));
+        count.run();
         JTextField about = new JTextField(current == null ? "" : current.about(), 24);
         Form form = new Form();
         form.add("Name", name);
         form.add("Default", value);
+        form.add("", many);
         form.add("About", about);
         focusWhenShown(name);
         while (FormDialogs.showForm(parent, form.panel, current == null ? "Add input" : "Edit input", "scenario.input")) {
@@ -701,12 +758,30 @@ final class ScenarioForms {
         return combo;
     }
 
-    private static SegmentedControl<Scenario.Who> who(Scenario.Who selected) {
-        SegmentedControl<Scenario.Who> who = new SegmentedControl<Scenario.Who>()
-                .addSegment(Scenario.Who.ME, "Me", "Send as me")
-                .addSegment(Scenario.Who.OTHER, "Other", "Send as the other person");
-        who.setSelected(selected == null ? Scenario.Who.ME : selected);
-        return who;
+    /** Me, the other person and the scenario's own people: segments while they are few and short, else a list. One the scenario no longer has stays the selected one and says so. */
+    private JComponent who(Scenario.Who chosen, Consumer<Scenario.Who> pick) {
+        Scenario.Who selected = chosen == null ? Scenario.Who.ME : chosen;
+        Set<Scenario.Who> all = new LinkedHashSet<>(List.of(Scenario.Who.ME, Scenario.Who.OTHER));
+        Map<Scenario.Who, String> about = new LinkedHashMap<>();
+        for (Scenario.Person person : scenario.get().people()) if (!person.name().isBlank()) { all.add(Scenario.Who.of(person.name())); about.put(Scenario.Who.of(person.name()), person.about()); }
+        boolean gone = all.add(selected);
+        java.util.function.Function<Scenario.Who, String> label = who -> who == Scenario.Who.ME ? "Me" : who == Scenario.Who.OTHER ? "Other" : who.name();
+        if (!gone && all.size() <= 4 && all.stream().mapToInt(who -> who.name().length()).sum() <= 30) {
+            SegmentedControl<Scenario.Who> segments = new SegmentedControl<>();
+            for (Scenario.Who who : all) segments.addSegment(who, label.apply(who), about.getOrDefault(who, "").isBlank() ? "Send as " + who.shown() : about.get(who));
+            segments.setSelected(selected);
+            segments.addChangeListener(pick);
+            return segments;
+        }
+        JComboBox<Scenario.Who> box = new JComboBox<>(all.toArray(Scenario.Who[]::new));
+        box.setRenderer(new LabelRenderer<Scenario.Who>(who -> label.apply(who) + (gone && who == selected ? " (removed)" : "")));
+        box.setSelectedItem(selected);
+        if (gone) {
+            box.putClientProperty("JComponent.outline", "error");
+            box.setToolTipText(Tooltips.text("“" + selected + "” is no longer in this scenario. Choose somebody else, or add that name again under People."));
+        }
+        box.addActionListener(event -> { if (box.getSelectedItem() instanceof Scenario.Who who) pick.accept(who); });
+        return box;
     }
 
     private static JPanel column() {

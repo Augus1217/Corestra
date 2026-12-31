@@ -29,7 +29,7 @@ class ScenarioRunnerTest {
 
     @Test void bundledTemplatesReadAndValidate() throws Exception {
         for (String name : List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "broken-values.yaml", "currency-rounding.yaml",
-                "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml", "guess-a-code.yaml")) {
+                "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml", "guess-a-code.yaml", "approve-own-request.yaml", "both-roles.yaml", "skip-approval.yaml")) {
             try (InputStream in = getClass().getResourceAsStream("/scenarios/" + name)) {
                 assertNotNull(in, name);
                 Scenario scenario = ScenarioFolder.read(new String(in.readAllBytes(), StandardCharsets.UTF_8));

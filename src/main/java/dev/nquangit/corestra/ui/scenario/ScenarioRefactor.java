@@ -34,6 +34,17 @@ final class ScenarioRefactor {
         return new Renamed(renamed, setup.withFunctions(bindings).withInputs(setupInputs));
     }
 
+    /** Gives a person of the scenario another name; whoever sends, is read or must be refused under the old one follows. */
+    static Scenario person(Scenario scenario, String oldName, Scenario.Person person) {
+        java.util.function.UnaryOperator<Scenario.Who> who = one -> one == Scenario.Who.of(oldName) ? Scenario.Who.of(person.name()) : one;
+        return scenario.withPeople(scenario.people().stream().map(each -> each.name().equals(oldName) ? person : each).toList()).withRun(as(scenario.run(), who))
+                .withRules(scenario.rules().stream().map(rule -> new Scenario.Rule(rule.value().stream().map(term -> new Scenario.Term(term.call(), term.get(), term.times(), who.apply(term.of()))).toList(),
+                        who.apply(rule.of()), rule.with(), rule.measure(), rule.must(), rule.than(), rule.when(), who.apply(rule.refuse()), rule.fee())).toList());
+    }
+    private static List<Scenario.Block> as(List<Scenario.Block> blocks, java.util.function.UnaryOperator<Scenario.Who> who) {
+        return blocks.stream().map(block -> block.withAs(who.apply(block.as())).withBlocks(as(block.blocks(), who))).toList();
+    }
+
     private static List<Scenario.Block> blocks(List<Scenario.Block> blocks, String oldName, String newName) {
         return blocks.stream().map(block -> new Scenario.Block(
                 name(block.call(), oldName, newName), name(block.mutate(), oldName, newName),

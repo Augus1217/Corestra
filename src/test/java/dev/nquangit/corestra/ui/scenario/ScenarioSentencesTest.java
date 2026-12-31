@@ -41,5 +41,7 @@ class ScenarioSentencesTest {
                 null, null, null, Scenario.Compare.IS_NOT, "COMPLETED", null, null)));
         assertEquals("As other, must be refused", ScenarioSentences.block(Scenario.Block.call("approve", Scenario.Who.OTHER, Map.of()).withAllow("0")).detail());
         assertEquals("As me, at most 1 accepted", ScenarioSentences.block(Scenario.Block.call("pay", null, Map.of()).withAllow("1")).detail());
+        assertEquals("As maker, must be accepted", ScenarioSentences.block(Scenario.Block.call("create", Scenario.Who.of("maker"), Map.of()).withMustAccept(true)).detail());
+        assertEquals("maker must be refused", ScenarioSentences.rule(Scenario.Rule.refused(Scenario.Who.of("maker"))));
     }
 }

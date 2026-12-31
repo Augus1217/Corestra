@@ -100,6 +100,11 @@ final class TestsPage extends JPanel {
     private final JComboBox<ScenariosPanel.Person> other = new JComboBox<>();
     private final JComboBox<ScenariosPanel.Person> before = new JComboBox<>();
     private final JLabel otherLabel = new JLabel("and the other person");
+    /** The people the scenario names itself, beside me and the other person. */
+    private final Map<Scenario.Who, JComboBox<ScenariosPanel.Person>> named = new LinkedHashMap<>();
+    private final JPanel peopleRow = ScenariosPanel.wrap();
+    /** What {@link #peopleRow} was built for. */
+    private List<?> peopleShown = List.of();
     private final JTextField maxRequests = new JTextField(5);
     /** Blank = as often as planned. */
     private final JTextField maxDeciding = new JTextField(4);
@@ -143,6 +148,8 @@ final class TestsPage extends JPanel {
     private final InlineMessage gone = new InlineMessage(UiPalette.Tone.BAD, "The scenario of this test is not in the library, and the test has no copy of it. Import its file, or choose the scenario folder it is in.", "Open Library", () -> shell().showLibrary(null));
     private final InlineMessage changedSettings = new InlineMessage(UiPalette.Tone.INFO, "These results are from before the settings changed: other people, values, flows or places. Test again to judge what is set now.", null, null);
     private final InlineMessage changedSince = new InlineMessage(UiPalette.Tone.INFO, "The scenario changed since this run. Test again to judge with it as it is now.", null, null);
+    /** What the planner says about a test that can start, such as a step that decides which it only guessed. */
+    private final InlineMessage remarks = new InlineMessage(UiPalette.Tone.INFO, "", null, null);
     private final InlineMessage notSaved = new InlineMessage(UiPalette.Tone.BAD, "", "Retry", this::saveAgain);
     /** The text fields of the setup, and what takes over the text typed in each. */
     private final Map<JTextField, Runnable> setupFields = new LinkedHashMap<>();
@@ -244,7 +251,7 @@ final class TestsPage extends JPanel {
         view.setSelected(View.PLAN);
         JPanel notes = new JPanel();
         notes.setLayout(new javax.swing.BoxLayout(notes, javax.swing.BoxLayout.Y_AXIS));
-        for (JComponent note : List.of(answerQuestion, onlyCopy, gone, changedSince, changedSettings, notSaved)) { note.setAlignmentX(LEFT_ALIGNMENT); notes.add(note); }
+        for (JComponent note : List.of(answerQuestion, onlyCopy, gone, changedSince, changedSettings, remarks, notSaved)) { note.setAlignmentX(LEFT_ALIGNMENT); notes.add(note); }
         JPanel top = new JPanel(new BorderLayout());
         top.add(head(), BorderLayout.NORTH);
         top.add(notes, BorderLayout.CENTER);
@@ -392,6 +399,8 @@ final class TestsPage extends JPanel {
 
     private static String who(About each, Map<String, String> names) {
         ScenarioSetup its = each.test().setup();
+        List<Scenario.Who> used = each.scenario() == null ? List.of() : ScenarioPlanner.people(each.scenario());
+        if (used.stream().anyMatch(Scenario.Who::named)) return used.stream().map(who -> who.name() + " " + (its.person(who).isBlank() ? who == Scenario.Who.ME ? "as captured" : "nobody" : names.getOrDefault(its.person(who), GONE))).collect(Collectors.joining(", "));
         String mine = its.me().isBlank() ? "as captured" : names.getOrDefault(its.me(), GONE);
         if (each.scenario() != null && ScenarioPlanner.usesOther(each.scenario())) return mine + " ↔ " + (its.other().isBlank() ? "nobody" : names.getOrDefault(its.other(), GONE));
         return its.me().isBlank() ? mine : "as " + mine;
@@ -643,17 +652,29 @@ final class TestsPage extends JPanel {
 
     /** Every test of the scenario keeps what it chose for the function. The old name stays too, so undoing the rename needs no new choice. */
     void functionRenamed(Scenario before, String oldName, String newName) {
+        renamed(before.id(), "function", setup -> {
+            ScenarioSetup next = ScenarioRefactor.function(before, setup, oldName, newName).setup();
+            Map<String, ScenarioSetup.Passed> functions = new LinkedHashMap<>(setup.functions());
+            functions.putAll(next.functions());
+            return next.withFunctions(functions);
+        });
+    }
+
+    /** The same for who a person of the scenario is. */
+    void personRenamed(String scenarioId, String oldName, String newName) {
+        renamed(scenarioId, "person", setup -> setup.people().containsKey(oldName) ? setup.withPerson(Scenario.Who.of(newName), setup.people().get(oldName)) : setup);
+    }
+
+    private void renamed(String scenarioId, String what, java.util.function.UnaryOperator<ScenarioSetup> rename) {
         commitSetupFields();
         List<ScenarioTest> changed = new ArrayList<>();
-        for (ScenarioTest each : tests()) if (each.scenarioId().equals(before.id()) && !each.setup().equals(ScenarioSetup.empty())) {
-            ScenarioSetup next = ScenarioRefactor.function(before, each.setup(), oldName, newName).setup();
-            Map<String, ScenarioSetup.Passed> functions = new LinkedHashMap<>(each.setup().functions());
-            functions.putAll(next.functions());
-            next = next.withFunctions(functions);
+        for (ScenarioTest each : tests()) if (each.scenarioId().equals(scenarioId) && !each.setup().equals(ScenarioSetup.empty())) {
+            ScenarioSetup next = rename.apply(each.setup());
+            if (next.equals(each.setup())) continue;
             if (test != null && each.id().equals(test.id())) { setup = next; setupDirty = true; setupSave.restart(); }
             else changed.add(each.withSetup(next));
         }
-        if (!changed.isEmpty()) store(changed, "Could not rename the function in the tests that use it", this::refreshRows);
+        if (!changed.isEmpty()) store(changed, "Could not rename the " + what + " in the tests that use it", this::refreshRows);
     }
 
     private final dev.nquangit.corestra.ui.retry.AnswerQuestion answerQuestion = new dev.nquangit.corestra.ui.retry.AnswerQuestion();
@@ -832,10 +853,6 @@ final class TestsPage extends JPanel {
         });
         before.setToolTipText("A function that puts things back, such as emptying the cart, so that one case does not change the next. "
                 + "Only functions without parameters are listed. It runs as the first person under Run as.");
-        JPanel people = ScenariosPanel.wrap();
-        people.add(me);
-        people.add(otherLabel);
-        people.add(other);
         JPanel limits = ScenariosPanel.wrap();
         limits.add(together(new JLabel("Stop after"), maxRequests, new JLabel("requests,")));
         limits.add(together(decidingLabel, maxDeciding, new JLabel("times (blank = as planned),")));
@@ -850,7 +867,7 @@ final class TestsPage extends JPanel {
         rare.addAll(List.of(ScenariosPanel.row("Reset", reset), ScenariosPanel.row("Limits", limits)));
         more.addActionListener(event -> { moreShown = !moreShown; updateSettings(); });
         settings.addActionListener(event -> { if (test != null) settingsShown.put(test.id(), !setupRows.isVisible()); updateSettings(); });
-        for (JComponent line : List.of(functionRows, ScenariosPanel.row("Run as", people), inputRow, ScenariosPanel.row("", more), rare.get(0), rare.get(1))) setupRows.add(line);
+        for (JComponent line : List.of(functionRows, ScenariosPanel.row("Run as", peopleRow), inputRow, ScenariosPanel.row("", more), rare.get(0), rare.get(1))) setupRows.add(line);
         for (JButton fold : List.of(settings, more)) fold.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
         JPanel filled = new JPanel(new BorderLayout());
         filled.setBorder(BorderFactory.createCompoundBorder(new ThemeBorder(1, 0, 1, 0, UiPalette::line), BorderFactory.createEmptyBorder(2, 6, 2, 6)));
@@ -869,6 +886,14 @@ final class TestsPage extends JPanel {
     }
 
     /** Stays on one line when the row wraps. */
+    /** A choice behind its name; a narrow window never parts them. */
+    private static JComponent named(JLabel name, JComponent choice) {
+        JPanel pair = new JPanel(new BorderLayout(5, 0));
+        pair.add(name, BorderLayout.WEST);
+        pair.add(choice, BorderLayout.CENTER);
+        return pair;
+    }
+
     private static JComponent together(JComponent... parts) {
         JPanel group = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 5, 0));
         for (JComponent part : parts) group.add(part);
@@ -896,7 +921,9 @@ final class TestsPage extends JPanel {
     private List<String> settingsInShort(String limits, int longest) {
         long used = scenario.functions().stream().filter(fn -> setup.functions().containsKey(fn.name())).count();
         String values = scenario.inputs().stream().map(input -> input.name() + " " + setup.inputs().getOrDefault(input.name(), input.value())).collect(Collectors.joining(", "));
-        return java.util.stream.Stream.of((setup.me().isBlank() ? "As captured" : ChooserPopup.clip(String.valueOf(me.getSelectedItem()), longest)) + (ScenarioPlanner.usesOther(scenario) ? ", other person " + ChooserPopup.clip(String.valueOf(other.getSelectedItem()), longest) : ""),
+        String who = ScenarioPlanner.people(scenario).stream().map(one -> (one == Scenario.Who.ME ? "" : one == Scenario.Who.OTHER ? (one == ScenarioPlanner.people(scenario).getFirst() ? "Other person " : "other person ") : one + " ")
+                + ChooserPopup.clip(String.valueOf((one == Scenario.Who.ME ? me : one == Scenario.Who.OTHER ? other : named.getOrDefault(one, other)).getSelectedItem()), longest)).collect(Collectors.joining(", "));
+        return java.util.stream.Stream.of(who,
                 used + (used == 1 ? " function" : " functions"), ChooserPopup.clip(values, 2 * longest), setup.before().isBlank() ? "" : ChooserPopup.clip(String.valueOf(before.getSelectedItem()), longest) + " runs before each case", limits).filter(part -> !part.isBlank()).toList();
     }
 
@@ -915,14 +942,44 @@ final class TestsPage extends JPanel {
 
     private static final String FILLED = "corestra.filled";
     private static void fill(JTextField field, String text) {
-        field.putClientProperty(FILLED, text);
         if (!text.equals(field.getText())) field.setText(text);
+        field.putClientProperty(FILLED, field.getText()); // not the text: a field shows lines in its own way
     }
     /** Typed since the field was filled, and not taken over yet. */
     private static boolean typed(JTextField field) { return !field.getText().equals(field.getClientProperty(FILLED)); }
     private List<String> typedTexts() { return setupFields.keySet().stream().filter(TestsPage::typed).map(JTextField::getText).toList(); }
 
+    /** One choice for everybody the scenario sends as; me only when it does. */
+    private void showPeople() {
+        List<Scenario.Who> used = ScenarioPlanner.people(scenario);
+        List<?> now = List.of(used, scenario.people());
+        if (now.equals(peopleShown)) return;
+        peopleShown = now;
+        named.clear();
+        peopleRow.removeAll();
+        for (Scenario.Who who : used) {
+            if (who == Scenario.Who.ME) peopleRow.add(me);
+            else if (who == Scenario.Who.OTHER) {
+                otherLabel.setText(used.contains(Scenario.Who.ME) ? "and the other person" : "The other person");
+                peopleRow.add(named(otherLabel, other));
+            } else {
+                JComboBox<ScenariosPanel.Person> choice = new JComboBox<>();
+                JLabel name = new JLabel(who.name());
+                name.setLabelFor(choice);
+                String about = scenario.people().stream().filter(person -> person.name().equals(who.name())).map(Scenario.Person::about).findFirst().orElse("");
+                for (JComponent part : List.of(name, choice)) part.setToolTipText(Tooltips.text(about));
+                choice.addActionListener(event -> peopleChanged());
+                named.put(who, choice);
+                peopleRow.add(named(name, choice));
+            }
+        }
+        peopleRow.revalidate();
+        peopleRow.repaint();
+        refreshPeople();
+    }
+
     private void rebuildSetup() {
+        showPeople();
         functionRows.removeAll();
         elsewhere.clear();
         setupControls.clear();
@@ -938,7 +995,7 @@ final class TestsPage extends JPanel {
         setupFields.keySet().retainAll(limitFields());
         for (Scenario.Input input : scenario.inputs()) {
             String value = setup.inputs().getOrDefault(input.name(), input.value());
-            JTextField field = new JTextField(Math.clamp(value.length() + 1, 6, 24));
+            ValuesField field = new ValuesField("", Math.clamp(value.length() + 1, 6, 24));
             fill(field, value);
             field.setToolTipText(Tooltips.text(input.about() + (input.value().isBlank() ? "" : "\nThe scenario says: " + input.value())));
             takesOver(field, () -> inputChanged(input, field.getText()));
@@ -946,18 +1003,48 @@ final class TestsPage extends JPanel {
             name.setLabelFor(field);
             inputFields.add(name);
             inputFields.add(field);
+            inputFields.add(howMany(input.name(), field));
             setupControls.add(field);
         }
         inputFields.revalidate();
         inputRow.setVisible(!scenario.inputs().isEmpty());
         fillLimits();
         setupControls.addAll(List.of(maxRequests, maxDeciding, waitMillis, me, other, before));
+        setupControls.addAll(named.values());
         fillBefore(projectFunctions);
-        boolean two = ScenarioPlanner.usesOther(scenario);
-        otherLabel.setVisible(two);
-        other.setVisible(two);
         setupControls.forEach(component -> component.setEnabled(!running));
         offerAnswerQuestion();
+    }
+
+    /** Behind an input that reads as several values: how many cases they make, or that they are sent as one text. */
+    private JLabel howMany(String input, ValuesField field) {
+        JLabel note = new JLabel();
+        note.setForeground(UiPalette.muted());
+        note.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 0, 0, 8)); // the next value starts right behind it
+        boolean list = isList(scenario, input);
+        Runnable show = () -> {
+            String says = field.says();
+            note.setText(!says.matches("\\d+ values") ? "" : list ? says : "sent as one text");
+            note.setToolTipText(note.getText().isEmpty() || list ? null : Tooltips.text("No “For each value” of this scenario uses " + input + ", so it is not a list here"));
+            note.setVisible(!note.getText().isEmpty());
+            inputFields.revalidate();
+        };
+        field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent event) { show.run(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent event) { show.run(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent event) { show.run(); }
+        });
+        show.run();
+        return note;
+    }
+
+    /** Whether the scenario reads this input as a list: the values of a “For each value”, or the texts a value may end as. */
+    private static boolean isList(Scenario scenario, String input) {
+        java.util.regex.Pattern used = java.util.regex.Pattern.compile("\\{\\{\\s*" + java.util.regex.Pattern.quote(input) + "\\s*}}");
+        return scenario.rules().stream().anyMatch(rule -> rule.refuse() == null && rule.must().text() && used.matcher(rule.than()).find()) || isList(scenario.run(), used);
+    }
+    private static boolean isList(List<Scenario.Block> blocks, java.util.regex.Pattern used) {
+        return blocks.stream().anyMatch(block -> block.vary() != null && used.matcher(block.values()).find() || isList(block.blocks(), used));
     }
 
     /** Which flow is this function here, and where its values go; while nothing is chosen, what other tests chose. */
@@ -1337,6 +1424,11 @@ final class TestsPage extends JPanel {
         ScenariosPanel.choices(people, "Not chosen").forEach(other::addItem);
         selectPerson(me, setup.me(), GONE);
         selectPerson(other, setup.other(), GONE);
+        named.forEach((who, choice) -> {
+            choice.removeAllItems();
+            ScenariosPanel.choices(people, "Not chosen").forEach(choice::addItem);
+            selectPerson(choice, setup.person(who), GONE);
+        });
         fillingPeople = false;
     }
 
@@ -1354,9 +1446,10 @@ final class TestsPage extends JPanel {
     /** The planner's estimate, plus what only this page knows: a chosen person that no longer exists. */
     private ScenarioPlanner.Estimate estimate(Scenario scenario, ScenarioSetup setup, Set<String> known) {
         ScenarioPlanner.Estimate value = planner.estimate(scenario, setup);
-        if (known.contains(setup.me()) && (!ScenarioPlanner.usesOther(scenario) || known.contains(setup.other()))) return value;
+        List<Scenario.Who> gone = ScenarioPlanner.people(scenario).stream().filter(who -> !known.contains(setup.person(who))).toList();
+        if (gone.isEmpty()) return value;
         List<String> problems = new ArrayList<>(value.problems());
-        problems.add("The session chosen under Run as was deleted; choose another");
+        problems.add("The session chosen " + (gone.getFirst().named() ? "for " + gone.getFirst() : "under Run as") + " was deleted; choose another");
         return new ScenarioPlanner.Estimate(problems, value.cases(), value.requests(), value.deciding(), value.again(), value.notes());
     }
 
@@ -1369,9 +1462,10 @@ final class TestsPage extends JPanel {
     private void peopleChanged() {
         if (fillingPeople || running) return;
         ScenariosPanel.Person mine = (ScenariosPanel.Person) me.getSelectedItem(), theirs = (ScenariosPanel.Person) other.getSelectedItem();
-        changeSetup(setup.withPeople(mine == null ? "" : mine.id(), theirs == null ? "" : theirs.id()));
+        ScenarioSetup next = setup.withPeople(mine == null ? "" : mine.id(), theirs == null ? "" : theirs.id());
+        for (var choice : named.entrySet()) if (choice.getValue().getSelectedItem() instanceof ScenariosPanel.Person person) next = next.withPerson(choice.getKey(), person.id());
+        changeSetup(next);
     }
-
 
     private void changeSetup(ScenarioSetup next) {
         if (running || test == null || next.equals(setup)) return;
@@ -1451,6 +1545,8 @@ final class TestsPage extends JPanel {
         notSaved.setMessage("Not saved: " + setupProblem);
         notSaved.setVisible(!setupProblem.isBlank());
         boolean ready = estimate.problems().isEmpty();
+        remarks.setMessage(String.join("\n", estimate.notes()));
+        remarks.setVisible(!running && ready && test != null && !estimate.notes().isEmpty());
         status.setIcon(new ScenariosPanel.ToneDot(running ? UiPalette.Tone.INFO : ready ? UiPalette.Tone.OK : UiPalette.Tone.WARN));
         if (running) text = (batch == null ? "" : "Test " + batch.started + " of " + batch.total + " · ") + (progress == null ? "Running…" : "Running · " + progress.cases() + " cases · "
                 + progress.requests() + " requests · " + progress.running());

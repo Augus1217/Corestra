@@ -1,0 +1,56 @@
+corestra: scenario
+version: 2
+id: basic.both-roles
+name: One account with both roles
+about: An account that may create and approve approves a request of somebody else, which must work, and then its own, which must be refused. An account without the checker role would only test the role, not that the two are kept apart.
+people:
+  - name: maker
+    about: Creates the request that may be approved
+  - name: both
+    about: One account that is maker and checker
+functions:
+  - name: create
+    returns: [id]
+    about: Makes a new request that waits for approval.
+  - name: approve
+    params: [id]
+    about: Approves the request with this id.
+  - name: status
+    params: [id]
+    returns: [status]
+    about: Reads the state of a request, to see what really happened. Without it only the answers are judged.
+    optional: true
+inputs:
+  - name: approved
+    value: APPROVED
+    about: What status says of a request that was approved, written as in the answer
+run:
+  - call: create
+    name: first
+    as: maker
+    must-accept: true
+  - call: approve
+    as: both
+    with:
+      id: '{{first.id}}'
+    must-accept: true
+  - call: create
+    name: own
+    as: both
+    must-accept: true
+  - call: approve
+    as: both
+    with:
+      id: '{{own.id}}'
+    allow: '0'
+rules:
+  - value:
+      - call: status
+        get: status
+    of: both
+    with:
+      id: '{{own.id}}'
+    measure: end
+    must: is-not
+    than: '{{approved}}'
+    when: always

@@ -68,7 +68,7 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
         void chooseCheck(Component anchor, int index);
         /** The fields of the selected card. */
         JComponent form(Selection selection);
-        /** Name, functions and inputs, above the steps. */
+        /** Name, functions, people and inputs, above the steps. */
         JComponent intro();
     }
 

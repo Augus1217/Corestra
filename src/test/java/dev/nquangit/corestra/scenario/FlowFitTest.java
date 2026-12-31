@@ -127,6 +127,29 @@ class FlowFitTest {
         assertEquals(2, new FlowFit(planner(transfer()), known, tests, true).suggestions(reads).size());
     }
 
+    /** Who maker is was said for this flow already; another flow has other people, and two answers are none. */
+    @Test void peopleWithANameAreTakenFromTestsOfTheSameFlow() {
+        Scenario.Who maker = Scenario.Who.of("maker"), checker = Scenario.Who.of("checker");
+        Scenario own = Scenario.create("own", "Own").withFunctions(List.of(new Scenario.Fn("act", List.of(), List.of(), ""))).withPeople(List.of(new Scenario.Person("maker", ""), new Scenario.Person("checker", "")))
+                .withRun(List.of(Scenario.Block.call("act", checker, Map.of()), Scenario.Block.call("act", maker, Map.of()).withAllow("0")));
+        known.addAll(List.of(new ProjectFunction("fn", "pay", "F-1", Map.of(), Map.of()), new ProjectFunction("far", "far", "F-2", Map.of(), Map.of())));
+        FlowFit.Fit none = fit(own, transfer());
+        assertEquals(FlowFit.Kind.NEEDS, none.kind());
+        assertTrue(none.text().startsWith("Choose who "), none.text());
+        java.util.function.BiFunction<String, String, ScenarioSetup> chosen = (function, id) -> ScenarioSetup.empty().withFunctions(Map.of("act", new ScenarioSetup.Passed(function, Map.of()))).withPerson(maker, id);
+        tests.add(new ScenarioTest("1", "own", own, chosen.apply("far", "carol")));
+        assertEquals("", fit(own, transfer()).setup().person(maker), "said for another flow");
+        tests.add(new ScenarioTest("2", "own", own, chosen.apply("fn", "alice")));
+        assertEquals("alice", fit(own, transfer()).setup().person(maker));
+        assertEquals(FlowFit.Kind.NEEDS, fit(own, transfer()).kind(), "checker is still open");
+        tests.add(new ScenarioTest("3", "own", own, chosen.apply("fn", "").withPerson(checker, "bob")));
+        assertEquals(FlowFit.Kind.READY, fit(own, transfer()).kind(), fit(own, transfer()).text());
+        tests.add(new ScenarioTest("4", "own", own, chosen.apply("fn", "dave")));
+        assertEquals("", fit(own, transfer()).setup().person(maker));
+        people = false;
+        assertTrue(fit(own, transfer()).text().startsWith("Add the users of this scenario under Authentication first"));
+    }
+
     @Test void aFunctionOfTheFlowIsUsedAgainAndGetsWhatIsMissing() {
         ProjectFunction pay = new ProjectFunction("fn", "pay", "F-1", Map.of(), Map.of());
         known.addAll(List.of(new ProjectFunction("x", "x", "F-2", Map.of(), Map.of()), pay));
