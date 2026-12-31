@@ -4,6 +4,7 @@ import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.scenario.Allowed;
 import dev.nquangit.corestra.scenario.CaseFlow;
+import dev.nquangit.corestra.scenario.LiveList;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioFlows;
@@ -1016,7 +1017,7 @@ final class TestsPage extends JPanel {
     /** What Test would send, in one line: who, which flows, which values, and where it stops; names no longer than {@code longest}, so “Change” stays in sight. */
     private List<String> settingsInShort(String limits, int longest) {
         long used = scenario.functions().stream().filter(fn -> setup.functions().containsKey(fn.name())).count();
-        String values = scenario.inputs().stream().map(input -> input.name() + " " + setup.inputs().getOrDefault(input.name(), input.value())).collect(Collectors.joining(", "));
+        String values = scenario.inputs().stream().map(input -> { String value = setup.inputs().getOrDefault(input.name(), input.value()); return input.name() + " " + (LiveList.of(value) == null ? value : ListField.states(value)); }).collect(Collectors.joining(", "));
         List<Scenario.Who> persons = ScenarioPlanner.people(ScenarioPlanner.asked(scenario, setup));
         String who = persons.stream().map(one -> (one == Scenario.Who.ME ? "" : one == Scenario.Who.OTHER ? (one == persons.getFirst() ? "Other person " : "other person ") : one + " ")
                 + ChooserPopup.clip(String.valueOf((one == Scenario.Who.ME ? me : one == Scenario.Who.OTHER ? other : named.getOrDefault(one, other)).getSelectedItem()), longest)).collect(Collectors.joining(", "));
@@ -1686,6 +1687,8 @@ final class TestsPage extends JPanel {
         if (running) text = (batch == null ? "" : "Test " + batch.started + " of " + batch.total + " · ") + (progress == null ? "Running…" : "Running · " + progress.cases() + (progress.cases() == 1 ? " case · " : " cases · ")
                 + count(progress.requests()) + " · " + progress.running());
         else if (!estimate.problems().isEmpty()) text = "Not ready: " + estimate.problems().getFirst();
+        else if (java.util.stream.Stream.concat(scenario.inputs().stream().map(input -> setup.inputs().getOrDefault(input.name(), input.value())), ScenarioPlanner.flatten(scenario.run()).stream().map(Scenario.Block::values)).anyMatch(value -> value != null && LiveList.in(value)))
+            text = "Ready · one case for each value the function gives"; // counted when Test has read it
         else text = "Ready · " + deciding() + estimate.cases() + (estimate.cases() == 1 ? " case, about " : " cases, about ") + count(estimate.requests())
                 + (estimate.requests() > setup.maxRequests() ? ", but it stops after " + setup.maxRequests() : "");
         if (!running && ready && (estimate.requests() > setup.maxRequests() || overDeciding())) status.setIcon(new ScenariosPanel.ToneDot(UiPalette.Tone.WARN));

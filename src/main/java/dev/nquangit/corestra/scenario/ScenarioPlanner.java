@@ -1278,7 +1278,7 @@ public final class ScenarioPlanner {
         return dev.nquangit.corestra.flow.ManualRequestTemplate.variableKeys(step.requestTemplate()).stream().anyMatch(variables::contains);
     }
 
-    static List<Scenario.Block> flatten(List<Scenario.Block> blocks) {
+    public static List<Scenario.Block> flatten(List<Scenario.Block> blocks) {
         List<Scenario.Block> result = new ArrayList<>();
         for (Scenario.Block block : blocks) { result.add(block); result.addAll(flatten(block.blocks())); }
         return result;
