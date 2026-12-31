@@ -22,7 +22,8 @@ public final class TriedValues {
     public record Changed(Scenario scenario, ScenarioSetup setup, int lists, boolean own) { }
 
     /** The same test on nothing but the values of these cases. Cases without one say nothing. */
-    public static Changed only(Scenario scenario, ScenarioSetup setup, List<ScenarioResult> rows) {
+    public static Changed only(Scenario scenario, ScenarioSetup setup, List<ScenarioResult> cases) {
+        List<ScenarioResult> rows = cases.stream().map(row -> whole(scenario, setup, row)).toList();
         List<Scenario.Block> lists = lists(scenario).stream().filter(list -> !list.oneCase() && rows.stream().anyMatch(row -> row.tried().keySet().containsAll(list.varied()))).toList();
         if (lists.isEmpty()) throw new IllegalArgumentException("The scenario changed since: it has no list any more that these values came from");
         Map<String, String> inputs = new LinkedHashMap<>(setup.inputs());
@@ -37,6 +38,16 @@ public final class TriedValues {
             return list.withValues(values);
         }));
         return new Changed(own[0] ? next : scenario, setup.withInputs(inputs), lists.size(), own[0]);
+    }
+
+    /** The case with its long values, which are not all stored, as the lists of the test still have them. */
+    private static ScenarioResult whole(Scenario scenario, ScenarioSetup setup, ScenarioResult row) {
+        if (row.tried().values().stream().noneMatch(ScenarioRunner::shortened)) return row;
+        Map<String, String> tried = new LinkedHashMap<>(row.tried());
+        tried.replaceAll((name, value) -> !ScenarioRunner.shortened(value) ? value : lists(scenario).stream().filter(list -> list.varied().contains(name)).flatMap(list -> {
+            try { return ScenarioPlanner.values(list.values(), ScenarioPlanner.inputValues(scenario, setup)).stream(); } catch (IllegalArgumentException open) { return Stream.of(); } // it needs a value of another list
+        }).filter(each -> ScenarioRunner.brief(each, 200).equals(value)).findFirst().orElseThrow(() -> new IllegalArgumentException("“" + value + "” was too long to be stored whole, and no list of the test has it now. Run the test again first")));
+        return row.withTried(tried);
     }
 
     /** How many different values, or sets of values, these cases tried. */

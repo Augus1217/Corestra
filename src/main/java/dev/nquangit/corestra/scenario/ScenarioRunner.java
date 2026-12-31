@@ -1811,10 +1811,18 @@ public final class ScenarioRunner {
     private static void clear(Map<String, String> context, String name) { for (String mark : List.of("", QUOTED, Calculation.INPUT, Calculation.DOTS, Calculation.HOW, Calculation.BAD, Calculation.NEAR)) context.remove(mark + name); }
     /** "null" in quotes is another case than null; a long text is named by its ends, its length and, unless it is one repeated letter, a mark of its own: a verdict hangs on the name. */
     static String shown(Map<String, String> values, String name) {
-        String value = values.get(name), text = value.length() <= 60 ? value : value.substring(0, 20) + "…" + (value.chars().distinct().count() == 1 ? "" : value.substring(value.length() - 10)) + " (" + value.length() + " characters" + (value.chars().distinct().count() == 1 ? ")" : String.format(", #%08x)", value.hashCode()));
+        String value = values.get(name), text = brief(value, 60);
         return value.isBlank() || values.containsKey(QUOTED + name) && !values.containsKey(Calculation.BAD + name) && (ScenarioPlanner.values(quote(value), Map.of()).size() != 1 || JsonCast.valid("json", value)) ? "\"" + text + "\"" : text;
     }
     private static String quote(String value) { return value.contains("\"") ? "'" + value.replace("'", "") + "'" : "\"" + value + "\""; }
+    /** A text of more than {@code most} characters by its ends, its length and its hash; one that was shortened so already stays. */
+    static String brief(String value, int most) {
+        if (value.length() <= most || shortened(value)) return value;
+        boolean same = value.chars().distinct().count() == 1;
+        return value.substring(0, 20) + "…" + (same ? "" : value.substring(value.length() - 10)) + " (" + value.length() + " characters" + (same ? ")" : String.format(", #%08x)", value.hashCode()));
+    }
+    static boolean shortened(String value) { return value.length() < 100 && BRIEF.matcher(value).matches(); }
+    private static final java.util.regex.Pattern BRIEF = java.util.regex.Pattern.compile("(?s).{20}…(?:.{10} \\(\\d+ characters, #[0-9a-f]{8}| \\(\\d+ characters)\\)");
     private static String caseLabel(Map<String, String> values, List<Vary> varies, Variant variant) { List<String> parts = new ArrayList<>(); Set<String> names = new LinkedHashSet<>(); for (Vary vary : varies) for (String name : vary.names) if (names.add(name)) parts.add(name + " = " + shown(values, name)); if (!variant.label.isEmpty()) parts.add(variant.label); return parts.isEmpty() ? "Whole scenario" : String.join(", ", parts); }
 
     /** The value read for a term, or null when it was not read. */
@@ -2189,7 +2197,7 @@ public final class ScenarioRunner {
         private final java.util.function.UnaryOperator<String> names; private final Map<String, String> known = new HashMap<>();
         String name(String id) { return known.computeIfAbsent(id == null ? "" : id, one -> one.isBlank() ? "as captured" : Objects.toString(names.apply(one), "")); }
         RunState(Scenario scenario, ScenarioSetup setup, Consumer<ScenarioResult> results, Consumer<Progress> progress, java.util.function.UnaryOperator<String> names) { this.names = names; this.scenario = scenario; this.setup = setup; Map<String, String> inputs = ScenarioPlanner.inputValues(scenario, setup);
-            scenario.inputs().forEach(input -> { String value = inputs.getOrDefault(input.name(), ""); if (!value.isBlank()) asGiven.add(Allowed.WITH + input.name() + " = " + (value.length() <= 5_000 ? value : value.substring(0, 1_000) + String.format("… (%d characters, #%08x)", value.length(), value.hashCode()))); }); this.results = results; this.progress = progress; }
+            scenario.inputs().forEach(input -> { String value = inputs.getOrDefault(input.name(), ""); if (!value.isBlank()) asGiven.add(Allowed.given(input.name(), value)); }); this.results = results; this.progress = progress; }
         /** The last call that was blocked after refused tries ("guess was blocked with 429 in “…”"), or null, and who and what was accepted since. */
         String block; private final Set<String> sinceBlock = new HashSet<>();
         /** Whom or what a block stops nobody can see: until the same person and function was accepted again, a refusal may be that block. */

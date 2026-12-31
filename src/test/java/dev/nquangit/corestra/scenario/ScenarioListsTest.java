@@ -456,6 +456,29 @@ class ScenarioListsTest {
 
     // --- what was stored
 
+    @Test void aStoredRunStaysSmallAndItsCasesAreFoundAgain() throws Exception {
+        var json = dev.nquangit.corestra.persistence.StoredJson.mapper("test"); shop(); String big = "x".repeat(4_990) + "0123456789";
+        Scenario scenario = scenario(List.of(PAY), List.of(each("id", "{{ids}}", pay("{{id}}"))), REFUSED).withInputs(List.of(new Scenario.Input("ids", "", ""), new Scenario.Input("note", big, "")));
+        String many = String.join(", ", java.util.stream.IntStream.range(0, 300).mapToObj(i -> i + "y".repeat(20_000)).toList()) + ", long(100000), short"; ScenarioSetup setup = setup(scenario).withInputs(Map.of("ids", many)).withRecheck(false);
+        var summary = run(scenario, setup, (name, who, values) -> 200); String text = json.writeValueAsString(new ScenarioRun(1, summary, List.copyOf(rows.values()), Map.of(), "").forStorage()); assertTrue(text.length() < 4_000_000, "" + text.length());
+        List<ScenarioResult> stored = json.readValue(text, ScenarioRun.class).rows(); assertEquals(rows.values().stream().map(ScenarioResult::label).toList(), stored.stream().map(ScenarioResult::label).toList());
+        for (String end : List.of("299y", "AAAA", "short")) {
+            ScenarioResult row = stored.stream().filter(each -> each.label().startsWith("id = " + end)).findFirst().orElseThrow(); String value = end.equals("299y") ? "299" + "y".repeat(20_000) : end.equals("AAAA") ? "A".repeat(100_000) : end;
+            assertEquals("", TriedValues.rest(row)); only = Set.of(row.label()); run(scenario, setup, (name, who, values) -> 200); assertEquals(List.of("pay/alice{id=" + value + "}"), sent);
+            only = null; var again = TriedValues.only(scenario, setup, List.of(row)); run(again.scenario(), again.setup(), (name, who, values) -> 200); assertEquals(List.of("pay/alice{id=" + value + "}"), sent);
+        }
+        ScenarioResult cut = stored.stream().filter(each -> each.label().startsWith("id = 299y")).findFirst().orElseThrow();
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> TriedValues.only(scenario, setup.withInputs(Map.of("ids", "1")), List.of(cut))).getMessage().contains("too long to be stored whole"));
+    }
+
+    @Test void whatWasAllowedWithALongInputIsStillAllowed() {
+        shop(); String big = "x".repeat(4_990) + "0123456789"; Scenario scenario = scenario(List.of(PAY), List.of(pay("1")), REFUSED).withInputs(List.of(new Scenario.Input("note", big, "")));
+        run(scenario, setup(scenario), (name, who, values) -> 200); ScenarioResult row = row("Whole scenario"); String now = row.findings().stream().filter(each -> each.startsWith(Allowed.WITH)).findFirst().orElseThrow(); assertTrue(now.length() < 100, now);
+        Allowed made = Allowed.of(row, ""); List<String> before = made.what().stream().map(each -> each.equals(now) ? Allowed.WITH + "note = " + big : each).toList();
+        assertTrue(Allowed.of(row, List.of(new Allowed(made.key(), before, made.seen(), ""))).isPresent()); assertTrue(Allowed.of(row, List.of(made)).isPresent());
+        assertTrue(Allowed.of(row, List.of(new Allowed(made.key(), before.stream().map(each -> each.replace("x0123", "y0123")).toList(), made.seen(), ""))).isEmpty());
+    }
+
     @Test void whatWasStoredBeforeReadsTheSameAndWhatIsNewComesBack() throws Exception {
         var json = dev.nquangit.corestra.persistence.StoredJson.mapper("test"); Scenario scenario = orders(1, 2, REFUSED); ScenarioSetup setup = setup(scenario);
         var summary = run(scenario, setup, (name, who, values) -> 200); var now = new ScenarioRun(1, summary, List.copyOf(rows.values()), Map.of(), "", Map.of("each(a.b)", List.of("1")));

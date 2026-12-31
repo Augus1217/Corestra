@@ -64,7 +64,14 @@ public record Allowed(String key, List<String> what, String seen, String reason)
 
     /** Fewer findings are allowed too, and one that is only a Check now; another movement of a value is not, and none is another one. */
     private boolean covers(List<String> found) {
-        return seen(what).containsAll(found) && of(MOVED, what).equals(of(MOVED, found)) && of(WITH, what).equals(of(WITH, found));
+        return seen(what).containsAll(found.stream().filter(each -> !each.startsWith(WITH)).toList()) && of(MOVED, what).equals(of(MOVED, found)) && given(what).equals(given(found));
+    }
+
+    /** An input as part of a finding; a long one by its ends, its length and its hash, because every finding of a run has it. */
+    static String given(String input, String value) { return WITH + input + " = " + ScenarioRunner.brief(value, 200); }
+    /** The inputs of a finding; what was stored before has them at full length. */
+    private static Set<String> given(List<String> findings) {
+        return of(WITH, findings).stream().map(each -> { int at = each.indexOf(" = "); return at < 0 ? each : given(each.substring(WITH.length(), at), each.substring(at + 3)); }).collect(Collectors.toSet());
     }
 
     private static Set<String> seen(List<String> what) {
