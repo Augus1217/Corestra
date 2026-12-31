@@ -29,7 +29,7 @@ class ScenarioVerdictTest {
     private final List<ScenarioResult> rows = new ArrayList<>();
     private Function<String, String> renew = who -> "no login";
     private ScenarioRunner.Answers answers = (who, record) -> Answer.byStatus(record.responseStatusCode());
-    private String location = "", csrf = "", body = "";
+    private String location = "", csrf = "", body = "", request = "request";
     private List<String> notes = List.of();
     private long late;
 
@@ -59,7 +59,7 @@ class ScenarioVerdictTest {
                     int status = 200; Map<String, String> old = Map.copyOf(values);
                     if (step.name().equals("Balance")) { status = server.answer("Balance", who, values); if (status == 200) values.putIfAbsent("money", "" + money[0]); }
                     else { sent.add(step.name() + "/" + who); synchronized (sent) { status = server.answer(step.name(), who, values); } }
-                    records.add(new StepExecutionRecord(step.id(), "request", "HTTP/1.1 " + status + " X\r\nLocation: " + location + csrf + "\r\n\r\n" + body, status, status > 0, "", 1, 1, status == 200 ? found(old, values) : Map.of(), status > 0 ? ExecutionFailureType.NONE : ExecutionFailureType.NO_RESPONSE).withSkippedRules(notes));
+                    records.add(new StepExecutionRecord(step.id(), request, "HTTP/1.1 " + status + " X\r\nLocation: " + location + csrf + "\r\n\r\n" + body, status, status > 0, "", 1, 1, status == 200 ? found(old, values) : Map.of(), status > 0 ? ExecutionFailureType.NONE : ExecutionFailureType.NO_RESPONSE).withSkippedRules(notes));
                     if (status == 0) return new Called(records, values, "no answer");
                 }
                 return new Called(records, values, "");
@@ -328,6 +328,13 @@ class ScenarioVerdictTest {
         csrf = "\r\nX-Corestra-Csrf: " + SessionCsrf.shown(new CsrfTokens.Applied(null, List.of("a from /form"), List.of("b left"), List.of("_token: no token seen on bank.test"), List.of(), Map.of()));
         run(scenario, setup(scenario), refusesBob);
         is(NO_ANSWER, "3 Submit as other person", "it may be the CSRF check, because the token was sent as captured: _token: no token seen on bank.test");
+        rows.clear(); String sentWith = "POST /Submit HTTP/1.1\r\nHost: bank.test\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n_token=";
+        flows.computeIfPresent("pay", (id, flow) -> new FlowDefinition(id, id, "", true, flow.steps().stream().map(step -> step.withRequestTemplate(new StoredRequestTemplate("POST", "https", "bank.test", 443, "/" + step.name(), List.of("Content-Type: application/x-www-form-urlencoded"), "_token=old"))).toList(), null, null, null));
+        for (String token : List.of("old", "fresh")) { // a rule of the flow may have written a new one
+            rows.clear(); request = sentWith + token; run(scenario, setup(scenario), refusesBob);
+            assertEquals(token.equals("old"), row("3 Submit as other person").reasons().toString().contains("because the token was sent as captured"), rows.toString());
+        }
+        request = "request"; bank();
         rows.clear();
         run(scenario, setup(scenario), (step, who, values) -> who.equals("bob") ? 404 : take(step, values));
         is(OK, "3 Submit as other person", "404"); // no answer to a bad token
@@ -1929,6 +1936,22 @@ class ScenarioVerdictTest {
         assertTrue(summary.warnings().stream().anyMatch(line -> line.contains("used up")), summary.warnings().toString());
     }
 
+    @Test void acceptedCasesThatMoveNothingAreWatchedOnceInARun() {
+        flow("pay", step("Submit", "POST")); late = 1_000; int[] reads = {0};
+        Scenario scenario = scenario(List.of(Scenario.Block.vary("a", "1..6", List.of(pay().withAllow("0")))), money(Scenario.Compare.AT_LEAST, "0"));
+        run(scenario, setup(scenario), (step, who, values) -> { if (step.equals("Balance")) reads[0]++; return 200; });
+        for (int i = 1; i <= 6; i++) is(CHECK, "a = " + i, "But balance.money stayed “100”: look whether anything happened");
+        assertTrue(reads[0] <= 2 + 2 + 2 * 6, "read " + reads[0] + " times"); // before the first case, twice more while it is watched, and around every case
+
+        rows.clear(); long[] at = {Long.MAX_VALUE}; // the third one is booked later than anybody waits after a case
+        run(scenario, setup(scenario), (step, who, values) -> {
+            if (step.equals("Submit") && sent.stream().filter(line -> line.startsWith("Submit")).count() % 6 == 3) at[0] = System.nanoTime() + 300_000_000L;
+            if (step.equals("Balance") && System.nanoTime() > at[0]) { at[0] = Long.MAX_VALUE; money[0] -= 10; }
+            return 200;
+        });
+        is(CHECK, "a = 3", "The values moved after this case had been judged, so it may have done that");
+    }
+
     @Test void aLaterCaseThatWorksIsCheckEnough() {
         flow("pay", needs(step("Submit", "POST"), "amount")); functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of("amount", ProjectFunction.Slot.variable("amount")), Map.of("id", ProjectFunction.Slot.variable("id"))));
         Server server = (step, who, values) -> step.equals("Submit") && values.get("amount").startsWith("-") ? 400 : take(step, values);
@@ -2409,10 +2432,9 @@ class ScenarioVerdictTest {
     @Test void aCallThatMustBeRefusedAndWasUsedUpBeforeIsNotPlainlyOk() {
         int[] left = {1};
         Scenario scenario = eachValue("1, 2", pay("{{n}}")).withRun(List.of(Scenario.Block.vary("n", "1, 2", List.of(Scenario.Block.call("approve", null, Map.of()), mustNot(pay("{{n}}"))))));
-        ScenarioRunner.Summary summary = run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") && left[0]-- <= 0 ? 403 : 200);
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") && left[0]-- <= 0 ? 403 : 200);
         is(PROVEN, "n = 1", "must be refused");
-        assertTrue(rows.getLast().reasons().stream().anyMatch(line -> line.startsWith("Not checked")), rows.toString());
-        assertTrue(summary.warnings().stream().anyMatch(line -> line.startsWith("One refusal was not checked")), summary.toString());
+        is(CHECK, "n = 2", "Its refusal proves nothing: “n = 1” was refused as well when it was run again at the end");
     }
 
     @Test void differentCallsWithALimitOfTheirOwnThatAreAllRefusedProveNothing() {

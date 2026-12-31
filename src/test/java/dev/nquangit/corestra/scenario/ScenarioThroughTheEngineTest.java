@@ -10,6 +10,7 @@ import dev.nquangit.corestra.flow.StoredRequestTemplate;
 import dev.nquangit.corestra.flow.control.*;
 import dev.nquangit.corestra.flow.execution.FlowEngine;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
+import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.http.extract.ExtractionService;
 import dev.nquangit.corestra.http.inject.InjectionService;
 import dev.nquangit.corestra.integration.ManualTestMessages;
@@ -37,6 +38,7 @@ class ScenarioThroughTheEngineTest {
     private List<ScenarioResult> rows = new ArrayList<>();
     private ScenarioRunner.Summary end;
     private int money = 100, count;
+    private HttpRequest asked;
 
     @BeforeEach void setup() {
         old = ObjectFactoryLocator.FACTORY; ObjectFactoryLocator.FACTORY = ManualTestMessages.factory();
@@ -61,6 +63,7 @@ class ScenarioThroughTheEngineTest {
 
     private ScenarioRunner runner(Function<String, String> server) {
         Function<HttpRequest, HttpResponse> answer = request -> { synchronized (wire) {
+            asked = request;
             String name = request.path().substring(1).replaceFirst("\\?.*", ""), said = name.equals("me") ? "200 {\"money\":" + money + "}" : server.apply(name); String[] parts = said.split(" ", 2);
             wire.add(name + " " + parts[0]);
             return ManualTestMessages.response("HTTP/1.1 " + parts[0] + " X\r\nContent-Type: application/json\r\n\r\n" + (parts.length > 1 ? parts[1] : "{}"));
@@ -103,7 +106,7 @@ class ScenarioThroughTheEngineTest {
         run("  - call: pay\n" + REFUSED, "", ScenarioSetup.empty(), step -> step.equals("old") ? "200" : "403");
         has(why(CHECK), "1 submit was refused with 403, but 1 submit → old inside it was accepted (200)");
         assertEquals(List.of("1 submit", "1 submit → old"), rows.getLast().sent().stream().map(ScenarioResult.Sent::step).toList());
-        assertEquals(List.of("submit 403", "old 200"), wire);
+        assertEquals(List.of("submit 403", "old 200"), wire); assertFalse(end.warnings().toString().contains("Every call was refused"), end.toString());
 
         flow("pay", step("open", "GET", run("200", "payOld"))); // nothing of the flow itself changes anything, so the inner step is the one that decides
         run("  - call: pay\n" + REFUSED, "", ScenarioSetup.empty(), step -> "200");
@@ -151,6 +154,98 @@ class ScenarioThroughTheEngineTest {
         has(why, "guess was blocked only at try 21 of "); has(why, "after 20 refused tries; it must be blocked after 5");
         run(six, "", ScenarioSetup.empty(), step -> ++count > 5 ? "429" : "403");
         has(String.join("\n", rows.getLast().reasons()), "guess was blocked at try 6 of ");
+    }
+
+    @Test void aRetryIsNoOtherLimitThanTheBlockItself() {
+        flow("guess", post("otp", on("403", RETRY, Map.of("maxAttempts", "1"))));
+        run("  - repeat: '6'\n    do:\n      - call: guess\n        allow: '0'\n        blocked-after: '5'\n", "", ScenarioSetup.empty(), step -> ++count == 6 ? "429" : "403"); // a retry was blocked: what is said about it must be true
+        assertFalse(rows.getLast().reasons().toString().contains("that limit is not the block"), rows.getLast().toString());
+    }
+
+    /** What the flow of order → confirm says when the order is refused: confirm needs its id and is never sent. */
+    @Test void aRefusedStepBeforeOneThatNeedsItsValueIsTheRefusal() {
+        flow("pay", get("form", "csrf"), order(), needs("confirm", "id"));
+        java.util.function.IntFunction<Function<String, String>> good = most -> step -> switch (step) {
+            case "form" -> "200 {\"csrf\":\"t\"}";
+            case "order" -> !asked.bodyToString().contains("\"csrf_token\":\"t\"") || ++count > most ? "403" : "200 {\"id\":\"o\"}";
+            default -> "200";
+        };
+        run("  - call: pay\n    name: mine\n  - call: pay\n" + REFUSED, "", ScenarioSetup.empty(), good.apply(1));
+        has(why(NO_ANSWER), "2 order was refused with 403, but that proves nothing: its csrf_token"); // the same token
+        flow("pay", order().withInjectRules(List.of()), needs("confirm", "id")); // as captured, and accepted twice: it is no one-time token, whatever step carries it
+        run("  - call: pay\n    name: a\n  - call: pay\n    name: b\n  - call: pay\n" + REFUSED, "", ScenarioSetup.empty(), step -> step.equals("order") && ++count > 2 ? "403" : "200 {\"id\":\"o\"}");
+        has(why(OK), "It was refused with 403 on 1 order");
+        flow("pay", get("order", "id").withRequestTemplate(post("order").requestTemplate()), needs("confirm", "id"));
+        Function<String, String> once = step -> step.equals("order") ? ++count > 1 ? "403" : "200 {\"id\":\"o\"}" : "200";
+        run("  - call: pay\n    name: mine\n  - call: pay\n" + REFUSED, "", ScenarioSetup.empty(), once);
+        has(why(OK), "It was refused with 403 on 1 order");
+        run("  - repeat: '3'\n    do:\n      - call: pay\n        allow: '1'\n", "", ScenarioSetup.empty(), once);
+        has(why(OK), "1 of 3 calls of pay was accepted"); assertEquals(List.of("order 200", "confirm 200", "order 403", "order 403"), wire);
+        run("  - call: pay\n", GAIN.replace("when: always", "when: refused"), ScenarioSetup.empty(), step -> { money -= 5; return "403"; });
+        has(why(PROVEN), "money of me changed by -5");
+        flow("pay", get("form", "csrf"), order(), needs("confirm", "id"));
+        run("  - mutate: pay\n    changes: [skip]\n", "", ScenarioSetup.empty(), good.apply(100));
+        for (String label : List.of("Skip 1 form, send no csrf", "Skip 1 form, send an empty csrf"))
+            has(why(OK, last(label)), "It was refused with 403 on 2 order");
+    }
+    private static FlowStep order() { return put(get("order", "id").withRequestTemplate(post("order").requestTemplate()), "csrf_token", "csrf"); }
+    private static FlowStep needs(String id, String value) { return put(post(id), value, value); }
+    private static FlowStep put(FlowStep step, String at, String variable) {
+        var old = step.requestTemplate();
+        return step.withRequestTemplate(old.with(old.method(), old.scheme(), old.host(), old.port(), old.pathAndQuery(), old.headerLines(), "{\"" + at + "\":\"captured\"}"))
+                .withInjectRules(List.of(new InjectRule("p", "p", true, InjectRule.Target.REQUEST_JSON_PATH, at, InjectRule.ValueSourceType.VARIABLE, variable, "", InjectRule.WriteStrategy.OVERWRITE)));
+    }
+
+    /** A server that takes every token once and never checks whether the coupon is used up. */
+    private String onceEach(Set<String> open, String step) {
+        if (step.equals("form")) { open.add("t" + ++count); return "200 {\"csrf\":\"t" + count + "\"}"; }
+        return open.removeIf(token -> asked.bodyToString().contains("\"" + token + "\"")) ? "200" : "403";
+    }
+
+    @Test void aUsedOneTimeTokenIsNoProofOfARefusal() {
+        flow("pay", get("form", "csrf"), put(post("redeem"), "csrf_token", "csrf")); String five = "  - repeat: '5'\n    together: true\n    prepare-once: true\n    do:\n      - call: pay\n        allow: '1'\n";
+        Set<String> open = new HashSet<>();
+        run(five, "", ScenarioSetup.empty(), step -> onceEach(open, step));
+        String why = why(NO_ANSWER);
+        has(why, "2 redeem, sent at once, was refused with 403, but that proves nothing: its csrf_token is the one an accepted request had sent as well"); has(why, "turn on CSRF tokens at the Auth Provider");
+        assertEquals(1, rows.getLast().reasons().stream().filter(reason -> reason.contains("csrf_token")).count(), why);
+        run("  - mutate: pay\n    changes: [repeat]\n", "", ScenarioSetup.empty(), step -> onceEach(open, step));
+        has(why(NO_ANSWER, last("Repeat 2 redeem")), "2 redeem was refused with 403, but that proves nothing: its csrf_token");
+        run(five.replace("    prepare-once: true\n", ""), "", ScenarioSetup.empty(), step -> onceEach(open, step)); // each call has its own
+        has(why(CHECK), "5 of 5 calls of pay were accepted, at most 1 may be");
+
+        run(five, "", ScenarioSetup.empty(), step -> step.equals("form") ? "200 {\"csrf\":\"s\"}" : ++count > 1 ? "409" : "200"); // a conflict is about the thing itself
+        has(why(OK), "1 of 5 calls of pay was accepted");
+        run("  - call: pay\n    name: a\n  - call: pay\n    name: b\n  - call: pay\n" + REFUSED, "", ScenarioSetup.empty(), step -> step.equals("form") ? "200 {\"csrf\":\"s\"}" : ++count > 2 ? "403" : "200"); // one token for the whole session
+        has(why(OK), "It was refused with 403 on 2 redeem");
+        flow("pay", get("form", "csrf"), put(post("redeem"), "orderId", "csrf"));
+        run(five, "", ScenarioSetup.empty(), step -> step.equals("form") ? "200 {\"csrf\":\"77\"}" : ++count > 1 ? "403" : "200"); // an ordinary id
+        has(why(OK), "1 of 5 calls of pay was accepted");
+    }
+    private ScenarioResult last(String label) { return rows.stream().filter(row -> row.label().equals(label)).reduce((a, b) -> b).orElseThrow(() -> new AssertionError(label + " in " + rows)); }
+
+    @Test void aUsedRequestIdIsNoProofEither() {
+        FlowStep redeem = post("redeem"); var old = redeem.requestTemplate();
+        flow("pay", redeem.withRequestTemplate(old.with("POST", "https", "api.test", 443, "/redeem", List.of("Idempotency-Key: 8f14e45f"), "")));
+        run("  - repeat: '3'\n    do:\n      - call: pay\n        allow: '1'\n", "", ScenarioSetup.empty(), step -> ++count > 1 ? "409" : "200");
+        String why = why(NO_ANSWER);
+        has(why, "its Idempotency-Key is the one an accepted request had sent as well"); has(why, "{{runtime.uuid}}");
+    }
+
+    @Test void aValueIsTheOneOfTheFunctionsOwnAnswer() {
+        flow("cached", get("old", "money")); flow("balance", get("me", "money", run("200", "cached"))); flow("pay", post("submit"));
+        run("  - call: pay\n", GAIN, ScenarioSetup.empty(), step -> { if (step.equals("submit")) money -= 7; return "200 {\"money\":100}"; });
+        has(why(PROVEN), "money of me changed by -7");
+    }
+
+    @Test void whatAnIfThenRuleRunsIsNamedBeforeTheRun() {
+        flow("deep", post("d1")); flow("child", post("c1", run("200", "deep")), post("c2")); flow("pay", post("submit", run("403", "child")));
+        run("  - call: pay\n" + REFUSED, "", ScenarioSetup.empty(), step -> "403");
+        ScenarioFlows known = new ScenarioFlows(() -> flows, List::of, List::of);
+        var estimate = new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), known::resolve).estimate(Scenario.create("s", "S").withFunctions(List.of(new Scenario.Fn("pay", List.of(), List.of(), ""))).withRun(List.of(Scenario.Block.call("pay", null, Map.of()).withAllow("0"))),
+                ScenarioSetup.empty().withFunctions(Map.of("pay", new ScenarioSetup.Passed("pay", Map.of()))));
+        assertEquals(1, estimate.requests());
+        assertEquals(List.of("pay may send more than is counted here: its If/Then rules can run child and deep, 3 more requests each time"), estimate.notes());
     }
 
     @Test void aFailedActionIsSaidEvenAfterARefusal() {

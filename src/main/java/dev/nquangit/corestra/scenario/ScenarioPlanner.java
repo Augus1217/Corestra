@@ -283,6 +283,10 @@ public final class ScenarioPlanner {
             if (sendsAgain(own, decider)) again.add(decider.name());
             if (flatten(scenario.run()).stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.REPEAT && fromAnswer(block.repeat(), scenario, inputs))) again.add(decider.name());
         }
+        for (String function : java.util.stream.Stream.concat(flatten(scenario.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull), scenario.rules().stream().filter(rule -> rule.refuse() == null).flatMap(rule -> rule.value().stream()).map(Scenario.Term::call)).distinct().toList()) {
+            Map<String, FlowDefinition> inner = new LinkedHashMap<>(); triggered(steps(function, setup), inner); long more = inner.values().stream().flatMap(flow -> flow.steps().stream()).filter(FlowStep::enabled).count();
+            if (more > 0) notes.add(function + " may send more than is counted here: its If/Then rules can run " + String.join(" and ", inner.values().stream().map(FlowDefinition::name).toList()) + ", " + more + " more request" + (more == 1 ? "" : "s") + " each time");
+        }
         for (String function : scenario.rules().stream().filter(rule -> rule.refuse() == null).flatMap(rule -> rule.value().stream()).map(Scenario.Term::call).distinct().toList()) {
             FlowStep changes = decider(function, setup); if (changes == null || !changesState(changes)) continue;
             // before and after each case, twice before the first one, and once more at the end; while a late change is waited for, more often
@@ -339,6 +343,7 @@ public final class ScenarioPlanner {
         if (other && setup.other().isBlank()) out.add("Choose who the other person is");
         if (other && people(scenario).contains(Scenario.Who.ME) && !setup.me().isBlank() && setup.me().equals(setup.other())) out.add("Me and the other person must be different");
         people(scenario, setup, out);
+        if (mutationCases == 0 && cases > 1) { long once = Math.ceilDiv(requests, cases); notes.add("When refusals are left at the end, one case that was accepted is run once more to see whether they count: up to " + once + " more request" + (once == 1 ? "" : "s")); }
         return new Estimate(distinct(out), Math.min(cases, Long.MAX_VALUE), Math.min(requests, Long.MAX_VALUE), java.util.Collections.unmodifiableMap(deciding), again, List.copyOf(notes));
     }
 
@@ -418,6 +423,13 @@ public final class ScenarioPlanner {
         return steps.stream().filter(step -> step.id().equals(chosen)).findFirst().orElseGet(() -> decider(steps));
     }
     public static FlowStep decider(List<FlowStep> steps) { return steps.stream().filter(ScenarioPlanner::changesState).reduce((first, second) -> second).orElse(null); }
+
+    /** Adds the flows that If/Then rules of these steps can run, and those that these run. */
+    private void triggered(List<FlowStep> steps, Map<String, FlowDefinition> found) {
+        for (FlowStep step : steps) if (step.enabled()) for (var rule : step.conditionActionRules()) if (rule.enabled()) for (var action : rule.actions())
+            if (action.enabled() && action.type() == dev.nquangit.corestra.flow.control.StepActionType.TRIGGER_FLOW)
+                flows.apply(action.parameters().getOrDefault("flowId", "").strip()).ifPresent(flow -> { FlowDefinition whole = FlowStepEffective.materialize(flow); if (found.putIfAbsent(flow.id(), whole) == null) triggered(whole.steps(), found); });
+    }
 
     /** Whether an If/Then rule may send {@code decider} once more. */
     private static boolean sendsAgain(List<FlowStep> steps, FlowStep decider) {
