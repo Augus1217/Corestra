@@ -44,6 +44,12 @@ class PeopleTest {
         assertEquals(List.of(Scenario.Who.ME), ScenarioPlanner.people(scenario()));
     }
 
+    @Test void aCallThatMustBeAcceptedNeedsItsInputs() {
+        Scenario scenario = scenario(Scenario.Block.call("approve", null, Map.of("id", "{{good}}")).withMustAccept(true)).withPeople(List.of()).withInputs(List.of(new Scenario.Input("good", "", "")));
+        assertTrue(problems(scenario, ScenarioSetup.empty()).contains("Fill in good: approve must be accepted with it"), problems(scenario, ScenarioSetup.empty()).toString());
+        assertTrue(problems(scenario, ScenarioSetup.empty().withInputs(Map.of("good", "7"))).stream().noneMatch(problem -> problem.contains("good")));
+    }
+
     @Test void aPersonHasToBeChosenDeclaredAndDifferent() {
         Scenario both = scenario(as(MAKER), as(CHECKER));
         assertTrue(problems(both, ScenarioSetup.empty()).containsAll(List.of("Choose who maker is", "Choose who checker is")));

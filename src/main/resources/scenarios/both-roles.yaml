@@ -23,7 +23,7 @@ functions:
 inputs:
   - name: approved
     value: APPROVED
-    about: What status says of a request that was approved, written as in the answer
+    about: What status says of a request that was approved, exactly as in the answer. With another word this check sees nothing, and only the answers are judged
 run:
   - call: create
     name: first

@@ -327,6 +327,9 @@ public final class ScenarioPlanner {
         }
         calculations(scenario, inputs, out);
         numbers(scenario, inputs, out);
+        for (Scenario.Block block : flatten(scenario.run())) if (block.mustAccept()) for (String text : block.with().values()) // else every case ends without a verdict, after everything was sent
+            for (String name : TEMPLATE.matcher(text).results().map(match -> match.group(1).strip()).toList())
+                if (inputs.containsKey(name) && inputs.get(name).isBlank()) out.add("Fill in " + name + ": " + block.shown() + " must be accepted with it");
         boolean other = usesOther(scenario);
         if (other && setup.other().isBlank()) out.add("Choose who the other person is");
         if (!setup.me().isBlank() && setup.me().equals(setup.other())) out.add("Me and the other person must be different");
