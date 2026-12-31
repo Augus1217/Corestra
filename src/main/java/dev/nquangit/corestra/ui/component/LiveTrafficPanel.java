@@ -138,7 +138,8 @@ public final class LiveTrafficPanel extends JPanel implements javax.swing.Scroll
         stripSection = Section.of("Captured identity",
                 "On: cookies and headers the request was captured with (this provider's names and the usual session"
                         + " names) are removed before this user's session is injected, so a request captured as Alice and"
-                        + " sent as Bob does not keep Alice's cookies. Off: only the names the rules set are replaced.",
+                        + " sent as Bob does not keep Alice's cookies. Off: only the names the rules set are replaced."
+                        + " A request that names its user (X-Corestra-User or a PwnFox colour) never keeps them.",
                 stripRow);
         JPanel notReadyRow = flow();
         notReadyRow.add(notReady);

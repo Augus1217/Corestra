@@ -590,6 +590,30 @@ class CorestraSessionHttpHandlerTest {
     }
 
     @Test
+    void aFailedTransformOfAKnownValueStopsTheRequestAndSaysWhy() {
+        var config = new java.util.concurrent.atomic.AtomicReference<>(dev.nquangit.corestra.persistence.ProfileVariableConfig.defaults());
+        handler.setProfileVariables(new ProfileVariableFill(config::get));
+        SessionDecisions decisions = new SessionDecisions();
+        handler.setDecisions(decisions);
+        List<String> sentTexts = corestraAnswers();
+        List<HttpHeader> known = List.of(header("X-Sub", "{{session.accessToken | jwtClaim:sub}}"));
+
+        var action = handler.handleHttpRequestToBeSent(request(350, "/api", known, ToolType.REPEATER));
+        assertEquals(burp.api.montoya.http.handler.RequestAction.SPOOF_RESPONSE, action.action());
+        String reason = "Transform failed for 'session.accessToken': Transform #1 'jwtClaim:sub'";
+        assertTrue(sentTexts.getLast().startsWith("HTTP/1.1 503"), sentTexts.toString());
+        assertTrue(sentTexts.getLast().contains("Corestra: session variables could not be filled (" + reason), sentTexts.toString());
+        assertTrue(decisions.snapshot().getFirst().outcome().startsWith("stopped: Corestra 503 (" + reason), decisions.snapshot().toString());
+
+        assertEquals("{{session.nope | jwtClaim:sub}}", handler.handleHttpRequestToBeSent(request(351, "/api",
+                List.of(header("X-Sub", "{{session.nope | jwtClaim:sub}}")), ToolType.REPEATER)).request().headerValue("X-Sub"), "an unknown name is text");
+        assertEquals("{{session.accessToken | jwtClaim:sub}}", handler.handleHttpRequestToBeSent(request(352, "/api", known)).request()
+                .headerValue("X-Sub"), "Proxy leaves it out: never touched, never stopped");
+        config.set(config.get().withProxy(true));
+        assertEquals(burp.api.montoya.http.handler.RequestAction.SPOOF_RESPONSE, handler.handleHttpRequestToBeSent(request(353, "/api", known)).action());
+    }
+
+    @Test
     void theSessionsOwnVariablesFollowTheProxySwitch() {
         var config = new java.util.concurrent.atomic.AtomicReference<>(dev.nquangit.corestra.persistence.ProfileVariableConfig.defaults());
         ProfileVariableFill fill = new ProfileVariableFill(config::get);
@@ -641,16 +665,20 @@ class CorestraSessionHttpHandlerTest {
                 .filter(note -> note.contains("sent as written")).toList());
     }
 
-    @Test
-    void aMissingProfileValueIsAnsweredInsteadOfSent() {
+    /** What Corestra answers itself from now on, as text. */
+    private List<String> corestraAnswers() {
         var sentTexts = new ArrayList<String>();
         MontoyaObjectFactory before = ObjectFactoryLocator.FACTORY;
         ObjectFactoryLocator.FACTORY = proxy(MontoyaObjectFactory.class, (p, m, a) -> switch (m.getName()) {
             case "httpResponse" -> { sentTexts.add(String.valueOf(a[0])); yield loginResponse("unused"); }
-            case "spoofResponse", "requestResult" -> proxy(RequestToBeSentAction.class, (q, n, b) ->
-                    n.getName().equals("action") ? burp.api.montoya.http.handler.RequestAction.SPOOF_RESPONSE : null);
             default -> m.invoke(before, a);
         });
+        return sentTexts;
+    }
+
+    @Test
+    void aMissingProfileValueIsAnsweredInsteadOfSent() {
+        List<String> sentTexts = corestraAnswers();
         handler.setProfileVariables(new ProfileVariableFill(dev.nquangit.corestra.persistence.ProfileVariableConfig::defaults));
 
         var action = handler.handleHttpRequestToBeSent(request(333, "/api", List.of(

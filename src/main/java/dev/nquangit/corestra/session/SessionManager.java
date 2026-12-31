@@ -49,6 +49,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Coordinates project-level session profile selection, state updates, and auth refresh.
@@ -71,8 +72,8 @@ public final class SessionManager {
             new CopyOnWriteArrayList<>();
     /** Failed or useless logins per profile: backoff and auto-pause shared by every automatic login. */
     private final SessionHealth health = new SessionHealth();
-    /** Match lists already warned about (several profiles matching one request), so the WARN is logged once. */
-    private final java.util.Set<String> warnedMultipleMatches = ConcurrentHashMap.newKeySet();
+    /** Match lists already warned about (several profiles matching one request) and the run that was told; blank = live traffic, told once. */
+    private final Map<String, String> warnedMultipleMatches = new ConcurrentHashMap<>();
     /** Provider rules (provider id, rule id) already warned about as not applied to live traffic. */
     private final java.util.Set<String> warnedAccessOnlyRules = ConcurrentHashMap.newKeySet();
     /** Session profile id → generation already warned about as refused by the target with nothing to log it in again. */
@@ -721,16 +722,26 @@ public final class SessionManager {
                 matches.add(profile);
             }
         }
+        // The profile called exactly that beats one whose loose pattern also matches, also when it is off: then nobody is sent.
+        if (named.isPresent() && (matches.stream().anyMatch(profile -> !isExactly(profile, named.get())))) {
+            List<SessionProfile> exact = profiles.stream().filter(profile -> !profile.isGeneral() && isExactly(profile, named.get())
+                    && profile.withEnabled(true).matches(context)).toList();
+            if (!exact.isEmpty()) matches.retainAll(exact);
+        }
         if (!matches.isEmpty()) {
             ArrayList<String> warnings = new ArrayList<>();
             if (matches.size() > 1) {
                 String names = matches.stream().map(p -> "'" + p.name() + "'").collect(java.util.stream.Collectors.joining(", "));
                 warnings.add("Multiple session profiles matched; using first profile '" + matches.getFirst().name() + "'.");
-                if (warnedMultipleMatches.add(names)) { // once per set: it fires on every request in that scope
+                String trace = dev.nquangit.corestra.diagnostics.LogTrace.current();
+                String run = named.isEmpty() || trace.startsWith("L-") ? "" : trace;
+                // live traffic: once per set, as it fires on every request in that scope; a run naming a person: once per run
+                if (!run.equals(warnedMultipleMatches.put((run.isEmpty() ? "" : "run ") + names, run))) {
                     log(CorestraLog.Level.WARN, matches.getFirst().name(), "Several session profiles match "
                             + context.toolTypeName() + " " + context.method() + " " + context.path() + ": " + names
                             + "; '" + matches.getFirst().name() + "' is used (first in the Session Handler list)",
-                            () -> "Narrow the scopes or reorder the profiles; this warning is shown once per set of profiles.");
+                            () -> "Narrow the scopes or reorder the profiles; this warning is shown once per set of profiles"
+                                    + (run.isEmpty() ? "." : " and run."));
                 }
             }
             return SessionProfileSelection.of(matches.getFirst(), warnings);
@@ -896,13 +907,46 @@ public final class SessionManager {
     }
 
     /**
+     * What to take off a request that names a person before the rules of {@code profile} run, whatever its provider's "Strip
+     * captured identity" says: the request was captured, or written by its flow, with somebody else's identity, and a server may
+     * let that win. Empty for a session without an Auth Profile (its names are not known) and for Anonymous (its own rule does it).
+     */
+    public Optional<dev.nquangit.corestra.http.inject.IdentityScrubber> othersIdentity(SessionProfile profile) {
+        SessionProfile used = boundTarget(profile.id()).orElse(profile);
+        AuthProfile actor = !used.usesLinkedAuthProfile() || accessRepository == null ? null : accessRepository.authProfile(used.linkedAuthProfileId()).orElse(null);
+        return actor == null || actor.anonymous() ? Optional.empty()
+                : Optional.of(AuthInjectionRuleRenderer.identityScrubber(actor, accessRepository.authProvider(actor.providerId()).orElse(null)));
+    }
+
+    /** Whether the person a request names in {@value #ACTOR_HEADER} is the one of session {@code profileId}; true when it names nobody. */
+    public boolean namesNobodyElse(String profileId, SessionTrafficContext context) {
+        String named = actorHeader(context).orElse(null);
+        if (named == null) return true;
+        List<SessionProfile> profiles = repository.loadProfiles();
+        SessionProfile own = profiles.stream().filter(profile -> profile.id().equals(profileId)).findFirst().orElse(null);
+        return own != null && (isExactly(own, named) || profiles.stream().noneMatch(other -> isExactly(other, named))
+                && servesActor(own, named) && own.withEnabled(true).matches(context));
+    }
+
+    /** Whether {@code value} is the very name of {@code profile}, its Auth Profile or its generated condition, not just a text its pattern matches. */
+    private boolean isExactly(SessionProfile profile, String value) {
+        String named = value.strip(), pattern = actorHeaderPattern(named);
+        return actorHeaderValue(profile.name()).equals(named)
+                || Stream.concat(profile.scope().criteria().stream(), profile.scope().rules().stream().flatMap(rule -> rule.criteria().stream()))
+                        .anyMatch(c -> c.type() == SessionCriterionType.HEADER && c.selector().equalsIgnoreCase(ACTOR_HEADER) && c.pattern().equals(pattern))
+                || profile.usesLinkedAuthProfile() && accessRepository != null && accessRepository
+                        .authProfile(profile.linkedAuthProfileId()).map(a -> actorHeaderValue(a.name()).equals(named)).orElse(false);
+    }
+
+    /**
      * Why a request naming a user in {@value #ACTOR_HEADER} found no session: the profile is off (remembered for the
      * Sessions view's "Enable?" offer), does not take this tool's requests, or none matches. Empty without the header.
      */
     public Optional<String> unmatchedActorProblem(SessionTrafficContext context) {
         String value = actorHeader(context).orElse(null);
         if (value == null) return Optional.empty();
-        for (SessionProfile profile : repository.loadProfiles()) {
+        List<SessionProfile> asked = repository.loadProfiles().stream().sorted(java.util.Comparator.comparing(profile -> !isExactly(profile, value))).toList();
+        for (SessionProfile profile : asked) {
             if (profile.isGeneral() || !profile.withEnabled(true).matches(context) || !servesActor(profile, value)) continue;
             String archived = archivedReason(profile);
             if (!archived.isEmpty()) return Optional.of(archived + RESTORE_HINT);

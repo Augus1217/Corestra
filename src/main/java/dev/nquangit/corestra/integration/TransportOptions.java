@@ -36,12 +36,13 @@ public final class TransportOptions {
     private static final class Capture {
         private HttpRequest request;
         private final Set<String> notes = new LinkedHashSet<>();
+        private String named = "";
     }
 
     private static final ThreadLocal<Capture> SENT = new ThreadLocal<>();
 
-    /** A send's result, the request the transport actually put on the wire (null when it did not say) and what its session left out. */
-    public record Sent<T>(T value, HttpRequest request, Set<String> notes) { }
+    /** A send's result, the request the transport actually put on the wire (null when it did not say), what its session left out and the person it was sent as because it names them (blank = no). */
+    public record Sent<T>(T value, HttpRequest request, Set<String> notes, String named) { }
 
     /**
      * Runs {@code send} and captures the request the transport reports via {@link #recordSent}: decorators (session
@@ -52,7 +53,7 @@ public final class TransportOptions {
         SENT.set(slot);
         try {
             T value = send.get();
-            return new Sent<>(value, slot.request, slot.notes);
+            return new Sent<>(value, slot.request, slot.notes, slot.named);
         } finally {
             if (previous == null) SENT.remove(); else SENT.set(previous);
         }
@@ -62,6 +63,18 @@ public final class TransportOptions {
     public static void recordSent(HttpRequest request) {
         Capture slot = SENT.get();
         if (slot != null && request != null) slot.request = request;
+    }
+
+    /** Called by a session decorator that sends a request as {@code person} because the request names them. */
+    public static void sentAs(String person) {
+        Capture slot = SENT.get();
+        if (slot != null) slot.named = person;
+    }
+
+    /** Called by a session decorator with something the user must see on the step. */
+    public static void note(String text) {
+        Capture slot = SENT.get();
+        if (slot != null) slot.notes.add(text);
     }
 
     /** Called by a session decorator with its problems: that the session has no cookie for this host is shown on the step. */
