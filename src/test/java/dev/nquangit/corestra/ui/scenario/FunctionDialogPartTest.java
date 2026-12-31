@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** The function dialog for some steps of a flow: 1 Cart gives cartId, 2 Coupon and 3 Pay send it. */
 class FunctionDialogPartTest {
     private static FlowStep step(String id, String name, boolean reads) {
-        return new FlowStep(id, name, true, "", new StoredRequestTemplate("POST", "https", "shop.test", 443, "/" + id, List.of("Content-Type: application/json"), "{\"" + id + "Amount\":1}"), List.of(),
+        return new FlowStep(id, name, true, "", new StoredRequestTemplate("POST", "https", "shop.test", 443, "/" + id, List.of("Content-Type: application/json"), "{\"" + id + "Text\":1}"), List.of(),
                 !reads ? List.of() : List.of(new InjectRule("i" + id, "cart", true, InjectRule.Target.REQUEST_HEADER, "X-Cart", InjectRule.ValueSourceType.VARIABLE, "cartId", "", InjectRule.WriteStrategy.OVERWRITE, List.of())),
                 List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
     }
@@ -117,7 +117,7 @@ class FunctionDialogPartTest {
     }
 
     @Test void choicesThatDoNotFitAreNamedAndTheOthersStay() throws Exception {
-        ProjectFunction.Slot coupon = new ProjectFunction.Slot("coupon", "JSON", "couponAmount"), pay = new ProjectFunction.Slot("pay", "JSON", "payAmount");
+        ProjectFunction.Slot coupon = new ProjectFunction.Slot("coupon", "JSON", "couponText"), pay = new ProjectFunction.Slot("pay", "JSON", "payText");
         FunctionDialog.Editor probe = open(null);
         List<ProjectFunction.Slot> places = onEdt(() -> probe.choices.params().stream().map(choice -> choice.slot()).toList());
         ProjectFunction.Slot first = places.stream().filter(slot -> slot.selector().contains(coupon.selector())).findFirst().orElseThrow(), second = places.stream().filter(slot -> slot.selector().contains(pay.selector())).findFirst().orElseThrow();
@@ -148,5 +148,68 @@ class FunctionDialogPartTest {
         choose(editor, 2, 1);
         assertEquals("The first step comes after the last one.", onEdt(editor::problem));
         assertEquals("The first step comes after the last one.", onEdt(editor.problem::getText));
+    }
+
+    // ── ticking the places of a new function ────────────────────────────────
+
+    private static final FlowDefinition ORDER = new FlowDefinition("o", "Order", "", true, List.of(new FlowStep("pay", "Pay", true, "", new StoredRequestTemplate("POST", "https", "shop.test", 443, "/orders/88214/pay",
+            List.of("Content-Type: application/json", "X-App: 1"), "{\"amount\":5,\"note\":\"\"}"), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW).withLastResponseRaw(java.util.Base64.getEncoder().encodeToString(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"balance\":70,\"orders\":[{\"id\":1}]}".getBytes(java.nio.charset.StandardCharsets.UTF_8)))), FlowRuleSet.empty(), null, null);
+    private static final ScenarioFlows ORDERS = new ScenarioFlows(() -> List.of(ORDER), List::of, List::of);
+
+    private static FunctionDialog.Editor order(ProjectFunction function, List<ProjectFunction> known, TryOnce.Source trial) throws Exception {
+        FunctionDialog.Editor editor = onEdt(() -> new FunctionDialog.Editor(function, null, List.of(ORDER), ORDERS, known, null, trial));
+        settle(editor);
+        return editor;
+    }
+    private static List<String> names(List<FunctionDialog.Editor.Row> rows) { return rows.stream().map(row -> row.name).toList(); }
+
+    @Test void aNewFunctionStartsWithTheLikelyPlacesAndEveryOtherOneCanBeAdded() throws Exception {
+        FunctionDialog.Editor editor = order(null, List.of(), null);
+        assertEquals(List.of("amount", "orderId"), names(editor.params));
+        assertEquals(List.of("balance"), names(editor.returns));
+        assertEquals(List.of("amount", "orderId", "note"), names(editor.likelyParams));
+        onEdt(() -> { editor.params.getFirst().check.doClick(); return null; });
+        assertEquals(List.of("orderId"), names(editor.params));
+        onEdt(() -> { editor.likelyParams.getFirst().check.doClick(); editor.params.getFirst().label.setText("sum"); return null; });
+        assertEquals(List.of("sum", "orderId"), names(editor.params), "back in its place");
+        assertEquals(new ProjectFunction.Slot("pay", "REQUEST_JSON_PATH", "amount"), onEdt(editor::value).params().get("sum"));
+
+        onEdt(() -> { editor.params.getLast().label.setText("sum"); return null; });
+        assertEquals("Two parameters are named “sum”.", onEdt(editor::problem));
+        onEdt(() -> { editor.params.getLast().label.setText(" "); return null; });
+        assertEquals("Give each ticked parameter a name.", onEdt(editor::problem));
+
+        var header = editor.choices.params().stream().filter(choice -> choice.label().endsWith("header X-App")).findFirst().orElseThrow();
+        onEdt(() -> { editor.params.getLast().label.setText("order"); editor.add(List.of(header), editor.params, editor.likelyParams); return null; });
+        assertEquals(java.util.Set.of("sum", "order", "X-App"), onEdt(editor::value).params().keySet());
+    }
+
+    @Test void aStoredFunctionGetsNothingByItself() throws Exception {
+        ProjectFunction stored = new ProjectFunction("p", "Order", "o", Map.of("order", new ProjectFunction.Slot("pay", "REQUEST_PATH_PART", "/orders/*/pay")), Map.of());
+        FunctionDialog.Editor editor = order(stored, List.of(stored), null);
+        assertEquals(stored, onEdt(editor::value));
+        assertEquals(List.of("amount", "note"), names(editor.likelyParams));
+        onEdt(() -> { editor.likelyParams.getFirst().check.doClick(); return null; });
+        assertEquals("", onEdt(editor.callers::getText), "a call that does not give it sends it as captured");
+        onEdt(() -> { editor.params.stream().filter(row -> row.name.equals("order")).findFirst().orElseThrow().label.setText("orderId"); return null; });
+        assertTrue(onEdt(editor.callers::getText).startsWith("Requests in Repeater that give order to"), editor.callers.getText());
+    }
+
+    @Test void theUnsavedFunctionIsTriedWithTheCapturedValues() throws Exception {
+        List<String> sent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        var planner = new dev.nquangit.corestra.scenario.ScenarioPlanner(id -> java.util.Optional.empty(), ORDERS::resolve);
+        var runner = new dev.nquangit.corestra.scenario.ScenarioRunner(planner, (flow, person, variables) -> { sent.add(person + variables); throw new IllegalStateException("no network"); });
+        TryOnce.Source trial = new TryOnce.Source(() -> runner, () -> List.of(new ScenariosPanel.Person("bob", "Bob")), () -> false, ORDERS::notGiven, null);
+        FunctionDialog.Editor editor = order(null, List.of(), trial);
+        assertEquals(List.of("5", "88214"), onEdt(() -> editor.once.fields.values().stream().map(ArgumentField::getText).toList()));
+        onEdt(() -> { editor.once.fields.get("orderId").setText(""); editor.params.getFirst().label.setText("sum"); return null; });
+        assertEquals(List.of("sum", "orderId"), onEdt(() -> List.copyOf(editor.once.fields.keySet())), "the field follows the name");
+        onEdt(() -> { editor.once.as.setSelectedIndex(1); editor.once.button.doClick(); return null; });
+        for (long until = System.nanoTime() + 20_000_000_000L; onEdt(editor.once::trying); Thread.sleep(10)) assertTrue(System.nanoTime() < until);
+        assertEquals(1, sent.size());
+        assertTrue(sent.getFirst().startsWith("bob"), sent.toString());
+        String said = onEdt(editor.once.outcome::getText);
+        assertTrue(said.contains("no network") && said.contains("Not given: orderId: as captured, 88214"), said);
     }
 }
