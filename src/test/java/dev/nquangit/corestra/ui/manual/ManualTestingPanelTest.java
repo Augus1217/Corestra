@@ -271,7 +271,9 @@ class ManualTestingPanelTest {
     @Test void aRequestSavedSinceTheRestoreCountsFromThatVersionAfterTheUndo() throws Exception {
         SwingUtilities.invokeAndWait(()->{copy();edit("a");panel.commitDisplayed(true);modified.set(false);saveVersion().doClick();
             version(1,"Restore all").doClick(); // the second request is equal in both versions
+            edit("kept by v3");panel.commitDisplayed(true);modified.set(false);
             manual.setSelectedStep(step(1));edit("x");panel.commitDisplayed(true);modified.set(false);saveVersion().doClick();
+            panel.confirm=(message,verb)->{throw new AssertionError("nothing would be lost: "+message);};
             panel.versions.undo(manual.activeFlow().id());
             assertEquals("v3 ▾",panel.versions.button.getText());assertEquals("a",step(0).requestTemplate().body());
         });

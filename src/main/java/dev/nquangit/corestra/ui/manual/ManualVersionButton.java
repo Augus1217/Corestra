@@ -122,17 +122,17 @@ final class ManualVersionButton {
         int number = version.number();
         JMenu menu = new JMenu((base ? "✓ " : "    ") + "v" + number + " · " + (!version.name().isEmpty() ? ChooserPopup.clip(version.name(), 50) + " · " : first ? "before the first edit · " : "") + time(version.savedAtMillis()));
         menu.setName("version" + number);
-        boolean holds = version.requests().containsKey(step.id());
+        boolean holds = version.requests().containsKey(step.id()), other = differs(version, step, now.apply(step)); // once: the text can be megabytes
         JMenuItem one = panel.menuItem("Restore this request", () -> restore(number, false));
-        if (!holds) disable(one, "not in v" + number); else if (!differs(version, step, now.apply(step))) disable(one, "same as now");
+        if (!holds) disable(one, "not in v" + number); else if (!other) disable(one, "same as now");
         menu.add(one);
-        long differ = flow.steps().stream().filter(s -> !version.later().contains(s.id()) && differs(version, s, now.apply(s))).count();
+        long differ = flow.steps().stream().filter(s -> !version.later().contains(s.id()) && (s.id().equals(step.id()) ? other : differs(version, s, s.requestTemplate()))).count();
         JMenuItem all = panel.menuItem("Restore all requests · " + differ + (differ == 1 ? " differs" : " differ"), () -> restore(number, true));
         if (differ == 0) { all.setText("Restore all requests"); disable(all, "same as now"); }
         menu.add(all);
         menu.addSeparator();
         JMenuItem compare = panel.menuItem("Compare this request in Comparer", () -> compare(number));
-        if (!holds) disable(compare, "not in v" + number); else if (!differs(version, step, now.apply(step))) disable(compare, "same as now");
+        if (!holds) disable(compare, "not in v" + number); else if (!other) disable(compare, "same as now");
         menu.add(compare);
         menu.add(panel.menuItem("Rename…", () -> rename(number)));
         if (!first) {
@@ -230,7 +230,8 @@ final class ManualVersionButton {
         FlowDefinition flow = controller.flows().stream().filter(f -> f.id().equals(flowId)).findFirst().orElse(null);
         if (flow == null) { Toast.warn(panel, "Nothing was put back: the flow no longer exists"); return true; }
         List<FlowStep> there = flow.steps().stream().filter(s -> before.containsKey(s.id())).toList();
-        String newer = there.stream().filter(s -> differs(version, s, s.requestTemplate())).map(s -> "\n• " + s.name()).collect(Collectors.joining());
+        String newer = there.stream().filter(s -> store.history(flowId).versions().stream() // text a version holds is not lost
+                .allMatch(v -> !v.requests().containsKey(s.id()) || differs(v, s, s.requestTemplate()))).map(s -> "\n• " + s.name()).collect(Collectors.joining());
         if (!newer.isEmpty() && !panel.confirm.test("Edited since that restore; Undo replaces this newer text and it cannot be brought back:\n" + newer, "Replace")) return false;
         put(flow, before, before.keySet());
         Map<String, Integer> stand = store.history(flowId).bases(); // saved as another version meanwhile: it counts from that one
