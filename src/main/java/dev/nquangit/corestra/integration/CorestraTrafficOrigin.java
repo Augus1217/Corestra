@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.integration;
 
+import burp.api.montoya.core.ToolType;
 import burp.api.montoya.http.handler.*;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import dev.nquangit.corestra.diagnostics.UiThreadGuard;
@@ -61,7 +62,13 @@ public final class CorestraTrafficOrigin implements HttpHandler, AutoCloseable {
             }
         }
         try {
-            return RequestToBeSentAction.continueWith(stripMarker(request));
+            HttpRequest sent = stripMarker(request);
+            // Proxy history shows a pipeline send with its marker: outside Proxy it is a copy (Send to Repeater), not Corestra's own
+            // send. Removed here, before any other handler of Corestra reads it.
+            if (sent.hasHeader(ProxyPipelineHttpClient.MARKER_HEADER) && request.toolSource().toolType() != ToolType.PROXY) {
+                sent = strip(sent, ProxyPipelineHttpClient.MARKER_HEADER);
+            }
+            return RequestToBeSentAction.continueWith(sent);
         } catch (RuntimeException failedToStrip) {
             return RequestToBeSentAction.drop();
         }
@@ -78,9 +85,13 @@ public final class CorestraTrafficOrigin implements HttpHandler, AutoCloseable {
     }
 
     private static HttpRequest stripMarker(HttpRequest request) {
-        long count = request.headers().stream().filter(header -> HEADER.equalsIgnoreCase(header.name())).count();
-        for (long i = 0; i < count && request.hasHeader(HEADER); i++) request = request.withRemovedHeader(HEADER);
-        if (request.hasHeader(HEADER)) throw new IllegalStateException("Internal send marker could not be removed");
+        return strip(request, HEADER);
+    }
+
+    private static HttpRequest strip(HttpRequest request, String name) {
+        long count = request.headers().stream().filter(header -> name.equalsIgnoreCase(header.name())).count();
+        for (long i = 0; i < count && request.hasHeader(name); i++) request = request.withRemovedHeader(name);
+        if (request.hasHeader(name)) throw new IllegalStateException("Internal send marker could not be removed");
         return request;
     }
 

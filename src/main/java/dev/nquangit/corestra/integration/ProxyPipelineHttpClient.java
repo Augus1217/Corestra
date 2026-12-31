@@ -29,7 +29,9 @@ import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -41,6 +43,9 @@ public final class ProxyPipelineHttpClient implements HttpClient {
      * Internal marker header used to prevent Corestra auto-trigger recursion for proxy-routed traffic.
      */
     public static final String MARKER_HEADER = "X-Corestra-Proxy-Pipeline";
+
+    /** Marker values of the sends under way. */
+    private static final Set<String> SENDING = ConcurrentHashMap.newKeySet();
 
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final int READ_TIMEOUT_MS = 30_000;
@@ -88,10 +93,12 @@ public final class ProxyPipelineHttpClient implements HttpClient {
                     "A custom SNI needs the Montoya send mode; the Proxy pipeline cannot set it. Request was not sent.", null);
         ProjectSettings settings = Objects.requireNonNullElse(settingsSupplier.get(), ProjectSettings.defaults());
         TransportOptions.recordSent(request);
+        String marker = UUID.randomUUID().toString();
+        SENDING.add(marker);
         try {
             String rawResponse = request.httpService().secure()
-                    ? sendHttps(request, settings)
-                    : sendHttp(request, settings);
+                    ? sendHttps(request, settings, marker)
+                    : sendHttp(request, settings, marker);
             if (rawResponse.isBlank()) {
                 throw new HttpTransportException(dev.nquangit.corestra.flow.execution.ExecutionFailureType.NO_RESPONSE,
                         "empty response from proxy pipeline", null);
@@ -107,20 +114,28 @@ public final class ProxyPipelineHttpClient implements HttpClient {
                     "Proxy pipeline send failed via " + settings.proxyHost() + ":" + settings.proxyPort()
                             + " to " + target + ": " + detail,
                     exception);
+        } finally {
+            SENDING.remove(marker);
         }
     }
 
-    private String sendHttp(HttpRequest request, ProjectSettings settings) throws IOException {
+    /** Whether {@code request} is a pipeline send under way, not a copy of an earlier one. */
+    static boolean isSending(HttpRequest request) {
+        return request != null && safeHeaders(request).stream()
+                .anyMatch(header -> MARKER_HEADER.equalsIgnoreCase(header.name()) && SENDING.contains(header.value()));
+    }
+
+    private String sendHttp(HttpRequest request, ProjectSettings settings, String marker) throws IOException {
         try (Socket socket = socketConnector.connect(settings.proxyHost(), settings.proxyPort(), CONNECT_TIMEOUT_MS)) {
             socket.setSoTimeout(READ_TIMEOUT_MS);
             OutputStream output = socket.getOutputStream();
-            output.write(requestBytes(request, absoluteUri(request)));
+            output.write(requestBytes(request, absoluteUri(request), marker));
             output.flush();
             return readHttpResponse(socket.getInputStream(), method(request));
         }
     }
 
-    private String sendHttps(HttpRequest request, ProjectSettings settings) throws IOException {
+    private String sendHttps(HttpRequest request, ProjectSettings settings, String marker) throws IOException {
         Socket proxySocket = socketConnector.connect(settings.proxyHost(), settings.proxyPort(), CONNECT_TIMEOUT_MS);
         try {
             proxySocket.setSoTimeout(READ_TIMEOUT_MS);
@@ -146,7 +161,7 @@ public final class ProxyPipelineHttpClient implements HttpClient {
                             + exception.getMessage(), exception);
                 }
                 OutputStream tlsOutput = tlsSocket.getOutputStream();
-                tlsOutput.write(requestBytes(request, originFormPath(request)));
+                tlsOutput.write(requestBytes(request, originFormPath(request), marker));
                 tlsOutput.flush();
                 return readHttpResponse(tlsSocket.getInputStream(), method(request));
             }
@@ -160,14 +175,14 @@ public final class ProxyPipelineHttpClient implements HttpClient {
     }
 
     static String buildHttpProxyRequest(HttpRequest request) {
-        return new String(requestBytes(request, absoluteUri(request)), StandardCharsets.ISO_8859_1);
+        return new String(requestBytes(request, absoluteUri(request), "test"), StandardCharsets.ISO_8859_1);
     }
 
     static String buildOriginFormRequest(HttpRequest request) {
-        return new String(requestBytes(request, originFormPath(request)), StandardCharsets.ISO_8859_1);
+        return new String(requestBytes(request, originFormPath(request), "test"), StandardCharsets.ISO_8859_1);
     }
 
-    private static byte[] requestBytes(HttpRequest request, String requestTarget) {
+    private static byte[] requestBytes(HttpRequest request, String requestTarget, String marker) {
         byte[] body = bodyBytes(request);
         StringBuilder builder = new StringBuilder();
         builder.append(method(request)).append(' ')
@@ -177,7 +192,7 @@ public final class ProxyPipelineHttpClient implements HttpClient {
         String host = safeHeaders(request).stream().filter(h -> "host".equalsIgnoreCase(h.name()))
                 .map(HttpHeader::value).findFirst().orElseGet(() -> hostHeader(request.httpService()));
         builder.append("Host: ").append(host).append("\r\n");
-        builder.append(MARKER_HEADER).append(": ").append(UUID.randomUUID()).append("\r\n");
+        builder.append(MARKER_HEADER).append(": ").append(marker).append("\r\n");
         boolean hadContentLength = false;
         for (HttpHeader header : safeHeaders(request)) {
             String name = header.name();

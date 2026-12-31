@@ -78,7 +78,7 @@ public final class CorestraSessionHandlingAction implements SessionHandlingActio
     @Override
     public ActionResult performAction(SessionHandlingActionData actionData) {
         if ((origin != null && origin.hasActiveMarker(actionData.request())) || SessionGuard.isActive()
-                || AutoTriggerHttpHandler.hasProxyPipelineMarker(actionData.request()))
+                || ProxyPipelineHttpClient.isSending(actionData.request()))
             return ActionResult.actionResult(actionData.request());
         try { runApplicableFlows(); }
         catch (InteractionAbortedException exception) {
