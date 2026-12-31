@@ -1,0 +1,66 @@
+corestra: scenario
+version: 2
+id: basic.skip-approval
+name: Skip the approval
+about: A request is created, approved and released, which must work. Then a new one is released without the approval, which must be refused.
+people:
+  - name: maker
+    about: Creates requests
+  - name: checker
+    about: Approves them
+  - name: releaser
+    about: Releases what was approved
+functions:
+  - name: create
+    returns: [id]
+    about: Makes a new request that waits for approval.
+  - name: approve
+    params: [id]
+    about: Approves the request with this id.
+  - name: release
+    params: [id]
+    about: Releases, pays out or publishes the request with this id.
+  - name: status
+    params: [id]
+    returns: [status]
+    about: Reads the state of a request, to see what really happened. Without it only the answers are judged.
+    optional: true
+inputs:
+  - name: released
+    value: RELEASED
+    about: What status says of a request that was released, written as in the answer
+run:
+  - call: create
+    name: first
+    as: maker
+    must-accept: true
+  - call: approve
+    as: checker
+    with:
+      id: '{{first.id}}'
+    must-accept: true
+  - call: release
+    as: releaser
+    with:
+      id: '{{first.id}}'
+    must-accept: true
+  - call: create
+    name: skipped
+    as: maker
+    must-accept: true
+  - call: release
+    as: releaser
+    with:
+      id: '{{skipped.id}}'
+    allow: '0'
+rules:
+  - value:
+      - call: status
+        get: status
+        of: maker
+    with:
+      id: '{{skipped.id}}'
+    measure: end
+    must: is-not
+    than: '{{released}}'
+    when: always

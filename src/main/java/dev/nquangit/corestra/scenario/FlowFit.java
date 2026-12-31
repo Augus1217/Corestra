@@ -77,7 +77,14 @@ public final class FlowFit {
         String me = sameFlow.stream().map(test -> test.setup().me()).filter(id -> !id.isBlank()).findFirst().orElse("");
         String other = !ScenarioPlanner.usesOther(scenario) ? "" : java.util.stream.Stream.concat(sameFlow.stream(), tests.stream()).map(test -> test.setup().other())
                 .filter(id -> !id.isBlank() && !id.equals(me)).findFirst().orElse("");
-        setup = withSteps(scenario, setup.withPeople(me, other), flow);
+        setup = setup.withPeople(me, other);
+        List<Scenario.Who> used = ScenarioPlanner.people(scenario);
+        for (Scenario.Who who : used) if (who.named()) {
+            ScenarioSetup now = setup;
+            List<String> before = sameFlow.stream().map(test -> test.setup().person(who)).filter(id -> !id.isBlank() && used.stream().noneMatch(each -> now.person(each).equals(id))).distinct().toList();
+            if (before.size() == 1) setup = now.withPerson(who, before.getFirst());
+        }
+        setup = withSteps(scenario, setup, flow);
 
         ScenarioPlanner with = planner.with(java.util.stream.Stream.concat(made.stream(), known.stream()).toList());
         Scenario.Block mutate = ScenarioPlanner.mutation(scenario);
@@ -88,6 +95,7 @@ public final class FlowFit {
         if (estimate.problems().isEmpty()) return new Fit(scenario, Kind.READY, estimate.cases() + (estimate.cases() == 1 ? " case, about " : " cases, about ") + estimate.requests() + " requests", setup, List.copyOf(made));
         String first = estimate.problems().getFirst();
         if (ScenarioPlanner.usesOther(scenario) && !people) first = "Add a second user under Authentication first";
+        else if (!people && used.stream().anyMatch(Scenario.Who::named)) first = "Add the users of this scenario under Authentication first";
         return new Fit(scenario, Kind.NEEDS, first + (estimate.problems().size() == 1 ? "" : ", and " + (estimate.problems().size() - 1) + " more"), setup, List.copyOf(made));
     }
 

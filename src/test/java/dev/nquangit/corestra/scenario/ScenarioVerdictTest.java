@@ -2319,7 +2319,7 @@ class ScenarioVerdictTest {
 
     @Test void theTemplateGuessACodeAnswersTheQuestion() {
         flow("pay", needs(step("Submit", "POST"), "code")); functions.put("pay", new ProjectFunction("pay", "pay", "pay", Map.of("code", ProjectFunction.Slot.variable("code")), Map.of())); int[] n = {0};
-        ask("guess-a-code", (step, who, values) -> !"000000".equals(values.get("code")) ? 500 : ++n[0] > 5 ? 429 : 400);
+        ask("guess-a-code", (step, who, values) -> !"000000".equals(values.get("code")) ? 200 : ++n[0] > 5 ? 429 : 400);
         is(OK, "Whole scenario", "guess was blocked at try 6 of 10 (429), after 5 refused tries");
         ask("guess-a-code", (step, who, values) -> 400);
         is(CHECK, "Whole scenario", "guess: 10 refused tries, never blocked; it must be blocked after 5");
