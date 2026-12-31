@@ -726,7 +726,7 @@ public final class ScenarioRunner {
 
     /**
      * What became of one call: the answer of its last step that changes something ({@code shortcut}: by method, so a POST that only
-     * reads counts too; add a mark to steps when that misleads), or of the step another person took over.
+     * reads counts too unless it is a GraphQL query; the user can choose the step), or of the step another person took over.
      */
     static Call decide(RunState run, String name, Scenario.Who who, List<FlowStep> steps, Target decides, Mutation mutation, List<StepSent> sent) {
         boolean other = mutation != null && mutation.change == Scenario.Change.OTHER_PERSON;

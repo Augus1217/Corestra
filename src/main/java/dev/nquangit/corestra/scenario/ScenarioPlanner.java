@@ -181,8 +181,10 @@ public final class ScenarioPlanner {
      * @param problems why Test cannot start (scenario and setup), empty = ready; cases/requests count the whole plan incl. value reads
      * @param deciding how often the step that decides is sent, by its name; without a sign-in in the middle, which sends it once more
      * @param again    those of them that may be sent more often: by an If/Then rule, or a number of repeats only an answer gives
+     * @param notes    what the user should know although Test can start, such as a step that decides which was only guessed
      */
-    public record Estimate(List<String> problems, long cases, long requests, Map<String, Long> deciding, Set<String> again) {
+    public record Estimate(List<String> problems, long cases, long requests, Map<String, Long> deciding, Set<String> again, List<String> notes) {
+        public Estimate(List<String> problems, long cases, long requests, Map<String, Long> deciding, Set<String> again) { this(problems, cases, requests, deciding, again, List.of()); }
         public Estimate(List<String> problems, long cases, long requests) { this(problems, cases, requests, Map.of(), Set.of()); }
     }
     /** Whether no step calls the function or uses what it returns. */
@@ -256,11 +258,14 @@ public final class ScenarioPlanner {
         long requests = overValues(scenario, inputs, combinations, values -> sent(scenario, setup, values, steps, prepared, cell -> mutationDelta(cell, mutation(scenario).mutate(), setup)))
                 + saturatingMultiply(cases, valueReads(scenario, steps));
         Map<String, Long> deciding = new LinkedHashMap<>(); Set<String> again = new LinkedHashSet<>(), counted = new HashSet<>();
+        List<String> notes = new ArrayList<>();
         ProjectFunction reset = setup.before().isBlank() ? null : functions.apply(setup.before()).orElse(null);
         List<FlowStep> resetSteps = reset == null ? List.of() : flow(reset).map(FlowDefinition::steps).orElse(List.of());
         for (String function : flatten(scenario.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull).distinct().toList()) {
             List<FlowStep> own = steps(function, setup); FlowStep decider = decider(function, setup);
             if (decider == null) continue;
+            String guessed = guessed(function, setup, own, decider);
+            if (!guessed.isEmpty()) notes.add(guessed);
             long times = overValues(scenario, inputs, combinations, values -> sent(scenario, setup, values, name -> name.equals(function) ? 1 : 0, name -> 0,
                     cell -> function.equals(mutation(scenario).mutate()) ? more(cell, own, decider) : NOTHING_MORE));
             times += mutationCases > 0 ? overValues(scenario, inputs, combinations, values -> countCalls(scenario.run(), values, name -> name.equals(function) ? 1 : 0, name -> 0)) : confirms * Math.ceilDiv(times, cases);
@@ -320,7 +325,15 @@ public final class ScenarioPlanner {
         if (other && setup.other().isBlank()) out.add("Choose who the other person is");
         if (!setup.me().isBlank() && setup.me().equals(setup.other())) out.add("Me and the other person must be different");
         people(scenario, setup, out);
-        return new Estimate(distinct(out), Math.min(cases, Long.MAX_VALUE), Math.min(requests, Long.MAX_VALUE), java.util.Collections.unmodifiableMap(deciding), again);
+        return new Estimate(distinct(out), Math.min(cases, Long.MAX_VALUE), Math.min(requests, Long.MAX_VALUE), java.util.Collections.unmodifiableMap(deciding), again, List.copyOf(notes));
+    }
+
+    /** Which of several changing steps is taken as the one that decides when nobody chose one, or blank. */
+    private String guessed(String function, ScenarioSetup setup, List<FlowStep> steps, FlowStep decider) {
+        long changing = steps.stream().filter(ScenarioPlanner::changesState).count();
+        ProjectFunction project = functions.apply(setup.functions().get(function).functionId()).orElseThrow();
+        return changing < 2 || project.decides().equals(decider.id()) ? "" : function + ": " + changing + " steps change something, and nobody said which one counts. Corestra goes by the answer of the last one, "
+                + label(flow(project).orElseThrow(), decider) + ". If another one counts, choose it as “Step that decides” in the function";
     }
 
     private static void people(Scenario scenario, ScenarioSetup setup, List<String> out) {
@@ -1030,8 +1043,13 @@ public final class ScenarioPlanner {
         Cell cell = new Cell(change, step.id(), label, !setup.skippedCells().contains(change + ":" + step.id())); result.add(cell);
     }
 
+    /** By its method, except for what surely only reads although it is a POST: a GraphQL query. */
     static boolean changesState(FlowStep step) {
-        return !Set.of("GET", "HEAD", "OPTIONS").contains(step.requestTemplate().method().toUpperCase(java.util.Locale.ROOT));
+        var request = step.requestTemplate();
+        if (Set.of("GET", "HEAD", "OPTIONS").contains(request.method().toUpperCase(java.util.Locale.ROOT))) return false;
+        String head = (request.pathAndQuery() + request.headerLines()).toLowerCase(java.util.Locale.ROOT);
+        return !(request.body().contains("\"query\"") || head.contains("query=") || head.contains("graphql")) // reading a large body each time is slow
+                || new dev.nquangit.corestra.intel.access.OperationClassifier().classify(request).metadata().stateChanging();
     }
 
     static boolean usesAny(FlowStep step, Set<String> variables) {

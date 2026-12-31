@@ -1357,7 +1357,7 @@ final class TestsPage extends JPanel {
         if (known.contains(setup.me()) && (!ScenarioPlanner.usesOther(scenario) || known.contains(setup.other()))) return value;
         List<String> problems = new ArrayList<>(value.problems());
         problems.add("The session chosen under Run as was deleted; choose another");
-        return new ScenarioPlanner.Estimate(problems, value.cases(), value.requests(), value.deciding(), value.again());
+        return new ScenarioPlanner.Estimate(problems, value.cases(), value.requests(), value.deciding(), value.again(), value.notes());
     }
 
     /** What the open test would do now, or why it cannot run. */
