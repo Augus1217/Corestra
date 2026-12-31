@@ -1996,6 +1996,16 @@ class ScenarioVerdictTest {
         assertEquals(List.of(), problems(scenario(List.of(Scenario.Block.vary("n", "\"{{7*7}}\", 'a'", List.of(pay().withAllow("0")))))));
     }
 
+    @Test void aPayloadInBracesFromAnInputDoesNotEndTheRun() {
+        List<String> got = new ArrayList<>();
+        Scenario scenario = eachValue("{{list}}", mustNot(pay("{{n}}"))).withInputs(List.of(new Scenario.Input("list", "\"{{config}}\", 5", "")));
+        assertEquals(List.of(), planner().estimate(scenario, setup(scenario)).problems());
+        var summary = run(scenario, setup(scenario), (step, who, values) -> { got.add(values.get("value")); return 403; });
+        assertEquals(ScenarioRunner.End.DONE, summary.end(), summary.toString());
+        assertEquals(List.of("{{config}}", "5"), got);
+        is(OK, "n = {{config}}", "refused");
+    }
+
     @Test void aListOfValuesCannotUseAnAnswer() {
         flow("pay", step("Submit", "POST")); Scenario.Fn balance = new Scenario.Fn("balance", List.of(), List.of("money"), "");
         Scenario scenario = scenario(List.of(Scenario.Block.call("balance", null, Map.of()), Scenario.Block.vary("n", "{{balance.money}} + 1", List.of(pay())))).withFunctions(List.of(balance, new Scenario.Fn("pay", List.of(), List.of(), "")));

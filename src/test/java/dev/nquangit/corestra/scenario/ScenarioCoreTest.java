@@ -47,6 +47,48 @@ class ScenarioCoreTest {
         assertTrue(ScenarioPlanner.valuesHint("\"open").contains("quote"));
     }
 
+    @Test void aRangeWithLeadingZerosKeepsItsWidth() {
+        List<String> codes = ScenarioPlanner.values("0000..0099", Map.of());
+        assertEquals(List.of("0000", "0042", "0099"), List.of(codes.get(0), codes.get(42), codes.get(99)));
+        assertEquals(100, codes.size());
+        assertEquals("99, 100", String.join(", ", ScenarioPlanner.values("00..100", Map.of()).subList(99, 101)));
+        assertEquals(List.of("10", "09", "08"), ScenarioPlanner.values("10..08 step -1", Map.of()));
+        assertEquals(List.of("007", "009"), ScenarioPlanner.values("{{from}}..010 step 2", Map.of("from", "007")));
+        assertEquals(List.of("1", "2", "3"), ScenarioPlanner.values("1..3", Map.of()));
+        assertEquals(List.of("0", "0.5", "1"), ScenarioPlanner.values("0..1 step 0.5", Map.of()));
+        assertEquals("100 values", ScenarioPlanner.valuesHint("0000..0099"));
+    }
+
+    @Test void aNameInQuotesThatNothingGivesIsAText() {
+        assertEquals(List.of("{{config}}", "x y", "5"), ScenarioPlanner.values("\"{{config}}\", '{{name}} y', {{n}}", Map.of("name", "x", "n", "5")));
+        assertThrows(IllegalArgumentException.class, () -> ScenarioPlanner.values("{{config}}, 5", Map.of()));
+        assertEquals("2 values", ScenarioPlanner.valuesHint("\"{{config}}\", 5"));
+        var call = List.of(Scenario.Block.call("value", null, Map.of()));
+        assertEquals(List.of(), ScenarioPlanner.problems(validScenario().withRun(List.of(Scenario.Block.vary("n", "\"{{config}}\", 5", call)))));
+        assertEquals(List.of("{{config}} has no value"), ScenarioPlanner.problems(validScenario().withRun(List.of(Scenario.Block.vary("n", "\"{{x}}\", {{config}}", call)))));
+    }
+
+    /** Pasted from a list of payloads: every line is a value, whether it is written in the scenario or in an input. */
+    @Test void everyLineIsAValue() {
+        for (String end : List.of("\n", "\r\n")) {
+            String lines = String.join(end, "one", "two, three", "\"four, five\"", "", "{\"a\": 1,", "\"b\": 2}");
+            List<String> values = List.of("one", "two", "three", "four, five", "{\"a\": 1," + end + "\"b\": 2}");
+            assertEquals(values, ScenarioPlanner.values(lines, Map.of()));
+            assertEquals(values, ScenarioPlanner.values("{{list}}", Map.of("list", lines)));
+        }
+        String payloads = "' OR 1=1--\nadmin'--";
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> ScenarioPlanner.values(payloads, Map.of())).getMessage().startsWith("A quote is not closed: ' OR 1=1--."), "not one value of two lines");
+    }
+
+    @Test void whatOnlyFailsWithSomeValuesIsSaidBeforeTheRun() {
+        var planner = new ScenarioPlanner(id -> java.util.Optional.empty(), id -> java.util.Optional.empty());
+        java.util.function.Function<List<Scenario.Block>, List<String>> problems = run -> planner.estimate(validScenario().withInputs(List.of(new Scenario.Input("times", "x", ""))).withRun(run), ScenarioSetup.empty()).problems();
+        var call = List.of(Scenario.Block.call("value", null, Map.of()));
+        assertTrue(problems.apply(List.of(Scenario.Block.vary("a", "3, b", List.of(Scenario.Block.vary("b", "1..{{a}}", List.of(Scenario.Block.repeat("{{a}}", call))))))).stream().anyMatch(line -> line.startsWith("Range needs numeric ends")));
+        assertTrue(problems.apply(List.of(Scenario.Block.repeat("{{times}}", call))).contains("Repeat {{times}} must be a whole number from 1 to 200, but it is “x”"));
+        assertTrue(problems.apply(List.of(call.getFirst().withAllow("{{times}}"))).contains("How many calls of value may be accepted ({{times}}) must be a whole number, 0 or more, but it is “x”"));
+    }
+
     @Test void parsesHumanNumbers() {
         assertEquals(new BigDecimal("1234.56"), ScenarioRunner.number("USD 1,234.56"));
         assertEquals(new BigDecimal("1234.56"), ScenarioRunner.number("EUR 1,234.56"));
