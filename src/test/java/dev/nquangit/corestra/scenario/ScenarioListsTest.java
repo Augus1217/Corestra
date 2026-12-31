@@ -336,6 +336,15 @@ class ScenarioListsTest {
         only = Set.of("After 50 cases: id = 1"); run(scenario, setup(scenario), (name, who, values) -> 200); assertEquals(List.of("id = 1"), rows.values().stream().map(ScenarioResult::label).toList());
     }
 
+    @Test void aFailedControlAlsoSpeaksForServerErrorsSinceTheLastAcceptedCase() {
+        for (Scenario scenario : List.of(orders(1, 6), orders(1, 6, REFUSED))) {
+            int[] asked = {0}; Server breaks = (name, who, values) -> switch (++asked[0]) { case 1, 3 -> 200; case 2, 4 -> 500; default -> 403; }; boolean observed = scenario.rules().isEmpty();
+            run(scenario, setup(scenario), breaks); String why = "The value may not be the reason: “id = " + (observed ? 3 : 1) + "” was refused as well when it was run again at the end";
+            is(observed ? OBSERVED : CHECK, "id = 4", why); assertFalse(row("id = 4").reasons().getFirst().contains(why)); assertFalse(row("id = 2").reasons().toString().contains("may not be the reason"), row("id = 2").toString());
+            asked[0] = 0; run(scenario, setup(scenario), (name, who, values) -> asked[0] == 6 ? 200 : breaks.answer(name, who, values)); assertFalse(rows.values().toString().contains("may not be the reason"));
+        }
+    }
+
     @Test void aShortListHasNoControlOnTheWay() {
         Scenario scenario = orders(1, 50); run(scenario, setup(scenario), (name, who, values) -> values.get("id").equals("1") ? 200 : 403);
         assertEquals(51, rows.size()); assertTrue(rows.containsKey(51) && rows.get(51).label().startsWith(ScenarioRunner.AT_END));

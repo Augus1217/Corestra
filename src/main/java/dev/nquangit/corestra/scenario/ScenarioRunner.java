@@ -154,7 +154,10 @@ public final class ScenarioRunner {
                     if (run.done++ >= ScenarioPlanner.MAX_CASES) return run.end(End.FAILED, "A scenario may contain at most " + ScenarioPlanner.MAX_CASES + " cases");
                     try {
                         CaseOutcome outcome = executeCase(run, values, variant, label, false); boolean together = !run.current.bursts.isEmpty() || run.current.calls.stream().anyMatch(call -> call.atOnce > 0);
+                        boolean observed = outcome.result.verdict() == ScenarioResult.Verdict.OBSERVED; Set<String> odd = !observed && outcome.result.verdict() != ScenarioResult.Verdict.CHECK ? Set.of()
+                                : run.current.calls.stream().filter(call -> call.decision.is(Answer.Meaning.UNCLEAR) && (observed || call.at != null && call.at.record.responseStatusCode() == 500)).map(Call::key).collect(java.util.stream.Collectors.toSet());
                         run.emit(outcome.result);
+                        if (outcome.whole) run.blamed.values().removeIf(outcome.called::containsAll); else if (!odd.isEmpty()) run.blamed.put(outcome.result, odd);
                         if (outcome.whole) run.unconfirmed.values().removeIf(outcome.called::containsAll); else if (!outcome.refusal.isEmpty()) run.unconfirmed.put(outcome.result, outcome.refusal);
                         boolean stays = !recheck || together || outcome.result.verdict() != ScenarioResult.Verdict.PROVEN || again(run, values, variant, label, outcome.result); // calls at the same time go another way each time, so not breaking again says nothing
                         Good once = new Good(label, stays, when -> confirm(run, values, variant, label, outcome.called, outcome.result, when)), had = run.good.get(outcome.called);
@@ -279,6 +282,7 @@ public final class ScenarioRunner {
             return false;
         }
         open.forEach(run.unconfirmed::remove);
+        List<ScenarioResult> blamed = run.blamed.entrySet().stream().filter(row -> normal || called.containsAll(row.getValue())).map(Map.Entry::getKey).toList(); blamed.forEach(run.blamed::remove);
         String name = normal ? "the unchanged flow" : "“" + label + "”";
         ScenarioResult row = again.result;
         if (first != null && Allowed.again(first, row)) { // one fault is one finding, and is allowed at one place
@@ -296,11 +300,15 @@ public final class ScenarioRunner {
         }
         run.resting.remove(row.number()); run.quietRows.remove(row.label());
         run.emit(with(row, fine(row) ? ScenarioResult.Verdict.NO_ANSWER : row.verdict(), row.reasons().stream().map(line -> line.replace("does not work yet", "does not work any more")).toList()));
-        String why = again.refused != null ? "Its refusal proves nothing: " + name + " was refused as well when it was run again " + then + " (" + again.refused + "), so " + (run.block == null ? "" : run.block + " and that may still hold, or ") + "the server may refuse everything by now (a firewall or a limit), or something it needs may be used up, such as a one-time code. Under “Reset”, choose a function that puts it back"
-                : "Its refusal proves nothing: " + name + " did not work either when it was run again " + then + " (" + row.reasons().getFirst() + ")";
+        String why = again.refused != null ? name + " was refused as well when it was run again " + then + " (" + again.refused + "), so " + (run.block == null ? "" : run.block + " and that may still hold, or ") + "the server may refuse everything by now (a firewall or a limit), or something it needs may be used up, such as a one-time code. Under “Reset”, choose a function that puts it back"
+                : name + " did not work either when it was run again " + then + " (" + row.reasons().getFirst() + ")";
         for (ScenarioResult each : open) {
-            List<String> reasons = new ArrayList<>(each.reasons()); reasons.addFirst(why);
+            List<String> reasons = new ArrayList<>(each.reasons()); reasons.addFirst("Its refusal proves nothing: " + why);
             run.replace(with(each, fine || !end ? ScenarioResult.Verdict.NO_ANSWER : ScenarioResult.Verdict.CHECK, reasons));
+        }
+        for (ScenarioResult each : blamed) { // they stay what they are, but the value may not be why
+            List<String> reasons = new ArrayList<>(each.reasons()); reasons.add(1, "The value may not be the reason: " + why);
+            run.replace(with(each, each.verdict(), reasons));
         }
         return true;
     }
@@ -2136,7 +2144,7 @@ public final class ScenarioRunner {
         /** The values moved later: any of these cases may have done it, so their OK is taken back. */
         void doubtQuiet() {
             quiet.keySet().stream().map(quietRows::remove).filter(java.util.Objects::nonNull).flatMap(List::stream).forEach(row -> {
-                unconfirmed.remove(row);
+                unconfirmed.remove(row); blamed.remove(row);
                 movedLater.add(row.number());
                 List<String> reasons = new ArrayList<>(row.reasons()); reasons.addFirst(LATE);
                 if (row.verdict() == ScenarioResult.Verdict.CHECK) row = with(row, row.verdict(), reasons); // it may say that nothing happened
@@ -2202,6 +2210,8 @@ public final class ScenarioRunner {
         }
         /** Rows that are OK because of a refusal, while nothing has gone through after them. */
         final Map<ScenarioResult, Set<String>> unconfirmed = new LinkedHashMap<>(); // with the refused person and function
+        /** Rows that say what the server did with a value without accepting or refusing it (500), likewise. */
+        final Map<ScenarioResult, Set<String>> blamed = new LinkedHashMap<>();
         /** Without a changed flow: what the cases that were accepted had called, and the last such case that was OK, else the first. */
         final Map<Set<String>, Good> good = new LinkedHashMap<>();
         /** The most calls first: one run may answer for all. */
