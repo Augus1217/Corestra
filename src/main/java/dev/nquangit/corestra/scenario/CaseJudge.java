@@ -259,10 +259,11 @@ final class CaseJudge {
         Call failed = changing.stream().filter(call -> !call.decision().is(ACCEPTED) && !byDesign(call)).findFirst()
                 .orElse(changing.stream().noneMatch(call -> call.decision().is(ACCEPTED)) ? changing.stream().findFirst().orElse(null) : null);
         if (failed == null && !state.cut) {
-            if (rule.when() != Scenario.When.ACCEPTED || rule.againstNormal() || !lastRefused()) return false;
-            Call last = changing.getLast(), other = changing.stream().filter(call -> call.decision().is(ACCEPTED)).findFirst().orElse(null);
-            if (other == null || changing.stream().anyMatch(call -> call.decision().is(ACCEPTED) && call.function().equals(last.function()))) return false;
-            checks.add(finding + ", but " + last.label() + last.who().as() + " was refused as it must be. If " + other.name() + " only prepares the case, set it to “Must be accepted”: then this is no finding. If it should have changed the value, it is one");
+            Call refused = changing.stream().filter(call -> call.decision().is(REFUSED)).reduce((first, second) -> second).orElse(null);
+            if (rule.when() != Scenario.When.ACCEPTED || rule.againstNormal() || refused == null || changing.stream().anyMatch(call -> call.decision().is(ACCEPTED) && call.function().equals(refused.function()))) return false;
+            Call other = java.util.stream.Stream.concat(changing.stream(), state.calls.stream()).filter(call -> call.decision().is(ACCEPTED) && !prepares(call)).findFirst().orElse(null);
+            if (other == null) return false;
+            checks.add(finding + ", but " + refused.label() + refused.who().as() + " was refused as it must be. If " + other.name() + " is not expected to change the value, set it to “Must be accepted”: then this is no finding. If it is, this is one");
             return true;
         }
         unknown.add(finding + ". That proves nothing: " + (failed == null ? "not every call of this case was made" : failed.label() + failed.who().as() + " " + became(failed.decision()) + (failed.decision().is(SESSION_LOST) ? " and the session was lost" : "")) + ", so nothing may have been there to move it");
@@ -442,10 +443,10 @@ final class CaseJudge {
 
     /** Whether the calls the case is about were all refused, and what was accepted only prepared for them, which the scenario itself says: “Must be accepted”. */
     private boolean onlyPrepared() {
-        java.util.Map<Boolean, List<Call>> prepares = state.calls.stream().collect(java.util.stream.Collectors.partitioningBy(call -> call.mutation() == null && call.block() != null && call.block().mustAccept()));
-        List<Call> rest = prepares.get(false), changing = rest.stream().filter(CaseJudge::changes).toList(), about = changing.isEmpty() ? rest : changing;
-        return !about.isEmpty() && about.stream().allMatch(call -> call.decision().is(REFUSED) && prepares.get(true).stream().noneMatch(before -> before.function().equals(call.function())));
+        java.util.Map<Boolean, List<Call>> calls = state.calls.stream().collect(java.util.stream.Collectors.partitioningBy(CaseJudge::prepares));
+        return !calls.get(false).isEmpty() && calls.get(false).stream().allMatch(call -> call.decision().is(REFUSED) && calls.get(true).stream().noneMatch(before -> before.function().equals(call.function())));
     }
+    private static boolean prepares(Call call) { return call.mutation() == null && call.block() != null && call.block().mustAccept(); }
 
     /** A value that moved although the last call was refused may have been moved by a call before it that was accepted: for a person to judge. */
     private boolean byRefused(Scenario.Rule rule, String finding) {

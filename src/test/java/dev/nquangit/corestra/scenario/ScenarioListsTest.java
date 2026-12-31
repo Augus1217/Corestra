@@ -572,17 +572,25 @@ class ScenarioListsTest {
         cases.put(scenario(List.of(create, PAY, BALANCE), List.of(each("code", "A, BAD", order, value.withAllow("0"))), moves), CHECK);
         cases.put(scenario(List.of(create, PAY, BALANCE), List.of(each("code", "A, BAD", order, other)), moves, Scenario.Rule.refused(Scenario.Who.OTHER)), CHECK);
         cases.put(scenario(List.of(create, PAY, BALANCE), List.of(each("code", "A, BAD", order.withMustAccept(true), value)), moves), OK);
+        function("cancel", "POST", List.of("id")); function("redeem", "GET", List.of("id"));
+        Scenario.Fn cancel = new Scenario.Fn("cancel", List.of("id"), List.of(), ""), redeem = new Scenario.Fn("redeem", List.of("id"), List.of(), "");
+        Scenario.Block after = Scenario.Block.call("cancel", null, Map.of("id", "{{code}}")), get = Scenario.Block.call("redeem", null, Map.of("id", "{{code}}"));
+        cases.put(scenario(List.of(create, PAY, BALANCE, cancel), List.of(each("code", "A, BAD", order.withMustAccept(true), value.withAllow("0"), after)), moves), CHECK);
+        cases.put(scenario(List.of(create, PAY, BALANCE, cancel), List.of(each("code", "A, BAD", order.withMustAccept(true), value.withAllow("0"), after.withMustAccept(true))), moves), OK);
+        cases.put(scenario(List.of(redeem, PAY, BALANCE), List.of(each("code", "A, BAD", get, value)), moves), NO_ANSWER);
+        cases.put(scenario(List.of(redeem, PAY, BALANCE), List.of(each("code", "A, BAD", get, value.withAllow("0"))), moves), NO_ANSWER);
         cases.forEach((scenario, verdict) -> {
             int[] money = {100}; Set<String> paid = new HashSet<>(); boolean[] called = {false};
             run(scenario, setup(scenario), (name, who, values) -> {
                 if (name.equals("balance")) { values.put("money", "" + money[0]); if (called[0]) paid.clear(); called[0] = false; return 200; } // the next case
                 called[0] = true;
-                if (name.equals("create_order")) return 201;
+                if (!name.equals("pay")) return 200;
                 if (values.get("id").equals("BAD") || who.equals("bob")) return 403;
                 if (!paid.add(values.get("id"))) return 409;
                 if (values.get("id").equals("A")) money[0] -= 10;
                 return 200;
             });
+            assertFalse(row("code = BAD").reasons().toString().contains("If create_order") && scenario.run().toString().contains("mustAccept=true"), "it is marked already");
             assertEquals(verdict, row("code = BAD").verdict(), row("code = BAD").reasons() + " " + sent + " " + scenario.run());
         });
     }

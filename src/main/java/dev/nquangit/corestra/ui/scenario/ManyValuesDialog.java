@@ -391,8 +391,10 @@ public final class ManyValuesDialog {
         private static boolean fits(Given from, Place place) {
             if (place.choice().slot().kind().contains("HEADER")) return false;
             List<String> gives = nameWords(from.result()), takes = nameWords(place.choice().name());
-            return takes.equals(gives) || takes.size() == gives.size() + 1 && takes.subList(1, takes.size()).equals(gives) && nameWords(from.step().function().name().replaceAll("[\\W_\\d]+$", "")).reversed().stream().findFirst().filter(takes.getFirst()::equals).isPresent();
+            return takes.equals(gives) || takes.size() == gives.size() + 1 && takes.subList(1, takes.size()).equals(gives) && takes.getFirst().equals(noun(nameWords(from.step().function().name())));
         }
+        /** What a function is about: “order” of create_order_2 and of create_order_for_user. */
+        private static String noun(List<String> name) { return name.stream().takeWhile(word -> !List.of("for", "by", "of", "to", "from", "with", "as").contains(word)).filter(word -> !word.matches("\\d+")).reduce("", (first, second) -> second); }
         private static List<String> nameWords(String name) { return java.util.Arrays.stream(name.replaceAll("([a-z0-9])([A-Z])", "$1 $2").toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\d]+")).filter(word -> !word.isEmpty()).map(word -> word.replaceAll("(?<=...)s$", "")).toList(); }
         /** The parameter that takes it, or null. */
         private String givenParam() { return source == null || !(given.getSelectedItem() instanceof Given from) || !(goes.getSelectedItem() instanceof Place) ? null

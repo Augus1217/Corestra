@@ -178,7 +178,7 @@ class ManyValuesDialogTest {
         for (var each : Map.of("POST /pay" + host + "{\"coupon\": \"SALE10\", \"user_id\": \"7\"}", "Nowhere", "POST /users/5/pay" + host + "{\"coupon\": \"SALE10\"}", "Nowhere",
                 "POST /orders/88202/pay" + host + "{\"coupon\": \"SALE10\"}", "Path · part 2", "POST /pay" + host + "{\"coupon\": \"SALE10\", \"order_id\": \"7\", \"user_id\": \"7\"}", "JSON order_id").entrySet())
             make(source(each.getKey(), "SALE10"), form -> { before(form, ORDER); into(form, each.getValue()); });
-        for (var each : Map.of("create_order_item", "Nowhere", "get_order_users", "Nowhere", "create_user_order_2", "JSON order_id").entrySet())
+        for (var each : Map.of("create_order_item", "Nowhere", "get_order_users", "Nowhere", "create_user_order_2", "JSON order_id", "getUserForOrder", "Nowhere", "createOrderForUser", "JSON order_id").entrySet())
             make(source("POST /pay" + host + "{\"coupon\": \"SALE10\", \"order_id\": \"7\"}", "SALE10"), form -> { before(form, new ProjectFunction("x", each.getKey(), "f", Map.of(), Map.of("id", ProjectFunction.Slot.variable("id")))); into(form, each.getValue()); });
     }
 
