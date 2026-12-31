@@ -636,9 +636,17 @@ final class CaseJudge {
             String text = "The repeated step counted more than once: " + finding + (shared.isEmpty() ? "" : ", with the same " + shared);
             if (!holds && (refusedCopy || !shared.isEmpty())) broken(rule, refusedCopy ? text + ", although the second one was refused" : text);
             else checks.add(text + ". Repeating it may be allowed; if it is not, choose “This must be refused”");
-        } else if (!holds) broken(rule, finding);
+        } else if (!holds && innerTwice(call) instanceof String inner) checks.add(finding + ". But " + inner + " was accepted more than once in this case, because the repeated step starts it, so it may have done that");
+        else if (!holds) broken(rule, finding);
         else if (measured.compareTo(normal) != 0) checks.add("It went through with another result: " + finding);
         else held.add(finding);
+    }
+
+    /** What a repeated step started again and what changes something of its own, or null. */
+    private static String innerTwice(Call call) {
+        if (call == null || !call.repeats()) return null;
+        List<String> inner = call.all().stream().filter(each -> each.innerChange() && each.answer().is(ACCEPTED)).map(StepSent::label).toList();
+        return inner.stream().filter(label -> java.util.Collections.frequency(inner, label) > 1).findFirst().orElse(null);
     }
 
     private void broken(Scenario.Rule rule, String finding) { about(finding, () -> breaks(rule, finding)); }

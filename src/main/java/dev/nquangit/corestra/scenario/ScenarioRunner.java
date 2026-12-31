@@ -1976,6 +1976,7 @@ public final class ScenarioRunner {
         private void settle() {
             for (Resting each : resting.values()) {
                 List<Claim> open = each.claims.stream().filter(claim -> !proof.containsKey(claim.needs)).toList();
+                if (open.stream().anyMatch(claim -> !claim.token.isEmpty())) open = open.stream().filter(claim -> !claim.token.isEmpty()).toList(); // the likelier reason says enough
                 List<String> reasons = new ArrayList<>(open.stream().map(Claim::why).distinct().toList()); reasons.addAll(each.row.reasons());
                 each.claims.stream().filter(claim -> !claim.token.isEmpty() && proof.containsKey(claim.needs) && !proof.get(claim.needs).contains(claim.who))
                         .map(claim -> "The CSRF token was sent as captured (" + claim.token + "). It was accepted from " + named(List.copyOf(proof.get(claim.needs))) + ", so it was not taken as the reason for the refusal; a server that ties it to one session would refuse " + claim.who.shown() + " for it").distinct().forEach(reasons::add);

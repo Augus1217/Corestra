@@ -214,6 +214,16 @@ class ScenarioThroughTheEngineTest {
         has(why(NO_ANSWER), "2 take was not sent: your If/Then rule “on 202” on 1 check ended the flow there (it answered 202). If that answer means refused, right-click that request");
     }
 
+    @Test void whatARepeatedStepStartsAgainIsNoProofAgainstTheServer() {
+        flow("tip", post("tip")); flow("pay", post("submit", run("200", "tip")));
+        run("  - mutate: pay\n    changes: [repeat]\n", "  - value:\n      - call: balance\n        get: money\n    measure: change\n    must: at-least\n    than: normal\n    when: accepted\n", ScenarioSetup.empty(), step -> {
+            count++; // submit, tip; submit, tip, submit, tip: the second of two submits books nothing
+            money -= step.equals("tip") ? 5 : count == 5 ? 0 : 10;
+            return "200";
+        });
+        has(why(CHECK), "balance.money of me changed by -20 (normal run: -15). But 1 submit → tip was accepted more than once in this case, because the repeated step starts it, so it may have done that");
+    }
+
     @Test void aFunctionCalledFromRepeaterSaysWhatItsInnerFlowsDid() {
         flow("payOld", post("old")); flow("pay", post("submit", run("403", "payOld")));
         has(runner(step -> step.equals("old") ? "200" : "403").tryFunction(functions.get("pay"), Map.of(), "").problem(), "1 submit was refused with 403, but 1 submit → old inside it was accepted (200)");
