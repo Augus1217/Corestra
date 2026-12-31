@@ -296,7 +296,7 @@ public final class FunctionSlots {
 
     /** What the captured request holds at {@code slot}, whole; empty when there is no such place. */
     public static String capturedText(FlowDefinition flow, ProjectFunction.Slot slot) {
-        return params(flow, true).stream().filter(choice -> choice.slot().equals(slot)).map(Choice::preview).findFirst().orElse(""); // MERGE: value(step, slot) of part B, previews are cut
+        return flow.steps().stream().filter(step -> step.id().equals(slot.stepId())).map(step -> value(step, slot)).filter(java.util.Objects::nonNull).findFirst().orElse("");
     }
 
     /** Best choice for a parameter/result name (same name first, then same last segment), or null. */
