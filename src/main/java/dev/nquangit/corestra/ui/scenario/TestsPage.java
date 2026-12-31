@@ -22,6 +22,7 @@ import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.RowActions;
 import dev.nquangit.corestra.ui.component.SegmentedControl;
 import dev.nquangit.corestra.ui.component.StyledButton;
+import dev.nquangit.corestra.ui.component.SwitchBox;
 import dev.nquangit.corestra.ui.component.ThemeBorder;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.Tooltips;
@@ -109,6 +110,7 @@ final class TestsPage extends JPanel {
     /** Blank = as often as planned. */
     private final JTextField maxDeciding = new JTextField(4);
     private final JLabel decidingLabel = new JLabel();
+    private final SwitchBox recheck = new SwitchBox("Run a broken rule once more", false);
     private final JPanel setupRows = new JPanel();
     /** Folds everything a test fills in; the closed one says it in one line. */
     private final StyledButton settings = StyledButton.ghost("▾ Settings");
@@ -857,6 +859,9 @@ final class TestsPage extends JPanel {
         limits.add(together(new JLabel("Stop after"), maxRequests, new JLabel("requests,")));
         limits.add(together(decidingLabel, maxDeciding, new JLabel("times (blank = as planned),")));
         limits.add(together(new JLabel("and wait"), waitMillis, new JLabel("ms before values are read again")));
+        limits.add(recheck);
+        recheck.setToolTipText(Tooltips.text("A value that breaks a rule is run once more on its own. Not broken again: it reads Check, with both runs. Until you choose, this is on when the lists make more than 50 cases."));
+        recheck.addActionListener(event -> changeSetup(setup.withRecheck(recheck.isSelected())));
         decidingLabel.setLabelFor(maxDeciding);
         maxDeciding.setToolTipText(Tooltips.text("The step that decides is the last one that changes something, for example the payment, or the one chosen in the function. The run stops before it would be sent once more than this."));
         for (JTextField field : limitFields()) takesOver(field, this::limitsChanged);
@@ -995,26 +1000,44 @@ final class TestsPage extends JPanel {
         setupFields.keySet().retainAll(limitFields());
         for (Scenario.Input input : scenario.inputs()) {
             String value = setup.inputs().getOrDefault(input.name(), input.value());
-            ValuesField field = new ValuesField("", Math.clamp(value.length() + 1, 6, 24), isList(scenario, input.name()));
-            fill(field, value);
+            boolean many = isList(scenario, input.name());
+            ValuesField field = new ValuesField("", Math.clamp(value.length() + 1, 6, 24), many);
+            ListField list = many ? new ListField(input.name(), field, lists(), next -> { inputChanged(input, next); rebuildSetup(); }) : null;
+            if (list == null) fill(field, value); else list.show(value, text -> fill(field, text));
             field.setToolTipText(Tooltips.text(input.about() + (input.value().isBlank() ? "" : "\nThe scenario says: " + input.value())));
             takesOver(field, () -> inputChanged(input, field.getText()));
             JLabel name = new JLabel(input.name());
             name.setLabelFor(field);
             inputFields.add(name);
-            inputFields.add(field);
+            inputFields.add(list == null ? field : list);
             inputFields.add(howMany(input.name(), field));
-            setupControls.add(field);
+            setupControls.add(list == null ? field : list);
         }
         inputFields.revalidate();
         inputRow.setVisible(!scenario.inputs().isEmpty());
         fillLimits();
-        setupControls.addAll(List.of(maxRequests, maxDeciding, waitMillis, me, other, before));
+        setupControls.addAll(List.of(maxRequests, maxDeciding, waitMillis, recheck, me, other, before));
         setupControls.addAll(named.values());
         fillBefore(projectFunctions);
         setupControls.forEach(component -> component.setEnabled(!running));
         offerAnswerQuestion();
     }
+
+    /** What a list of a test can be read from: every function of the project, called as somebody of this test. */
+    private ListBox.Source lists() {
+        return new ListBox.Source() {
+            @Override public List<String> results() { return project.functions().stream().flatMap(function -> function.returns().keySet().stream().map(result -> function.name() + "." + result)).distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList(); }
+            @Override public List<Scenario.Who> people() {
+                java.util.Set<Scenario.Who> all = new java.util.TreeSet<>(ScenarioPlanner.people(scenario));
+                all.add(Scenario.Who.ME);
+                return List.copyOf(all);
+            }
+            @Override public ListBox.Read read(dev.nquangit.corestra.scenario.LiveList list) { return TestsPage.this.read(list); }
+        };
+    }
+
+    /** Sends the requests of a live list once and gives its values; off the UI thread. */
+    private ListBox.Read read(dev.nquangit.corestra.scenario.LiveList list) { throw new UnsupportedOperationException("part A"); }
 
     /** Behind an input that reads as several values: how many cases they make, or that they are sent as one text. */
     private JLabel howMany(String input, ValuesField field) {
@@ -1174,9 +1197,9 @@ final class TestsPage extends JPanel {
             boolean none = !times.isEmpty() && deciding < 1; // 0 is stored for "no limit", the opposite of what was typed
             changeSetup(setup.withLimits(most, wait).withMaxDeciding(none ? setup.maxDeciding() : deciding));
             if (none || setup.maxDeciding() != deciding)
-                Toast.warn(this, none ? "Not changed: this limit goes from 1 to 20000, and empty means no limit" : "This limit goes up to 20000; now " + setup.maxDeciding());
+                Toast.warn(this, none ? "Not changed: this limit goes from 1 to " + ScenarioSetup.MAX_REQUESTS + ", and empty means no limit" : "This limit goes up to " + ScenarioSetup.MAX_REQUESTS + "; now " + setup.maxDeciding());
             if (setup.maxRequests() != most || setup.waitMillis() != wait)
-                Toast.warn(this, "Limits go from 1 to 20000 requests and from 0 to 60000 ms; now " + setup.maxRequests() + " requests, " + setup.waitMillis() + " ms");
+                Toast.warn(this, "Limits go from 1 to " + ScenarioSetup.MAX_REQUESTS + " requests and from 0 to 60000 ms; now " + setup.maxRequests() + " requests, " + setup.waitMillis() + " ms");
         }
         catch (NumberFormatException notANumber) { Toast.warn(this, "Limits are whole numbers"); }
         fillLimits(); // also when it was out of range
@@ -1525,6 +1548,7 @@ final class TestsPage extends JPanel {
         gone.setVisible(test != null && !known && shell.libraryLoaded());
         changedSince.setVisible(!running && test != null && changedSinceRun(test));
         changedSettings.setVisible(!running && test != null && settingsChangedSinceRun(test));
+        recheck.setSelected(setup.recheck() == null ? estimate.cases() > ScenarioPlanner.LONG_LIST : setup.recheck());
         decidingLabel.setText("or when " + (estimate.deciding().size() == 1 ? estimate.deciding().keySet().iterator().next() : "a step that decides") + " was sent");
         setupControls.forEach(component -> component.setEnabled(!running));
         if (running && focused != null && !focused.isEnabled() && SwingUtilities.isDescendingFrom(focused, shell))

@@ -243,7 +243,7 @@ final class ScenarioForms {
             }
             case VARY -> {
                 form.add("Name", text(block.vary(), value -> replace(path, block(path).withVary(value), "vary.name", true),
-                        "What the steps inside call it. Several names, such as user, password, take the values two by two"));
+                        "Value name"));
                 ListBox values = new ListBox(block.values(), lists(), () -> block(path).varied().size());
                 Pending entry = new Pending(() -> replace(path, block(path).withValues(values.getText()), "vary.values", true));
                 pending.add(entry);
@@ -255,7 +255,7 @@ final class ScenarioForms {
                 form.add("", one);
                 WrappedText help = new WrappedText(block.oneCase()
                         ? "The steps inside run once for each value, one after the other, and the case is judged at the end. At most 200 values."
-                        : "One case per value. " + LIST_HELP + " Use {{" + String.join("}} and {{", block.varied()) + "}} in the steps inside.", 300);
+                        : "One case per value. " + LIST_HELP + " Use {{" + String.join("}} and {{", block.varied()) + "}} in the steps inside. Several names, such as user, password, take the values two by two.", 300);
                 help.setForeground(UiPalette.muted());
                 form.add("", help);
             }

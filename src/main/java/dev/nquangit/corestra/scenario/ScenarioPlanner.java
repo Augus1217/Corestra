@@ -28,7 +28,7 @@ public final class ScenarioPlanner {
     /** Values one list may hold. */
     static final int MAX_VALUES = 10_000;
     /** Cases from lists above which a run checks now and then that the call still works, and tries a broken rule once more. */
-    static final int LONG_LIST = 50;
+    public static final int LONG_LIST = 50;
     static final int MAX_TOGETHER = 30;
     private static final int MAX_ORDER = 6;
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_-]*");
