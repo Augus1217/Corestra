@@ -1016,6 +1016,7 @@ public final class ScenarioRunner {
             FlowDefinition flow = planner.flow(function).orElse(null);
             if (flow == null) return new Tried(Map.of(), List.of(), "The flow is missing");
             String part = planner.partProblem(function, planner.flow(function.flowId()).orElse(flow), function.params().values());
+            for (var place : function.params().entrySet()) if (part.isEmpty()) part = ScenarioPlanner.placeProblem(flow, place.getKey(), place.getValue());
             if (!part.isEmpty()) return new Tried(Map.of(), List.of(), function.name() + ": " + part);
             if (flow.steps().stream().noneMatch(FlowStep::enabled)) return new Tried(Map.of(), List.of(), "The flow has no enabled steps");
             Map<String, String> filled = new LinkedHashMap<>();

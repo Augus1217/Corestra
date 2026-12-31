@@ -313,6 +313,39 @@ class ScenarioCoreTest {
         assertEquals("{", data.get(StoredScenarioProject.STORAGE_KEY + ".quarantine"));
     }
 
+    /** After the flow was recorded again: the value would go into a new field, the server would ignore it, and every case would read OK. */
+    @Test void aPlaceThatIsNoLongerInTheRequestIsSaidBeforeTheRun() {
+        record Place(String kind, String selector, String said) { }
+        List<Place> gone = List.of(new Place("REQUEST_JSON_PATH", "amount", "JSON amount in 2 Pay, but that request has no such field"), new Place("REQUEST_FORM_FIELD", "amount", "form amount in 2 Pay, but that request has no such field"),
+                new Place("REQUEST_QUERY_PARAMETER", "amount", "query amount in 2 Pay, but that request has no such field"), new Place("REQUEST_COOKIE", "amount", "cookie amount in 2 Pay, but that request has no such cookie"),
+                new Place("REQUEST_HEADER", "X-Amount", "header X-Amount in 2 Pay, but that request has no such header"));
+        for (Place place : gone) {
+            var slot = new ProjectFunction.Slot("pay", place.kind(), place.selector());
+            String problem = "pay: amount goes to " + place.said() + " any more. Choose its place again in the function";
+            assertTrue(placed(slot, "/pay?total=1", List.of("X-Total: 1", "Cookie: total=1"), place.kind().contains("FORM") ? "total=1" : "{\"total\":1}", List.of()).contains(problem), place.kind());
+            assertEquals(List.of(), placed(slot, "/pay?a%6Dount=1&x", List.of("x-amount: 1", "Cookie: a=1; amount=2"), place.kind().contains("FORM") ? "x=&amount=1" : "{\"amount\":null}", List.of()), place.kind());
+        }
+        var json = new ProjectFunction.Slot("pay", "REQUEST_JSON_PATH", "lines.0.amount");
+        assertEquals(List.of(), placed(json, "/pay", List.of(), "{\"id\":{{id|number}},\"lines\":[{\"amount\":\"{{x}}\"}]}", List.of()), "a request of Manual Testing");
+        assertEquals(1, placed(json, "/pay", List.of(), "{\"lines\":[]}", List.of()).size());
+        var rule = new dev.nquangit.corestra.flow.rule.InjectRule("r", "Amount", true, dev.nquangit.corestra.flow.rule.InjectRule.Target.REQUEST_JSON_PATH, "amount",
+                dev.nquangit.corestra.flow.rule.InjectRule.ValueSourceType.STATIC, "", "1", dev.nquangit.corestra.flow.rule.InjectRule.WriteStrategy.OVERWRITE, List.of());
+        assertEquals(List.of(), placed(new ProjectFunction.Slot("pay", "REQUEST_JSON_PATH", "amount"), "/pay", List.of(), "{}", List.of(rule)), "a rule of the step adds that field on purpose");
+    }
+
+    private static List<String> placed(ProjectFunction.Slot slot, String path, List<String> headers, String body, List<dev.nquangit.corestra.flow.rule.InjectRule> rules) {
+        java.util.function.BiFunction<String, dev.nquangit.corestra.flow.StoredRequestTemplate, dev.nquangit.corestra.flow.FlowStep> step = (name, request) -> new dev.nquangit.corestra.flow.FlowStep(name.toLowerCase(), name, true, "", request, List.of(), name.equals("Pay") ? rules : List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("flow", "Flow", "", true, List.of(step.apply("Cart", new dev.nquangit.corestra.flow.StoredRequestTemplate("GET", "https", "a.test", 443, "/", List.of(), "")),
+                step.apply("Pay", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "a.test", 443, path, headers, body))), null, null, null);
+        var function = new ProjectFunction("fn", "Pay", "flow", Map.of("amount", slot), Map.of());
+        var planner = new ScenarioPlanner(id -> java.util.Optional.of(function), id -> java.util.Optional.of(flow));
+        var scenario = new Scenario("scenario", 1, "s", "S", "", List.of(new Scenario.Fn("pay", List.of("amount"), List.of(), "")), List.of(), List.of(Scenario.Block.call("pay", null, Map.of("amount", "5")).withAllow("0")), List.of());
+        List<String> problems = planner.estimate(scenario, ScenarioSetup.empty().withFunctions(Map.of("pay", new ScenarioSetup.Passed("fn", Map.of())))).problems();
+        FlowCaller nobody = (called, person, values) -> { throw new AssertionError("nothing may be sent"); };
+        if (!problems.isEmpty()) assertEquals(problems.getFirst().replaceFirst("pay: ", "Pay: "), new ScenarioRunner(planner, nobody).tryFunction(function, Map.of("amount", "5"), "").problem(), "Try once and Repeater say it too");
+        return problems;
+    }
+
     @Test void anOptionalFunctionLeftOutTakesOnlyItsRulesAway() throws Exception {
         var counts = new Scenario.Fn("spare", List.of(), List.of("value"), "", true);
         Scenario scenario = validScenario().withFunctions(List.of(validScenario().functions().getFirst(), counts)).withRules(List.of(validScenario().rules().getFirst(),

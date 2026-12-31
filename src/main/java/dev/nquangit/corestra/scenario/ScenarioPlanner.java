@@ -79,6 +79,12 @@ public final class ScenarioPlanner {
                 + ", which it leaves out. Give it a value: a parameter that the scenario fills in, or a default in the Flow settings";
     }
 
+    /** Why the value of a parameter would not reach the server, or blank. */
+    static String placeProblem(FlowDefinition flow, String param, ProjectFunction.Slot slot) {
+        String gone = slot == null ? "" : FunctionSlots.gone(flow, slot);
+        return gone.isEmpty() ? "" : param + " goes to " + gone + " any more. Choose its place again in the function";
+    }
+
     /** "4 Pay": a step with its place in its own flow, whatever part or changed order of it runs. */
     static String label(FlowDefinition flow, FlowStep step) {
         int at = ProjectFunction.at(flow, CaseJudge.base(step.id()));
@@ -305,6 +311,7 @@ public final class ScenarioPlanner {
             List<String> unfilled = unfilled(flow, fn.params().stream().map(param -> project.params().get(passed.name(param))));
             if (!unfilled.isEmpty() && part.isEmpty()) out.add(fn.name() + ": " + unfilled(unfilled));
             fn.params().forEach(param -> slotProblem(fn, param, project.params().get(passed.name(param)), on, out));
+            for (String param : fn.params()) { String gone = placeProblem(source, param, project.params().get(passed.name(param))); if (!gone.isEmpty()) out.add(fn.name() + ": " + gone); }
             fn.returns().forEach(result -> slotProblem(fn, result, project.returns().get(passed.name(result)), on, out));
         }
         calculations(scenario, inputs, out);
