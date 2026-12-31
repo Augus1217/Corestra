@@ -47,6 +47,48 @@ class ScenarioCoreTest {
         assertTrue(ScenarioPlanner.valuesHint("\"open").contains("quote"));
     }
 
+    @Test void aRangeWithLeadingZerosKeepsItsWidth() {
+        List<String> codes = ScenarioPlanner.values("0000..0099", Map.of());
+        assertEquals(List.of("0000", "0042", "0099"), List.of(codes.get(0), codes.get(42), codes.get(99)));
+        assertEquals(100, codes.size());
+        assertEquals("99, 100", String.join(", ", ScenarioPlanner.values("00..100", Map.of()).subList(99, 101)));
+        assertEquals(List.of("10", "09", "08"), ScenarioPlanner.values("10..08 step -1", Map.of()));
+        assertEquals(List.of("007", "009"), ScenarioPlanner.values("{{from}}..010 step 2", Map.of("from", "007")));
+        assertEquals(List.of("1", "2", "3"), ScenarioPlanner.values("1..3", Map.of()));
+        assertEquals(List.of("0", "0.5", "1"), ScenarioPlanner.values("0..1 step 0.5", Map.of()));
+        assertEquals("100 values", ScenarioPlanner.valuesHint("0000..0099"));
+    }
+
+    @Test void aNameInQuotesThatNothingGivesIsAText() {
+        assertEquals(List.of("{{config}}", "x y", "5"), ScenarioPlanner.values("\"{{config}}\", '{{name}} y', {{n}}", Map.of("name", "x", "n", "5")));
+        assertThrows(IllegalArgumentException.class, () -> ScenarioPlanner.values("{{config}}, 5", Map.of()));
+        assertEquals("2 values", ScenarioPlanner.valuesHint("\"{{config}}\", 5"));
+        var call = List.of(Scenario.Block.call("value", null, Map.of()));
+        assertEquals(List.of(), ScenarioPlanner.problems(validScenario().withRun(List.of(Scenario.Block.vary("n", "\"{{config}}\", 5", call)))));
+        assertEquals(List.of("{{config}} has no value"), ScenarioPlanner.problems(validScenario().withRun(List.of(Scenario.Block.vary("n", "\"{{x}}\", {{config}}", call)))));
+    }
+
+    /** Pasted from a list of payloads: every line is a value, whether it is written in the scenario or in an input. */
+    @Test void everyLineIsAValue() {
+        for (String end : List.of("\n", "\r\n")) {
+            String lines = String.join(end, "one", "two, three", "\"four, five\"", "", "{\"a\": 1,", "\"b\": 2}");
+            List<String> values = List.of("one", "two", "three", "four, five", "{\"a\": 1," + end + "\"b\": 2}");
+            assertEquals(values, ScenarioPlanner.values(lines, Map.of()));
+            assertEquals(values, ScenarioPlanner.values("{{list}}", Map.of("list", lines)));
+        }
+        String payloads = "' OR 1=1--\nadmin'--";
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> ScenarioPlanner.values(payloads, Map.of())).getMessage().startsWith("A quote is not closed: ' OR 1=1--."), "not one value of two lines");
+    }
+
+    @Test void whatOnlyFailsWithSomeValuesIsSaidBeforeTheRun() {
+        var planner = new ScenarioPlanner(id -> java.util.Optional.empty(), id -> java.util.Optional.empty());
+        java.util.function.Function<List<Scenario.Block>, List<String>> problems = run -> planner.estimate(validScenario().withInputs(List.of(new Scenario.Input("times", "x", ""))).withRun(run), ScenarioSetup.empty()).problems();
+        var call = List.of(Scenario.Block.call("value", null, Map.of()));
+        assertTrue(problems.apply(List.of(Scenario.Block.vary("a", "3, b", List.of(Scenario.Block.vary("b", "1..{{a}}", List.of(Scenario.Block.repeat("{{a}}", call))))))).stream().anyMatch(line -> line.startsWith("Range needs numeric ends")));
+        assertTrue(problems.apply(List.of(Scenario.Block.repeat("{{times}}", call))).contains("Repeat {{times}} must be a whole number from 1 to 200, but it is “x”"));
+        assertTrue(problems.apply(List.of(call.getFirst().withAllow("{{times}}"))).contains("How many calls of value may be accepted ({{times}}) must be a whole number, 0 or more, but it is “x”"));
+    }
+
     @Test void parsesHumanNumbers() {
         assertEquals(new BigDecimal("1234.56"), ScenarioRunner.number("USD 1,234.56"));
         assertEquals(new BigDecimal("1234.56"), ScenarioRunner.number("EUR 1,234.56"));
@@ -240,6 +282,35 @@ class ScenarioCoreTest {
         assertTrue(assertThrows(java.io.IOException.class, () -> ScenarioFolder.read("corestra: scenario\nversion: 1\nrun:\n  - call: pay\n    wiht: {amount: 1}\n")).getMessage().startsWith("Line 5: "));
     }
 
+    @Test void anOptionInTheWrongPlaceIsRefusedOnItsLine() throws Exception {
+        String head = "corestra: scenario\nversion: 2\nid: a\nname: A\nrun:\n";
+        Map<String, String> wrong = new java.util.LinkedHashMap<>();
+        wrong.put("  - repeat: 2\n    prepare-once: true\n    do:\n      - call: pay\n", "Line 7: “prepare-once” does nothing on a repeat. It belongs to a repeat with together: true; move it there or delete it");
+        wrong.put("  - repeat: 2\n    do:\n      - call: pay\n        together: true\n", "Line 9: “together” does nothing on a call. It belongs to a repeat; move it there or delete it");
+        wrong.put("  - repeat: 2\n    allow: 1\n    do:\n      - call: pay\n", "Line 7: “allow” does nothing on a repeat. It belongs to a call or a repeat with together: true; move it there or delete it");
+        wrong.put("  - mutate: pay\n    changes: [skip]\n    must-accept: true\n", "Line 8: “must-accept” does nothing on a mutate. It belongs to a call; move it there or delete it");
+        wrong.put("  - vary: x\n    values: 1, 2\n    as: other\n    do:\n      - call: pay\n", "Line 8: “as” does nothing on a vary. It belongs to a call or a mutate; move it there or delete it");
+        wrong.put("  - call: pay\n    values: 1, 2\n", "Line 7: “values” does nothing on a call. It belongs to a vary; move it there or delete it");
+        wrong.put("  - call: pay\nrules:\n  - refuse: other\n    than: 0\n", "Line 9: “than” does nothing beside “refuse”, which only says who must be refused. Delete it, or make it a rule of its own");
+        for (String field : List.of("ended-is-refused: true", "blocked-after: 3", "blocked-text: locked", "with: {a: 1}", "name: x", "changes: [skip]"))
+            wrong.put("  - orders: 2\n    do:\n      - call: pay\n    " + field + "\n", "Line 9: “" + field.split(":")[0] + "” does nothing on an orders. ");
+        for (var each : wrong.entrySet()) {
+            String said = assertThrows(java.io.IOException.class, () -> ScenarioFolder.read(head + each.getKey()), each.getKey()).getMessage();
+            assertTrue(said.startsWith(each.getValue()), said);
+        }
+        for (String fine : List.of("  - repeat: 2\n    together: true\n    prepare-once: true\n    allow: 1\n    do:\n      - call: pay\n", "  - repeat: 2\n    together: false\n    prepare-once: false\n    do:\n      - call: pay\n        with: {a: 1}\n",
+                "  - mutate: pay\n    as: other\n    with: {a: 1}\n    changes: [skip]\n", "  - call: pay\n    must-accept: true\n    values: ''\nrules:\n  - refuse: other\n"))
+            assertNotNull(ScenarioFolder.read(head + fine), fine);
+    }
+
+    @Test void whatMustBeAcceptedCannotAlsoBeToBeRefused() {
+        var call = Scenario.Block.call("action", null, Map.of()).withMustAccept(true);
+        assertTrue(ScenarioPlanner.problems(validScenario().withRun(List.of(call))).stream().noneMatch(line -> line.contains("must be accepted")));
+        assertTrue(ScenarioPlanner.problems(validScenario().withRun(List.of(call.withAllow("0")))).contains("action: it must be accepted, so it cannot also say how many calls may be accepted. Keep one of the two"));
+        assertTrue(ScenarioPlanner.problems(validScenario().withRun(List.of(Scenario.Block.repeat("3", List.of(call.withBlocked("2", null)))))).contains("action: it must be accepted, so it cannot also have to be blocked after refused tries. Keep one of the two"));
+        assertTrue(ScenarioPlanner.problems(validScenario().withRun(List.of(call.withEndRefused(true)))).contains("action: it must be accepted, so an ended session cannot count as its refusal. Keep one of the two"));
+    }
+
     @Test void theLastRunIsStoredWithTheRequestsOfFindingsOnly() {
         Map<String, String> data = new HashMap<>(); Persistence persistence = persistence(data);
         var ok = new ScenarioResult(1, "a", "", ScenarioResult.Verdict.OK, List.of("fine"), List.of(), List.of(new ScenarioResult.Sent("1 x", "me", 200, "REQ", "RES", "", false, "https://t")), 0);
@@ -269,6 +340,39 @@ class ScenarioCoreTest {
         new StoredScenarioProject(persistence(data));
         assertNull(data.get(StoredScenarioProject.STORAGE_KEY));
         assertEquals("{", data.get(StoredScenarioProject.STORAGE_KEY + ".quarantine"));
+    }
+
+    /** After the flow was recorded again: the value would go into a new field, the server would ignore it, and every case would read OK. */
+    @Test void aPlaceThatIsNoLongerInTheRequestIsSaidBeforeTheRun() {
+        record Place(String kind, String selector, String said) { }
+        List<Place> gone = List.of(new Place("REQUEST_JSON_PATH", "amount", "JSON amount in 2 Pay, but that request has no such field"), new Place("REQUEST_FORM_FIELD", "amount", "form amount in 2 Pay, but that request has no such field"),
+                new Place("REQUEST_QUERY_PARAMETER", "amount", "query amount in 2 Pay, but that request has no such field"), new Place("REQUEST_COOKIE", "amount", "cookie amount in 2 Pay, but that request has no such cookie"),
+                new Place("REQUEST_HEADER", "X-Amount", "header X-Amount in 2 Pay, but that request has no such header"));
+        for (Place place : gone) {
+            var slot = new ProjectFunction.Slot("pay", place.kind(), place.selector());
+            String problem = "pay: amount goes to " + place.said() + " any more. Choose its place again in the function";
+            assertTrue(placed(slot, "/pay?total=1", List.of("X-Total: 1", "Cookie: total=1"), place.kind().contains("FORM") ? "total=1" : "{\"total\":1}", List.of()).contains(problem), place.kind());
+            assertEquals(List.of(), placed(slot, "/pay?a%6Dount=1&x", List.of("x-amount: 1", "Cookie: a=1; amount=2"), place.kind().contains("FORM") ? "x=&amount=1" : "{\"amount\":null}", List.of()), place.kind());
+        }
+        var json = new ProjectFunction.Slot("pay", "REQUEST_JSON_PATH", "lines.0.amount");
+        assertEquals(List.of(), placed(json, "/pay", List.of(), "{\"id\":{{id|number}},\"lines\":[{\"amount\":\"{{x}}\"}]}", List.of()), "a request of Manual Testing");
+        assertEquals(1, placed(json, "/pay", List.of(), "{\"lines\":[]}", List.of()).size());
+        var rule = new dev.nquangit.corestra.flow.rule.InjectRule("r", "Amount", true, dev.nquangit.corestra.flow.rule.InjectRule.Target.REQUEST_JSON_PATH, "amount",
+                dev.nquangit.corestra.flow.rule.InjectRule.ValueSourceType.STATIC, "", "1", dev.nquangit.corestra.flow.rule.InjectRule.WriteStrategy.OVERWRITE, List.of());
+        assertEquals(List.of(), placed(new ProjectFunction.Slot("pay", "REQUEST_JSON_PATH", "amount"), "/pay", List.of(), "{}", List.of(rule)), "a rule of the step adds that field on purpose");
+    }
+
+    private static List<String> placed(ProjectFunction.Slot slot, String path, List<String> headers, String body, List<dev.nquangit.corestra.flow.rule.InjectRule> rules) {
+        java.util.function.BiFunction<String, dev.nquangit.corestra.flow.StoredRequestTemplate, dev.nquangit.corestra.flow.FlowStep> step = (name, request) -> new dev.nquangit.corestra.flow.FlowStep(name.toLowerCase(), name, true, "", request, List.of(), name.equals("Pay") ? rules : List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("flow", "Flow", "", true, List.of(step.apply("Cart", new dev.nquangit.corestra.flow.StoredRequestTemplate("GET", "https", "a.test", 443, "/", List.of(), "")),
+                step.apply("Pay", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "a.test", 443, path, headers, body))), null, null, null);
+        var function = new ProjectFunction("fn", "Pay", "flow", Map.of("amount", slot), Map.of());
+        var planner = new ScenarioPlanner(id -> java.util.Optional.of(function), id -> java.util.Optional.of(flow));
+        var scenario = new Scenario("scenario", 1, "s", "S", "", List.of(new Scenario.Fn("pay", List.of("amount"), List.of(), "")), List.of(), List.of(Scenario.Block.call("pay", null, Map.of("amount", "5")).withAllow("0")), List.of());
+        List<String> problems = planner.estimate(scenario, ScenarioSetup.empty().withFunctions(Map.of("pay", new ScenarioSetup.Passed("fn", Map.of())))).problems();
+        FlowCaller nobody = (called, person, values) -> { throw new AssertionError("nothing may be sent"); };
+        if (!problems.isEmpty()) assertEquals(problems.getFirst().replaceFirst("pay: ", "Pay: "), new ScenarioRunner(planner, nobody).tryFunction(function, Map.of("amount", "5"), "").problem(), "Try once and Repeater say it too");
+        return problems;
     }
 
     @Test void anOptionalFunctionLeftOutTakesOnlyItsRulesAway() throws Exception {

@@ -183,6 +183,35 @@ public final class FunctionSlots {
         }
         return List.copyOf(out.size() > MAX ? out.subList(0, MAX) : out);
     }
+    /**
+     * "JSON amount in 2 Pay, but that request has no such field": the captured request no longer holds the place a value goes to, so the
+     * value would go into a new field that the server most likely ignores. Blank = it is there, or a rule of the step adds it on purpose.
+     */
+    static String gone(FlowDefinition source, ProjectFunction.Slot slot) {
+        FlowDefinition flow = FlowStepEffective.materialize(source); int at = ProjectFunction.at(flow, slot.stepId());
+        if (slot.isVariable() || at < 0) return "";
+        FlowStep step = flow.steps().get(at); var request = step.requestTemplate(); String path = request.pathAndQuery(), name = slot.selector();
+        for (InjectRule rule : step.injectRules()) if (rule.enabled() && (rule.target().name().equals(slot.kind()) && rule.targetSelector().equalsIgnoreCase(name)
+                || rule.target() == InjectRule.Target.REQUEST_RAW_BODY_REPLACE || rule.target() == InjectRule.Target.REQUEST_FULL_REGEX_REPLACEMENT)) return "";
+        String kind = switch (slot.kind()) {
+            case "REQUEST_QUERY_PARAMETER" -> path.indexOf('?') >= 0 && names(path.substring(path.indexOf('?') + 1)).contains(name) ? "" : "query";
+            case "REQUEST_FORM_FIELD" -> names(request.body()).contains(name) ? "" : "form";
+            case "REQUEST_JSON_PATH" -> holds(request.body(), name) ? "" : "JSON";
+            case "REQUEST_HEADER" -> RawHttpMessages.header(request.headerLines(), name).isPresent() ? "" : "header";
+            case "REQUEST_COOKIE" -> request.headerLines().stream().filter(line -> line.regionMatches(true, 0, "Cookie:", 0, 7)).flatMap(line -> java.util.Arrays.stream(line.substring(7).split(";")))
+                    .anyMatch(pair -> pair.split("=", 2)[0].strip().equals(name)) ? "" : "cookie";
+            default -> "";
+        };
+        return kind.isEmpty() || !step.enabled() ? "" : kind + " " + name + " in " + (at + 1) + " " + step.name() + ", but that request has no such " + (kind.equals("header") || kind.equals("cookie") ? kind : "field");
+    }
+    private static Set<String> names(String pairs) { return java.util.Arrays.stream(pairs.split("&")).map(pair -> decode(pair.split("=", 2)[0])).collect(java.util.stream.Collectors.toSet()); }
+    private static boolean holds(String body, String selector) {
+        JsonNode root;
+        try { root = JSON.readTree(body.replaceAll("\\{\\{[^{}]*}}", "0")); } catch (Exception notJson) { return false; } // {"id": {{id|number}}} in Manual Testing
+        boolean[] leaf = {false}; jsonLeaves(root, "", (path, value) -> leaf[0] |= path.equals(selector));
+        return leaf[0] || !dev.nquangit.corestra.http.json.JsonPathSelector.select(root, selector).isEmpty();
+    }
+
     /** Best choice for a parameter/result name (same name first, then same last segment), or null. */
     public static Choice best(List<Choice> choices, String name) {
         if (name == null) return null;
