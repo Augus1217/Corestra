@@ -161,9 +161,19 @@ class ScenarioProofTest {
         is(NO_ANSWER, 8, "refused with 403"); assertEquals(8, sent.size());
         run(list, "", (step, who, values) -> values.get("id").equals("0") ? 200 : 403);
         for (int row = 2; row <= 7; row++) is(OK, row, "It was refused with 403");
-        is(PROVEN, 8, "Run once more to see whether “n = 0” still works: it does, so the refusals before it count");
+        is(OK, 8, "Accepted again, so the refusals before it count. What was found in it is said at “n = 0”"); assertEquals(List.of(), rows.get(8).findings());
+        ScenarioRun allowed = new ScenarioRun(1, end, List.copyOf(rows.values()), Map.of()).judgedBy(List.of(Allowed.of(rows.get(1), "wanted")));
+        assertTrue(allowed.judged().stream().allMatch(row -> row.verdict() == OK), allowed.judged().toString());
+
+        String kept = "  - value:\n      - call: view\n        get: status\n    with: {id: 'x'}\n    measure: end\n    must: is-not\n    than: BROKEN\n    when: always\n"; int[] zero = {0};
+        run(list, kept, (step, who, values) -> { // the second time it does something else as well
+            if (step.equals("view")) { values.put("status", zero[0] > 1 ? "BROKEN" : "FINE"); return 200; }
+            if (!values.get("id").equals("0")) return 403;
+            zero[0]++; return 200;
+        });
+        is(PROVEN, 8, "Run once more to see whether “n = 0” still works: it does, so the refusals before it count", "BROKEN");
         Scenario scenario = scenario(list, "");
-        assertEquals(List.of("When refusals are left at the end, one case that was accepted is run once more to see whether they count: up to 1 more request"), planner().estimate(scenario, setup(scenario)).notes());
+        assertEquals(List.of("When refusals are left at the end, one case that was accepted is run once more to see whether they count: up to 1 more request. It may be one that was accepted against a rule, so that is really sent once more"), planner().estimate(scenario, setup(scenario)).notes());
     }
 
     // --- a rule is broken only on proof

@@ -343,7 +343,7 @@ public final class ScenarioPlanner {
         if (other && setup.other().isBlank()) out.add("Choose who the other person is");
         if (other && people(scenario).contains(Scenario.Who.ME) && !setup.me().isBlank() && setup.me().equals(setup.other())) out.add("Me and the other person must be different");
         people(scenario, setup, out);
-        if (mutationCases == 0 && cases > 1) { long once = Math.ceilDiv(requests, cases); notes.add("When refusals are left at the end, one case that was accepted is run once more to see whether they count: up to " + once + " more request" + (once == 1 ? "" : "s")); }
+        if (mutationCases == 0 && cases > 1) { long once = Math.ceilDiv(requests, cases); notes.add("When refusals are left at the end, one case that was accepted is run once more to see whether they count: up to " + once + " more request" + (once == 1 ? "" : "s") + ". It may be one that was accepted against a rule, so that is really sent once more"); }
         return new Estimate(distinct(out), Math.min(cases, Long.MAX_VALUE), Math.min(requests, Long.MAX_VALUE), java.util.Collections.unmodifiableMap(deciding), again, List.copyOf(notes));
     }
 
