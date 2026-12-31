@@ -76,7 +76,7 @@ public final class ManyValuesDialog {
 
     /** One place a value can go to. {@code marked} = only the marked part of the text there. */
     record Place(FunctionSlots.Choice choice, String now, boolean marked) {
-        @Override public String toString() { return (marked ? "The marked text" : choice.label()) + "   now " + ChooserPopup.clip(now.isEmpty() ? "empty" : now, 40); }
+        @Override public String toString() { return (marked ? "The marked text" : choice.label().substring(choice.label().lastIndexOf(" · ") + 1).replaceFirst("^· ", "")) + "   now " + ChooserPopup.clip(now.isEmpty() ? "empty" : now, 40); }
     }
     /** The request read once: its flow with the marked text as a variable or without, and its calls. */
     record Source(HttpRequestResponse pair, FlowDefinition flow, FlowDefinition markedFlow, List<Place> places, int chosen, List<ManyValues.Step> before, List<ManyValues.Step> after, Map<String, String> filled, List<String> remarks) { }
@@ -187,6 +187,9 @@ public final class ManyValuesDialog {
         final JComboBox<Place> place = new JComboBox<>();
         final ListBox values;
         final JComboBox<ScenariosPanel.Person> me = new JComboBox<>();
+        /** Who else a function that gives the values is called as; shown only then. */
+        final JComboBox<ScenariosPanel.Person> other = new JComboBox<>();
+        private final JPanel otherRow = line();
         final SegmentedControl<Must> must = new SegmentedControl<>();
         final JComboBox<String> read = new JComboBox<>();
         final JComboBox<Scenario.Compare> compare = new JComboBox<>(new Scenario.Compare[]{Scenario.Compare.EXACTLY, Scenario.Compare.AT_MOST, Scenario.Compare.AT_LEAST, Scenario.Compare.NOT});
@@ -225,6 +228,13 @@ public final class ManyValuesDialog {
             form.add("For each", each);
             values = new ListBox(source == null ? old.setup().inputs().getOrDefault(ManyValues.LIST, "") : ScenarioPlanner.asItem(source.places().get(source.chosen()).now()), lists, () -> 1);
             form.add("Values", values);
+            other.addItem(new ScenariosPanel.Person("", "Choose somebody"));
+            people.get().forEach(other::addItem);
+            if (old != null) for (int i = 0; i < other.getItemCount(); i++) if (other.getItemAt(i).id().equals(old.setup().person(Scenario.Who.OTHER))) other.setSelectedIndex(i);
+            otherRow.add(new JLabel("The other person is"));
+            otherRow.add(other);
+            otherRow.setVisible(readByOther());
+            form.add("", otherRow);
             before.addAll(source == null ? many.before() : source.before());
             after.addAll(source == null ? many.after() : source.after());
             form.add("Before each", steps(before));
@@ -266,8 +276,8 @@ public final class ManyValuesDialog {
             note.setForeground(UiPalette.muted());
             foot.add(note, BorderLayout.SOUTH);
             add(foot, BorderLayout.SOUTH);
-            values.onChange(this::changed);
-            for (JComboBox<?> box : List.of(me, read, compare, when)) box.addActionListener(event -> changed());
+            values.onChange(() -> { if (otherRow.isVisible() != readByOther()) { otherRow.setVisible(readByOther()); revalidate(); } changed(); });
+            for (JComboBox<?> box : List.of(me, other, read, compare, when)) box.addActionListener(event -> changed());
             for (JTextField field : List.of(param, than)) field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
                 @Override public void insertUpdate(javax.swing.event.DocumentEvent event) { changed(); }
                 @Override public void removeUpdate(javax.swing.event.DocumentEvent event) { changed(); }
@@ -330,8 +340,10 @@ public final class ManyValuesDialog {
         private ScenarioTest test() {
             String title = old != null ? old.scenario().name() : source.flow().name() + " · " + param.getText().strip();
             String person = me.getSelectedItem() instanceof ScenariosPanel.Person chosen ? chosen.id() : "";
-            return many().test(title, values.getText(), person, old);
+            ScenarioTest test = many().test(title, values.getText(), person, old);
+            return readByOther() && other.getSelectedItem() instanceof ScenariosPanel.Person chosen ? test.withSetup(test.setup().withPerson(Scenario.Who.OTHER, chosen.id())) : test;
         }
+        private boolean readByOther() { return LiveList.all(values.getText()).stream().anyMatch(list -> list.as() == Scenario.Who.OTHER); }
 
         private String shown(ManyValues.Step step) {
             String args = step.args().entrySet().stream().map(arg -> arg.getKey() + " = " + arg.getValue()).collect(java.util.stream.Collectors.joining(", "));
