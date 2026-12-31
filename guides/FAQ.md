@@ -160,7 +160,8 @@ Thêm header `X-Corestra-User: <tên Auth Profile>` vào từng bước: một i
 viết thẳng vào request trong Manual Testing (actor để **Session Handler scope / selection**). Mỗi bước đi bằng session của
 đúng người đó.
 
-- Danh tính ghi lại lúc capture (`Authorization`, cookie session) của bước đó bị gỡ, kể cả khi provider tắt **Strip captured
+- `Authorization: Basic` ghi lại lúc capture được giữ vì đó thường là lớp mật khẩu của site thử nghiệm; bước có dòng nhắc.
+- Danh tính khác ghi lại lúc capture (`Authorization: Bearer`, cookie session) của bước đó bị gỡ, kể cả khi provider tắt **Strip captured
   identity**. API key của app và body giữ nguyên. Log ghi đã gỡ gì; Manual Testing ghi ngay trên bước.
 - Giá trị do rule hay `{{…}}` của chính bước viết ra thì giữ lại. Nếu đó là `Authorization` mà session của người đó không
   ghi đè, bước có dòng nhắc kiểm tra nó là của ai.

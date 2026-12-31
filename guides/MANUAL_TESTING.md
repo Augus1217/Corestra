@@ -239,7 +239,7 @@ Mặc định log chỉ hiển thị flow đang chọn. Bật **All flows (incl.
 
 Đây là mặc định. Với từng request đã render, Corestra xét scope, policy login/refresh, provider injection, local injection và response extraction của Session Handler. Request có header `X-Corestra-User` gọi tên user mà không Session Profile đang bật nào phục vụ thì **không được gửi**: lần chạy dừng với lý do `no session for X-Corestra-User: Bob (…)`, thay vì gửi bằng danh tính đã capture.
 
-Request có ghi tên người: `Authorization` và cookie session viết sẵn trong request đó không được gửi, và bước ghi rõ đã bỏ gì. Muốn gửi thêm một giá trị của riêng bạn, đặt nó vào biến và viết `{{tên}}` tại chỗ đó.
+Request có ghi tên người: `Authorization` và cookie session viết sẵn trong request đó không được gửi, và bước ghi rõ đã bỏ gì. Muốn gửi thêm một giá trị của riêng bạn, đặt nó vào một biến và viết `{{tên}}` tại chỗ đó.
 
 Nếu request khớp điều kiện project **Send with session…**, popup hiện ra, header chọn session được loại theo setting và session chọn được được giữ cho phần còn lại của runtime. Không hỏi lại ở từng bước. Huỷ popup hoặc không có session hợp lệ thì dừng.
 
