@@ -205,7 +205,7 @@ public final class FunctionSlots {
     /** One field of every object of a list, or every value of it; {@code list} = its path as people read it. */
     private record Every(String field, String list, com.fasterxml.jackson.databind.node.ArrayNode values) { }
     /** Whether a slot reads every match: a JSON array text. */
-    static boolean every(ProjectFunction.Slot slot) { return slot.kind().equals(ExtractRule.ExtractorType.JSON_PATH.name()) && slot.selector().startsWith("$") && slot.selector().contains("[*]"); }
+    public static boolean every(ProjectFunction.Slot slot) { return slot.kind().equals(ExtractRule.ExtractorType.JSON_PATH.name()) && slot.selector().startsWith("$") && slot.selector().contains("[*]"); }
     /** @param list the innermost list {@code node} is in, blank outside of one, and {@code field} its path inside an item */
     private static void every(JsonNode node, String path, String list, String field, Map<String, Every> out) {
         if (node.isArray()) for (JsonNode item : node) every(item, path + "[*]", (path + "[*]").replaceFirst("^\\$\\.?", ""), "", out);

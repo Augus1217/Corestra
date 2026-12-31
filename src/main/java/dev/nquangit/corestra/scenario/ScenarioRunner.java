@@ -272,7 +272,8 @@ public final class ScenarioRunner {
         boolean end = when.equals(AT_END); String then = Character.toLowerCase(when.charAt(0)) + when.substring(1, when.indexOf(':'));
         boolean normal = called == null, fine = first == null || fine(first); run.first = first;
         List<ScenarioResult> open = run.unconfirmed.entrySet().stream().filter(row -> normal || called.containsAll(row.getValue())).map(Map.Entry::getKey).toList();
-        if (open.isEmpty()) return false;
+        if (open.isEmpty() && run.blamed.isEmpty()) return false;
+        String count = open.isEmpty() ? "" : ", so the refusals before it count";
         CaseOutcome again;
         try { again = executeCase(run, values, variant, when + label, normal); }
         catch (RequestLimit limit) {
@@ -286,11 +287,11 @@ public final class ScenarioRunner {
         String name = normal ? "the unchanged flow" : "“" + label + "”";
         ScenarioResult row = again.result;
         if (first != null && Allowed.again(first, row)) { // one fault is one finding, and is allowed at one place
-            List<String> reasons = new ArrayList<>(again.whole ? List.of() : row.reasons()); reasons.addFirst((again.whole ? "Accepted again, so the refusals before it count. " : "") + SAID + name);
+            List<String> reasons = new ArrayList<>(again.whole ? List.of() : row.reasons()); reasons.addFirst((again.whole ? "Accepted again" + count + ". " : "") + SAID + name);
             if (again.whole && !row.open().isBlank()) reasons.add(row.open());
             row = new ScenarioResult(row.number(), row.label(), row.cell(), row.open().isBlank() ? ScenarioResult.Verdict.OK : ScenarioResult.Verdict.NO_ANSWER, reasons, row.values(), row.sent(), row.focus()).withTried(row.tried());
         } else if (again.whole) {
-            List<String> reasons = new ArrayList<>(row.reasons()); reasons.addFirst("Run once more to see whether " + name + " still works: it does, so the refusals before it count");
+            List<String> reasons = new ArrayList<>(row.reasons()); reasons.addFirst("Run once more to see whether " + name + " still works: it does" + count);
             row = with(row, row.verdict(), reasons);
         }
         if (again.whole) {
@@ -1819,7 +1820,7 @@ public final class ScenarioRunner {
     static String brief(String value, int most) {
         if (value.length() <= most || shortened(value)) return value;
         boolean same = value.chars().distinct().count() == 1;
-        return value.substring(0, 20) + "…" + (same ? "" : value.substring(value.length() - 10)) + " (" + value.length() + " characters" + (same ? ")" : String.format(", #%08x)", value.hashCode()));
+        return value.substring(0, value.offsetByCodePoints(0, 20)) + "…" + (same ? "" : value.substring(value.offsetByCodePoints(value.length(), -10))) + " (" + value.length() + " characters" + (same ? ")" : String.format(", #%08x)", value.hashCode()));
     }
     static boolean shortened(String value) { return value.length() < 100 && BRIEF.matcher(value).matches(); }
     private static final java.util.regex.Pattern BRIEF = java.util.regex.Pattern.compile("(?s).{20}…(?:.{10} \\(\\d+ characters, #[0-9a-f]{8}| \\(\\d+ characters)\\)");
@@ -2328,7 +2329,13 @@ public final class ScenarioRunner {
             Map<String, String> values = new LinkedHashMap<>(); for (String name : triedNames()) if (state.context.get(name) instanceof String value) values.put(name, value);
             return values;
         }
-        List<ScenarioResult.Sent> keep(CaseState state, boolean hit) { return memory.keep(state.sent, hit, Math.max(0, state.focus), planned <= ScenarioPlanner.LONG_LIST ? 1 : Math.min(1, done / (double) planned)); }
+        /** What a case is about is the request that decides the first call which gets a value of a list, not one that only prepares for it. Not for a changed flow: there it is the change. */
+        private void lookAtTried(CaseState state) {
+            if (state.mutation != null || triedNames().isEmpty()) return;
+            Call tried = state.calls.stream().filter(call -> call.at != null && call.block.with().values().stream().anyMatch(text -> ScenarioPlanner.namesIn(text).stream().anyMatch(triedNames()::contains))).findFirst().orElse(null);
+            for (int i = 0; tried != null && i < state.answered.size(); i++) if (state.answered.get(i) == tried.at) state.focus = i;
+        }
+        List<ScenarioResult.Sent> keep(CaseState state, boolean hit) { lookAtTried(state); return memory.keep(state.sent, hit, Math.max(0, state.focus), planned <= ScenarioPlanner.LONG_LIST ? 1 : Math.min(1, done / (double) planned)); }
         void emit(ScenarioResult result) { current = null; results.accept(result); cases++; }
         void count(CaseState state) {
             for (Call call : state.calls) if (call.decision.is(Answer.Meaning.ACCEPTED)) {

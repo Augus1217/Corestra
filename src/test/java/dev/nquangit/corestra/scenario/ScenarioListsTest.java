@@ -228,7 +228,7 @@ class ScenarioListsTest {
         assertEquals(odd, ScenarioPlanner.values(filled.scenario().run().getFirst().values(), Map.of()));
     }
 
-    private static final List<String> NAMES = List.of("{{id}}", "a {{ note }} b", "\\{{note}}", "\\\\{{note}}\"", "{{7*7}}", "\\{{7*7}}", "{{note}} * 2", "{{gone}}, \"'", "{{list_orders.ids}}", "C:\\x");
+    private static final List<String> NAMES = List.of("{{id}}", "a {{ note }} b", "\\{{note}}", "\\\\{{note}}\"", "{{7*7}}", "\\{{7*7}}", "{{note}} * 2", "{{gone}}, \"'", "{{list_orders.ids}}", "C:\\x", "{{ }}", "1 * {{7*7}}");
 
     @Test void aNameInWhatAFunctionGaveStaysText() throws Exception {
         String answer = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(NAMES), live = "each(list_orders.ids)"; shop();
@@ -488,5 +488,49 @@ class ScenarioListsTest {
         com.fasterxml.jackson.databind.node.ObjectNode settings = json.valueToTree(setup.withRecheck(true)); assertEquals(setup.withRecheck(true), json.treeToValue(settings, ScenarioSetup.class)); settings.remove("recheck"); assertEquals(setup, json.treeToValue(settings, ScenarioSetup.class));
         Scenario file = scenario.withVersion(2); assertEquals(file.run(), ScenarioFolder.read(ScenarioFolder.write(file)).run());
         Scenario one = scenario(List.of(PAY), List.of(each("id", "1, 2", pay("{{id}}")).withOneCase(true))).withVersion(3); assertTrue(ScenarioFolder.write(one).contains("in-one-case: true")); assertEquals(one.run(), ScenarioFolder.read(ScenarioFolder.write(one)).run());
+    }
+
+    @Test void aCaseIsAboutTheRequestThatGetsTheValueNotTheOneBefore() {
+        shop(); function("create_order", "POST", List.of(), "id"); Scenario.Fn create = new Scenario.Fn("create_order", List.of(), List.of("id"), "");
+        for (Scenario.Rule[] rules : List.of(new Scenario.Rule[0], new Scenario.Rule[]{REFUSED})) {
+            Scenario scenario = scenario(List.of(create, PAY), List.of(each("code", "A, B", Scenario.Block.call("create_order", null, Map.of()), pay("{{code}}"), Scenario.Block.call("create_order", null, Map.of()))), rules);
+            run(scenario, setup(scenario), (name, who, values) -> name.equals("pay") ? 409 : 200);
+            for (String label : List.of("code = A", "code = B")) assertEquals(409, row(label).sent().get(row(label).focus()).status());
+            assertEquals("pay", FlowFit.subject(scenario));
+        }
+        Scenario plain = scenario(List.of(create, PAY), List.of(Scenario.Block.call("create_order", null, Map.of()), pay("1"))); assertEquals("create_order", FlowFit.subject(plain));
+        run(plain, setup(plain), (name, who, values) -> 200); assertEquals(0, row("Whole scenario").focus());
+    }
+
+    @Test void aServerThatOnlyFailsIsAlsoAskedForAnAcceptedCaseAgain() {
+        Scenario scenario = orders(1, 4); int[] asked = {0};
+        run(scenario, setup(scenario), (name, who, values) -> ++asked[0] == 1 ? 200 : 500);
+        assertEquals(5, asked[0]); is(OBSERVED, "id = 4", "The value may not be the reason");
+        asked[0] = 0; run(scenario, setup(scenario), (name, who, values) -> ++asked[0] == 1 || values.get("id").equals("1") ? 200 : 500);
+        assertFalse(rows.values().toString().contains("may not be the reason")); assertFalse(rows.values().toString().contains("so the refusals"), "nothing was refused");
+    }
+
+    @Test void aLongTextIsCutBetweenItsCharactersAndKnownAgain() {
+        for (String text : List.of("😀".repeat(200) + "x", "😀".repeat(300), "a" + "😀".repeat(4_000) + "bcdefghi😀")) {
+            String brief = ScenarioRunner.brief(text, 200); assertTrue(ScenarioRunner.shortened(brief), brief); assertEquals(brief, ScenarioRunner.brief(brief, 60));
+        }
+    }
+
+    @Test void aLongValueOfAListFromAFunctionIsFoundInWhatItGave() {
+        String big = "k".repeat(5_000) + "end", live = "each(list_orders.ids)"; Scenario scenario = everyOrder(live);
+        read(scenario, setup(scenario), orders("[\"" + big + "\", \"2\"]")); ScenarioResult row = rows.values().stream().filter(each -> each.label().startsWith("id = kk")).findFirst().orElseThrow();
+        var made = TriedValues.only(scenario, setup(scenario), lists, List.of(row.withTried(Map.of("id", ScenarioRunner.brief(big, 200)))));
+        assertEquals(List.of(big), ScenarioPlanner.values(made.scenario().run().getFirst().values(), Map.of()));
+    }
+
+    @Test void manyLongValuesAreFoundAtOnce() {
+        shop(); List<String> all = java.util.stream.IntStream.range(0, 5_000).mapToObj(i -> i + "z".repeat(300)).toList(); Scenario scenario = scenario(List.of(PAY), List.of(each("id", String.join(", ", all), pay("{{id}}"))));
+        List<ScenarioResult> chosen = all.subList(4_000, 5_000).stream().map(value -> new ScenarioResult(1, "id = " + ScenarioRunner.shown(Map.of("id", value), "id"), "", OBSERVED, List.of(), List.of(), List.of(), 0, List.of(), "", Map.of("id", ScenarioRunner.brief(value, 200)))).toList();
+        var made = assertTimeout(java.time.Duration.ofSeconds(5), () -> TriedValues.only(scenario, setup(scenario), chosen));
+        assertEquals(all.subList(4_000, 5_000), ScenarioPlanner.values(made.scenario().run().getFirst().values(), Map.of()));
+    }
+
+    @Test void aPrivateUseCharacterOfAValueStays() {
+        assertEquals(List.of("a\uE000b", "{{x}}\uE000"), ScenarioPlanner.values("a\uE000b, \\{{x}}\uE000", Map.of()));
     }
 }

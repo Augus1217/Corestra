@@ -174,6 +174,8 @@ final class ListBox extends JPanel {
         return text.isEmpty() ? 0 : text.matches("[1-9]\\d{0,4}") ? Integer.parseInt(text) : -1;
     }
 
+    boolean reading() { return working != null; }
+
     /** What is wrong with the list, or blank. */
     String problem() {
         if (working != null) return "Wait until the values have been read, or stop it";

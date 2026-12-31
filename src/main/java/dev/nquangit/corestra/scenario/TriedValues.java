@@ -21,9 +21,10 @@ public final class TriedValues {
      */
     public record Changed(Scenario scenario, ScenarioSetup setup, int lists, boolean own) { }
 
-    /** The same test on nothing but the values of these cases. Cases without one say nothing. */
-    public static Changed only(Scenario scenario, ScenarioSetup setup, List<ScenarioResult> cases) {
-        List<ScenarioResult> rows = cases.stream().map(row -> whole(scenario, setup, row)).toList();
+    public static Changed only(Scenario scenario, ScenarioSetup setup, List<ScenarioResult> cases) { return only(scenario, setup, Map.of(), cases); }
+    /** The same test on nothing but the values of these cases. Cases without one say nothing. @param read what the lists from functions gave in that run */
+    public static Changed only(Scenario scenario, ScenarioSetup setup, Map<String, List<String>> read, List<ScenarioResult> cases) {
+        List<ScenarioResult> rows = whole(scenario, setup, read, cases);
         List<Scenario.Block> lists = lists(scenario).stream().filter(list -> !list.oneCase() && rows.stream().anyMatch(row -> row.tried().keySet().containsAll(list.varied()))).toList();
         if (lists.isEmpty()) throw new IllegalArgumentException("The scenario changed since: it has no list any more that these values came from");
         Map<String, String> inputs = new LinkedHashMap<>(setup.inputs());
@@ -40,14 +41,23 @@ public final class TriedValues {
         return new Changed(own[0] ? next : scenario, setup.withInputs(inputs), lists.size(), own[0]);
     }
 
-    /** The case with its long values, which are not all stored, as the lists of the test still have them. */
-    private static ScenarioResult whole(Scenario scenario, ScenarioSetup setup, ScenarioResult row) {
-        if (row.tried().values().stream().noneMatch(ScenarioRunner::shortened)) return row;
-        Map<String, String> tried = new LinkedHashMap<>(row.tried());
-        tried.replaceAll((name, value) -> !ScenarioRunner.shortened(value) ? value : lists(scenario).stream().filter(list -> list.varied().contains(name)).flatMap(list -> {
-            try { return ScenarioPlanner.values(list.values(), ScenarioPlanner.inputValues(scenario, setup)).stream(); } catch (IllegalArgumentException open) { return Stream.of(); } // it needs a value of another list
-        }).filter(each -> ScenarioRunner.brief(each, 200).equals(value)).findFirst().orElseThrow(() -> new IllegalArgumentException("“" + value + "” was too long to be stored whole, and no list of the test has it now. Run the test again first")));
-        return row.withTried(tried);
+    /** The cases with their long values, which are not all stored, as the lists of the test still have them. */
+    private static List<ScenarioResult> whole(Scenario scenario, ScenarioSetup setup, Map<String, List<String>> read, List<ScenarioResult> rows) {
+        if (rows.stream().allMatch(row -> row.tried().values().stream().noneMatch(ScenarioRunner::shortened))) return rows;
+        var filled = ScenarioPlanner.filled(scenario, setup, read);
+        Map<String, String> known = new LinkedHashMap<>();
+        for (Scenario.Block list : lists(filled.scenario())) try {
+            for (String value : ScenarioPlanner.values(list.values(), ScenarioPlanner.inputValues(filled.scenario(), filled.setup()))) if (value.length() > 60) known.putIfAbsent(ScenarioRunner.brief(value, 200), value);
+        } catch (IllegalArgumentException open) { continue; } // it needs a value of another list
+        return rows.stream().map(row -> {
+            Map<String, String> tried = new LinkedHashMap<>(row.tried());
+            tried.replaceAll((name, value) -> {
+                if (!ScenarioRunner.shortened(value)) return value;
+                if (!known.containsKey(value)) throw new IllegalArgumentException("“" + value + "” was too long to be stored whole, and no list of the test has it now. Run the test again first");
+                return known.get(value);
+            });
+            return row.withTried(tried);
+        }).toList();
     }
 
     /** How many different values, or sets of values, these cases tried. */

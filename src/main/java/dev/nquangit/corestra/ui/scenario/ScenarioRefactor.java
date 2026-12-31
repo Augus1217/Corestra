@@ -91,7 +91,8 @@ final class ScenarioRefactor {
     }
 
     private static String text(String value, String oldName, String newName) {
-        return value == null ? null : value.replaceAll("(\\{\\{\\s*)" + Pattern.quote(oldName) + "\\.", "$1" + Matcher.quoteReplacement(newName) + ".");
+        return value == null ? null : Pattern.compile("(\\\\*)(\\{\\{\\s*)" + Pattern.quote(oldName) + "\\.").matcher(value)
+                .replaceAll(found -> Matcher.quoteReplacement(found.group(1).length() % 2 == 1 ? found.group() : found.group(1) + found.group(2) + newName + ".")); // \{{a.b}} is that very text
     }
 
     /**

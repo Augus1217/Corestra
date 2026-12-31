@@ -377,7 +377,7 @@ public final class ScenarioPlanner {
         long one = Math.ceilDiv(requests, Math.max(1, cases)); boolean many = longLists(scenario, inputs);
         if (rechecks(scenario, setup) && !observes(scenario)) notes.add("A case that breaks a rule is run once more: up to " + saturatingMultiply(Math.min(ScenarioRunner.MAX_AGAIN, cases), one) + " more requests if rules break");
         if (mutationCases == 0 && many) notes.add("After every " + LONG_LIST + " cases, when something was refused, one case that was accepted is run once more: up to " + saturatingMultiply((cases - 1) / LONG_LIST, one) + " more requests. When it is refused by then, the run stops");
-        if (mutationCases == 0 && cases > 1) { long once = one; notes.add("When refusals are left at the end, one case that was accepted is run once more to see whether they count: up to " + once + " more request" + (once == 1 ? "" : "s") + ". It may be one that was accepted against a rule, so that is really sent once more"); }
+        if (mutationCases == 0 && cases > 1) { long once = one; notes.add("When something was refused, one accepted case is run once more at the end to see whether the refusals count: up to " + once + " more request" + (once == 1 ? "" : "s") + (observes(scenario) ? "" : ". It may be one that was accepted against a rule")); }
         return new Estimate(distinct(out), Math.min(cases, Long.MAX_VALUE), Math.min(requests, Long.MAX_VALUE), java.util.Collections.unmodifiableMap(deciding), again, List.copyOf(notes));
     }
 
@@ -843,7 +843,7 @@ public final class ScenarioPlanner {
         return !parts.isEmpty() && parts.stream().allMatch(part -> TEMPLATE.matcher(part).matches() && inputs.getOrDefault(names(part).getFirst(), "open").isBlank()) ? names : List.of();
     }
 
-    static List<Item> items(String source, Map<String, String> context) { return read(hide(source), context).stream().map(item -> item.value().indexOf(HIDDEN) < 0 ? item : new Item(item.value().replace(String.valueOf(HIDDEN), ""), item.text(), item.marks())).toList(); }
+    static List<Item> items(String source, Map<String, String> context) { return read(hide(source), context).stream().map(item -> item.value().indexOf(HIDDEN) < 0 ? item : new Item(item.value().replace("{" + HIDDEN + "{", "{{"), item.text(), item.marks())).toList(); }
     private static List<Item> read(String source, Map<String, String> context) {
         List<String> parts = splitValues(source);
         if (parts.stream().noneMatch(part -> Calculation.is(part) || almost(part))) return written(source, context);
@@ -1337,7 +1337,7 @@ public final class ScenarioPlanner {
     /** {@link #asItem} for a text nobody typed, such as one an answer gave: {{name}} in it is text as well. */
     public static String asReadItem(String text) {
         String literal = literal(text);
-        return literal.equals(text) ? asItem(text) : quote(literal);
+        return literal.equals(text) && !text.contains("{{") ? asItem(text) : quote(literal);
     }
     static String literal(String text) { return LITERAL.matcher(text).replaceAll(found -> Matcher.quoteReplacement(NO_NAME.matcher(found.group(3)).find() ? found.group() : found.group(1).repeat(2) + "\\{" + found.group(2))); }
 

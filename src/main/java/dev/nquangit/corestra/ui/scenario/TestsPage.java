@@ -63,6 +63,7 @@ import burp.api.montoya.MontoyaApi;
 import dev.nquangit.corestra.scenario.FlowFit;
 import dev.nquangit.corestra.scenario.ScenarioTest;
 import dev.nquangit.corestra.scenario.TriedValues;
+import dev.nquangit.corestra.scenario.FunctionSlots;
 import dev.nquangit.corestra.ui.component.EmptyStateCard;
 import dev.nquangit.corestra.ui.component.UndoSlot;
 import java.util.Set;
@@ -593,7 +594,7 @@ final class TestsPage extends JPanel {
                     if (running) { refreshRows(); Toast.warn(this, "Another test is running. “" + made.test().scenario().name() + "” is in the list; start it when that one has ended"); return; }
                     flushThen(() -> { list.begun(); if (open(made.test().id()) && made.run()) testNow(null); });
                 });
-            } catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { takeFlow.run(); ioError("Could not store the test", failure); }); }
+            } catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { try { takeFlow.run(); } catch (RuntimeException also) { failure.addSuppressed(also); } ioError("Could not store the test", failure); }); }
         });
     }
     private java.util.function.Function<ManyValuesDialog.Made, Runnable> keepFlow = made -> { throw new IllegalStateException("Manual Testing is not ready yet"); };
@@ -617,7 +618,7 @@ final class TestsPage extends JPanel {
             String old = test.id();
             int values = TriedValues.count(chosen);
             TriedValues.Changed made;
-            try { made = TriedValues.only(scenario, setup, chosen); }
+            try { made = TriedValues.only(scenario, setup, kept.containsKey(old) ? kept.get(old).lists() : Map.of(), chosen); }
             catch (IllegalArgumentException refused) { Toast.warn(this, refused.getMessage()); return; }
             Scenario its = made.own() ? copyOf(made.scenario(), made.scenario().name() + " · " + several(values)) : made.scenario();
             ScenarioTest next = new ScenarioTest(UUID.randomUUID().toString(), its.id(), its, made.setup());
@@ -1120,7 +1121,10 @@ final class TestsPage extends JPanel {
     private ListBox.Source lists() { return lists(() -> scenario, () -> setup); }
     private ListBox.Source lists(Supplier<Scenario> its, Supplier<ScenarioSetup> how) {
         return new ListBox.Source() {
-            @Override public List<String> results() { return project.functions().stream().flatMap(function -> function.returns().keySet().stream().filter(result -> !result.contains(".")).map(result -> function.name() + "." + result)).distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList(); }
+            @Override public List<String> results() { // what reads a whole list comes first
+                return java.util.stream.Stream.of(true, false).flatMap(whole -> project.functions().stream().flatMap(function -> function.returns().entrySet().stream().filter(result -> !result.getKey().contains(".") && FunctionSlots.every(result.getValue()) == whole)
+                        .map(result -> function.name() + "." + result.getKey())).distinct().sorted(String.CASE_INSENSITIVE_ORDER)).distinct().toList();
+            }
             @Override public List<Scenario.Who> people() {
                 return java.util.stream.Stream.of(List.of(Scenario.Who.ME, Scenario.Who.OTHER), ScenarioPlanner.people(its.get())).flatMap(List::stream).distinct().toList();
             }
@@ -1677,12 +1681,12 @@ final class TestsPage extends JPanel {
         notSaved.setVisible(!setupProblem.isBlank());
         boolean ready = estimate.problems().isEmpty();
         remarks.setMessage(String.join("\n", estimate.notes()));
-        remarks.setVisible(!running && ready && test != null && !estimate.notes().isEmpty());
+        remarks.setVisible(!running && ready && test != null && !estimate.notes().isEmpty() && (view.getSelected() != View.RESULTS || results.rows().isEmpty())); // about a run to come, not the one on screen
         status.setIcon(new ScenariosPanel.ToneDot(running ? UiPalette.Tone.INFO : ready ? UiPalette.Tone.OK : UiPalette.Tone.WARN));
-        if (running) text = (batch == null ? "" : "Test " + batch.started + " of " + batch.total + " · ") + (progress == null ? "Running…" : "Running · " + progress.cases() + " cases · "
-                + progress.requests() + " requests · " + progress.running());
+        if (running) text = (batch == null ? "" : "Test " + batch.started + " of " + batch.total + " · ") + (progress == null ? "Running…" : "Running · " + progress.cases() + (progress.cases() == 1 ? " case · " : " cases · ")
+                + count(progress.requests()) + " · " + progress.running());
         else if (!estimate.problems().isEmpty()) text = "Not ready: " + estimate.problems().getFirst();
-        else text = "Ready · " + deciding() + estimate.cases() + (estimate.cases() == 1 ? " case, about " : " cases, about ") + estimate.requests() + " requests"
+        else text = "Ready · " + deciding() + estimate.cases() + (estimate.cases() == 1 ? " case, about " : " cases, about ") + count(estimate.requests())
                 + (estimate.requests() > setup.maxRequests() ? ", but it stops after " + setup.maxRequests() : "");
         if (!running && ready && (estimate.requests() > setup.maxRequests() || overDeciding())) status.setIcon(new ScenariosPanel.ToneDot(UiPalette.Tone.WARN));
         status.setText(text);
@@ -1819,7 +1823,7 @@ final class TestsPage extends JPanel {
             ScenarioRun others = kept.get(tested.id());
             String apart = named(runningOnly) + (runningOnly.size() == 1 ? " was" : " were") + " run again with other settings than the other cases";
             doubts.remove(apart);
-            if (others != null && !others.used().isEmpty() && !others.used().equals(usedNow)) doubts.add(apart);
+            if (others != null && !others.used().isEmpty() && !same(usedNow, others.used(), Objects.requireNonNullElse(tested.scenario(), NOTHING))) doubts.add(apart);
             summary = new ScenarioRunner.Summary(whole.end(), whole.cases(), whole.requests(), whole.note(), List.copyOf(doubts));
         }
         long now = System.currentTimeMillis();
@@ -1865,7 +1869,7 @@ final class TestsPage extends JPanel {
         ScenarioRun run = new ScenarioRun(now, summary, results.rows(), results.before(), partOf == null ? usedNow : partOf.used(), partOf == null ? readNow : partOf.lists(), partOf != null ? partOf.listsBefore() : earlier == null ? null : earlier.lastLists());
         if (runningOnly != null || summary.end() == ScenarioRunner.End.DONE || earlier == null) return run;
         ScenarioRun whole = run.over(earlier, java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.time.Instant.ofEpochMilli(earlier.at()).atZone(java.time.ZoneId.systemDefault()))
-                + (earlier.used().isEmpty() || earlier.used().equals(usedNow) ? "" : ", with other settings"));
+                + (earlier.used().isEmpty() || same(usedNow, earlier.used(), Objects.requireNonNullElse(tested.scenario(), NOTHING)) ? "" : ", with other settings"));
         int left = whole.rows().size() - run.rows().size();
         if (left == 0) return run;
         List<String> said = new ArrayList<>(summary.warnings());
@@ -2000,7 +2004,7 @@ final class TestsPage extends JPanel {
         Batch(List<TestList.Row> chosen) { waiting = new java.util.ArrayDeque<>(chosen); total = chosen.size(); }
     }
 
-    private static String count(int requests) { return requests + (requests == 1 ? " request" : " requests"); }
+    private static String count(long requests) { return requests + (requests == 1 ? " request" : " requests"); }
 
     private void saveReport() {
         String name = title.getText(), about = scenario.about();

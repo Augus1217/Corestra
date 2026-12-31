@@ -149,4 +149,22 @@ class ManyValuesDialogTest {
         });
         return made[0];
     }
+
+    @Test void whatACallBeforeGivesGoesIntoTheRequest() throws Exception {
+        String raw = "POST /orders/88202/pay HTTP/1.1\r\nHost: shop.test\r\nContent-Type: application/json\r\n\r\n{\"coupon\": \"SALE10-X\", \"note\": \"hi\"}";
+        for (String marked : List.of("SALE10-X", "SALE10")) { // a whole value, and a part of one: then the flow is another one
+            ManyValuesDialog.Made made = make(source(raw, marked), form -> {
+                assertEquals(0, form.given.getItemCount());
+                form.before.add(new ManyValues.Step(ORDER, "", Map.of()));
+                form.offerGiven();
+                assertTrue(form.goes.getSelectedItem() instanceof ManyValuesDialog.Place path && path.now().equals("88202") && path.toString().startsWith("Path · part 2 "), "" + form.goes.getSelectedItem());
+                for (int i = 0; i < form.goes.getItemCount(); i++) assertFalse(form.goes.getItemAt(i).toString().contains("SALE10"), "that place is taken");
+            });
+            ManyValues many = ManyValues.of(made.test(), id -> List.of(made.main(), ORDER).stream().filter(function -> function.id().equals(id)).findFirst());
+            assertEquals(Map.of("id", "{{create_order.id}}"), many.filled());
+            ProjectFunction.Slot slot = made.main().params().get("id");
+            assertEquals("REQUEST_PATH_PART", slot.kind()); assertEquals(made.flow().steps().getFirst().id(), slot.stepId());
+        }
+        assertTrue(ManyValues.of(make(source(raw, "SALE10"), form -> { form.before.add(new ManyValues.Step(ORDER, "", Map.of())); form.offerGiven(); form.goes.setSelectedIndex(0); }).test(), id -> Optional.of(ORDER)).filled().isEmpty());
+    }
 }

@@ -81,10 +81,16 @@ public final class ManyValuesDialog {
 
     /** One place a value can go to. {@code marked} = only the marked part of the text there. */
     record Place(FunctionSlots.Choice choice, String now, boolean marked) {
-        @Override public String toString() { return (marked ? "The marked text" : choice.label().substring(choice.label().lastIndexOf(" · ") + 1).replaceFirst("^· ", "")) + "   now " + ChooserPopup.clip(now.isEmpty() ? "empty" : now, 40); }
+        @Override public String toString() { return (marked ? "The marked text" : choice.slot().kind().equals("REQUEST_PATH_PART") ? choice.label().substring(choice.label().lastIndexOf("Path · ")) : choice.label().substring(choice.label().lastIndexOf(" · ") + 1).replaceFirst("^· ", "")) + "   now " + ChooserPopup.clip(now.isEmpty() ? "empty" : now, 40); }
     }
     /** The request read once: its flow with the marked text as a variable or without, and its calls. */
     record Source(HttpRequestResponse pair, FlowDefinition flow, FlowDefinition markedFlow, List<Place> places, int chosen, List<ManyValues.Step> before, List<ManyValues.Step> after, Map<String, String> filled, List<String> remarks) { }
+
+    /** What a call before each value gives, for a place of the request. */
+    record Given(ManyValues.Step step, String result) {
+        String name() { return (step.name().isBlank() ? ManyValues.word(step.function().name()) : step.name()) + "." + ManyValues.word(result); }
+        @Override public String toString() { return name(); }
+    }
 
     static final String MARKED = "value";
     private static final Pattern CALLED = Pattern.compile("\\{\\{\\s*([A-Za-z][A-Za-z0-9_]*\\.[^{}|]+?)\\s*(\\|[^{}]*)?}}");
@@ -112,6 +118,7 @@ public final class ManyValuesDialog {
     private void show(Component anchor, Form form) {
         FormDialogs.offerAlso(form, form.old == null ? "Prepare only" : "Save only");
         FormDialogs.startAt(form, form.values.start());
+        if (form.source != null && form.values.start() != null) form.values.start().selectAll(); // the value of the request: typing takes its place
         while (FormDialogs.showForm(anchor, form, MENU.replace("…", ""), "scenario.many", "Run")) {
             String problem = form.problem();
             if (!problem.isEmpty()) { MessageDialogs.showMessageDialog(anchor, problem, MENU, JOptionPane.WARNING_MESSAGE); continue; }
@@ -214,9 +221,14 @@ public final class ManyValuesDialog {
         final JComboBox<Scenario.Compare> compare = new JComboBox<>(new Scenario.Compare[]{Scenario.Compare.EXACTLY, Scenario.Compare.AT_MOST, Scenario.Compare.AT_LEAST, Scenario.Compare.NOT});
         final JTextField than = new JTextField("0", 6);
         final JComboBox<Scenario.When> when = new JComboBox<>(Scenario.When.values());
-        private final List<ManyValues.Step> before = new ArrayList<>(), after = new ArrayList<>();
+        final List<ManyValues.Step> before = new ArrayList<>(), after = new ArrayList<>();
         private final WrappedText asTyped = new WrappedText("Each value takes the place of the marked text exactly as you typed it, without any encoding.", 480);
         private Place was;
+        /** What a call before gives and where it goes; "Nowhere" is the first place. shortcut: one result in one place; more need {{name.result}} written in the request in Repeater. */
+        final JComboBox<Given> given = new JComboBox<>();
+        final JComboBox<Object> goes = new JComboBox<>();
+        private final JPanel givenRow = line();
+        private static final String NOWHERE = "Nowhere, it is not used";
         final WrappedText plan = new WrappedText("", 520);
         private final Timer wait = new Timer(250, event -> count());
         private SwingWorker<ScenarioPlanner.Estimate, Void> counting;
@@ -272,6 +284,13 @@ public final class ManyValuesDialog {
             before.addAll(source == null ? many.before() : source.before());
             after.addAll(source == null ? many.after() : source.after());
             form.add("Before each", steps(before));
+            givenRow.add(new JLabel("Put"));
+            givenRow.add(given);
+            givenRow.add(new JLabel("into"));
+            givenRow.add(goes);
+            given.getAccessibleContext().setAccessibleName("What a call before gives");
+            goes.getAccessibleContext().setAccessibleName("Place in the request");
+            form.add("", givenRow);
             form.add("After each", steps(after));
             must.addSegment(Must.OBSERVE, "Only observe", "No rule: every case shows what happened, and none reads OK or Rule broken");
             must.addSegment(Must.REFUSED, "Must be refused", "A value that is accepted breaks the rule");
@@ -314,7 +333,8 @@ public final class ManyValuesDialog {
             foot.add(note, BorderLayout.SOUTH);
             add(foot, BorderLayout.SOUTH);
             values.onChange(() -> { if (otherRow.isVisible() != readByOther()) { otherRow.setVisible(readByOther()); revalidate(); } changed(); });
-            for (JComboBox<?> box : List.of(me, other, read, compare, when)) box.addActionListener(event -> changed());
+            offerGiven();
+            for (JComboBox<?> box : List.of(me, other, read, compare, when, given, goes)) box.addActionListener(event -> changed());
             for (JTextField field : List.of(param, than)) field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
                 @Override public void insertUpdate(javax.swing.event.DocumentEvent event) { changed(); }
                 @Override public void removeUpdate(javax.swing.event.DocumentEvent event) { changed(); }
@@ -324,7 +344,40 @@ public final class ManyValuesDialog {
             count();
         }
 
+        private boolean offering;
+        /** Offers what the calls before give and the places it may go to. */
+        void offerGiven() {
+            if (source == null || offering) return;
+            offering = true;
+            List<Given> results = before.stream().flatMap(step -> step.function().returns().keySet().stream().map(result -> new Given(step, result))).filter(each -> !source.filled().containsKey(each.name())).toList();
+            boolean fresh = !results.equals(items(given)); Object now = goes.getSelectedItem();
+            if (fresh) { given.removeAllItems(); results.forEach(given::addItem); }
+            Function<ProjectFunction.Slot, String> there = source.markedFlow() == null ? null : FunctionSlots.capturedTexts(source.markedFlow());
+            List<Object> places = new ArrayList<>(List.of(NOWHERE));
+            if (place.getSelectedItem() instanceof Place varied) source.places().stream().filter(each -> each != varied && !each.marked() && !each.now().contains("{{")
+                    && !(varied.marked() && java.util.Objects.requireNonNullElse(there.apply(new ProjectFunction.Slot(source.markedFlow().steps().getFirst().id(), each.choice().slot().kind(), each.choice().slot().selector())), "").contains("{{" + MARKED + "}}"))).forEach(places::add);
+            if (fresh || !places.equals(items(goes))) {
+                goes.removeAllItems(); places.forEach(goes::addItem);
+                List<Object> fits = given.getSelectedItem() instanceof Given first ? places.stream().filter(each -> each instanceof Place other && fits(first.result(), other)).toList() : List.of();
+                goes.setSelectedItem(!fresh && places.contains(now) ? now : fits.size() == 1 ? fits.getFirst() : NOWHERE);
+            }
+            givenRow.setVisible(!results.isEmpty());
+            offering = false;
+        }
+        private static List<Object> items(JComboBox<?> box) { List<Object> all = new ArrayList<>(); for (int i = 0; i < box.getItemCount(); i++) all.add(box.getItemAt(i)); return all; }
+        /** An id fits an id, a code a field of the same name. */
+        private static boolean fits(String result, Place place) {
+            String from = lastWord(result), to = lastWord(place.choice().name());
+            return from.equals(to) || from.equals("id") && place.choice().slot().kind().equals("REQUEST_PATH_PART") && place.now().matches(".*\\d.*");
+        }
+        private static String lastWord(String name) { String[] words = name.replaceAll("([a-z0-9])([A-Z])", "$1 $2").toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\d]+"); return words.length == 0 ? "" : words[words.length - 1]; }
+        /** The parameter that takes it, or null. */
+        private String givenParam() { return source == null || !(given.getSelectedItem() instanceof Given from) || !(goes.getSelectedItem() instanceof Place) ? null
+                : dev.nquangit.corestra.scenario.SuggestedPlaces.free(ManyValues.word(from.result()), new java.util.HashSet<>(java.util.stream.Stream.concat(source.filled().keySet().stream(), java.util.stream.Stream.of(param.getText().strip())).toList())); }
+
         private void changed() {
+            if (offering) return;
+            offerGiven();
             readAs = ScenarioSetup.empty().withPeople(chosen(me), chosen(other));
             problem = "Still counting the cases";
             FormDialogs.blockOk(this, problem);
@@ -358,6 +411,7 @@ public final class ManyValuesDialog {
 
         private ManyValues many() {
             Map<String, String> filled = new LinkedHashMap<>(source == null ? oldMany.filled() : source.filled());
+            if (givenParam() != null) filled.put(givenParam(), "{{" + ((Given) given.getSelectedItem()).name() + "}}");
             ManyValues.Check check = null;
             if (must.getSelected() == Must.VALUE && read.getSelectedItem() instanceof String name) {
                 for (ProjectFunction function : project.functions()) for (String result : function.returns().keySet()) if (check == null && name.equals(function.name() + "." + result))
@@ -370,6 +424,7 @@ public final class ManyValuesDialog {
             Map<String, ProjectFunction.Slot> params = new LinkedHashMap<>();
             if (place.getSelectedItem() instanceof Place chosen) params.put(param.getText().strip(), chosen.choice().slot());
             source.filled().keySet().forEach(variable -> params.put(variable, ProjectFunction.Slot.variable(variable)));
+            if (givenParam() != null) { ProjectFunction.Slot slot = ((Place) goes.getSelectedItem()).choice().slot(); params.put(givenParam(), new ProjectFunction.Slot(flow().steps().getFirst().id(), slot.kind(), slot.selector())); }
             return new ProjectFunction(functionId, ProjectFunction.freeName(nameOf(source.pair().request().path()), project.functions()), flowId, params, Map.of());
         }
         private FlowDefinition flow() { return source == null ? null : place.getSelectedItem() instanceof Place chosen && chosen.marked() ? withId(source.markedFlow()) : source.flow(); }
@@ -409,7 +464,7 @@ public final class ManyValuesDialog {
                         ScenarioPlanner.Estimate estimate = get();
                         cases = estimate.cases(); requests = estimate.requests();
                         if (!estimate.problems().isEmpty()) says(String.join("\n", estimate.problems()), false);
-                        else says((LiveList.in(values.getText()) ? "As many cases as the function gives values, " : number(cases) + (cases == 1 ? " case · " : " cases · ")) + "about " + number(requests) + " requests" + time(requests)
+                        else says((LiveList.in(values.getText()) ? "One case for each value the function gives" : number(cases) + (cases == 1 ? " case · about " : " cases · about ") + number(requests) + (requests == 1 ? " request" : " requests") + time(requests))
                                 + (estimate.notes().isEmpty() ? "" : "\n" + String.join("\n", estimate.notes())), true);
                     } catch (InterruptedException | java.util.concurrent.ExecutionException failed) { says(CorestraLog.describe(failed.getCause() == null ? failed : failed.getCause()), false); }
                 }
@@ -423,6 +478,12 @@ public final class ManyValuesDialog {
             FormDialogs.blockOk(this, ready ? null : text);
             FormDialogs.okText(this, !ready || LiveList.in(values.getText()) ? "Run" : "Run " + number(cases) + (cases == 1 ? " case" : " cases"));
             revalidate();
+            FormDialogs.refit(this);
+        }
+        /** Wide enough for the place and its name on one line. */
+        @Override public java.awt.Dimension getPreferredSize() {
+            java.awt.Dimension size = super.getPreferredSize();
+            return new java.awt.Dimension(Math.max(size.width, 58 * getFontMetrics(getFont()).charWidth('m')), size.height);
         }
         /** How long that many take when each answers as fast as the one in the editor. */
         private String time(long requests) {

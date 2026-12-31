@@ -70,17 +70,21 @@ public final class SuggestedPlaces {
     public static List<Place> returns(FlowDefinition source, List<FunctionSlots.Choice> choices) {
         FlowDefinition flow = FlowStepEffective.materialize(source);
         List<String> sent = flow.steps().stream().map(step -> step.requestTemplate().pathAndQuery() + "\n" + step.requestTemplate().body()).toList();
-        return first(flow, choices, 4, choice -> {
+        List<Place> found = first(flow, choices, 4, choice -> {
             ProjectFunction.Slot slot = choice.slot();
             List<String> words = words(choice.name());
             if (slot.kind().equals("HEADER") || slot.kind().equals("COOKIE") || noise(choice.name())) return NEVER;
             if (slot.kind().equals("STATUS_CODE")) return LISTED;
-            if (FunctionSlots.every(slot) || slot.selector().matches(".*/\\d+(/.*)?")) return 7; // one of many: which one is no rule's guess
+            if (FunctionSlots.every(slot)) return id(words(slot.selector())) ? 5 : 6;
+            if (slot.selector().matches(".*/\\d+(/.*)?")) return 7; // one of many: which one is no rule's guess
             if (words.stream().anyMatch(LEFT::contains)) return 1;
             int at = slot.isVariable() ? -1 : ProjectFunction.at(flow, slot.stepId());
             if (id(words)) return at >= 0 && ScenarioPlanner.changesState(flow.steps().get(at)) && !choice.preview().isBlank() && sent.subList(0, at + 1).stream().noneMatch(text -> text.contains(choice.preview())) ? 2 : 6;
             return words.stream().anyMatch(TOKEN::contains) ? 3 : words.stream().anyMatch(STATE::contains) ? 4 : LISTED;
         });
+        if (found.isEmpty() || found.stream().anyMatch(Place::ticked) || !FunctionSlots.every(found.getFirst().choice.slot()) || !id(words(found.getFirst().choice.slot().selector()))) return found;
+        List<Place> ids = new ArrayList<>(found); ids.set(0, new Place(ids.getFirst().choice, ids.getFirst().name, true)); // a flow that only lists things is asked for their ids
+        return List.copyOf(ids);
     }
 
     private static List<Place> first(FlowDefinition flow, List<FunctionSlots.Choice> choices, int surely, ToIntFunction<FunctionSlots.Choice> rank) {

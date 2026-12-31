@@ -108,4 +108,10 @@ class ScenarioRefactorTest {
         Scenario person = ScenarioRefactor.person(scenario, "maker", new Scenario.Person("author", ""));
         assertEquals(list.replace("maker", "author"), person.run().getFirst().values()); assertEquals(list.replace("maker", "author"), person.inputs().getFirst().value());
     }
+
+    @Test
+    void aRenameLeavesATextThatOnlyLooksLikeAPlaceholder() {
+        Scenario renamed = ScenarioRefactor.call(orders(order(), pay("\\{{order.id}} {{order.id}} \\\\{{order.id}}")), List.of(0), "a");
+        assertEquals("\\{{order.id}} {{a.id}} \\\\{{a.id}}", id(renamed, 1));
+    }
 }

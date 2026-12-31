@@ -129,9 +129,12 @@ public final class FormDialogs {
             dialog.setSize(Math.min(dialog.getWidth(), screen.width), Math.min(dialog.getHeight(), screen.height));
             dialog.setLocationRelativeTo(parent);
         }
-        autoFit(dialog, sizeKey);
+        Fit fit = autoFit(dialog, sizeKey);
+        java.beans.PropertyChangeListener refit = event -> SwingUtilities.invokeLater(() -> { if (dialog.isShowing()) { dialog.validate(); fitToContent(dialog, fit); } });
+        content.addPropertyChangeListener(REFIT, refit);
         dialog.setVisible(true);
         dialog.dispose();
+        content.removePropertyChangeListener(REFIT, refit);
         content.removePropertyChangeListener(OK_BLOCKED, okState);
         content.removePropertyChangeListener(OK_TEXT, okState);
         Object value = pane.getValue();
@@ -141,7 +144,10 @@ public final class FormDialogs {
 
     /** The field the typing starts in, when it is not the first one of the form. */
     public static void startAt(JComponent content, JTextComponent field) { content.putClientProperty(START, field); }
-    private static final String START = "corestra.form.start";
+    private static final String START = "corestra.form.start", REFIT = "corestra.form.refit";
+
+    /** Gives the dialog of {@code content} the height it needs now; for a text that became longer or shorter, which no show or hide tells. */
+    public static void refit(JComponent content) { content.putClientProperty(REFIT, new Object()); }
 
     /** The text field a form begins with, or null when something else comes first. */
     static JTextComponent startsWithText(Component part) {
@@ -287,8 +293,8 @@ public final class FormDialogs {
      * leaves its screen. The listener is removed when the window closes. Call after the window's
      * initial size is set; {@code sizeKey} as in {@link #rememberSize}.
      */
-    public static void autoFit(Window window, String sizeKey) {
-        if (window == null || GraphicsEnvironment.isHeadless()) return;
+    public static Fit autoFit(Window window, String sizeKey) {
+        if (window == null || GraphicsEnvironment.isHeadless()) return null;
         Fit fit = rememberSize(window, sizeKey);
         boolean[] pending = {false};
         AWTEventListener listener = event -> {
@@ -311,6 +317,7 @@ public final class FormDialogs {
                 Toolkit.getDefaultToolkit().removeAWTEventListener(listener);
             }
         });
+        return fit;
     }
 
     /**

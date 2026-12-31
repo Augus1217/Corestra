@@ -111,4 +111,12 @@ class FunctionPlacesTest {
         assertEquals(List.of("+balance", "+paymentId", "+status"), named(SuggestedPlaces.returns(flow, FunctionSlots.returns(flow))).stream().filter(name -> name.startsWith("+")).toList());
         assertTrue(named(SuggestedPlaces.returns(flow, FunctionSlots.returns(flow))).contains("-orderId"), "it was sent, so it is not new");
     }
+
+    @Test void aFlowThatOnlyListsThingsIsAskedForTheirIds() {
+        FlowDefinition flow = flow(answered(step("My orders", "GET", "/orders", ""), "{\"orders\":[{\"id\":\"88201\",\"amount\":5},{\"id\":\"88203\",\"amount\":5}]}"));
+        List<SuggestedPlaces.Place> places = SuggestedPlaces.returns(flow, FunctionSlots.returns(flow));
+        List<SuggestedPlaces.Place> ticked = places.stream().filter(SuggestedPlaces.Place::ticked).toList();
+        assertEquals(1, ticked.size(), named(places).toString());
+        assertTrue(FunctionSlots.every(ticked.getFirst().choice().slot()) && ticked.getFirst().choice().slot().selector().endsWith("id"), ticked.toString());
+    }
 }

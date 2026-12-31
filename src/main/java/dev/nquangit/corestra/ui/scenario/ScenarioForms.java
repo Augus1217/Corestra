@@ -677,6 +677,7 @@ final class ScenarioForms {
                         "Input", javax.swing.JOptionPane.WARNING_MESSAGE);
                 continue;
             }
+            if (list != null && list.reading()) { MessageDialogs.showMessageDialog(parent, list.problem(), "Input", javax.swing.JOptionPane.WARNING_MESSAGE); continue; }
             List<Scenario.Input> inputs = new ArrayList<>(scenario.get().inputs());
             Scenario.Input next = new Scenario.Input(nextName, list == null ? one.getText() : list.getText(), about.getText());
             if (current == null) inputs.add(next); else inputs.set(index, next);
