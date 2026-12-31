@@ -114,6 +114,26 @@ class CorestraSessionHttpHandlerTest {
         assertEquals("old", stateToken());
     }
 
+    /** Proxy history shows a pipeline send with its marker, so "Send to Repeater" copies it. */
+    @Test
+    void aPipelineMarkerCopiedOutOfProxyHistoryIsNotCorestrasOwnSend() {
+        repository.saveProfile(profile("", List.of(new SessionInjectionRule("auth", true, InjectRule.Target.REQUEST_HEADER,
+                "Authorization", "Bearer {{session.accessToken}}", InjectRule.WriteStrategy.OVERWRITE, List.of()))));
+        CorestraTrafficOrigin origin = new CorestraTrafficOrigin();
+        List<HttpHeader> marked = List.of(header(ProxyPipelineHttpClient.MARKER_HEADER, "copied"),
+                header(ProxyPipelineHttpClient.MARKER_HEADER, "twice"));
+
+        HttpRequest repeater = origin.handleHttpRequestToBeSent(request(150, "/api", marked, ToolType.REPEATER)).request();
+        assertFalse(repeater.hasHeader(ProxyPipelineHttpClient.MARKER_HEADER));
+        assertEquals("Bearer old", handler.handleHttpRequestToBeSent(
+                request(150, "/api", repeater.headers(), ToolType.REPEATER)).request().headerValue("Authorization"));
+
+        HttpRequest pipeline = origin.handleHttpRequestToBeSent(request(151, "/api", marked, ToolType.PROXY)).request();
+        assertTrue(pipeline.hasHeader(ProxyPipelineHttpClient.MARKER_HEADER), "a send through the Proxy listener stays Corestra's own");
+        assertNull(handler.handleHttpRequestToBeSent(
+                request(151, "/api", pipeline.headers(), ToolType.PROXY)).request().headerValue("Authorization"));
+    }
+
     @Test
     void copiedInitiatingRequestCannotBypassGenerationCheck() {
         HttpRequestToBeSent original = request(102, "/api", List.of());

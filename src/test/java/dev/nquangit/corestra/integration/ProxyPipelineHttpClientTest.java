@@ -164,6 +164,25 @@ class ProxyPipelineHttpClientTest {
     }
 
     @Test
+    void onlyASendUnderWayIsRecognizedByItsMarkerNotACopyOfIt() {
+        List<HttpRequest> copies = new java.util.ArrayList<>();
+        FakeSocket socket = new FakeSocket("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK") {
+            @Override public InputStream getInputStream() {
+                String marker = output().lines().filter(line -> line.startsWith(ProxyPipelineHttpClient.MARKER_HEADER + ": ")).findFirst()
+                        .orElseThrow().substring(ProxyPipelineHttpClient.MARKER_HEADER.length() + 2);
+                copies.add(request(false, "example.test", 80, "GET", "/", List.of(header(ProxyPipelineHttpClient.MARKER_HEADER, marker)), ""));
+                assertTrue(ProxyPipelineHttpClient.isSending(copies.getFirst()));
+                return super.getInputStream();
+            }
+        };
+        new ProxyPipelineHttpClient(() -> new ProjectSettings(HttpSendMode.PROXY_PIPELINE, "127.0.0.9", 9090), (host, port, timeout) -> socket,
+                (SSLSocketFactory) SSLSocketFactory.getDefault(), responseFactory())
+                .send(request(false, "example.test", 80, "GET", "/", List.of(), ""));
+
+        assertFalse(ProxyPipelineHttpClient.isSending(copies.getFirst()));
+    }
+
+    @Test
     void contentLengthResponseDoesNotWaitForProxySocketClose() throws Exception {
         InputStream abortAfterResponse = new InputStream() {
             private final byte[] response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"
@@ -333,7 +352,7 @@ class ProxyPipelineHttpClientTest {
                 });
     }
 
-    private static final class FakeSocket extends Socket {
+    private static class FakeSocket extends Socket {
         private final InputStream input;
         private final ByteArrayOutputStream output = new ByteArrayOutputStream();
 
