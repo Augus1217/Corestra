@@ -213,7 +213,8 @@ public final class ScenarioRunner {
         ScenarioResult row = again.result;
         if (first != null && Allowed.again(first, row)) { // one fault is one finding, and is allowed at one place
             List<String> reasons = new ArrayList<>(again.whole ? List.of() : row.reasons()); reasons.addFirst((again.whole ? "Accepted again, so the refusals before it count. " : "") + SAID + name);
-            row = new ScenarioResult(row.number(), row.label(), row.cell(), ScenarioResult.Verdict.OK, reasons, row.values(), row.sent(), row.focus());
+            if (again.whole && !row.open().isBlank()) reasons.add(row.open());
+            row = new ScenarioResult(row.number(), row.label(), row.cell(), row.open().isBlank() ? ScenarioResult.Verdict.OK : ScenarioResult.Verdict.NO_ANSWER, reasons, row.values(), row.sent(), row.focus());
         } else if (again.whole) {
             List<String> reasons = new ArrayList<>(row.reasons()); reasons.addFirst("Run once more to see whether " + name + " still works: it does, so the refusals before it count");
             row = with(row, row.verdict(), reasons);
@@ -1996,7 +1997,7 @@ public final class ScenarioRunner {
                 List<String> reasons = new ArrayList<>(row.reasons()); reasons.add("Not checked: whether " + (mutates ? "the unchanged flow still works" : (name.isEmpty() ? "a call that was accepted" : name) + " is still accepted") + " after it (" + why + "). If something it needs is used up, this refusal proves nothing");
                 replace(with(row, row.verdict(), reasons));
             }
-            if (!unconfirmed.isEmpty()) warnings.add((unconfirmed.size() == 1 ? "One refusal was" : unconfirmed.size() + " refusals were") + " not checked by running " + (mutates ? "the unchanged flow" : once.isEmpty() ? "a case that was accepted" : String.join(" and ", once)) + " once more (" + why + "). If something they need is used up, such as a one-time code, " + (unconfirmed.size() == 1 ? "it proves" : "they prove") + " nothing.");
+            if (!unconfirmed.isEmpty()) warnings.add((unconfirmed.size() == 1 ? "One refusal was" : unconfirmed.size() + " refusals were") + " not checked by running " + (mutates ? "the unchanged flow" : once.isEmpty() ? "a case that was accepted" : String.join(" and ", once)) + " once more (" + why + "). If something " + (unconfirmed.size() == 1 ? "it needs" : "they need") + " is used up, such as a one-time code, " + (unconfirmed.size() == 1 ? "it proves" : "they prove") + " nothing.");
             unconfirmed.clear();
         }
         /** People whose session was seen working, and those whose session has ended in the case that runs. */

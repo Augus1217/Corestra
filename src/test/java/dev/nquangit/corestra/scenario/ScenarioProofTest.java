@@ -165,6 +165,18 @@ class ScenarioProofTest {
         ScenarioRun allowed = new ScenarioRun(1, end, List.copyOf(rows.values()), Map.of()).judgedBy(List.of(Allowed.of(rows.get(1), "wanted")));
         assertTrue(allowed.judged().stream().allMatch(row -> row.verdict() == OK), allowed.judged().toString());
 
+        String money = "  - value:\n      - call: view\n        get: status\n    with: {id: 'x'}\n    measure: change\n    must: at-least\n    than: '0'\n    when: always\n";
+        for (String later : List.of("70", "")) { // the same loss again but larger, and a balance nobody can read any more
+            int[] paid = {0};
+            run(list, money, (step, who, values) -> {
+                if (step.equals("view")) { if (paid[0] == 2 && later.isEmpty()) return 500; values.put("status", paid[0] == 0 ? "100" : paid[0] == 1 ? "90" : later); return 200; }
+                if (!values.get("id").equals("0")) return 403;
+                paid[0]++; return 200;
+            });
+            is(PROVEN, 1); assertEquals(8, rows.size());
+            is(later.isEmpty() ? NO_ANSWER : OK, 8, "Accepted again, so the refusals before it count"); assertEquals(List.of(), rows.get(8).findings());
+        }
+
         String kept = "  - value:\n      - call: view\n        get: status\n    with: {id: 'x'}\n    measure: end\n    must: is-not\n    than: BROKEN\n    when: always\n"; int[] zero = {0};
         run(list, kept, (step, who, values) -> { // the second time it does something else as well
             if (step.equals("view")) { values.put("status", zero[0] > 1 ? "BROKEN" : "FINE"); return 200; }

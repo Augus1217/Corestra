@@ -73,9 +73,13 @@ public record Allowed(String key, List<String> what, String seen, String reason)
         return seen;
     }
 
-    /** Whether a case that ran once more found something, and nothing but what it had found the first time, whatever the values did now. */
+    /** Whether a case that ran once more found something, and nothing but what it had found the first time, however far the values moved now; the other direction is another finding. */
     static boolean again(ScenarioResult first, ScenarioResult again) {
-        return possible(first) && possible(again) && seen(first.findings()).containsAll(again.findings().stream().filter(each -> !each.startsWith(MOVED)).toList());
+        return possible(first) && possible(again) && amountless(first).containsAll(amountless(again));
+    }
+
+    private static Set<String> amountless(ScenarioResult row) {
+        return seen(row.findings()).stream().filter(each -> !each.startsWith(MOVED)).map(each -> each.replaceAll("(ended at |changed by )([+-]?)\\d[\\d.,]*", "$1$2")).collect(Collectors.toSet());
     }
 
     private static Set<String> of(String start, List<String> findings) { return findings.stream().filter(each -> each.startsWith(start)).collect(Collectors.toSet()); }
