@@ -60,7 +60,7 @@ final class ListField extends JPanel {
     /** "38 values", "list_orders.ids as other", or what is wrong with it. */
     static String states(String list) {
         LiveList live = LiveList.of(list);
-        if (live == null) return ScenarioPlanner.valuesHint(list);
+        if (live == null) { String says = ScenarioPlanner.valuesHint(list); return says.isEmpty() ? "Values" : says; } // {{…}} in it: nobody can count them yet
         return live.shown() + live.as().as() + (live.limit() > 0 ? ", at most " + live.limit() : "");
     }
 

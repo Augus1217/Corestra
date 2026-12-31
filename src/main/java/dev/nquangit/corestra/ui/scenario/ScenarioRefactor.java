@@ -54,7 +54,7 @@ final class ScenarioRefactor {
     }
 
     /** What stands before the function, and before the person, of a list that a function gives. */
-    private static final String OF = "((?:^|[,\\n])\\s*each\\(\\s*)%s(?=\\.)", AS = "((?:^|[,\\n])\\s*each\\([^()]*\\sas\\s+)%s(?=[\\s)])";
+    private static final String OF = "((?:^|[,\\n])\\s*each\\(\\s*)%s(?=\\.)", AS = "((?:^|[,\\n])\\s*each\\((?:[^()]|\\([^()]*\\))*\\sas\\s+)%s(?=[\\s)])";
     private static String lists(String value, String place, String oldName, String newName) {
         return !LiveList.in(value) ? value : value.replaceAll(place.formatted(Pattern.quote(oldName)), "$1" + Matcher.quoteReplacement(newName));
     }

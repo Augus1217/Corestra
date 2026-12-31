@@ -876,7 +876,7 @@ public final class CorestraBootstrap {
         contextMenu.setManyValues(scenariosPanel.manyValues(request -> {
             var person = sessionHttpHandler.personOf(request, burp.api.montoya.core.ToolType.REPEATER.name());
             return new dev.nquangit.corestra.ui.scenario.ManyValuesDialog.Sender(person.profileId(), person.problem());
-        }, dev.nquangit.corestra.actions.FlowSender::asFlow, flowSender::keep, () -> {
+        }, dev.nquangit.corestra.actions.FlowSender::asFlow, flowSender::keep, callKey, () -> {
             dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel);
             rootPanel.showTab("Scenarios");
         })::open);

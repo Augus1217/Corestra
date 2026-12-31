@@ -81,11 +81,48 @@ class ManyValuesDialogTest {
         assertEquals("note", source.places().get(source.chosen()).choice().slot().selector());
     }
 
+    @Test void theMethodOrTheVersionIsNoPlaceAndSaysSo() throws Exception {
+        for (String marked : List.of("GET", "1.1")) {
+            ManyValuesDialog.Source source = source("GET /items?id=7 HTTP/1.1\r\nHost: shop.test\r\n\r\n", marked);
+            assertTrue(source.places().stream().noneMatch(ManyValuesDialog.Place::marked), marked);
+            assertTrue(source.remarks().stream().anyMatch(each -> each.contains("the method and the HTTP version stay")), source.remarks().toString());
+        }
+    }
+
+    @Test void ofTwoFieldsWithTheSameTextTheMarkedOneIsChosen() throws Exception {
+        String raw = "POST /pay?from=5 HTTP/1.1\r\nHost: shop.test\r\nContent-Type: application/json\r\n\r\n{\"fee\": \"5\", \"amount\": \"5\"}";
+        ManyValuesDialog.Source source = source(raw, "5", raw.lastIndexOf("\"5\"") + 1);
+        assertEquals("amount", source.places().get(source.chosen()).choice().slot().selector());
+    }
+
+    @Test void textOfACallAndACallOfAnotherProjectAreNamed() throws Exception {
+        String raw = "GET /items?id=7 HTTP/1.1\r\nHost: shop.test\r\nX-Corestra-Before: zzzz order = create_order {\"amount\": 5}\r\n\r\n";
+        List<String> remarks = source(raw, "amount").remarks();
+        assertTrue(remarks.stream().anyMatch(each -> each.startsWith("Written for another project")), remarks.toString());
+        assertTrue(remarks.stream().anyMatch(each -> each.startsWith("The marked text belongs to a function call")), remarks.toString());
+    }
+
+    @Test void anotherPlaceBringsItsOwnValueUntilTheListWasTyped() throws Exception {
+        ManyValuesDialog.Source source = source("GET /items?id=7&page=3 HTTP/1.1\r\nHost: shop.test\r\n\r\n", "7");
+        make(source, form -> {
+            assertEquals("7", form.values.getText());
+            choose(form, "page"); assertEquals("3", form.values.getText()); assertEquals("page", form.param.getText());
+            form.values.setText("1-9");
+            choose(form, "id"); assertEquals("1-9", form.values.getText());
+        });
+    }
+    private static void choose(ManyValuesDialog.Form form, String selector) {
+        for (int i = 0; i < form.place.getItemCount(); i++) if (form.place.getItemAt(i).choice().slot().selector().equals(selector)) form.place.setSelectedIndex(i);
+    }
+
     private static ManyValuesDialog.Source source(String raw, String marked) {
+        return source(raw, marked, -1);
+    }
+    private static ManyValuesDialog.Source source(String raw, String marked, int where) {
         HttpRequest request = ManualTestMessages.parse(ManualTestMessages.service("shop.test", 443, true), raw);
         String text = request.toString();
-        int at = marked == null ? 0 : text.indexOf(marked);
-        return ManyValuesDialog.read(pair(request), marked == null ? null : new int[]{at, at + marked.length()}, FlowSender::asFlow, List.of(ORDER));
+        int at = where >= 0 ? where : marked == null ? 0 : text.indexOf(marked);
+        return ManyValuesDialog.read(pair(request), marked == null ? null : new int[]{at, at + marked.length()}, FlowSender::asFlow, List.of(ORDER), "k7f2");
     }
     private static HttpRequestResponse pair(HttpRequest request) {
         return (HttpRequestResponse) Proxy.newProxyInstance(ManyValuesDialogTest.class.getClassLoader(), new Class<?>[]{HttpRequestResponse.class}, (proxy, method, args) -> switch (method.getName()) {

@@ -158,7 +158,7 @@ class ScenarioListsTest {
 
     @Test void inOneCaseHasItsLimits() {
         shop(); problem(scenario(List.of(PAY), List.of(each("v", "1..201", pay("{{v}}")).withOneCase(true))), "at most 200 values");
-        problem(scenario(List.of(PAY, BALANCE), List.of(each("v", "1..3", pay("{{v}}")).withOneCase(true)), Scenario.Rule.change("balance", "money", Scenario.Compare.AT_LEAST, "{{v}}", Scenario.When.ALWAYS)), "{{v}} has no value in a check: it only exists inside its “All in one case”");
+        problem(scenario(List.of(PAY, BALANCE), List.of(each("v", "1..3", pay("{{v}}")).withOneCase(true)), Scenario.Rule.change("balance", "money", Scenario.Compare.AT_LEAST, "{{v}}", Scenario.When.ALWAYS)), "{{v}} has no value in a check: it only exists inside its “All of them in one case”");
     }
 
     @Test void aCheckCalculatesWithTheTriedValue() {

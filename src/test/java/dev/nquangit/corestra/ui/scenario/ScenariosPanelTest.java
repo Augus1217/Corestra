@@ -738,6 +738,36 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
     }
 
+    /** "Run with many values…": what it made is stored although another test runs, and a check changed later is about other results. */
+    @Test
+    void aTestMadeFromARequestIsStoredDuringARunAndKnowsWhatItWasJudgedBy() throws Exception {
+        MemoryProject project = new MemoryProject();
+        new ScenarioFolder(folder).save(null, calling("one", "One"), false);
+        project.put("one", readyToRun());
+        project.save(List.of(new ProjectFunction("fn", "Act", "f", Map.of(), Map.of())), List.of());
+        java.util.concurrent.CountDownLatch hang = new java.util.concurrent.CountDownLatch(1);
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> {
+            try { hang.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            return new FlowCaller.Called(List.of(), Map.of(), "no answer");
+        });
+        until(() -> panel.testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> { panel.testsPage.manyValues(made -> () -> { throw new AssertionError("the flow stays"); }); panel.testsPage.startBatch(panel.testsPage.rows()); });
+        assertTrue(panel.testsPage.running());
+        Scenario own = calling("own", "Own");
+        ScenarioTest test = new ScenarioTest("made", "own", own, readyToRun());
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.made(new ManyValuesDialog.Made(pay(), null, new ProjectFunction("fn", "Act", "f", Map.of(), Map.of()), test, true), panel.testsPage));
+        until(() -> project.tests.containsKey("made") && panel.testsPage.rows().size() == 2);
+        hang.countDown();
+        until(() -> !panel.testsPage.running());
+
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(List.of(TestList.find(panel.testsPage.rows(), "made"))));
+        until(() -> project.runs.containsKey("made") && !panel.testsPage.running());
+        until(() -> !TestList.find(panel.testsPage.rows(), "made").detail().contains("changed since"));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.made(new ManyValuesDialog.Made(null, null, null, project.tests.get("made").withScenario(own.withRules(List.of())), false), panel.testsPage));
+        until(() -> TestList.find(panel.testsPage.rows(), "made").detail().endsWith("settings changed since"));
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
     /** The results of one flow are not those of the flow chosen since. */
     @Test
     void resultsOfOtherSettingsAreSaid() throws Exception {

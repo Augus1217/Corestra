@@ -139,8 +139,13 @@ public final class FormDialogs {
         return value instanceof Integer option && option == JOptionPane.OK_OPTION;
     }
 
+    /** The field the typing starts in, when it is not the first one of the form. */
+    public static void startAt(JComponent content, JTextComponent field) { content.putClientProperty(START, field); }
+    private static final String START = "corestra.form.start";
+
     /** The text field a form begins with, or null when something else comes first. */
     static JTextComponent startsWithText(Component part) {
+        if (part instanceof JComponent form && form.getClientProperty(START) instanceof JTextComponent field) return field;
         List<Component> first = new ArrayList<>();
         firstInput(part, first);
         return !first.isEmpty() && first.getFirst() instanceof JTextComponent text ? text : null;

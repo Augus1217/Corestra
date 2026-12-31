@@ -155,7 +155,7 @@ public final class ScenarioPlanner {
         Set<String> tried = ScenarioRunner.varies(scenario.run()).stream().flatMap(vary -> vary.names().stream()).collect(java.util.stream.Collectors.toSet());
         List<String> inside = all.stream().filter(Scenario.Block::oneCase).flatMap(block -> block.varied().stream()).toList(), ofRules = new ArrayList<>();
         for (Scenario.Rule rule : scenario.rules()) validateRule(scenario, rule, supplied, tried, hasMutation, ofRules);
-        ofRules.replaceAll(line -> inside.stream().anyMatch(name -> line.equals("{{" + name + "}} has no value")) ? line + " in a check: it only exists inside its “All in one case”" : line); out.addAll(ofRules);
+        ofRules.replaceAll(line -> inside.stream().anyMatch(name -> line.equals("{{" + name + "}} has no value")) ? line + " in a check: it only exists inside its “All of them in one case”" : line); out.addAll(ofRules);
         out.replaceAll(line -> { for (var each : renamed.entrySet()) if (line.equals("{{" + each.getKey() + "}} has no value")) return line + ": every call of it has a name, so write " + each.getValue(); return line; });
         return distinct(out);
     }
@@ -406,7 +406,7 @@ public final class ScenarioPlanner {
         }
     }
 
-    private static final Pattern ALMOST_LIVE = Pattern.compile("each\\(\\s*[^\\s().]+\\..*\\)");
+    private static final Pattern ALMOST_LIVE = Pattern.compile("each\\(\\s*[^.\\n]+\\..*\\)");
 
     /** The lists a run has to read first: those of every For each value, written there or in an input it takes its values from. */
     static List<LiveList> lists(Scenario scenario, Map<String, String> inputs) {
@@ -764,14 +764,14 @@ public final class ScenarioPlanner {
     public static String valuesHint(String source) {
         String odd = splitValues(source).stream().map(ScenarioPlanner::calculation).filter(line -> !line.isEmpty()).findFirst().orElse("");
         if (hasTemplate(unquoted(source)) || LiveList.in(source)) return odd;
-        try { int count = items(source, Map.of()).size(); return count + (count == 1 ? " value" : " values"); }
+        try { int count = items(source, Map.of()).size(); return String.format(java.util.Locale.ROOT, "%,d", count) + (count == 1 ? " value" : " values"); }
         catch (IllegalArgumentException problem) { return problem.getMessage(); }
     }
 
     /** The same for values that belong together: "2 rows", or the line that has too few. */
     public static String valuesHint(String source, int together) {
         if (together < 2 || hasTemplate(unquoted(source)) || LiveList.in(source)) return valuesHint(source);
-        try { int rows = tuples(java.util.Collections.nCopies(together, "value"), source, Map.of()).size(); return rows + (rows == 1 ? " row of " : " rows of ") + together + " values"; }
+        try { int rows = tuples(java.util.Collections.nCopies(together, "value"), source, Map.of()).size(); return String.format(java.util.Locale.ROOT, "%,d", rows) + (rows == 1 ? " row of " : " rows of ") + together + " values"; }
         catch (IllegalArgumentException problem) { return problem.getMessage(); }
     }
     /** Whether a hint counts values and does not name a problem. */
@@ -820,7 +820,7 @@ public final class ScenarioPlanner {
         try { int count = tuples(block.varied(), block.values(), inputs).size(); if (count > MAX_IN_ONE) out.add(tooMany(block, count)); }
         catch (IllegalArgumentException bad) { out.add(bad.getMessage()); }
     }
-    static String tooMany(Scenario.Block block, int count) { return "One case tries at most " + MAX_IN_ONE + " values, and “For each " + block.vary() + "” has " + count + ". Turn off “All in one case”, or use fewer"; }
+    static String tooMany(Scenario.Block block, int count) { return "One case tries at most " + MAX_IN_ONE + " values, and “For each " + block.vary() + "” has " + count + ". Turn off “All of them in one case”, or use fewer"; }
     /** The inputs a list is made of when none of them has a value yet: the test has to give it. */
     private static List<String> unfilled(Scenario.Block block, Map<String, String> inputs) {
         List<String> parts = splitValues(block.values()).stream().map(String::strip).filter(part -> !part.isEmpty()).toList(), names = names(block.values());
@@ -991,7 +991,7 @@ public final class ScenarioPlanner {
                 if (block.varied().isEmpty() || !block.varied().stream().allMatch(name -> NAME.matcher(name).matches())) out.add("For each value name has invalid characters");
                 if (block.oneCase() || block.varied().size() > 1) for (String name : block.varied()) // one name alone could hide an input all along
                     if (scenario.inputs().stream().anyMatch(input -> input.name().equals(name)) || scenario.function(name) != null) out.add("The value name " + name + " is already the name of " + (scenario.function(name) != null ? "a function" : "an input"));
-                if (block.oneCase() && flatten(block.blocks()).stream().anyMatch(child -> child.kind() == Scenario.Block.Kind.MUTATE)) out.add("“All in one case” cannot hold Change the flow");
+                if (block.oneCase() && flatten(block.blocks()).stream().anyMatch(child -> child.kind() == Scenario.Block.Kind.MUTATE)) out.add("“All of them in one case” cannot hold Change the flow");
                 if (block.blocks().isEmpty()) out.add("For each value has no steps inside yet");
                 templates(unquoted(block.values()), supplied, out);
                 Set<String> early = scenario.inputs().stream().map(Scenario.Input::name).collect(java.util.stream.Collectors.toSet());
@@ -1023,7 +1023,7 @@ public final class ScenarioPlanner {
             if (block.blockedAfter() == null) { if (block.blockedText() != null) out.add(block.shown() + ": “Or it contains” needs the number of refused tries after which it must be blocked"); }
             else if (block.kind() != Scenario.Block.Kind.CALL) out.add("Only a call can say after how many refused tries it must be blocked");
             else if (!no.isEmpty()) out.add(block.shown() + ": “must be blocked after” " + no);
-            else if (!repeated) out.add(block.shown() + ": “must be blocked after” counts the tries of one case, so put the call into a Repeat. For each value makes a case of its own, with one try, for every value, unless “All in one case” is on");
+            else if (!repeated) out.add(block.shown() + ": “must be blocked after” counts the tries of one case, so put the call into a Repeat. For each value makes a case of its own, with one try, for every value, unless “All of them in one case” is on");
             else if (ScenarioRunner.renders(block.blockedAfter(), inputs)) {
                 int most = number(block.blockedAfter(), inputs);
                 if (most < 1) out.add(block.shown() + ": the number of refused tries after which it must be blocked must be a whole number, 1 or more");

@@ -299,6 +299,19 @@ public final class FunctionSlots {
         return flow.steps().stream().filter(step -> step.id().equals(slot.stepId())).map(step -> value(step, slot)).filter(java.util.Objects::nonNull).findFirst().orElse("");
     }
 
+    /** The same for many places of one flow: a JSON body is read once. */
+    public static java.util.function.Function<ProjectFunction.Slot, String> capturedTexts(FlowDefinition flow) {
+        Map<String, Map<String, String>> bodies = new java.util.HashMap<>();
+        return slot -> {
+            String found = !slot.kind().equals("REQUEST_JSON_PATH") ? null : bodies.computeIfAbsent(slot.stepId(), id -> {
+                Map<String, String> leaves = new java.util.HashMap<>();
+                for (FlowStep step : flow.steps()) if (step.id().equals(id)) try { jsonLeaves(JSON.readTree(step.requestTemplate().body()), "", leaves::put); } catch (Exception notJson) { }
+                return leaves;
+            }).get(slot.selector());
+            return found != null ? found : capturedText(flow, slot);
+        };
+    }
+
     /** Best choice for a parameter/result name (same name first, then same last segment), or null. */
     public static Choice best(List<Choice> choices, String name) {
         if (name == null) return null;

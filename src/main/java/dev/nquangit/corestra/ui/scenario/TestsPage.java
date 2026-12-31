@@ -182,7 +182,7 @@ final class TestsPage extends JPanel {
     private long switches;
     /** Writes to the project that are queued or under way. */
     private final AtomicInteger writes = new AtomicInteger();
-    private boolean running;
+    private volatile boolean running;
     /** The cases that are run again; null = a whole run. */
     private List<String> runningOnly;
     /** The last number before their rows. */
@@ -319,8 +319,12 @@ final class TestsPage extends JPanel {
         ScenarioRun last = kept.get(each.id());
         Scenario its = scenarioOf(each);
         return last != null && its != null && !last.used().isEmpty() && !changedSinceRun(each)
-                && !last.used().equals(ScenarioRun.settings(its, test != null && test.id().equals(each.id()) ? setup : each.setup(), project::function));
+                && !same(last.used(), ScenarioRun.settings(its, test != null && test.id().equals(each.id()) ? setup : each.setup(), project::function), its);
     }
+    /** A scenario of a test alone has no newer version in the Library to be compared with, so its run keeps a mark of its steps and checks. */
+    private String usedBy(Scenario its, ScenarioSetup how) { String used = ScenarioRun.settings(its, how, project::function); return shell.scenario(its.id()) != null ? used : used + ownMark(its); }
+    private static boolean same(String used, String now, Scenario its) { return used.equals(now) || used.equals(now + ownMark(its)); }
+    private static String ownMark(Scenario its) { return "\nsteps and checks " + Integer.toHexString(List.of(its.functions(), its.run(), its.rules()).toString().hashCode()); }
 
     /** The scenarios were read again, or one of them was edited. */
     void libraryChanged() {
@@ -573,24 +577,24 @@ final class TestsPage extends JPanel {
     }
 
     /** "Run with many values…": stores what the dialog made, opens the test, and starts it when asked. */
-    private void made(ManyValuesDialog.Made made, java.awt.Component anchor) {
+    void made(ManyValuesDialog.Made made, java.awt.Component anchor) {
         Runnable takeFlow;
         try { takeFlow = made.flow() == null ? () -> { } : keepFlow.apply(made); }
         catch (RuntimeException refused) { MessageDialogs.showMessageDialog(anchor, "Nothing was made: " + ScenariosPanel.message(refused), ManyValuesDialog.MENU, javax.swing.JOptionPane.WARNING_MESSAGE); return; }
         shell.showTests();
-        flushThen(() -> writeProject(() -> {
+        writeProject(() -> {
             try {
                 project.save(made.flow() == null ? List.of() : List.of(made.main()), List.of(made.test()));
                 SwingUtilities.invokeLater(() -> {
                     if (closed) return;
                     projectChanged();
-                    if (made.flow() != null) removed.offer(this, "Made a test, a function and a flow in Manual Testing", () -> takeBack(List.of(made.test()), List.of(made.main()), takeFlow));
-                    if (running) { Toast.warn(this, "Another test is running. “" + made.test().scenario().name() + "” is in the list; start it when that one has ended"); return; }
-                    list.begun();
-                    if (open(made.test().id()) && made.run()) testNow(null);
+                    if (made.flow() != null && made.run()) Toast.info(this, "Made a test, a function, and a flow in Manual Testing under “" + ManyValuesDialog.GROUP + "”");
+                    else if (made.flow() != null) removed.offer(this, "Made a test, a function and a flow in Manual Testing. Nothing was sent", () -> takeBack(List.of(made.test()), List.of(made.main()), takeFlow));
+                    if (running) { refreshRows(); Toast.warn(this, "Another test is running. “" + made.test().scenario().name() + "” is in the list; start it when that one has ended"); return; }
+                    flushThen(() -> { list.begun(); if (open(made.test().id()) && made.run()) testNow(null); });
                 });
             } catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { takeFlow.run(); ioError("Could not store the test", failure); }); }
-        }));
+        });
     }
     private java.util.function.Function<ManyValuesDialog.Made, Runnable> keepFlow = made -> { throw new IllegalStateException("Manual Testing is not ready yet"); };
     /** @param keep stores the flow of a test made from one request, and returns what takes it back */
@@ -1116,7 +1120,7 @@ final class TestsPage extends JPanel {
     private ListBox.Source lists() { return lists(() -> scenario, () -> setup); }
     private ListBox.Source lists(Supplier<Scenario> its, Supplier<ScenarioSetup> how) {
         return new ListBox.Source() {
-            @Override public List<String> results() { return project.functions().stream().flatMap(function -> function.returns().keySet().stream().map(result -> function.name() + "." + result)).distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList(); }
+            @Override public List<String> results() { return project.functions().stream().flatMap(function -> function.returns().keySet().stream().filter(result -> !result.contains(".")).map(result -> function.name() + "." + result)).distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList(); }
             @Override public List<Scenario.Who> people() {
                 return java.util.stream.Stream.of(List.of(Scenario.Who.ME, Scenario.Who.OTHER), ScenarioPlanner.people(its.get())).flatMap(List::stream).distinct().toList();
             }
@@ -1125,9 +1129,14 @@ final class TestsPage extends JPanel {
     }
 
     /** Sends the requests of a live list once and gives its values; off the UI thread. */
+    /** Lists that are read now for a dialog. */
+    private final java.util.concurrent.atomic.AtomicInteger reading = new java.util.concurrent.atomic.AtomicInteger();
     private ListBox.Read read(dev.nquangit.corestra.scenario.LiveList list, Scenario its, ScenarioSetup how) {
         if (running) return new ListBox.Read(List.of(), 0, "A test is running. Stop it or wait, then read the list");
-        ScenarioRunner.ListRead got = runner.readList(list, its, how);
+        if (functionsView.trying()) return new ListBox.Read(List.of(), 0, "A function is being tried; wait for it or stop it");
+        ScenarioRunner.ListRead got;
+        reading.incrementAndGet();
+        try { got = runner.readList(list, its, how); } finally { reading.decrementAndGet(); }
         CorestraLog.info(CorestraLog.Area.SCENARIOS, list.shown(), got.problem().isEmpty() ? "Read " + got.values().size() + " values" : "Not read: " + got.problem(), "");
         return new ListBox.Read(got.values(), got.leftOut() + got.over(), got.problem());
     }
@@ -1693,7 +1702,7 @@ final class TestsPage extends JPanel {
 
     /** The estimate on screen may be older than a value committed by this very click. */
     private void testNow(List<String> only) {
-        if (functionsView.trying()) { Toast.warn(this, "A function is being tried; wait for it or stop it"); return; }
+        if (functionsView.trying() || reading.get() > 0) { Toast.warn(this, reading.get() > 0 ? "A list is being read; wait for it or stop it" : "A function is being tried; wait for it or stop it"); return; }
         if (test == null || deleting.contains(test.id())) { Toast.warn(this, "This test is being deleted"); return; }
         estimate = estimateNow();
         updateActions();
@@ -1721,7 +1730,7 @@ final class TestsPage extends JPanel {
         ScenarioSetup setupSnapshot = setup;
         running = true;
         openForMissing = false;
-        usedNow = ScenarioRun.settings(snapshot, setupSnapshot, project::function);
+        usedNow = usedBy(snapshot, setupSnapshot);
         if (only == null || test.scenario() == null) test = test.withScenario(snapshot); // the results are judged by this one
         tested = test;
         // Chosen cases run again with the values they had; a whole run reads its lists anew.
@@ -1943,7 +1952,7 @@ final class TestsPage extends JPanel {
 
     void startBatch(List<TestList.Row> chosen) {
         if (chosen.isEmpty() || running) return;
-        if (functionsView.trying()) { Toast.warn(this, "A function is being tried; wait for it or stop it"); return; }
+        if (functionsView.trying() || reading.get() > 0) { Toast.warn(this, reading.get() > 0 ? "A list is being read; wait for it or stop it" : "A function is being tried; wait for it or stop it"); return; }
         flushThen(() -> { // the first one may take the place of a test just edited
             batch = new Batch(chosen);
             nextOfBatch();

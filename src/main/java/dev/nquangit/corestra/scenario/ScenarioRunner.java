@@ -2007,7 +2007,7 @@ public final class ScenarioRunner {
         }
         void problem(String why) { if (!problems.contains(why)) problems.add(why); }
         /** How many Repeats are around the call that runs, and what its earlier rounds gave that is gone now. */
-        int rounds; /** Which value of “All in one case” runs: " · #3 v = 10". */ String turn = ""; /** The same by name, and what each request was sent with. */ final Map<String, String> tried = new LinkedHashMap<>(); final Map<StepSent, Map<String, String>> triedWith = new IdentityHashMap<>(); final Set<String> dropped = new LinkedHashSet<>();
+        int rounds; /** Which value of “All of them in one case” runs: " · #3 v = 10". */ String turn = ""; /** The same by name, and what each request was sent with. */ final Map<String, String> tried = new LinkedHashMap<>(); final Map<StepSent, Map<String, String>> triedWith = new IdentityHashMap<>(); final Set<String> dropped = new LinkedHashSet<>();
         /** An If/Then rule of the user ended a flow before the step that decides. */
         boolean endedByRule;
         /** In a Repeat a call starts afresh: without an id of its own, the calls after it must not work on the one of the round before. */

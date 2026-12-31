@@ -67,13 +67,17 @@ public final class ManyValuesDialog {
     private final Function<Supplier<ScenarioSetup>, ListBox.Source> source;
     private final java.util.function.BiConsumer<Made, Component> done;
     private volatile Function<HttpRequest, Sender> sender = request -> new Sender("", "");
+    private volatile Supplier<String> key = () -> "";
     private volatile Function<HttpRequestResponse, FlowDefinition> capture = pair -> { throw new IllegalStateException("Not ready yet"); };
 
     ManyValuesDialog(ScenarioProject project, ScenarioFlows flows, Supplier<List<ScenariosPanel.Person>> people, Function<Supplier<ScenarioSetup>, ListBox.Source> source, java.util.function.BiConsumer<Made, Component> done) {
         this.project = project; this.flows = flows; this.people = people; this.source = source; this.done = done;
     }
-    /** @param capture a request as a flow of Manual Testing with one step, not stored */
-    void connect(Function<HttpRequest, Sender> sender, Function<HttpRequestResponse, FlowDefinition> capture) { this.sender = sender; this.capture = capture; }
+    /**
+     * @param capture a request as a flow of Manual Testing with one step, not stored
+     * @param key     the key of this project in the calls of a request
+     */
+    void connect(Function<HttpRequest, Sender> sender, Function<HttpRequestResponse, FlowDefinition> capture, Supplier<String> key) { this.sender = sender; this.capture = capture; this.key = key; }
 
     /** One place a value can go to. {@code marked} = only the marked part of the text there. */
     record Place(FunctionSlots.Choice choice, String now, boolean marked) {
@@ -87,7 +91,7 @@ public final class ManyValuesDialog {
 
     public void open(Component anchor, MessageEditorHttpRequestResponse editor) {
         Source source;
-        try { source = read(editor.requestResponse(), editor.selectionOffsets().map(range -> new int[]{range.startIndexInclusive(), range.endIndexExclusive()}).orElse(null), capture, project.functions()); }
+        try { source = read(editor.requestResponse(), editor.selectionOffsets().map(range -> new int[]{range.startIndexInclusive(), range.endIndexExclusive()}).orElse(null), capture, project.functions(), key.get()); }
         catch (RuntimeException broken) {
             MessageDialogs.showMessageDialog(anchor, broken.getMessage() == null ? CorestraLog.describe(broken) : broken.getMessage(), MENU, JOptionPane.WARNING_MESSAGE);
             return;
@@ -107,7 +111,7 @@ public final class ManyValuesDialog {
 
     private void show(Component anchor, Form form) {
         FormDialogs.offerAlso(form, form.old == null ? "Prepare only" : "Save only");
-        if (form.old != null) FormDialogs.markChanged(form);
+        FormDialogs.startAt(form, form.values.start());
         while (FormDialogs.showForm(anchor, form, MENU.replace("…", ""), "scenario.many", "Run")) {
             String problem = form.problem();
             if (!problem.isEmpty()) { MessageDialogs.showMessageDialog(anchor, problem, MENU, JOptionPane.WARNING_MESSAGE); continue; }
@@ -119,7 +123,7 @@ public final class ManyValuesDialog {
     }
 
     /** Reads the request, off no network. @param marked start and end of the marked bytes, or null */
-    static Source read(HttpRequestResponse pair, int[] marked, Function<HttpRequestResponse, FlowDefinition> capture, List<ProjectFunction> functions) {
+    static Source read(HttpRequestResponse pair, int[] marked, Function<HttpRequestResponse, FlowDefinition> capture, List<ProjectFunction> functions, String key) {
         List<String> remarks = new ArrayList<>();
         List<ManyValues.Step> before = new ArrayList<>(), after = new ArrayList<>();
         java.util.Set<String> given = new java.util.HashSet<>();
@@ -128,6 +132,7 @@ public final class ManyValuesDialog {
             ProjectFunction function = call == null ? null : functions.stream().filter(each -> each.name().equals(call.function())).findFirst().orElse(null);
             if (function == null) { remarks.add("Not taken over: " + line.value() + (call == null ? " (it cannot be read)" : " (no such function)")); continue; }
             (call.before() ? before : after).add(new ManyValues.Step(function, call.name(), call.texts()));
+            if (!call.key().equals(key)) remarks.add("Written for another project: " + line.value() + ". It calls " + function.name() + " of this one now");
             if (call.before()) function.returns().keySet().forEach(result -> given.add(call.name() + "." + result));
         }
         HttpRequest request = CallHeaders.strip(pair.request());
@@ -137,7 +142,8 @@ public final class ManyValuesDialog {
         Matcher called = CALLED.matcher(request.toString());
         while (called.find()) if (given.contains(called.group(1).strip())) filled.put(called.group(1).strip(), "{{" + called.group(1).strip() + "}}");
         List<Place> places = new ArrayList<>();
-        for (FunctionSlots.Choice choice : FunctionSlots.params(flow, true)) if (!choice.slot().isVariable()) places.add(new Place(choice, dev.nquangit.corestra.http.WireText.readable(FunctionSlots.capturedText(flow, choice.slot())), false));
+        Function<ProjectFunction.Slot, String> captured = FunctionSlots.capturedTexts(flow);
+        for (FunctionSlots.Choice choice : FunctionSlots.params(flow, true)) if (!choice.slot().isVariable()) places.add(new Place(choice, dev.nquangit.corestra.http.WireText.readable(captured.apply(choice.slot())), false));
         String text = "";
         FlowDefinition markedFlow = null;
         if (marked != null && marked[1] > marked[0]) {
@@ -150,12 +156,23 @@ public final class ManyValuesDialog {
             System.arraycopy(name, 0, all, marked[0], name.length);
             System.arraycopy(raw, marked[1], all, marked[0] + name.length, raw.length - marked[1]);
             HttpRequest changed = CallHeaders.strip(HttpRequest.httpRequest(pair.request().httpService(), burp.api.montoya.core.ByteArray.byteArray(all)));
-            if (!CallHeaders.has(pair.request()) || !inCall(raw, marked[0])) markedFlow = capture.apply(HttpRequestResponse.httpRequestResponse(changed, pair.response()));
+            if (CallHeaders.has(pair.request()) && inCall(raw, marked[0])) remarks.add("The marked text belongs to a function call, which stays as it is. Choose what changes under “For each”");
+            else {
+                markedFlow = capture.apply(HttpRequestResponse.httpRequestResponse(changed, pair.response()));
+                if (!dev.nquangit.corestra.flow.ManualRequestTemplate.variableKeys(markedFlow.steps().getFirst().requestTemplate()).contains(MARKED)) {
+                    markedFlow = null;
+                    remarks.add("The marked text cannot be changed here: the method and the HTTP version stay as they are. Choose what changes under “For each”");
+                }
+            }
         }
         String chosenText = text;
         places.removeIf(place -> place.choice().word() && !place.now().equals(chosenText)); // a word of the path is no value, unless it is the one marked
         int chosen = -1;
-        if (!text.isEmpty()) for (int i = 0; i < places.size() && chosen < 0; i++) if (places.get(i).now().equals(chosenText)) chosen = i;
+        if (markedFlow != null) { // several places may hold the same text: only the marked one is another text now
+            Function<ProjectFunction.Slot, String> there = FunctionSlots.capturedTexts(markedFlow);
+            String step = markedFlow.steps().getFirst().id(); // it was captured on its own
+            for (int i = 0; i < places.size() && chosen < 0; i++) if (places.get(i).now().equals(chosenText) && there.apply(new ProjectFunction.Slot(step, places.get(i).choice().slot().kind(), places.get(i).choice().slot().selector())).contains("{{" + MARKED + "}}")) chosen = i;
+        }
         if (markedFlow != null) { // a part of a value, or a place no list names
             places.add(chosen < 0 ? 0 : places.size(), new Place(new FunctionSlots.Choice(ProjectFunction.Slot.variable(MARKED), "The marked text", text, MARKED), text, true));
             if (chosen < 0) chosen = 0;
@@ -198,6 +215,8 @@ public final class ManyValuesDialog {
         final JTextField than = new JTextField("0", 6);
         final JComboBox<Scenario.When> when = new JComboBox<>(Scenario.When.values());
         private final List<ManyValues.Step> before = new ArrayList<>(), after = new ArrayList<>();
+        private final WrappedText asTyped = new WrappedText("Each value takes the place of the marked text exactly as you typed it, without any encoding.", 480);
+        private Place was;
         final WrappedText plan = new WrappedText("", 520);
         private final Timer wait = new Timer(250, event -> count());
         private SwingWorker<ScenarioPlanner.Estimate, Void> counting;
@@ -218,6 +237,7 @@ public final class ManyValuesDialog {
             me.setSelectedIndex(0);
             for (int i = 0; i < me.getItemCount(); i++) if (me.getItemAt(i).id().equals(from.profileId())) me.setSelectedIndex(i);
             form.add("Run as", me);
+            values = new ListBox(source == null ? old.setup().inputs().getOrDefault(ManyValues.LIST, "") : ScenarioPlanner.asItem(source.places().get(source.chosen()).now()), lists, () -> 1);
             JPanel each = line();
             if (source != null) {
                 source.places().forEach(place::addItem);
@@ -225,11 +245,22 @@ public final class ManyValuesDialog {
                 each.add(place);
                 each.add(new JLabel("called"));
                 param.setText(ManyValues.word(source.places().get(source.chosen()).choice().name()));
-                place.addActionListener(event -> { if (place.getSelectedItem() instanceof Place next) param.setText(ManyValues.word(next.choice().name())); changed(); });
-            } else { param.setText(many.param()); param.setEditable(false); }
+                was = source.places().get(source.chosen());
+                place.addActionListener(event -> {
+                    if (place.getSelectedItem() instanceof Place next && next != was) {
+                        if (values.getText().equals(ScenarioPlanner.asItem(was.now()))) values.setText(ScenarioPlanner.asItem(next.now())); // still what the other place holds
+                        was = next;
+                        param.setText(ManyValues.word(next.choice().name()));
+                        asTyped.setVisible(next.marked());
+                    }
+                    changed();
+                });
+            } else { param.setText(many.param()); param.setEditable(false); param.setToolTipText("The name stays: the steps of this test use it"); }
             each.add(param);
             form.add("For each", each);
-            values = new ListBox(source == null ? old.setup().inputs().getOrDefault(ManyValues.LIST, "") : ScenarioPlanner.asItem(source.places().get(source.chosen()).now()), lists, () -> 1);
+            asTyped.setForeground(UiPalette.muted());
+            asTyped.setVisible(was != null && was.marked());
+            form.add("", asTyped);
             form.add("Values", values);
             other.addItem(new ScenariosPanel.Person("", "Choose somebody"));
             people.get().forEach(other::addItem);
@@ -247,7 +278,7 @@ public final class ManyValuesDialog {
             must.addSegment(Must.VALUE, "A value must hold", "A value that a function reads is compared with what it was before the case");
             form.add("Check", must);
             JPanel rule = line();
-            lists.results().forEach(read::addItem);
+            project.functions().forEach(function -> function.returns().keySet().forEach(result -> read.addItem(function.name() + "." + result)));
             rule.add(read);
             rule.add(new JLabel("changes by"));
             rule.add(compare);
@@ -261,7 +292,10 @@ public final class ManyValuesDialog {
                 compare.setSelectedItem(many.check().must()); than.setText(many.check().than()); when.setSelectedItem(many.check().when());
             } else after.stream().filter(step -> !step.function().returns().isEmpty()).findFirst().ifPresent(step -> read.setSelectedItem(step.function().name() + "." + step.function().returns().keySet().iterator().next()));
             must.setSelected(many == null || many.check() == null && !many.refuse() ? Must.OBSERVE : many.refuse() && many.check() == null ? Must.REFUSED : Must.VALUE);
-            if (read.getItemCount() == 0) must.setSegmentEnabled(Must.VALUE, false);
+            if (read.getItemCount() == 0) {
+                must.setSegmentEnabled(Must.VALUE, false);
+                must.setToolTipText("“A value must hold” needs a function that gives a value, such as a balance. Make one in Functions first");
+            }
             rule.setVisible(must.getSelected() == Must.VALUE);
             must.addChangeListener(next -> { rule.setVisible(next == Must.VALUE); changed(); revalidate(); });
             add(form.panel, BorderLayout.CENTER);
@@ -326,9 +360,8 @@ public final class ManyValuesDialog {
             Map<String, String> filled = new LinkedHashMap<>(source == null ? oldMany.filled() : source.filled());
             ManyValues.Check check = null;
             if (must.getSelected() == Must.VALUE && read.getSelectedItem() instanceof String name) {
-                int dot = name.lastIndexOf('.');
-                ProjectFunction function = project.functions().stream().filter(each -> each.name().equals(name.substring(0, dot))).findFirst().orElse(null);
-                if (function != null) check = new ManyValues.Check(function, name.substring(dot + 1), (Scenario.Compare) compare.getSelectedItem(), than.getText().strip(), (Scenario.When) when.getSelectedItem());
+                for (ProjectFunction function : project.functions()) for (String result : function.returns().keySet()) if (check == null && name.equals(function.name() + "." + result))
+                    check = new ManyValues.Check(function, result, (Scenario.Compare) compare.getSelectedItem(), than.getText().strip(), (Scenario.When) when.getSelectedItem());
             }
             return new ManyValues(main(), param.getText().strip(), filled, before, after, must.getSelected() == Must.REFUSED, check);
         }

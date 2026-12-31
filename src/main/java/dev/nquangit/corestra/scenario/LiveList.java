@@ -14,8 +14,8 @@ import java.util.regex.Pattern;
  * @param limit    only the first so many values; 0 = all
  */
 public record LiveList(String function, String result, Scenario.Who as, int limit) {
-    /** A function of the project may be called "list orders 2", so only the last dot ends its name. */
-    private static final Pattern FORM = Pattern.compile("each\\(\\s*([^()\\n]+)\\.([^\\s.()]+)(?:\\s+as\\s+([^()\\n]+?))?(?:\\s+up\\s+to\\s+(\\d{1,5}))?\\s*\\)");
+    /** A function of the project may be called "list orders 2" or "GET /v1.0/orders (copy)", so only the last dot ends its name. */
+    private static final Pattern FORM = Pattern.compile("each\\(\\s*((?:[^()\\n]|\\([^()\\n]*\\))+)\\.([^\\s.()]+)(?:\\s+as\\s+([^()\\n]+?))?(?:\\s+up\\s+to\\s+(\\d{1,5}))?\\s*\\)");
 
     public LiveList { as = as == null ? Scenario.Who.ME : as; }
 

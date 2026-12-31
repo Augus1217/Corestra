@@ -218,7 +218,7 @@ Mọi ô danh sách dùng chung một khung, có hai nguồn: **Typed or a file*
 
 **Lấy từ một function.** Chọn function và kết quả của nó, ví dụ `list_orders.ids`, đọc dưới tên ai, và lấy nhiều nhất bao nhiêu giá trị. Danh sách được đọc lại mỗi lần chạy, trước case đầu tiên. **Read now** gửi request một lần để xem trước. Đọc không được, hoặc danh sách rỗng, thì bài test dừng và nói lý do, không có case nào OK. Viết bằng chữ: `each(list_orders.ids as other up to 200)`. Function được gọi ở đây không nhận tham số: mọi thứ đi như lúc capture.
 
-**Cặp giá trị.** Đặt tên có dấu phẩy ở **Value name**, ví dụ `user, password`: mỗi *dòng* của danh sách là một cặp `alice, Winter26!`, và các bước bên trong dùng `{{user}}` với `{{password}}`. Dòng thiếu hoặc thừa phần thì bài test chưa chạy được và nói đó là dòng nào.
+**Cặp giá trị.** Đặt tên có dấu phẩy ở **Name**, ví dụ `user, password`: mỗi *dòng* của danh sách là một cặp `alice, Winter26!`, và các bước bên trong dùng `{{user}}` với `{{password}}`. Dòng thiếu hoặc thừa phần thì bài test chưa chạy được và nói đó là dòng nào.
 
 **Tất cả trong một case.** Bật **All of them in one case** khi các giá trị phải đi lần lượt trong cùng một case, ví dụ ba mã giảm giá trên một đơn. Bình thường mỗi giá trị là một case riêng.
 
@@ -243,12 +243,12 @@ Bôi đen giá trị cần thay trong Repeater, chuột phải, **Corestra › R
 | Dòng | Nghĩa |
 | --- | --- |
 | **Run as** | Người mà request đang gửi dưới tên, chọn sẵn |
-| **For each** | Chỗ được thay. Bôi đen một *phần* của giá trị (`2024` trong `report-2024.pdf`) thì chỉ phần đó thay đổi |
+| **For each** | Chỗ được thay. Bôi đen một *phần* của giá trị (`2024` trong `report-2024.pdf`) thì chỉ phần đó thay đổi, và giá trị được đặt vào đúng như bạn gõ, không mã hoá. Method và phiên bản HTTP không thay được |
 | **Values** | Gõ, nạp file, hoặc một function |
 | **Before each**, **After each** | Lấy sẵn từ các header `X-Corestra-Before` và `X-Corestra-After` của request; thêm hoặc bỏ được. Lời gọi trước mà không được nhận thì case đó là **No verdict** |
 | **Check** | **Only observe** (mặc định), **Must be refused**, hoặc **A value must hold**: ví dụ `balance.value` thay đổi đúng 0 |
 
-Dòng cuối nói sẽ có bao nhiêu case, khoảng bao nhiêu request và bao lâu. **Run N cases** chạy luôn; **Prepare only** chỉ tạo. Kết quả là một bài test bình thường trong **Scenarios**, một function, và một flow trong nhóm **From Repeater** của Manual Testing; **Undo** bỏ cả ba. Library không đổi. Muốn sửa: mở bài test, **Change what it runs…**.
+Dòng cuối nói sẽ có bao nhiêu case, khoảng bao nhiêu request và bao lâu. **Run N cases** chạy luôn; **Prepare only** chỉ tạo. Kết quả là một bài test bình thường trong **Scenarios**, một function, và một flow trong nhóm **From Repeater** của Manual Testing. Sau **Prepare only**, **Undo** bỏ cả ba; đã chạy thì chúng ở lại cùng kết quả, xoá bài test và flow nếu không cần. Library không đổi. Muốn sửa: mở bài test, **Change what it runs…**.
 
 ### Trong một lần chạy dài
 
@@ -287,7 +287,7 @@ Khi chỉ cần gửi thật nhanh một request với rất nhiều payload và
 
 Trong danh sách bài test, **Partly checked** nghĩa là các case đều OK nhưng có điều phải đúng không được kiểm tra vì một function đang để **Not used**.
 
-**Bảng kết quả.** Mỗi danh sách có một cột riêng với giá trị đã thử, rồi tới **Answer** (status của request quyết định), **Result**, và **What happened**. Bấm tiêu đề cột để sắp xếp, bấm lần thứ ba để về thứ tự chạy. Từ 15 case trở lên có ô lọc (tìm trong giá trị, câu trả lời, lý do) và các chip câu trả lời, ví dụ `200 · 3`, `403 · 4,938`. Chuột phải:
+**Bảng kết quả.** Mỗi danh sách có một cột riêng với giá trị đã thử, rồi tới **Answer** (status của request quyết định), **Result**, và **What happened**. Bấm tiêu đề cột để sắp xếp, bấm lần thứ ba để về thứ tự ban đầu, phát hiện nặng nhất ở trên. Từ 15 case trở lên có ô lọc (tìm trong giá trị, câu trả lời, lý do) và các chip câu trả lời, ví dụ `200 · 3`, `403 · 4,938`. Chuột phải:
 
 - **New test with these N values…** tạo bài test mới, giống bài này nhưng chỉ còn các giá trị đang chọn. Bài test cũ và Library không đổi.
 - **Copy values** chép các giá trị, mỗi dòng một giá trị. **Save as CSV…** ghi các dòng đang hiện.

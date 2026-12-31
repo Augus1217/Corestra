@@ -73,6 +73,9 @@ final class ListBox extends JPanel {
     /** What the file or the last reading said, until the list changes. */
     private String note = "";
     private boolean filling;
+    private final javax.swing.Timer rest = new javax.swing.Timer(250, event -> refresh());
+    /** A text this long is counted when the typing rests, and is not wrapped. */
+    private static final int LONG = 10_000, WRAPS = 64 * 1024;
     private SwingWorker<?, ?> working;
 
     /** @param together how many values belong together (names of the For each value) */
@@ -80,9 +83,9 @@ final class ListBox extends JPanel {
         super(new BorderLayout(0, 4));
         this.source = source; this.together = together;
         setOpaque(false);
+        rest.setRepeats(false);
         from.addSegment(From.TYPED, "Typed or a file", "Values you write, paste or load from a file");
         from.addSegment(From.FUNCTION, "A function", "Values a function gives, read each time the test runs");
-        values.setLineWrap(true);
         values.setWrapStyleWord(true);
         JPanel typed = new JPanel(new BorderLayout(4, 0));
         typed.setOpaque(false);
@@ -122,7 +125,7 @@ final class ListBox extends JPanel {
         from.setSegmentEnabled(From.FUNCTION, !none);
         if (none) from.setToolTipText("No function here gives anything back. Add one with a result first.");
         insert.addActionListener(event -> ChooserPopup.show(insert, "Values", "Added to the list", choices()));
-        read.addActionListener(event -> readNow());
+        read.addActionListener(event -> { if (working == null) readNow(); else working.cancel(true); });
         String cannot = source.cannotRead();
         read.setEnabled(cannot.isEmpty());
         if (!cannot.isEmpty()) read.setToolTipText(Tooltips.text(cannot));
@@ -162,8 +165,8 @@ final class ListBox extends JPanel {
     }
 
     private LiveList live() {
-        String[] name = result.getSelectedItem() instanceof String chosen ? chosen.split("\\.", 2) : new String[0];
-        return name.length < 2 ? null : new LiveList(name[0], name[1], as.getSelectedItem() instanceof Scenario.Who who ? who : null, limit());
+        int dot = result.getSelectedItem() instanceof String chosen ? chosen.lastIndexOf('.') : -1; // the name of a function may have dots
+        return dot < 0 ? null : new LiveList(result.getSelectedItem().toString().substring(0, dot), result.getSelectedItem().toString().substring(dot + 1), as.getSelectedItem() instanceof Scenario.Who who ? who : null, limit());
     }
     /** The number typed, 0 for none, -1 for something else. */
     private int limit() {
@@ -173,28 +176,40 @@ final class ListBox extends JPanel {
 
     /** What is wrong with the list, or blank. */
     String problem() {
+        if (working != null) return "Wait until the values have been read, or stop it";
         if (from.getSelected() == From.FUNCTION) {
             LiveList list = live();
             return list == null ? "Choose the function and what it gives back" : limit() < 0 ? "“Use at most” is a whole number from 1, or empty for all"
+                    : LiveList.of(list.text()) == null ? "A list cannot be read from “" + list.function() + "”: its name has brackets that do not match. Rename the function first"
                     : !source.results().contains(list.shown()) ? list.shown() + " does not exist any more. Choose another one" : "";
         }
-        String hint = values.getText().isBlank() ? "" : ScenarioPlanner.valuesHint(values.getText(), together.getAsInt());
+        String hint = hint();
         return hint.isEmpty() || ScenarioPlanner.counts(hint) ? "" : hint;
+    }
+
+    private List<Object> hinted = List.of();
+    private String hint = "";
+    private String hint() {
+        List<Object> now = List.of(values.getText(), together.getAsInt());
+        if (!now.equals(hinted)) { hinted = now; hint = values.getText().isBlank() ? "" : ScenarioPlanner.valuesHint(values.getText(), together.getAsInt()); }
+        return hint;
     }
 
     private void changed() {
         if (filling) return;
         note = "";
-        refresh();
+        if (values.getDocument().getLength() > LONG) rest.restart(); else refresh();
         listeners.forEach(Runnable::run);
     }
 
     private void refresh() {
-        String problem = problem(), text = problem;
+        boolean wraps = values.getDocument().getLength() <= WRAPS;
+        if (values.getLineWrap() != wraps) values.setLineWrap(wraps);
+        String problem = working != null ? "" : problem(), text = problem;
         if (problem.isEmpty()) {
             if (!note.isEmpty()) text = note;
-            else if (from.getSelected() == From.FUNCTION) text = "Read each time the test runs, before its first case. That sends the requests of " + result.getSelectedItem().toString().split("\\.", 2)[0] + " once.";
-            else text = values.getText().isBlank() ? "" : ScenarioPlanner.valuesHint(values.getText(), together.getAsInt());
+            else if (from.getSelected() == From.FUNCTION) text = "Read each time the test runs, before its first case. That sends the requests of " + live().function() + " once.";
+            else text = hint();
         }
         says.setText(text);
         says.setForeground(problem.isEmpty() ? UiPalette.muted() : UiPalette.Tone.WARN.foreground());
@@ -206,7 +221,7 @@ final class ListBox extends JPanel {
         List<ChooserPopup.Option> all = new java.util.ArrayList<>();
         all.add(new ChooserPopup.Option("Load a file…", "one line = one value", false, true, this::load));
         ScenarioForms.READY.forEach((label, list) -> all.add(new ChooserPopup.Option(label, list, false, false, () -> add(list)).inGroup(ScenarioForms.TO_CHANGE.contains(label) ? "Made for you to change" : "Ready sets")));
-        for (String name : source.results()) all.add(new ChooserPopup.Option(name, "read when the test runs", false, false, () -> add(new LiveList(name.substring(0, name.indexOf('.')), name.substring(name.indexOf('.') + 1), null, 0).text())).inGroup("From a function"));
+        for (String name : source.results()) all.add(new ChooserPopup.Option(name, "read when the test runs", false, false, () -> add(new LiveList(name.substring(0, name.lastIndexOf('.')), name.substring(name.lastIndexOf('.') + 1), null, 0).text())).inGroup("From a function"));
         return all;
     }
     private void add(String list) {
@@ -244,27 +259,40 @@ final class ListBox extends JPanel {
         if (working != null) return;
         note = doing;
         refresh();
-        List<JComponent> held = List.of(from, values, insert, result, as, most, read);
+        List<JComponent> held = List.of(from, values, insert, result, as, most);
         held.forEach(part -> part.setEnabled(false));
+        read.setText("Stop");
+        read.setEnabled(true);
+        read.setToolTipText(null);
         SwingWorker<T, Void> worker = new SwingWorker<>() {
             @Override protected T doInBackground() throws Exception { return work.get(); }
             @Override protected void done() {
                 working = null;
-                held.forEach(part -> part.setEnabled(part != read || source.cannotRead().isEmpty()));
+                held.forEach(part -> part.setEnabled(true));
+                read.setText("Read now");
+                read.setEnabled(source.cannotRead().isEmpty());
+                read.setToolTipText(Tooltips.text(source.cannotRead()));
                 from.setSegmentEnabled(From.FUNCTION, !source.results().isEmpty() || from.getSelected() == From.FUNCTION);
                 note = "";
                 try { done.accept(get()); }
-                catch (InterruptedException | java.util.concurrent.CancellationException stopped) { return; }
+                catch (InterruptedException | java.util.concurrent.CancellationException stopped) { note = "Stopped"; }
                 catch (java.util.concurrent.ExecutionException failed) {
                     note = failed.getCause() instanceof java.io.IOException io && io.getMessage() != null ? io.getMessage() : CorestraLog.describe(failed.getCause());
                     CorestraLog.warn(CorestraLog.Area.SCENARIOS, "Values", "The values could not be read", note);
                 }
                 refresh();
+                listeners.forEach(Runnable::run);
             }
         };
         working = worker;
+        listeners.forEach(Runnable::run);
         worker.execute();
     }
+
+    /** Nobody waits for a list any more once its dialog has closed. */
+    @Override public void removeNotify() { rest.stop(); if (working != null) working.cancel(true); super.removeNotify(); }
+    /** Where the typing starts, or null. */
+    JTextArea start() { return from.getSelected() == From.TYPED ? values : null; }
 
     private static JComponent labelled(String label, JComponent field) {
         JPanel pair = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 0));

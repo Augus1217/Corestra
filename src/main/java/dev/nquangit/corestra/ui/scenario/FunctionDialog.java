@@ -672,6 +672,7 @@ final class FunctionDialog {
             for (List<Row> rows : List.of(params, returns)) {
                 java.util.Set<String> names = new java.util.HashSet<>();
                 for (Row row : rows) if (row.name.isBlank()) return "Give each ticked " + (rows == params ? "parameter" : "result") + " a name.";
+                    else if (rows == returns && row.name.contains(".") && (stored == null || !stored.returns().containsKey(row.name))) return "The name of a result has no dot: “" + row.name + "”. It is written after one, as in {{call.result}}.";
                     else if (!names.add(row.name)) return "Two " + (rows == params ? "parameters" : "results") + " are named “" + row.name + "”.";
             }
             for (Row row : params) if (row.choice() == null) return "Connect parameter “" + row.name + "”.";

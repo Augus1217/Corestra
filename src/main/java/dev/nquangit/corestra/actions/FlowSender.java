@@ -199,7 +199,10 @@ public final class FlowSender {
         manual.setCapturedResponse(flow.steps().getFirst().id(), pair.response());
         return () -> {
             manualGuard.run();
-            if (!manual.flows().contains(flow)) return; // changed or deleted since
+            if (!manual.flows().contains(flow)) {
+                if (manual.flows().stream().noneMatch(each -> each.id().equals(flow.id()))) return;
+                throw new IllegalStateException("it was changed since");
+            }
             manual.removeFlow(flow);
             saveManualGroups.accept(FlowGroups.unassign(manualGroups.get(), flow.id()));
         };
