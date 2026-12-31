@@ -303,6 +303,47 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
     }
 
+    /** A list that a function gives is read by the run, shown above the results and kept; the page asks for the person only that list needs. */
+    @Test
+    void aListFromAFunctionIsReadShownAndKept() throws Exception {
+        new ScenarioFolder(folder).save(null, calling("one", "One").withInputs(List.of(new Scenario.Input("ids", "1", ""))).withRules(List.of())
+                .withRun(List.of(Scenario.Block.vary("n", "{{ids}}", List.of(Scenario.Block.call("act", null, Map.of()))))), false);
+        var step = new dev.nquangit.corestra.flow.FlowStep("s1", "Act", true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("GET", "https", "example.test", 443, "/", List.of(), ""),
+                List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("f", "Act", "", true, List.of(step), null, null, null);
+        MemoryProject project = new MemoryProject();
+        project.put("one", readyToRun().withPeople("ann", "bob").withInputs(Map.of("ids", "each(Orders.ids as other)")));
+        ProjectFunction act = new ProjectFunction("fn", "Act", "f", Map.of(), Map.of());
+        ProjectFunction orders = new ProjectFunction("orders", "Orders", "f", Map.of(), Map.of("ids", ProjectFunction.Slot.variable("ids")));
+        ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.of(id.equals("orders") ? orders : act), id -> Optional.of(flow), id -> false, () -> List.of(act, orders));
+        List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AtomicReference<String> gives = new AtomicReference<>("[7, 8]");
+        FlowCaller caller = (sent, profile, variables) -> {
+            asked.add(profile);
+            return new FlowCaller.Called(List.of(new dev.nquangit.corestra.flow.execution.StepExecutionRecord("s1", "GET / HTTP/1.1\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n", 200, true, "", 1, 1, Map.of(),
+                    dev.nquangit.corestra.flow.execution.ExecutionFailureType.NONE)), Map.of("ids", gives.get()), "");
+        };
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> ref.set(new ScenariosPanel(project, planner, new ScenarioRunner(planner, caller),
+                new ScenarioFlows(() -> List.of(flow), List::of, List::of), () -> List.of(new ScenariosPanel.Person("ann", "Ann"), new ScenariosPanel.Person("bob", "Bob")), () -> folder, ignored -> { }, null)));
+        ScenariosPanel panel = ref.get();
+        until(() -> panel.libraryLoaded() && panel.testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> assertNotNull(find(panel.testsPage, javax.swing.JLabel.class, label -> "and the other person".equals(label.getText()))));
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(panel.testsPage.rows()));
+        until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
+        assertEquals(List.of("bob", "ann", "ann"), asked);
+        assertEquals(Map.of("each(Orders.ids as other)", List.of("7", "8")), project.runs.get("one").lists());
+        assertEquals(List.of("n = 7", "n = 8"), project.runs.get("one").rows().stream().map(dev.nquangit.corestra.scenario.ScenarioResult::label).toList());
+        until(() -> find(panel.testsPage, javax.swing.text.JTextComponent.class, text -> text.getText().startsWith("Orders.ids as other: 2 values")) != null);
+
+        gives.set("[8, 9]");
+        long first = project.runs.get("one").at();
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.startBatch(panel.testsPage.rows()));
+        until(() -> project.runs.get("one").at() != first && !panel.testsPage.running());
+        assertEquals(List.of("7", "8"), project.runs.get("one").listsBefore().lists().get("each(Orders.ids as other)"));
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
     /** What an earlier run found is never lost to a run that was stopped, or to Corestra being closed during one. */
     @Test
     void anUnfinishedRunKeepsTheEarlierRowsAndIsStoredWhenThePanelCloses() throws Exception {

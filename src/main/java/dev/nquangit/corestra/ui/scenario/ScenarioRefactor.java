@@ -43,6 +43,12 @@ final class ScenarioRefactor {
                 .withRules(scenario.rules().stream().map(rule -> new Scenario.Rule(rule.value().stream().map(term -> new Scenario.Term(term.call(), term.get(), term.times(), who.apply(term.of()))).toList(),
                         who.apply(rule.of()), rule.with(), rule.measure(), rule.must(), rule.than(), rule.when(), who.apply(rule.refuse()), rule.fee())).toList());
     }
+    /** The same for the lists a test reads as that person. */
+    static ScenarioSetup person(ScenarioSetup setup, String oldName, String newName) {
+        Map<String, String> inputs = new LinkedHashMap<>(setup.inputs());
+        inputs.replaceAll((name, value) -> lists(value, AS, oldName, newName));
+        return inputs.equals(setup.inputs()) ? setup : setup.withInputs(inputs);
+    }
     private static List<Scenario.Block> as(List<Scenario.Block> blocks, java.util.function.UnaryOperator<Scenario.Who> who) {
         return blocks.stream().map(block -> block.withAs(who.apply(block.as())).withBlocks(as(block.blocks(), who))).toList();
     }

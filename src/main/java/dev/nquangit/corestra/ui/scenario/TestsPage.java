@@ -409,10 +409,11 @@ final class TestsPage extends JPanel {
 
     private static String who(About each, Map<String, String> names) {
         ScenarioSetup its = each.test().setup();
-        List<Scenario.Who> used = each.scenario() == null ? List.of() : ScenarioPlanner.people(each.scenario());
+        Scenario asked = each.scenario() == null ? null : ScenarioPlanner.asked(each.scenario(), its);
+        List<Scenario.Who> used = asked == null ? List.of() : ScenarioPlanner.people(asked);
         if (used.stream().anyMatch(Scenario.Who::named)) return used.stream().map(who -> who.name() + " " + (its.person(who).isBlank() ? who == Scenario.Who.ME ? "as captured" : "nobody" : names.getOrDefault(its.person(who), GONE))).collect(Collectors.joining(", "));
         String mine = its.me().isBlank() ? "as captured" : names.getOrDefault(its.me(), GONE);
-        if (each.scenario() != null && ScenarioPlanner.usesOther(each.scenario())) return mine + " ↔ " + (its.other().isBlank() ? "nobody" : names.getOrDefault(its.other(), GONE));
+        if (asked != null && ScenarioPlanner.usesOther(asked)) return mine + " ↔ " + (its.other().isBlank() ? "nobody" : names.getOrDefault(its.other(), GONE));
         return its.me().isBlank() ? mine : "as " + mine;
     }
 
@@ -746,7 +747,10 @@ final class TestsPage extends JPanel {
 
     /** The same for who a person of the scenario is. */
     void personRenamed(String scenarioId, String oldName, String newName) {
-        renamed(scenarioId, "person", setup -> setup.people().containsKey(oldName) ? setup.withPerson(Scenario.Who.of(newName), setup.people().get(oldName)) : setup);
+        renamed(scenarioId, "person", setup -> {
+            ScenarioSetup next = ScenarioRefactor.person(setup, oldName, newName);
+            return next.people().containsKey(oldName) ? next.withPerson(Scenario.Who.of(newName), next.people().get(oldName)) : next;
+        });
     }
 
     private void renamed(String scenarioId, String what, java.util.function.UnaryOperator<ScenarioSetup> rename) {
@@ -1008,7 +1012,8 @@ final class TestsPage extends JPanel {
     private List<String> settingsInShort(String limits, int longest) {
         long used = scenario.functions().stream().filter(fn -> setup.functions().containsKey(fn.name())).count();
         String values = scenario.inputs().stream().map(input -> input.name() + " " + setup.inputs().getOrDefault(input.name(), input.value())).collect(Collectors.joining(", "));
-        String who = ScenarioPlanner.people(scenario).stream().map(one -> (one == Scenario.Who.ME ? "" : one == Scenario.Who.OTHER ? (one == ScenarioPlanner.people(scenario).getFirst() ? "Other person " : "other person ") : one + " ")
+        List<Scenario.Who> persons = ScenarioPlanner.people(ScenarioPlanner.asked(scenario, setup));
+        String who = persons.stream().map(one -> (one == Scenario.Who.ME ? "" : one == Scenario.Who.OTHER ? (one == persons.getFirst() ? "Other person " : "other person ") : one + " ")
                 + ChooserPopup.clip(String.valueOf((one == Scenario.Who.ME ? me : one == Scenario.Who.OTHER ? other : named.getOrDefault(one, other)).getSelectedItem()), longest)).collect(Collectors.joining(", "));
         return java.util.stream.Stream.of(who,
                 used + (used == 1 ? " function" : " functions"), ChooserPopup.clip(values, 2 * longest), setup.before().isBlank() ? "" : ChooserPopup.clip(String.valueOf(before.getSelectedItem()), longest) + " runs before each case", limits).filter(part -> !part.isBlank()).toList();
@@ -1038,7 +1043,7 @@ final class TestsPage extends JPanel {
 
     /** One choice for everybody the scenario sends as; me only when it does. */
     private void showPeople() {
-        List<Scenario.Who> used = ScenarioPlanner.people(scenario);
+        List<Scenario.Who> used = ScenarioPlanner.people(ScenarioPlanner.asked(scenario, setup));
         List<?> now = List.of(used, scenario.people());
         if (now.equals(peopleShown)) return;
         peopleShown = now;
@@ -1274,6 +1279,7 @@ final class TestsPage extends JPanel {
         Map<String, String> inputs = new LinkedHashMap<>(setup.inputs());
         if (text.equals(input.value())) inputs.remove(input.name()); else inputs.put(input.name(), text);
         changeSetup(setup.withInputs(inputs));
+        showPeople(); // a list may be read as somebody nobody else asks for
     }
 
     private void limitsChanged() {
@@ -1558,7 +1564,7 @@ final class TestsPage extends JPanel {
     /** The planner's estimate, plus what only this page knows: a chosen person that no longer exists. */
     private ScenarioPlanner.Estimate estimate(Scenario scenario, ScenarioSetup setup, Set<String> known) {
         ScenarioPlanner.Estimate value = planner.estimate(scenario, setup);
-        List<Scenario.Who> gone = ScenarioPlanner.people(scenario).stream().filter(who -> !known.contains(setup.person(who))).toList();
+        List<Scenario.Who> gone = ScenarioPlanner.people(ScenarioPlanner.asked(scenario, setup)).stream().filter(who -> !known.contains(setup.person(who))).toList();
         if (gone.isEmpty()) return value;
         List<String> problems = new ArrayList<>(value.problems());
         problems.add("The session chosen " + (gone.getFirst().named() ? "for " + gone.getFirst() : "under Run as") + " was deleted; choose another");
