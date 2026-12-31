@@ -198,7 +198,10 @@ final class LibraryPage extends JPanel {
         if (problem.isEmpty()) flushThen(() -> shell.newTest(null, scenario.id())); else Toast.warn(this, "Not finished yet: " + problem);
     }
 
-    private String unfinished() { return ScenarioPlanner.problems(scenario).stream().findFirst().orElse(""); }
+    private String unfinished() {
+        return ScenarioPlanner.problems(scenario).stream().findFirst().orElseGet(() -> ScenarioPlanner.people(scenario).stream().filter(who -> who.named() && scenario.people().stream().noneMatch(person -> person.name().equals(who.name())))
+                .map(who -> "“" + who + "” is used, but the scenario has no such person").findFirst().orElse(""));
+    }
 
     /** The scenario with this id as it is now, also while its last edits are being saved; null = not in the library. */
     Scenario scenario(String id) {
@@ -276,6 +279,7 @@ final class LibraryPage extends JPanel {
         asks.removeAll();
         for (Scenario.Fn fn : scenario.functions()) asks.add(line(fn.signature() + (fn.optional() ? ", optional" : ""), fn.about()));
         if (ScenarioPlanner.usesOther(scenario)) asks.add(line("Two people", "the one who starts, and the other person"));
+        for (Scenario.Person person : scenario.people()) asks.add(line(person.name(), "a person the test chooses" + (person.about().isBlank() ? "" : " · " + person.about())));
         for (Scenario.Input input : scenario.inputs()) asks.add(line(input.name(), (input.value().isBlank() ? "no value yet" : input.value() + " unless the test says otherwise") + (input.about().isBlank() ? "" : " · " + input.about())));
         if (asks.getComponentCount() == 0) asks.add(new JLabel("Nothing yet. Edit the scenario to say which flows it needs."));
         asks.revalidate();
@@ -367,8 +371,16 @@ final class LibraryPage extends JPanel {
                 renameDeclaredFunction(oldName, newName, replacement);
             }
             @Override public void removeFunction(String name) { removeDeclaredFunction(name); }
+            @Override public void renamePerson(String oldName, Scenario.Person person) {
+                if (bundled()) return;
+                if (!person.name().equals(oldName)) shell.personRenamed(scenario.id(), oldName, person.name());
+                edit(ScenarioRefactor.person(scenario, oldName, person), "people", false);
+            }
+            @Override public void removePerson(String name) { removeDeclaredPerson(name); }
         };
     }
+
+    ScenarioForms.Actions formsForTest() { return formActions(); }
 
     private ScenarioCanvas.Actions canvasActions() {
         return new ScenarioCanvas.Actions() {
@@ -415,6 +427,8 @@ final class LibraryPage extends JPanel {
             if (changes) options.add(option(name + " as in the normal run", "Compared with the unchanged flow", () -> addRule(Scenario.Rule.change(fn.name(), result, Scenario.Compare.AT_MOST, Scenario.Rule.NORMAL, Scenario.When.ALWAYS), index)).inGroup("A value"));
         }
         options.add(option("The other person must be refused", "Every success as the other person is marked to check", () -> addRule(Scenario.Rule.refused(Scenario.Who.OTHER), index)).inGroup("Access"));
+        for (Scenario.Person person : scenario.people())
+            options.add(option(person.name() + " must be refused", "The last call made as " + person.name() + " in a case may not be accepted", () -> addRule(Scenario.Rule.refused(Scenario.Who.of(person.name())), index)).inGroup("Access"));
         options.add(option("New function…", "A check reads a value a function returns, such as a balance", forms::addFunction).inGroup("More"));
         ChooserPopup.show(anchor, "Add a check", "", options);
     }
@@ -527,6 +541,22 @@ final class LibraryPage extends JPanel {
         List<Scenario.Fn> functions = scenario.functions().stream().filter(function -> !function.name().equals(name)).toList();
         edit(scenario.withFunctions(functions), "functions", false);
     }
+
+    private void removeDeclaredPerson(String name) {
+        Scenario.Who who = Scenario.Who.of(name);
+        long steps = stepsAs(scenario.run(), who);
+        long checks = scenario.rules().stream().filter(rule -> rule.refuse() == who || rule.value().stream().anyMatch(term -> rule.person(term) == who)).count();
+        long tests = shell.tests().stream().filter(test -> test.scenarioId().equals(scenario.id()) && test.setup().people().containsKey(name)).count();
+        List<String> uses = new ArrayList<>();
+        if (steps > 0) uses.add(steps == 1 ? "1 step" : steps + " steps");
+        if (checks > 0) uses.add(checks == 1 ? "1 check" : checks + " checks");
+        if (tests > 0) uses.add(tests == 1 ? "1 test" : tests + " tests");
+        if (!uses.isEmpty() && !MessageDialogs.confirm(editor, "“" + name + "” is used by " + (uses.size() == 1 ? "" : String.join(", ", uses.subList(0, uses.size() - 1)) + " and ") + uses.getLast()
+                + ". Remove this person? Steps and checks keep the name until you choose somebody else.", "Remove person", "Remove person", "Keep")) return;
+        edit(scenario.withPeople(scenario.people().stream().filter(person -> !person.name().equals(name)).toList()), "people", false);
+    }
+
+    private static long stepsAs(List<Scenario.Block> blocks, Scenario.Who who) { return blocks.stream().mapToLong(block -> (block.as() == who ? 1 : 0) + stepsAs(block.blocks(), who)).sum(); }
 
     private static boolean usesFunction(List<Scenario.Block> blocks, String name) {
         for (Scenario.Block block : blocks) if (name.equals(block.function()) || usesFunction(block.blocks(), name)) return true;

@@ -464,6 +464,40 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
     }
 
+    /** Everybody the scenario names is chosen under Run as; a rename in the scenario keeps the choice, and a deleted session says whose it was. */
+    @Test
+    void theScenariosOwnPeopleAreChosenUnderRunAs() throws Exception {
+        Scenario.Who maker = Scenario.Who.of("maker"), checker = Scenario.Who.of("checker");
+        Scenario two = Scenario.create("one", "One").withFunctions(List.of(new Scenario.Fn("act", List.of(), List.of(), ""))).withPeople(List.of(new Scenario.Person("maker", "Creates"), new Scenario.Person("checker", "Approves")))
+                .withRun(List.of(Scenario.Block.call("act", checker, Map.of()), Scenario.Block.call("act", maker, Map.of()))).withRules(List.of(Scenario.Rule.refused(maker)));
+        new ScenarioFolder(folder).save(null, two, false);
+        MemoryProject project = new MemoryProject();
+        project.functions.put("fn", new ProjectFunction("fn", "Act", "f", Map.of(), Map.of()));
+        project.put("one", readyToRun().withPeople("", "").withPerson(checker, "gone"));
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "no answer"));
+        until(() -> panel.testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.open("one"));
+        java.util.function.Function<String, javax.swing.JComboBox<?>> choice = name -> {
+            javax.swing.JLabel label = find(panel.testsPage, javax.swing.JLabel.class, each -> name.equals(each.getText()) && each.getLabelFor() instanceof javax.swing.JComboBox);
+            return label == null ? null : (javax.swing.JComboBox<?>) label.getLabelFor();
+        };
+        SwingUtilities.invokeAndWait(() -> {
+            assertEquals("Not chosen", String.valueOf(choice.apply("maker").getSelectedItem()));
+            assertEquals("Creates", choice.apply("maker").getToolTipText());
+            assertEquals("Deleted session", String.valueOf(choice.apply("checker").getSelectedItem()));
+            assertEquals(null, find(panel.testsPage, javax.swing.JComboBox.class, box -> box.getItemCount() > 0 && "As captured".equals(String.valueOf(box.getItemAt(0)))), "nothing is sent as me");
+            choice.apply("maker").setSelectedIndex(1);
+        });
+        until(() -> project.setup("one").person(maker).equals("bob") && panel.testsPage.rows().getFirst().detail().equals("The session chosen for checker was deleted; choose another"));
+
+        SwingUtilities.invokeAndWait(() -> { panel.libraryPage.show("one"); });
+        until(() -> panel.libraryPage.scenarioForTest().id().equals("one"));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.formsForTest().renamePerson("maker", new Scenario.Person("author", "Writes")));
+        until(() -> "bob".equals(project.setup("one").person(Scenario.Who.of("author"))));
+        SwingUtilities.invokeAndWait(() -> assertEquals("Bob", String.valueOf(choice.apply("author").getSelectedItem())));
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
     private static void undo(ScenariosPanel panel) {
         javax.swing.JList<?> list = find(panel.testsPage.side, javax.swing.JList.class, any -> true);
         list.getActionMap().get(list.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("ctrl Z"))).actionPerformed(null);
@@ -595,13 +629,13 @@ class ScenariosPanelTest {
         until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
         java.util.function.Function<String, javax.swing.AbstractButton> button = text -> find(panel.testsPage, javax.swing.AbstractButton.class, each -> each.getText() != null && each.getText().startsWith(text));
         JTextField limit = find(panel.testsPage, JTextField.class, field -> "500".equals(field.getText()));
-        until(() -> button.apply("▸ As captured") != null);
+        until(() -> button.apply("▸ Other person") != null);
         SwingUtilities.invokeAndWait(() -> {
-            assertEquals("▸ As captured, other person Bob · 1 function · stops after 500 requests · Change", button.apply("▸ As captured").getText());
-            assertEquals("act = Pay", button.apply("▸ As captured").getToolTipText());
+            assertEquals("▸ Other person Bob · 1 function · stops after 500 requests · Change", button.apply("▸ Other person").getText());
+            assertEquals("act = Pay", button.apply("▸ Other person").getToolTipText());
             find(panel.testsPage, dev.nquangit.corestra.ui.component.SegmentedControl.class, each -> each.values().size() == 3).setSelected(TestsPage.View.PLAN);
-            assertNotNull(button.apply("▸ As captured"), "on every page, once there is a result");
-            button.apply("▸ As captured").doClick();
+            assertNotNull(button.apply("▸ Other person"), "on every page, once there is a result");
+            button.apply("▸ Other person").doClick();
             assertNotNull(button.apply("▾ Settings"));
             assertFalse(limit.getParent().getParent().getParent().isVisible());
             button.apply("▸ More").doClick();
@@ -610,7 +644,7 @@ class ScenariosPanelTest {
             panel.testsPage.open("one");
             assertNotNull(button.apply("▾ Settings"), "opened by the user before");
             button.apply("▾ Settings").doClick();
-            assertNotNull(button.apply("▸ As captured"));
+            assertNotNull(button.apply("▸ Other person"));
         });
         project.functions.clear();
         project.put("one", project.setup("one").withFunctions(Map.of()));

@@ -161,6 +161,7 @@ public final class ScenariosPanel extends JPanel implements AutoCloseable {
     void openFlowise() { openFlowise.run(); }
     void libraryChanged() { testsPage.libraryChanged(); }
     void functionRenamed(Scenario before, String oldName, String newName) { testsPage.functionRenamed(before, oldName, newName); }
+    void personRenamed(String scenarioId, String oldName, String newName) { testsPage.personRenamed(scenarioId, oldName, newName); }
     List<ScenarioTest> tests() { return testsPage.tests(); }
     List<TestList.Row> testsOf(String scenarioId) { return testsPage.rows().stream().filter(row -> row.test().scenarioId().equals(scenarioId)).toList(); }
     void testsChanged() { if (libraryPage != null) libraryPage.testsChanged(); }

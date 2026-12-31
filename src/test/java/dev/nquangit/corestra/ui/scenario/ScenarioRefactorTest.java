@@ -33,6 +33,26 @@ class ScenarioRefactorTest {
         assertEquals("{{charge.receipt}}", renamed.setup().inputs().get("memo"));
     }
 
+    @Test
+    void aPersonIsRenamedWhereverTheScenarioNamesThem() {
+        Scenario.Who maker = Scenario.Who.of("maker"), author = Scenario.Who.of("author"), checker = Scenario.Who.of("checker");
+        Scenario.Term own = new Scenario.Term("status", "text", "", maker), others = new Scenario.Term("status", "text", "", checker);
+        Scenario scenario = Scenario.create("s", "S").withPeople(List.of(new Scenario.Person("maker", "Creates"), new Scenario.Person("checker", "")))
+                .withRun(List.of(Scenario.Block.call("create", maker, Map.of()).withMustAccept(true), Scenario.Block.repeat("2", List.of(Scenario.Block.call("approve", maker, Map.of()), Scenario.Block.call("approve", checker, Map.of()), Scenario.Block.call("approve", null, Map.of())))))
+                .withRules(List.of(Scenario.Rule.refused(maker), new Scenario.Rule(List.of(own, others), maker, Map.of(), null, null, "0", null, null)));
+
+        Scenario renamed = ScenarioRefactor.person(scenario, "maker", new Scenario.Person("author", "Writes"));
+
+        assertEquals(List.of(new Scenario.Person("author", "Writes"), new Scenario.Person("checker", "")), renamed.people());
+        assertEquals(author, renamed.run().getFirst().as());
+        assertEquals(true, renamed.run().getFirst().mustAccept());
+        assertEquals(java.util.Arrays.asList(author, checker, null), renamed.run().get(1).blocks().stream().map(Scenario.Block::as).toList());
+        assertEquals(author, renamed.rules().getFirst().refuse());
+        assertEquals(List.of(author, checker), renamed.rules().getLast().value().stream().map(Scenario.Term::of).toList());
+        assertEquals(author, renamed.rules().getLast().of());
+        assertEquals(scenario, ScenarioRefactor.person(renamed, "author", scenario.people().getFirst()), "nothing else changed");
+    }
+
     private static Scenario orders(Scenario.Block... run) {
         return new Scenario(Scenario.KIND, Scenario.VERSION, "s", "S", "", List.of(new Scenario.Fn("order", List.of(), List.of("id"), ""), new Scenario.Fn("pay", List.of("id"), List.of(), "")),
                 List.of(), List.of(run), List.of(new Scenario.Rule(List.of(new Scenario.Term("order", "id", "")), null, Map.of("id", "{{order.id}}"), null, null, "0", null, null)));

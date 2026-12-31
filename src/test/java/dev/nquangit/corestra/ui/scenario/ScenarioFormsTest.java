@@ -167,6 +167,97 @@ class ScenarioFormsTest {
         });
     }
 
+    /** Few people are segments, many a list, and one the scenario lost is never shown as somebody else. */
+    @Test
+    void theScenariosOwnPeopleAreChoicesWhereverSomebodyIsChosen() throws Exception {
+        Scenario.Who maker = Scenario.Who.of("maker"), checker = Scenario.Who.of("checker");
+        Scenario.Rule sum = new Scenario.Rule(List.of(new Scenario.Term("pay", "total", ""), new Scenario.Term("pay", "total", "", checker)), null, null, null, null, "0", null, null);
+        AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withFunctions(List.of(PAY)).withPeople(List.of(new Scenario.Person("maker", "Creates"), new Scenario.Person("checker", "")))
+                .withRun(List.of(Scenario.Block.call("pay", null, Map.of()), Scenario.Block.mutate("pay", List.of(Scenario.Change.SKIP)))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.OTHER))));
+        SwingUtilities.invokeAndWait(() -> {
+            java.util.function.Function<ScenarioCanvas.Selection, dev.nquangit.corestra.ui.component.SegmentedControl<Scenario.Who>> people = card -> segments(forms(scenario).form(card));
+            for (ScenarioCanvas.Selection card : List.of(new ScenarioCanvas.Selection(false, List.of(0)), new ScenarioCanvas.Selection(false, List.of(1)), new ScenarioCanvas.Selection(true, List.of(0)))) {
+                assertEquals(List.of(Scenario.Who.ME, Scenario.Who.OTHER, maker, checker), people.apply(card).values());
+                people.apply(card).setSelected(maker);
+            }
+            assertEquals(List.of(maker, maker), scenario.get().run().stream().map(Scenario.Block::as).toList());
+            assertEquals(maker, scenario.get().rules().getFirst().refuse());
+            scenario.set(scenario.get().withRules(List.of(sum)));
+            assertEquals(Scenario.Who.ME, people.apply(new ScenarioCanvas.Selection(true, List.of(0))).getSelected());
+            people.apply(new ScenarioCanvas.Selection(true, List.of(0))).setSelected(maker);
+            assertEquals(List.of(maker, checker), scenario.get().rules().getFirst().value().stream().map(Scenario.Term::of).toList());
+
+            scenario.set(scenario.get().withPeople(List.of(new Scenario.Person("checker", ""))));
+            JComboBox<?> gone = ScenariosPanelTest.find(forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(0))), JComboBox.class, box -> "field:Person".equals(box.getName()));
+            assertEquals(maker, gone.getSelectedItem());
+            assertEquals("maker (removed)", shown(gone));
+            gone.setSelectedItem(checker);
+            assertEquals(checker, scenario.get().run().getFirst().as());
+
+            scenario.set(scenario.get().withPeople(java.util.stream.Stream.of("maker", "checker", "releaser").map(name -> new Scenario.Person(name, "")).toList()));
+            JComboBox<?> many = ScenariosPanelTest.find(forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(0))), JComboBox.class, box -> "field:Person".equals(box.getName()));
+            assertEquals(5, many.getItemCount());
+            assertEquals("checker", shown(many));
+        });
+    }
+    @SuppressWarnings("unchecked")
+    private static dev.nquangit.corestra.ui.component.SegmentedControl<Scenario.Who> segments(java.awt.Container form) {
+        return ScenariosPanelTest.find(form, dev.nquangit.corestra.ui.component.SegmentedControl.class, each -> each.getSelected() instanceof Scenario.Who);
+    }
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static String shown(JComboBox box) {
+        return ((javax.swing.JLabel) box.getRenderer().getListCellRendererComponent(new javax.swing.JList<>(), box.getSelectedItem(), -1, false, false)).getText();
+    }
+
+    @Test
+    void aPersonIsListedAndCannotTakeANameThatIsUsed() throws Exception {
+        Scenario.Person maker = new Scenario.Person("maker", "Creates the request");
+        AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withPeople(List.of(maker, new Scenario.Person("checker", ""))));
+        SwingUtilities.invokeAndWait(() -> {
+            ScenarioForms forms = forms(scenario);
+            javax.swing.AbstractButton chip = ScenariosPanelTest.find(forms.intro(), javax.swing.AbstractButton.class, button -> "maker".equals(button.getText()));
+            assertEquals("Creates the request", chip.getToolTipText());
+            assertEquals("", forms.personProblem(maker, "maker"));
+            assertEquals("", forms.personProblem(null, "releaser"));
+            assertTrue(forms.personProblem(maker, "checker").startsWith("Another person"));
+            assertTrue(forms.personProblem(null, "Me").contains("is taken"));
+            assertFalse(forms.personProblem(null, " ").isEmpty());
+        });
+    }
+
+    /** Having to be accepted and having to be refused, or blocked, exclude each other; the one that is chosen says what it means. */
+    @Test
+    void aCallCanHaveToBeAccepted() throws Exception {
+        Scenario.Block call = Scenario.Block.call("pay", null, Map.of()).withAllow("0").withEndRefused(true);
+        AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withFunctions(List.of(PAY, new Scenario.Fn("buy", List.of(), List.of(), ""))).withRun(List.of(Scenario.Block.repeat("9", List.of(call)))));
+        ScenarioCanvas.Selection card = new ScenarioCanvas.Selection(false, List.of(0, 0));
+        SwingUtilities.invokeAndWait(() -> {
+            java.util.function.Supplier<Scenario.Block> now = () -> scenario.get().run().getFirst().blocks().getFirst();
+            press(forms(scenario).form(card), "Must be accepted");
+            assertTrue(now.get().mustAccept());
+            assertNull(now.get().allow());
+            assertFalse(now.get().endRefused());
+            JComponent form = forms(scenario).form(card);
+            assertTrue(ScenariosPanelTest.find(form, javax.swing.JTextArea.class, area -> area.getText().equals("If it is not accepted, the case has no verdict.")) != null);
+            SwitchBox blocked = ScenariosPanelTest.find(form, SwitchBox.class, box -> box.getText().startsWith("Must be blocked"));
+            assertFalse(blocked.isEnabled());
+            assertTrue(blocked.getToolTipText().contains("Must be accepted"), blocked.getToolTipText());
+            ScenariosPanelTest.find(form, JComboBox.class, box -> "field:Function".equals(box.getName())).setSelectedItem("buy");
+            assertTrue(now.get().mustAccept(), "another function keeps it");
+            press(forms(scenario).form(card), "Must be refused");
+            assertFalse(now.get().mustAccept());
+            assertEquals("0", now.get().allow());
+
+            scenario.set(scenario.get().withRun(List.of(Scenario.Block.repeat("9", List.of(call.withAllow(null).withEndRefused(false).withBlocked("5", null))))));
+            javax.swing.AbstractButton must = ScenariosPanelTest.find(forms(scenario).form(card), javax.swing.AbstractButton.class, button -> "Must be accepted".equals(button.getText()));
+            assertFalse(must.isEnabled());
+            assertTrue(must.getToolTipText().contains("turn that off first"), must.getToolTipText());
+            scenario.set(scenario.get().withRun(List.of(Scenario.Block.repeat("9", List.of(call)).withTogether(true))));
+            assertNull(ScenariosPanelTest.find(forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(0))), javax.swing.AbstractButton.class, button -> "Must be accepted".equals(button.getText())), "a burst is counted");
+        });
+    }
+    private static void press(java.awt.Container form, String text) { ScenariosPanelTest.find(form, javax.swing.AbstractButton.class, button -> text.equals(button.getText())).doClick(); }
+
     @Test
     void howManyCallsAtTheSameTimeMayBeAcceptedIsKept() throws Exception {
         AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.create("s", "S").withFunctions(List.of(PAY)).withRun(List.of(
@@ -271,6 +362,8 @@ class ScenarioFormsTest {
             @Override public void nameCall(List<Integer> path, String name) { scenario.set(ScenarioRefactor.call(scenario.get(), path, name)); }
             @Override public void renameFunction(String oldName, String newName, Scenario.Fn replacement) { }
             @Override public void removeFunction(String name) { }
+            @Override public void renamePerson(String oldName, Scenario.Person person) { scenario.set(ScenarioRefactor.person(scenario.get(), oldName, person)); }
+            @Override public void removePerson(String name) { scenario.set(scenario.get().withPeople(scenario.get().people().stream().filter(each -> !each.name().equals(name)).toList())); }
         });
     }
 }
