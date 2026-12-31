@@ -59,7 +59,7 @@ class ManualSwapDialogTest {
         ManualSwapDialog.Renderer renderer = (draft, lane) -> {
             rendered.add(lane);
             String to = draft.variables().getOrDefault(lane, Map.of()).getOrDefault("to", "?");
-            return "POST /t HTTP/1.1\r\nX-Lane: " + lane + "\r\n\r\n{\"to\":\"" + to + "\"}";
+            return rendered("POST /t HTTP/1.1\r\nX-Lane: " + lane + "\r\n\r\n{\"to\":\"" + to + "\"}");
         };
         var dialog = new ManualSwapDialog(model, "Paused", id -> id, id -> Color.RED, decisions::add, renderer, ManualSwapDialog.RequestEditor::plain);
         settle();
@@ -97,11 +97,27 @@ class ManualSwapDialogTest {
         assertTrue(decisions.get(1).requests().isEmpty(), "edited requests only apply to Continue");
     }
 
+    private static dev.nquangit.corestra.manual.ManualLaneRunner.Rendered rendered(String request, String... notes) {
+        return new dev.nquangit.corestra.manual.ManualLaneRunner.Rendered(request, List.of(notes));
+    }
+
+    @Test void theRequestTabSaysWhatWillNotBeSentUntilTheUserEditsIt() throws Exception {
+        String note = "Not sent: Authorization. It is written in this request, but this step names checker";
+        List<Decision> decisions = new ArrayList<>();
+        var dialog = new ManualSwapDialog(model("alice"), "Paused", id -> id, id -> Color.RED, decisions::add, (draft, lane) -> rendered("GET /t HTTP/1.1\r\n\r\n", note), ManualSwapDialog.RequestEditor::plain);
+        SwingUtilities.invokeAndWait(() -> tabs(dialog).setSelectedIndex(1)); settle();
+        JLabel status = all(dialog).filter(c -> c instanceof JLabel l && l.getText().startsWith(note)).map(JLabel.class::cast).findFirst().orElseThrow();
+        assertTrue(status.getText().contains(" · Rendered ") && status.getToolTipText().contains(note), status.getText());
+        SwingUtilities.invokeAndWait(() -> requestEditors(dialog).getFirst().setText("GET /t HTTP/1.1\r\nAuthorization: typed\r\n\r\n"));
+        SwingUtilities.invokeAndWait(() -> { tabs(dialog).setSelectedIndex(0); tabs(dialog).setSelectedIndex(1); button(dialog, "Continue").doClick(); });
+        assertEquals("GET /t HTTP/1.1\r\nAuthorization: typed\r\n\r\n", decisions.getFirst().requests().get("alice"));
+    }
+
     @Test void bodyTabEditsTheSameRequestAndEmptyBodiesStayEmpty() throws Exception {
         var model = model("alice", "bob");
         List<Decision> decisions = new ArrayList<>();
-        ManualSwapDialog.Renderer renderer = (draft, lane) -> lane.equals("alice")
-                ? "POST /t HTTP/1.1\r\nContent-Length: 12\r\n\r\n{\"to\":\"x\"}" : "GET /t HTTP/1.1\r\nX-Lane: bob\r\n\r\n";
+        ManualSwapDialog.Renderer renderer = (draft, lane) -> rendered(lane.equals("alice")
+                ? "POST /t HTTP/1.1\r\nContent-Length: 12\r\n\r\n{\"to\":\"x\"}" : "GET /t HTTP/1.1\r\nX-Lane: bob\r\n\r\n");
         var dialog = new ManualSwapDialog(model, "Paused", id -> id, id -> Color.RED, decisions::add, renderer, ManualSwapDialog.RequestEditor::plain);
         var tabs = tabs(dialog);
         assertEquals(List.of("Variables", "Request", "Body"), List.of(tabs.getTitleAt(0), tabs.getTitleAt(1), tabs.getTitleAt(2)));
@@ -147,7 +163,7 @@ class ManualSwapDialogTest {
 
         List<Integer> changes = new ArrayList<>(); List<String> rendered = Collections.synchronizedList(new ArrayList<>());
         var dialog = new ManualSwapDialog(model("alice"), "Paused", id -> id, id -> Color.RED, d -> { },
-                (draft, lane) -> { rendered.add(lane); return "POST / HTTP/1.1\r\n\r\nbody"; }, ManualSwapDialog.RequestEditor::plain,
+                (draft, lane) -> { rendered.add(lane); return rendered("POST / HTTP/1.1\r\n\r\nbody"); }, ManualSwapDialog.RequestEditor::plain,
                 new ManualSwapDialog.View(ManualSwapDialog.RequestEditor::plain, 2, changes::add));
         settle();
         assertEquals(2, tabs(dialog).getSelectedIndex());
@@ -172,7 +188,7 @@ class ManualSwapDialogTest {
 
     @Test void requestTabFitsA1280x720BurpWindow() throws Exception {
         var dialog = new ManualSwapDialog(model("alice", "bob"), "Paused", id -> id, id -> Color.RED, d -> { },
-                (draft, lane) -> "GET / HTTP/1.1\r\n\r\n", ManualSwapDialog.RequestEditor::plain);
+                (draft, lane) -> rendered("GET / HTTP/1.1\r\n\r\n"), ManualSwapDialog.RequestEditor::plain);
         var size = dialog.getPreferredSize();
         assertTrue(size.width <= 1240 && size.height <= 680, size.toString());
     }

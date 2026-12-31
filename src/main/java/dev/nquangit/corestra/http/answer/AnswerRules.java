@@ -35,6 +35,7 @@ public final class AnswerRules {
     private static final String BY_STATUS_KEY = STORAGE_KEY + ".status";
     /** Starts {@link Answer#why()} of an answer that a rule decided. */
     public static final String WHY = "answer rule for ";
+    static final String UNDECIDED = " does not decide it; ";
     private static final String WHAT = "Answer rules";
     private static final ObjectMapper JSON = StoredJson.mapper(WHAT);
     private static final int SHOWN = 80;
@@ -128,7 +129,7 @@ public final class AnswerRules {
         // A rule about 200 answers takes nothing away from what a plain 403 or a login page says.
         Answer plain = withoutRule(status, rawResponse);
         if (plain.is(Answer.Meaning.REFUSED)) return new Answer(plain.meaning(), shown, name + " does not decide it, status " + status + " does", true);
-        if (plain.is(Answer.Meaning.SESSION_LOST)) return new Answer(plain.meaning(), status == 401 ? shown : plain.shown(), name + " does not decide it; " + (status == 401 ? "status 401" : plain.why()), false);
+        if (plain.is(Answer.Meaning.SESSION_LOST)) return new Answer(plain.meaning(), status == 401 ? shown : plain.shown(), name + UNDECIDED + (status == 401 ? "status 401" : plain.why()), false);
         return ordinary(status) ? new Answer(Answer.Meaning.UNCLEAR, shown, name + " says neither accepted nor refused", false)
                 : new Answer(Answer.Meaning.UNCLEAR, shown, name + " does not name status " + status, true);
     }

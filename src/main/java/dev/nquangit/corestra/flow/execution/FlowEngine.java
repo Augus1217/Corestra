@@ -257,7 +257,7 @@ public final class FlowEngine {
             boolean requireInputs = "true".equals(currentContext.metadata().get(FlowInputValidator.REQUIRE_INPUTS));
             String notGiven = FlowInputValidator.notGiven(flow, effective, currentContext, ran);
             if (notGiven != null) CorestraLog.warn(logArea, flow.name(), notGiven, null);
-            try { record = notGiven != null ? StepExecutor.notSent(step, notGiven, requireInputs) : OrganizerLog.during(flow, step, () -> stepExecutor.execute(effective, stepContext, httpClient, controlState.got)); }
+            try { record = notGiven != null ? StepExecutor.notSent(step, notGiven, requireInputs) : OrganizerLog.during(flow, step, () -> stepExecutor.execute(effective, stepContext, httpClient)); }
             catch (RuntimeException failure) {
                 if (observing) report(controlState, new StepExecutionProgress(context.runId(), flow.id(), flow.name(), step.id(), step.name(),
                         StepExecutionProgress.Phase.FAILED, attempt, 0, Objects.requireNonNullElse(failure.getMessage(), "Step failed")));
@@ -726,7 +726,6 @@ public final class FlowEngine {
         private final Map<String, Integer> stepRetryCounts = new HashMap<>();
         private final Map<String, Integer> flowRetryCounts = new HashMap<>();
         private final List<FlowInputValidator.Ran> ran = new ArrayList<>();
-        private final Map<String, StepExecutor.Got> got = new HashMap<>();
     }
 
     private record StepKey(String flowId, String stepId) { }

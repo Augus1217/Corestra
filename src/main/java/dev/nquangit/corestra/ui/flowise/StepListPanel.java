@@ -740,12 +740,14 @@ public final class StepListPanel extends JPanel {
             addBadge(badges, ifBadge);
         }
         if (step.triggerRule().enabled()) addBadge(badges, smallBadge("⚡", "Auto trigger enabled", UiPalette.Tone.MUTED, base));
-        if (record != null && !record.skippedRules().isEmpty()) {
-            int skipped = record.skippedRules().size();
-            boolean rulesOnly = record.skippedRules().stream().noneMatch(note -> dev.nquangit.corestra.integration.TransportOptions.aboutPerson(note)
+        // The status already says that the session was lost.
+        List<String> notes = record == null ? List.of() : record.skippedRules().stream().filter(note -> !note.startsWith(dev.nquangit.corestra.http.answer.AnswerGuess.HAD_SESSION)).toList();
+        if (!notes.isEmpty()) {
+            int skipped = notes.size();
+            boolean rulesOnly = notes.stream().noneMatch(note -> dev.nquangit.corestra.integration.TransportOptions.aboutPerson(note)
                     || note.startsWith(dev.nquangit.corestra.http.answer.AnswerGuess.LOST_NOTE));
             JLabel notApplied = smallBadge(skipped + (rulesOnly ? " not applied" : " to check"), (rulesOnly ? skipped + (skipped == 1 ? " rule" : " rules")
-                    + " did not apply in the last run:\n" : "To check in the last run:\n") + String.join("\n", record.skippedRules()), UiPalette.Tone.WARN, base);
+                    + " did not apply in the last run:\n" : "To check in the last run:\n") + String.join("\n", notes), UiPalette.Tone.WARN, base);
             notApplied.setName("stepSkippedRulesBadge");
             addBadge(badges, notApplied);
         }
@@ -803,7 +805,7 @@ public final class StepListPanel extends JPanel {
         }
         boolean timed = record != null && shown.state() != ManualRunProgress.State.RUNNING;
         String text = (shown.statusCode() > 0 && shown.state() != ManualRunProgress.State.RUNNING ? shown.state() == ManualRunProgress.State.CHECK
-                ? shown.statusCode() + " " + shown.detail().split(" \\(", 2)[0] : pillText(shown) : shown.state().label()) + (timed ? " · " + duration(record) : "");
+                ? shown.statusCode() + " " + dev.nquangit.corestra.http.answer.AnswerGuess.brief(shown.detail()) : pillText(shown) : shown.state().label()) + (timed ? " · " + duration(record) : "");
         JLabel label = buildHttpStatusBadge(shown, dark, base);
         label.setText(text);
         if (shown.state() == ManualRunProgress.State.FAILED && shown.statusCode() == 0) {

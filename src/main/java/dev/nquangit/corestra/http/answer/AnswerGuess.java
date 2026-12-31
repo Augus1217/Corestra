@@ -6,6 +6,7 @@ import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.flow.FlowStep;
 import dev.nquangit.corestra.flow.control.StepConditionOperator;
 import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
+import dev.nquangit.corestra.http.inject.IdentityScrubber;
 import dev.nquangit.corestra.http.retry.RetryCondition;
 import dev.nquangit.corestra.http.retry.RetryConditionSource;
 
@@ -183,18 +184,31 @@ public record AnswerGuess(String host, String selector, String value, int count,
     /** Starts the note of a send whose answer a failure rule of its session reads as the end of that session. */
     public static final String LOST_NOTE = "Session lost: ";
 
-    private static final java.util.regex.Pattern LOGIN = java.util.regex.Pattern.compile("(?im)^(authorization|cookie):"), OWN_LOGIN = java.util.regex.Pattern.compile("(?im)^authorization:(?!\\s*basic\\b)"),
-            PASSWORD = java.util.regex.Pattern.compile("(?i)(?:passw(?:or)?d|passcode|\\bpwd|\\bpass)\"?\\s*[:=]");
+    /** Said of a 401 to a request that hands in a password: it may be the password that was refused. */
+    public static final String PASSWORD_OR_SESSION = "401: wrong password, or the session is lost";
 
-    /** Whether a raw request looks signed in; one that hands in a password is a login: a cookie or a client's Basic header beside it is none. */
-    public static boolean hasLogin(String request) {
-        String[] parts = java.util.Objects.requireNonNullElse(request, "").split("\\r?\\n\\r?\\n", 2);
-        return (parts.length > 1 && PASSWORD.matcher(parts[1]).find() ? OWN_LOGIN : LOGIN).matcher(parts[0]).find();
+    /** {@link #sessionLost} in few words, for beside the status: "session lost", "not signed in", or with "?" when it is not known which. */
+    public static String brief(String lost) {
+        return lost.equals(PASSWORD_OR_SESSION) ? "wrong password?" : lost.startsWith(EITHER) ? "not signed in?" : lost.split(" \\(", 2)[0];
+    }
+    private static final String EITHER = "session lost or not signed in";
+
+    /** {@link #LOST_NOTE} of an answer that by its status alone says so. */
+    public static final String HAD_SESSION = LOST_NOTE + "the request had a session and was answered ";
+
+    private static final java.util.regex.Pattern PASSWORD = java.util.regex.Pattern.compile("(?i)(?:passw(?:or)?d|passcode|\\bpwd|\\bpass)\"?\\s*[:=]");
+
+    private static final IdentityScrubber LOGINS = new IdentityScrubber().knowingUsersOf(IdentityScrubber.ANY_PROVIDER);
+
+    /** Whether the head of a raw request holds a login: not just any cookie, nor the key of an application. */
+    private static boolean hasLogin(String head) {
+        List<String> lines = List.of(head.split("\\r?\\n"));
+        return LOGINS.identity(lines.getFirst(), lines.subList(1, lines.size()), "", false).keySet().stream().anyMatch(field -> !LOGINS.isApplicationKey(field));
     }
 
     /**
-     * The steps whose last answer says that nobody was signed in, with the words for it: "session lost (401)", or "not signed in (401)"
-     * when the request had no login to lose. Read from the answer rules, a failure rule of the session, or the status.
+     * The steps whose last answer says that nobody was signed in, with the words for it: "session lost (401)" when their session wrote
+     * something into the request or a rule says so, "not signed in (401)" when the request had no login, else that it may be either.
      */
     public static Map<String, String> sessionLost(AnswerRules rules, List<StepExecutionRecord> records) {
         Map<String, String> lost = new LinkedHashMap<>();
@@ -204,8 +218,13 @@ public record AnswerGuess(String host, String selector, String value, int count,
             Answer answer = rules.read(record.renderedRequest(), record.responseStatusCode(), record.receivedResponse());
             String note = record.skippedRules().stream().filter(text -> text.startsWith(LOST_NOTE)).findFirst().orElse("");
             if (!answer.is(Answer.Meaning.SESSION_LOST) && (note.isEmpty() || answer.ruled())) continue;
-            boolean login = !note.isEmpty() || hasLogin(record.renderedRequest());
-            lost.put(record.stepId(), (answer.byStatus() && record.responseStatusCode() == 401 && !login ? "not signed in (" : "session lost (") + answer.shown()
+            boolean byRule = !answer.byStatus() && !answer.why().contains(AnswerRules.UNDECIDED);
+            String[] request = java.util.Objects.requireNonNullElse(record.renderedRequest(), "").split("\\r?\\n\\r?\\n", 2);
+            if (!byRule && record.responseStatusCode() == 401 && request.length > 1 && PASSWORD.matcher(request[1]).find()) {
+                lost.put(record.stepId(), PASSWORD_OR_SESSION);
+                continue;
+            }
+            lost.put(record.stepId(), (byRule || !note.isEmpty() ? "session lost" : hasLogin(request[0]) ? EITHER : "not signed in") + " (" + answer.shown()
                     + (answer.is(Answer.Meaning.SESSION_LOST) ? "" : ", " + note.substring(LOST_NOTE.length())) + ")");
         }
         return lost;

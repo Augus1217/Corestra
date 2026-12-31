@@ -282,7 +282,7 @@ class CsrfManualRunTest {
         lanes.runWithBreakpoints(flow, 0, 2, false, Set.of("confirm"), List.of(lane("alice")), ManualLaneRunner.Order.ONE_AFTER_ANOTHER,
                 new AtomicBoolean(), event -> { }, pause -> {
                     var goOn = ManualLaneRunner.Decision.of(ManualLaneRunner.Action.CONTINUE);
-                    assertTrue(lanes.render(pause, goOn, "alice", new AtomicBoolean()).endsWith("_token=token-of/a"));
+                    assertTrue(lanes.render(pause, goOn, "alice", new AtomicBoolean()).request().endsWith("_token=token-of/a"));
                     return goOn;
                 });
 

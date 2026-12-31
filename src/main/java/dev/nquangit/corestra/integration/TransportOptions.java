@@ -6,11 +6,13 @@ import burp.api.montoya.http.message.responses.HttpResponse;
 import dev.nquangit.corestra.http.answer.Answer;
 import dev.nquangit.corestra.http.answer.AnswerGuess;
 import dev.nquangit.corestra.http.answer.AnswerRules;
+import dev.nquangit.corestra.http.inject.IdentityScrubber;
 import dev.nquangit.corestra.http.inject.RequestMutationResult;
 import dev.nquangit.corestra.session.SessionManager;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -40,13 +42,16 @@ public final class TransportOptions {
 
     /** What the session decorators say about the request of one step; it is there for the step executor also when the send fails. */
     public static final class About {
-        private final Set<String> own, notes = new LinkedHashSet<>(), removed = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER), kept = new LinkedHashSet<>();
+        private final Map<String, Set<String>> own;
+        private final Set<String> notes = new LinkedHashSet<>(), removed = new java.util.TreeSet<>(IdentityScrubber.BY_NAME), kept = new LinkedHashSet<>(), stays = new LinkedHashSet<>(), stripped = new LinkedHashSet<>();
         private HttpRequest request;
         private String named = "";
+        private boolean strips;
 
-        /** @param own the fields ({@code IdentityScrubber.fields}) the step wrote itself; null = not a step that names a person */
-        public About(Set<String> own) { this.own = own; }
-        Set<String> own() { return own; }
+        /** @param own the values of {@code IdentityScrubber.fields} the step wrote itself; null = not a step that names a person */
+        public About(Map<String, Set<String>> own) { this.own = own; }
+        Map<String, Set<String>> own() { return own; }
+        Set<String> own(String field) { return own.getOrDefault(field, Set.of()); }
         void sentAs(String person) { named = person; }
         /** What its session left out, and what the user must know of the send. */
         public Set<String> notes() { return notes; }
@@ -56,6 +61,13 @@ public final class TransportOptions {
         public Set<String> removed() { return removed; }
         /** Identity the step wrote itself and the person's session leaves. */
         public Set<String> kept() { return kept; }
+        /** Captured identity that went out all the same: it may be no person's, and the session leaves it. */
+        public Set<String> stays() { return stays; }
+        /** Identity the step wrote itself and the option "Strip captured identity" took out. */
+        public Set<String> stripped() { return stripped; }
+        void strip() { strips = true; }
+        /** Whether that option is on: it would take out what the step writes, too. */
+        public boolean strips() { return strips; }
     }
 
     private static final ThreadLocal<About> SENT = new ThreadLocal<>();
@@ -97,9 +109,9 @@ public final class TransportOptions {
         if (slot != null) slot.notes.add(text);
     }
 
-    /** Whether {@code note} says that the step names a person: it was sent as somebody else, or with a login of its own. */
+    /** Whether {@code note} says that the step names a person: it was sent as somebody else, or with another login beside theirs. */
     public static boolean aboutPerson(String note) {
-        return note.contains("his step names ");
+        return note.contains("his step names ") || note.contains(NamedPerson.STAYS);
     }
 
     /**
@@ -108,16 +120,20 @@ public final class TransportOptions {
      * @param rules what the session wrote into the request: it may be a field nobody would take for a login
      */
     public static void noteLost(SessionManager manager, String profileId, List<dev.nquangit.corestra.flow.rule.InjectRule> rules, HttpRequest request, HttpResponse response) {
-        if (SENT.get() == null || response == null) return;
+        About slot = SENT.get();
+        if (slot == null || response == null) return;
         try {
             String raw = response.toString();
             var lost = Answer.Meaning.SESSION_LOST;
             Answer read = manager.answer(profileId, AnswerRules.NONE, "", response.statusCode(), raw);
             if (!read.is(lost)) return;
             if (!AnswerRules.NONE.read("", response.statusCode(), raw).is(lost)) note(AnswerGuess.LOST_NOTE + read.why());
-            // The cookie jar may have had none for this host, and these others only take something out.
-            else if (rules.stream().anyMatch(rule -> switch (rule.target()) { case REQUEST_COOKIE_JAR, REQUEST_STRIP_IDENTITY, REQUEST_REMOVE_HEADER -> false; default -> true; })
-                    && !AnswerGuess.hasLogin(request.toString())) note(AnswerGuess.LOST_NOTE + "the request had a session and was answered " + response.statusCode());
+            // Without a failure rule that says so, only a session that was written can be lost: the jar may have had no cookie for this host, and these others only take something out.
+            else if (!read.byStatus() || rules.stream().anyMatch(rule -> switch (rule.target()) {
+                case REQUEST_STRIP_IDENTITY, REQUEST_REMOVE_HEADER -> false;
+                case REQUEST_COOKIE_JAR -> slot.notes.stream().noneMatch(note -> note.contains(RequestMutationResult.NO_COOKIE));
+                default -> true;
+            })) note(AnswerGuess.HAD_SESSION + response.statusCode());
         } catch (RuntimeException ignored) { /* The answer is there: what is said about it must not lose it. */ }
     }
 

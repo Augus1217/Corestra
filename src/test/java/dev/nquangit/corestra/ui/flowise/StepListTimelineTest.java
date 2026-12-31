@@ -69,6 +69,24 @@ class StepListTimelineTest {
         });
     }
 
+    @Test void aLostSessionIsSaidOnceAndADoubtInFewWords() throws Exception {
+        String no = "HTTP/1.1 401 No\r\n\r\n";
+        List<String> note = List.of(dev.nquangit.corestra.http.answer.AnswerGuess.HAD_SESSION + 401);
+        SwingUtilities.invokeAndWait(() -> {
+            controller.setLastExecutionResult(dev.nquangit.corestra.flow.execution.ExecutionResult.success("A", "A", List.of(
+                    record("a", "GET /a HTTP/1.1\r\nCookie: sid=1\r\n\r\n", no).withSkippedRules(note),
+                    record("b", "GET /b HTTP/1.1\r\nCookie: sid=1\r\n\r\n", no),
+                    record("c", "POST /c HTTP/1.1\r\n\r\npassword=x", no).withSkippedRules(note))));
+            StepListPanel list = new StepListPanel(controller, null, StepListPanel.Presentation.FLOWISE);
+            List<String> pills = all(list, javax.swing.JLabel.class).stream().filter(label -> "requestHttpStatus".equals(label.getName())).map(label -> label.getText().split(" · ")[0]).toList();
+            assertEquals(List.of("401 session lost", "401 not signed in?", "401 wrong password?"), pills.subList(0, 3));
+            assertTrue(all(list, javax.swing.JLabel.class).stream().noneMatch(label -> "stepSkippedRulesBadge".equals(label.getName())), "the status says it");
+        });
+    }
+    private static dev.nquangit.corestra.flow.execution.StepExecutionRecord record(String step, String request, String response) {
+        return new dev.nquangit.corestra.flow.execution.StepExecutionRecord(step, request, response, 401, true, "", 1, 1, Map.of());
+    }
+
     @Test void theListFollowsTheRunningStepUntilTheUserScrollsAway() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             StepListPanel list = new StepListPanel(controller);

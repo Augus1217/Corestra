@@ -387,26 +387,58 @@ public final class IdentityScrubber {
 
     private static final Set<String> SIGNATURE_HEADERS = Set.of("authorization", "x-amz-date", "x-amz-security-token", "x-amz-content-sha256");
 
-    /** Every header, {@code cookie NAME} and {@code query parameter NAME} of a request with its value, by those names whatever their case. */
-    public static java.util.TreeMap<String, String> fields(String requestLine, List<String> headers) {
-        java.util.TreeMap<String, String> fields = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    /** Orders the names of {@link #fields}: whatever their case, but {@code token} and {@code Token} are two cookies. */
+    public static final java.util.Comparator<String> BY_NAME = (one, two) -> {
+        int order = one.compareToIgnoreCase(two);
+        return order != 0 || !one.startsWith(IdentityScrubber.COOKIE) ? order : one.compareTo(two);
+    };
+
+    /** Every header, {@code cookie NAME} and {@code query parameter NAME} of a request with its values, by {@link #BY_NAME}. */
+    public static java.util.TreeMap<String, List<String>> fields(String requestLine, List<String> headers) {
+        java.util.TreeMap<String, List<String>> fields = new java.util.TreeMap<>(BY_NAME);
+        java.util.function.BiConsumer<String, String> add = (name, value) -> fields.computeIfAbsent(name, key -> new ArrayList<>()).add(value);
         for (String header : headers) {
             int colon = header == null ? -1 : header.indexOf(':');
             if (colon <= 0) continue;
             String name = header.substring(0, colon).strip(), value = header.substring(colon + 1).strip();
-            if (!name.equalsIgnoreCase("Cookie")) fields.put(name, value);
+            if (!name.equalsIgnoreCase("Cookie")) add.accept(name, value);
             else for (String pair : value.split(";")) {
-                int equals = pair.indexOf('=');
-                if (!pair.isBlank()) fields.put(COOKIE + (equals < 0 ? pair : pair.substring(0, equals)).strip(), equals < 0 ? "" : pair.substring(equals + 1).strip());
+                if (!pair.isBlank()) add.accept(COOKIE + name(pair).strip(), value(pair).strip());
             }
         }
         String[] line = Objects.requireNonNullElse(requestLine, "").split(" ", 3);
         int query = line.length < 2 ? -1 : line[1].indexOf('?');
         if (query >= 0) for (String pair : line[1].substring(query + 1).split("&")) {
-            int equals = pair.indexOf('=');
-            if (!pair.isEmpty()) fields.put(QUERY + decode(equals < 0 ? pair : pair.substring(0, equals)), equals < 0 ? "" : pair.substring(equals + 1));
+            if (!pair.isEmpty()) add.accept(QUERY + decode(name(pair)), value(pair));
         }
         return fields;
+    }
+    private static String name(String pair) { int equals = pair.indexOf('='); return equals < 0 ? pair : pair.substring(0, equals); }
+    private static String value(String pair) { int equals = pair.indexOf('='); return equals < 0 ? "" : pair.substring(equals + 1); }
+
+    /** The request line and headers without these values of {@link #fields}; another value of the same field stays. */
+    public static Scrubbed without(String requestLine, List<String> headers, java.util.Map<String, List<String>> gone) {
+        List<String> kept = new ArrayList<>();
+        for (String header : headers) {
+            int colon = header == null ? -1 : header.indexOf(':');
+            String name = colon <= 0 ? "" : header.substring(0, colon).strip(), value = colon <= 0 ? "" : header.substring(colon + 1).strip();
+            if (!name.equalsIgnoreCase("Cookie")) {
+                if (!gone.getOrDefault(name, List.of()).contains(value)) kept.add(header);
+                continue;
+            }
+            List<String> pairs = java.util.Arrays.stream(value.split(";")).filter(pair -> !pair.isBlank()).map(String::strip).toList();
+            List<String> left = pairs.stream().filter(pair -> !gone.getOrDefault(COOKIE + name(pair).strip(), List.of()).contains(value(pair).strip())).toList();
+            if (left.size() == pairs.size()) kept.add(header);
+            else if (!left.isEmpty()) kept.add(name + ": " + String.join("; ", left));
+        }
+        String[] line = Objects.requireNonNullElse(requestLine, "").split(" ", 3);
+        int query = line.length < 2 ? -1 : line[1].indexOf('?');
+        if (query >= 0) {
+            String left = java.util.Arrays.stream(line[1].substring(query + 1).split("&", -1))
+                    .filter(pair -> pair.isEmpty() || !gone.getOrDefault(QUERY + decode(name(pair)), List.of()).contains(value(pair))).collect(java.util.stream.Collectors.joining("&"));
+            line[1] = line[1].substring(0, query) + (left.isEmpty() ? "" : "?" + left);
+        }
+        return new Scrubbed(query < 0 ? requestLine : String.join(" ", line), kept, "", true);
     }
     public static final String COOKIE = "cookie ", QUERY = "query parameter ";
 
@@ -414,19 +446,35 @@ public final class IdentityScrubber {
      * The {@link #fields} that say who sends a request; one with a placeholder was written on purpose and is left out.
      *
      * @param surely only what is a person's for certain: {@code Authorization}, a signature, session cookies and the names the
-     *     actor's own auth sets, not the key of an application
+     *     actor's own auth sets, not the key of an application or the Basic login in front of a test site
      */
-    public java.util.TreeMap<String, String> identity(String requestLine, List<String> headers, String connected, boolean surely) {
-        java.util.TreeMap<String, String> fields = fields(requestLine, headers);
-        Set<String> ofUsers = sessionCookies(usersOf, fields.getOrDefault("Host", ""), connected);
+    public java.util.TreeMap<String, List<String>> identity(String requestLine, List<String> headers, String connected, boolean surely) {
+        java.util.TreeMap<String, List<String>> fields = fields(requestLine, headers);
+        Set<String> ofUsers = sessionCookies(usersOf, fields.getOrDefault("Host", List.of("")).getLast(), connected);
+        fields.replaceAll((name, values) -> values.stream().filter(value -> !hasPlaceholder(value)
+                && !(surely && name.equalsIgnoreCase("Authorization") && !sets(name) && GATE.matcher(value).lookingAt())).toList());
         fields.entrySet().removeIf(field -> {
             String name = field.getKey(), lower = name.toLowerCase(Locale.ROOT);
-            if (hasPlaceholder(field.getValue())) return true;
+            if (field.getValue().isEmpty()) return true;
             if (name.startsWith(COOKIE)) return !isIdentityCookie(name.substring(COOKIE.length())) && !ofUsers.contains(name.substring(COOKIE.length()));
             if (name.startsWith(QUERY)) return !(surely ? extraQuery : queryParameterNames).contains(lower.substring(QUERY.length()));
             return !(surely ? SIGNATURE_HEADERS.contains(lower) || extraHeaders.contains(lower) : headerNames.contains(lower));
         });
         return fields;
+    }
+
+    private static final Pattern GATE = Pattern.compile("(?i)(basic|digest)\\b");
+
+    /** Whether the actor's own auth sets one of {@link #fields}. */
+    public boolean sets(String field) {
+        String lower = field.toLowerCase(Locale.ROOT);
+        return lower.startsWith(COOKIE) ? extraCookies.contains(lower.substring(COOKIE.length()))
+                : lower.startsWith(QUERY) ? extraQuery.contains(lower.substring(QUERY.length())) : extraHeaders.contains(lower);
+    }
+
+    /** Whether one of {@link #fields} is the key of an application: it says nothing of the person, unless their own auth sets it. */
+    public boolean isApplicationKey(String field) {
+        return Set.of("x-api-key", QUERY + "api_key", QUERY + "apikey").contains(field.toLowerCase(Locale.ROOT)) && !sets(field);
     }
 
     /** Whether a header carries credentials ({@code Authorization}, {@code X-Api-Key}, … plus the actor's own). */

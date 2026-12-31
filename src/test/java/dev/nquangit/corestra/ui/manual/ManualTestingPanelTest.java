@@ -497,11 +497,11 @@ class ManualTestingPanelTest {
         SwingUtilities.invokeAndWait(()->{copy();invokeRun(2);});
         waitIdle();
         SwingUtilities.invokeAndWait(()->{
-            assertEquals("Finished · step 2 Two: session lost (302, sent to /login), 2 requests",field("status",JTextField.class).getText());
+            assertEquals("Finished · step 2 Two: not signed in (302, sent to /login), 2 requests",field("status",JTextField.class).getText());
             var chip=(JLabel)findLabelWith(panel,"1✓ 1!");
             assertTrue(chip.getToolTipText().contains("1 to check"),chip.getToolTipText());
             var pills=findAllNamed(panel,"requestHttpStatus").stream().map(c->((JLabel)c).getToolTipText()).toList();
-            assertTrue(pills.getLast().contains("session lost (302, sent to /login)"),pills.toString());});
+            assertTrue(pills.getLast().contains("not signed in (302, sent to /login)"),pills.toString());});
     }
     private static java.awt.Component findLabelWith(java.awt.Component c,String text){
         if(c instanceof JLabel l&&text.equals(l.getText()))return l;

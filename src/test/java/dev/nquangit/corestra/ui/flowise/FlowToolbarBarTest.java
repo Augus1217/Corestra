@@ -233,8 +233,8 @@ class FlowToolbarBarTest {
         }
         assertTrue(done[0], "the step row says it too: " + shown);
         String name = controller.activeFlow().steps().get(1).name();
-        assertTrue(bar.status.getText().matches("Finished · step 2 " + java.util.regex.Pattern.quote(name) + ": session lost \\(401\\) · \\d\\d:\\d\\d · 1 step"), bar.status.getText());
-        assertEquals("session lost (401)", shown.getLast().get("s2").detail());
+        assertTrue(bar.status.getText().matches("Finished · step 2 " + java.util.regex.Pattern.quote(name) + ": session lost or not signed in \\(401\\) · \\d\\d:\\d\\d · 1 step"), bar.status.getText());
+        assertEquals("session lost or not signed in (401)", shown.getLast().get("s2").detail());
     }
 
     private static void layout(java.awt.Container root) {

@@ -1336,6 +1336,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
                 boolean bad = failed(o);
                 text = ended != null ? (bad ? "FAILED" : "Ended") + ended.substring("ended".length()) + no + (bad ? "" : ", after " + requests(records.size())) : stoppedBefore != null ? "Stopped at breakpoint before ‘" + stoppedBefore + "’ after " + requests(records.size())
                         : rendered ? "Rendered, not sent" + (records.size() > 1 ? " (after " + requests(records.size() - 1) + ")" : "") + "; see Rendered view"
+                                + records.getLast().skippedRules().stream().filter(dev.nquangit.corestra.integration.TransportOptions::aboutPerson).map(note -> " · " + note).collect(java.util.stream.Collectors.joining())
                         : o.outcome().result().success() ? (lost == null ? DONE : "Finished · " + lost) + (failedSteps ? " with failed steps" : "") + (refused.containsKey(o.runId()) ? ". " + refused.get(o.runId()) : "") + ", " + requests(records.size())
                         : "FAILED: " + o.outcome().result().failureMessage() + no;
             }
