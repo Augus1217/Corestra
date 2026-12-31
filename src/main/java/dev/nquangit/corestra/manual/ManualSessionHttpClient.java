@@ -169,6 +169,7 @@ public final class ManualSessionHttpClient implements HttpClient {
         SessionInjectionPlan plan;
         boolean pin = run.options.mode() == ManualRunOptions.Mode.FIXED || run.options.mode() == ManualRunOptions.Mode.ASK;
         String stripHeader = "";
+        dev.nquangit.corestra.http.inject.IdentityScrubber others = null;
         if (run.options.mode() == ManualRunOptions.Mode.ASK) plan = selector.chooseExisting(traffic, 300);
         else if (run.options.mode() == ManualRunOptions.Mode.SCOPED && config.matches(traffic)) {
             plan = selector.choose(traffic, config); pin = true; stripHeader = config.stripHeader();
@@ -184,10 +185,9 @@ public final class ManualSessionHttpClient implements HttpClient {
             SessionGuard.enter();
             try { plan = manager.prepareInjectionRules(profile, traffic); }
             finally { SessionGuard.exit(); }
-            if (!pin && SessionManager.actorHeader(traffic).isPresent()) { // the step names somebody: nobody else's identity stays beside theirs
-                TransportOptions.sentAs(SessionManager.actorHeader(traffic).get());
-                var others = manager.othersIdentity(profile);
-                if (others.isPresent()) request = HttpRequestMutationAdapter.scrub(request, others.get(), context.variables().values());
+            if (!pin && SessionManager.actorHeader(traffic).isPresent()) { // the step names somebody: nobody else's captured login stays beside theirs
+                others = manager.othersIdentity(profile).orElse(null);
+                request = NamedPerson.withoutCaptured(request, SessionManager.actorHeader(traffic).get(), others);
             }
             boolean configured = profile.usesLinkedAuthProfile() || profile.injectionRules().stream().anyMatch(r -> r.enabled() && r.allowsTool(traffic.toolTypeName()));
             if (configured || pin) plan = pin ? manager.prepareBoundSession(profile.id(), traffic) : manager.prepareScopedSession(profile.id(), traffic);
@@ -210,10 +210,14 @@ public final class ManualSessionHttpClient implements HttpClient {
                 "Profile", profileName(applied.profileId()), "Generation", applied.authenticationGeneration(),
                 "Rules", applied.rules().size()));
         request = csrf(plan.profileId(), request, plan.rules(), context);
-        if (plan.rules().isEmpty()) return request;
-        var mutated = injections.applyRequired(plan.rules(), Map.of(), HttpRequestMutationAdapter.message(request));
-        SessionFlowBindingService.warnProblems(mutated);
-        return paired(run, HttpRequestMutationAdapter.apply(request, mutated));
+        HttpRequest prepared = request;
+        if (!plan.rules().isEmpty()) {
+            var mutated = injections.applyRequired(plan.rules(), Map.of(), HttpRequestMutationAdapter.message(request));
+            SessionFlowBindingService.warnProblems(mutated);
+            prepared = paired(run, HttpRequestMutationAdapter.apply(request, mutated));
+        }
+        NamedPerson.note(others, request, prepared, plan.rules());
+        return prepared;
     }
 
     /** {@link dev.nquangit.corestra.http.csrf.CsrfTokens.Applied#paired} */
@@ -281,9 +285,10 @@ public final class ManualSessionHttpClient implements HttpClient {
             if (pinned && (manager.namesNobodyElse(actor, traffic) || manager.namesNobodyElse(run.options.profileId(), traffic))) return;
             String who = pinned ? profileName(actor) : "";
             boolean lanes = logArea == CorestraLog.Area.MANUAL_TESTING; // a scenario or a function call chooses its person per call
-            String what = " names " + named + ", but " + (pinned ? (lanes ? "the actor of this lane is " + who : "it belongs to a call of " + who) + ": it was sent as " + who
+            boolean chosen = run.options.mode() == ManualRunOptions.Mode.SCOPED; // pinned all the same: "Send with session" asked
+            String what = " names " + named + ", but " + (pinned ? (chosen ? "\"Send with session\" sends this whole run as " + who : lanes ? "the actor of this lane is " + who : "it belongs to a call of " + who) + ": it was sent as " + who
                     : run.options.stripIdentity() ? "this run has no session: it was sent without one" : "this run sends every step as captured: it was sent as captured");
-            String advice = lanes ? ". Choose Session Handler for this actor to send each step as the person it names"
+            String advice = pinned && chosen ? ". Turn off \"Send with session\" in Session Handler to send each step as the person it names" : lanes ? ". Choose Session Handler for this actor to send each step as the person it names"
                     : ". Remove " + SessionManager.ACTOR_HEADER + " from the step, or give the call the person it names";
             TransportOptions.note("This step" + what + advice);
             var step = dev.nquangit.corestra.flow.execution.OrganizerLog.currentStep();
@@ -323,10 +328,10 @@ public final class ManualSessionHttpClient implements HttpClient {
         SessionGuard.enter();
         try {
             ManualWatchHook hook = watch;
-            HttpResponse response = hook == null ? delegate.send(request, mode)
-                    : hook.around(context.runId(), request, () -> delegate.send(request, mode));
-            noteOtherPerson(run, request);
-            if (carried != null) TransportOptions.noteLost(manager, carried.profileId(), response);
+            HttpResponse response;
+            try { response = hook == null ? delegate.send(request, mode) : hook.around(context.runId(), request, () -> delegate.send(request, mode)); }
+            finally { noteOtherPerson(run, request); } // a send that failed was one as somebody else too
+            if (carried != null) TransportOptions.noteLost(manager, carried.profileId(), carried.rules(), request, response);
             SessionInjectionPlan plan = sentPlan;
             if (exact) learnCsrf(carried, epoch, request, response);
             if (exact && carried != null) manager.receivedCookies(carried.profileId(), carried.authenticationGeneration(), epoch, request, response);

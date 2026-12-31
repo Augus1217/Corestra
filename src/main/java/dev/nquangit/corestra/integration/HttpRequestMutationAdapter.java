@@ -35,13 +35,12 @@ public final class HttpRequestMutationAdapter {
     /**
      * {@code request} without the identity {@code scrubber} knows.
      *
-     * @param ownValues values this run obtained: a body field holding one stays; null = the whole body stays
+     * @param ownValues values this run obtained: a body field holding one stays
      */
     public static HttpRequest scrub(HttpRequest request, IdentityScrubber scrubber, java.util.Collection<String> ownValues) {
         InjectionService.MutableHttpRequest message = message(request);
-        IdentityScrubber.Scrubbed clean = scrubber.scrub(message.requestLine(), message.headers(), ownValues == null ? "" : message.body(),
-                ownValues == null ? List.of() : ownValues, message.defaultAuthority());
-        return apply(request, RequestMutationResult.of(clean.requestLine(), clean.headers(), ownValues == null ? message.body() : clean.body(), List.of()));
+        IdentityScrubber.Scrubbed clean = scrubber.scrub(message.requestLine(), message.headers(), message.body(), ownValues, message.defaultAuthority());
+        return apply(request, RequestMutationResult.of(clean.requestLine(), clean.headers(), clean.body(), List.of()));
     }
 
     /** {@code host[:port]} the request is sent to, blank when unknown. */

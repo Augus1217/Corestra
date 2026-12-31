@@ -385,6 +385,50 @@ public final class IdentityScrubber {
         return removed ? String.join("; ", kept) : null;
     }
 
+    private static final Set<String> SIGNATURE_HEADERS = Set.of("authorization", "x-amz-date", "x-amz-security-token", "x-amz-content-sha256");
+
+    /** Every header, {@code cookie NAME} and {@code query parameter NAME} of a request with its value, by those names whatever their case. */
+    public static java.util.TreeMap<String, String> fields(String requestLine, List<String> headers) {
+        java.util.TreeMap<String, String> fields = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (String header : headers) {
+            int colon = header == null ? -1 : header.indexOf(':');
+            if (colon <= 0) continue;
+            String name = header.substring(0, colon).strip(), value = header.substring(colon + 1).strip();
+            if (!name.equalsIgnoreCase("Cookie")) fields.put(name, value);
+            else for (String pair : value.split(";")) {
+                int equals = pair.indexOf('=');
+                if (!pair.isBlank()) fields.put(COOKIE + (equals < 0 ? pair : pair.substring(0, equals)).strip(), equals < 0 ? "" : pair.substring(equals + 1).strip());
+            }
+        }
+        String[] line = Objects.requireNonNullElse(requestLine, "").split(" ", 3);
+        int query = line.length < 2 ? -1 : line[1].indexOf('?');
+        if (query >= 0) for (String pair : line[1].substring(query + 1).split("&")) {
+            int equals = pair.indexOf('=');
+            if (!pair.isEmpty()) fields.put(QUERY + decode(equals < 0 ? pair : pair.substring(0, equals)), equals < 0 ? "" : pair.substring(equals + 1));
+        }
+        return fields;
+    }
+    public static final String COOKIE = "cookie ", QUERY = "query parameter ";
+
+    /**
+     * The {@link #fields} that say who sends a request; one with a placeholder was written on purpose and is left out.
+     *
+     * @param surely only what is a person's for certain: {@code Authorization}, a signature, session cookies and the names the
+     *     actor's own auth sets, not the key of an application
+     */
+    public java.util.TreeMap<String, String> identity(String requestLine, List<String> headers, String connected, boolean surely) {
+        java.util.TreeMap<String, String> fields = fields(requestLine, headers);
+        Set<String> ofUsers = sessionCookies(usersOf, fields.getOrDefault("Host", ""), connected);
+        fields.entrySet().removeIf(field -> {
+            String name = field.getKey(), lower = name.toLowerCase(Locale.ROOT);
+            if (hasPlaceholder(field.getValue())) return true;
+            if (name.startsWith(COOKIE)) return !isIdentityCookie(name.substring(COOKIE.length())) && !ofUsers.contains(name.substring(COOKIE.length()));
+            if (name.startsWith(QUERY)) return !(surely ? extraQuery : queryParameterNames).contains(lower.substring(QUERY.length()));
+            return !(surely ? SIGNATURE_HEADERS.contains(lower) || extraHeaders.contains(lower) : headerNames.contains(lower));
+        });
+        return fields;
+    }
+
     /** Whether a header carries credentials ({@code Authorization}, {@code X-Api-Key}, … plus the actor's own). */
     public boolean isIdentityHeader(String name) {
         return headerNames.contains(name.strip().toLowerCase(Locale.ROOT));

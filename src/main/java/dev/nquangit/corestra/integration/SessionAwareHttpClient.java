@@ -84,11 +84,6 @@ public final class SessionAwareHttpClient implements HttpClient {
     /** Preserves a request-specific transport override through this decoration. */
     @Override
     public HttpResponse send(HttpRequest request, HttpSendMode sendModeOverride) {
-        return send(request, sendModeOverride, List.<String>of());
-    }
-
-    /** @param ownValues values this run holds: a body field with one was not captured with the request */
-    private HttpResponse send(HttpRequest request, HttpSendMode sendModeOverride, java.util.Collection<String> ownValues) {
         // 0. Null guard — forward null requests to the delegate unchanged.
         if (request == null) return delegate.send(request, sendModeOverride);
 
@@ -130,19 +125,21 @@ public final class SessionAwareHttpClient implements HttpClient {
                                 + (rules.isEmpty() ? "without a session" : "with the rules that have a value"),
                         "Request: " + context.method() + " " + context.host() + context.path());
             }
-            SessionManager.actorHeader(context).ifPresent(TransportOptions::sentAs);
-            var others = SessionManager.actorHeader(context).flatMap(named -> manager.othersIdentity(selection.profile().orElseThrow()));
-            HttpRequest clean = others.isEmpty() ? request : HttpRequestMutationAdapter.scrub(request, others.get(), ownValues);
+            String person = SessionManager.actorHeader(context).orElse(null);
+            var others = person == null ? null : manager.othersIdentity(selection.profile().orElseThrow()).orElse(null);
+            HttpRequest clean = person == null ? request : NamedPerson.withoutCaptured(request, person, others);
             if (rules.isEmpty()) {
+                NamedPerson.note(others, clean, clean, rules);
                 HttpResponse answer = delegate.send(clean, sendModeOverride);
-                TransportOptions.noteLost(manager, plan.profileId(), answer);
+                TransportOptions.noteLost(manager, plan.profileId(), rules, clean, answer);
                 return answer;
             }
             HttpRequest modified = applyRules(clean, rules);
+            NamedPerson.note(others, clean, modified, rules);
             long login = manager.csrf().epoch(plan.profileId());
             HttpResponse response = delegate.send(modified, sendModeOverride);
             manager.receivedCookies(plan.profileId(), plan.authenticationGeneration(), login, modified, response);
-            TransportOptions.noteLost(manager, plan.profileId(), response);
+            TransportOptions.noteLost(manager, plan.profileId(), rules, modified, response);
             return response;
         } finally {
             SessionGuard.exit();
@@ -158,7 +155,7 @@ public final class SessionAwareHttpClient implements HttpClient {
     /** Revalidates immediately before sending, preserving the chosen session and request transport override. */
     @Override public HttpResponse send(HttpRequest request, HttpSendMode mode,
                                        ExecutionContext context) {
-        if (!SessionExecutionBinding.isBound(context)) return send(request, mode, context.variables().values());
+        if (!SessionExecutionBinding.isBound(context)) return send(request, mode);
         HttpRequest prepared = requireBindings().apply(context, request);
         SessionManager manager = sessionManagerSupplier.get();
         SessionExecutionBinding binding = SessionExecutionBinding.read(context);

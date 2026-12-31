@@ -72,8 +72,11 @@ public final class SessionManager {
             new CopyOnWriteArrayList<>();
     /** Failed or useless logins per profile: backoff and auto-pause shared by every automatic login. */
     private final SessionHealth health = new SessionHealth();
-    /** Match lists already warned about (several profiles matching one request) and the run that was told; blank = live traffic, told once. */
-    private final Map<String, String> warnedMultipleMatches = new ConcurrentHashMap<>();
+    /** Match lists already warned about (several profiles matching one request): in live traffic, and by the latest runs. */
+    private final java.util.Set<String> warnedMultipleMatches = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<String> warnedMultipleMatchesOfRuns = java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.LinkedHashMap<>() {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) { return size() > 200; }
+    }));
     /** Provider rules (provider id, rule id) already warned about as not applied to live traffic. */
     private final java.util.Set<String> warnedAccessOnlyRules = ConcurrentHashMap.newKeySet();
     /** Session profile id → generation already warned about as refused by the target with nothing to log it in again. */
@@ -736,7 +739,7 @@ public final class SessionManager {
                 String trace = dev.nquangit.corestra.diagnostics.LogTrace.current();
                 String run = named.isEmpty() || trace.startsWith("L-") ? "" : trace;
                 // live traffic: once per set, as it fires on every request in that scope; a run naming a person: once per run
-                if (!run.equals(warnedMultipleMatches.put((run.isEmpty() ? "" : "run ") + names, run))) {
+                if (run.isEmpty() ? warnedMultipleMatches.add(names) : warnedMultipleMatchesOfRuns.add(run + " " + names)) {
                     log(CorestraLog.Level.WARN, matches.getFirst().name(), "Several session profiles match "
                             + context.toolTypeName() + " " + context.method() + " " + context.path() + ": " + names
                             + "; '" + matches.getFirst().name() + "' is used (first in the Session Handler list)",
@@ -907,9 +910,8 @@ public final class SessionManager {
     }
 
     /**
-     * What to take off a request that names a person before the rules of {@code profile} run, whatever its provider's "Strip
-     * captured identity" says: the request was captured, or written by its flow, with somebody else's identity, and a server may
-     * let that win. Empty for a session without an Auth Profile (its names are not known) and for Anonymous (its own rule does it).
+     * What is identity in a request that names a person served by {@code profile}: somebody else's may be left in it, and a
+     * server may let that win. Empty for a session without an Auth Profile (its names are not known) and for Anonymous (its own rule does it).
      */
     public Optional<dev.nquangit.corestra.http.inject.IdentityScrubber> othersIdentity(SessionProfile profile) {
         SessionProfile used = boundTarget(profile.id()).orElse(profile);

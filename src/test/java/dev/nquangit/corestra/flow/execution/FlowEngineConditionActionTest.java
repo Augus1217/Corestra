@@ -137,9 +137,9 @@ class FlowEngineConditionActionTest {
     @Test
     void stopBetweenStepsEndsTheRunBeforeTheNextSend() {
         QueueStepExecutor executor = new QueueStepExecutor() {
-            @Override public StepExecutionRecord execute(FlowStep step, ExecutionContext context, HttpClient httpClient) {
+            @Override public StepExecutionRecord execute(FlowStep step, ExecutionContext context, HttpClient httpClient, Map<String, Got> got) {
                 Thread.currentThread().interrupt(); // Stop pressed while this step was in flight
-                return super.execute(step, context, httpClient);
+                return super.execute(step, context, httpClient, got);
             }
         };
         try {
@@ -402,7 +402,7 @@ class FlowEngineConditionActionTest {
         }
 
         @Override
-        public StepExecutionRecord execute(FlowStep step, ExecutionContext context, HttpClient httpClient) {
+        public StepExecutionRecord execute(FlowStep step, ExecutionContext context, HttpClient httpClient, Map<String, Got> got) {
             executedSteps.add(step.id());
             contexts.put(step.id(), context);
             Queue<StepExecutionRecord> queue = records.get(step.id());

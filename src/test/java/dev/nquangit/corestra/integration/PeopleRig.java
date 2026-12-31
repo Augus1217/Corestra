@@ -32,6 +32,8 @@ final class PeopleRig implements AutoCloseable {
     final List<HttpRequest> sent = new ArrayList<>();
     final SessionManager manager;
     final FlowEngine flowise;
+    /** Flows a "Trigger flow" action can start, by id. */
+    final Map<String, FlowDefinition> others = new HashMap<>();
     Function<HttpRequest, HttpResponse> server = request -> ManualTestMessages.response("{}");
     private final MontoyaObjectFactory previous = ObjectFactoryLocator.FACTORY;
     private final HttpClient target = new HttpClient() {
@@ -49,7 +51,7 @@ final class PeopleRig implements AutoCloseable {
                 new AuthRuleEvaluator(), Clock.systemUTC());
         manager = new SessionManager(profiles, List::of, new FlowEngine(extraction, injection, request -> { throw new AssertionError("must not log in"); }),
                 extraction, Clock.systemUTC(), access, auth, new AuthInjectionRuleRenderer());
-        flowise = new FlowEngine(extraction, injection, new SessionAwareHttpClient(target, () -> manager, injection));
+        flowise = new FlowEngine(extraction, injection, new SessionAwareHttpClient(target, () -> manager, injection), id -> Optional.ofNullable(others.get(id)), millis -> { });
         provider(AuthInjectionLocation.COOKIE, "sid", "{{auth.sid}}");
         person("maker"); person("checker");
     }
@@ -77,7 +79,7 @@ final class PeopleRig implements AutoCloseable {
     }
     static InjectRule put(InjectRule.Target where, String at, InjectRule.ValueSourceType from, String value) {
         boolean variable = from == InjectRule.ValueSourceType.VARIABLE;
-        return new InjectRule(where + at, at, true, where, at, from, variable ? value : "", variable ? "" : value, InjectRule.WriteStrategy.OVERWRITE);
+        return new InjectRule(where + at, at.isEmpty() ? where.name() : at, true, where, at, from, variable ? value : "", variable ? "" : value, InjectRule.WriteStrategy.OVERWRITE);
     }
     static InjectRule as(String who) { return put(InjectRule.Target.REQUEST_HEADER, SessionManager.ACTOR_HEADER, InjectRule.ValueSourceType.STATIC, who); }
     static final InjectRule ID = put(InjectRule.Target.REQUEST_QUERY_PARAMETER, "id", InjectRule.ValueSourceType.VARIABLE, "id");
@@ -91,9 +93,12 @@ final class PeopleRig implements AutoCloseable {
     }
     ExecutionResult flowise(FlowDefinition flow) { return flowise(flow, Map.of(), false); }
 
-    ExecutionResult manual(FlowDefinition flow, ManualRunOptions options) {
-        var transport = new ManualSessionHttpClient(target, manager, new SessionSelectionService(manager, SessionSelectionConfig::disabled,
-                (context, choices, timeout) -> Optional.empty()), injection);
+    ExecutionResult manual(FlowDefinition flow, ManualRunOptions options) { return manual(flow, options, SessionSelectionConfig.disabled()); }
+
+    /** @param asked the project's "Send with session"; its question is answered with the maker */
+    ExecutionResult manual(FlowDefinition flow, ManualRunOptions options, SessionSelectionConfig asked) {
+        var transport = new ManualSessionHttpClient(target, manager, new SessionSelectionService(manager, () -> asked,
+                (context, choices, timeout) -> choices.stream().map(choice -> choice.profileId()).filter(session("maker")::equals).findFirst()), injection);
         return new ManualTestRunner(new FlowEngine(extraction, injection, transport), transport).run(flow, 0, flow.steps().size() - 1, false,
                 Map.of(), ManualTestRunner.State.empty(), options, new AtomicBoolean()).result();
     }
@@ -102,6 +107,10 @@ final class PeopleRig implements AutoCloseable {
     List<String> paths() { return sent.stream().map(request -> request.method() + " " + request.path()).toList(); }
     List<String> warnings() {
         return log.snapshot().stream().filter(entry -> entry.level() == CorestraLog.Level.WARN).map(CorestraLog.Entry::message).toList();
+    }
+
+    List<String> infos() {
+        return log.snapshot().stream().filter(entry -> entry.level() == CorestraLog.Level.INFO).map(CorestraLog.Entry::message).toList();
     }
 
     @Override public void close() {

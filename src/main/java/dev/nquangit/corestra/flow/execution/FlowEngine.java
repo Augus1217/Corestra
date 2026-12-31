@@ -225,6 +225,8 @@ public final class FlowEngine {
                 currentContext = currentContext.withVariable(entry.getKey(), entry.getValue());
         }
         ExecutionContext startContext = currentContext; // what "Retry flow from start" goes back to
+        List<FlowInputValidator.Ran> ran = controlState.ran;
+        int startRan = ran.size();
 
         int stepIndex = 0;
         boolean observing = controlState.progress != NO_PROGRESS;
@@ -251,9 +253,11 @@ public final class FlowEngine {
             String stop = controlState.watch == null ? "" : controlState.watch.stop(effective);
             if (!stop.isBlank()) return ExecutionResult.failure(flow.id(), flow.name(), List.copyOf(allRecords), List.copyOf(actionRecords), stop, complete(currentContext));
             ExecutionContext stepContext = currentContext;
-            String notGiven = FlowInputValidator.notGiven(flow, effective, currentContext, allRecords);
+            int beforeRan = ran.size();
+            boolean requireInputs = "true".equals(currentContext.metadata().get(FlowInputValidator.REQUIRE_INPUTS));
+            String notGiven = FlowInputValidator.notGiven(flow, effective, currentContext, ran);
             if (notGiven != null) CorestraLog.warn(logArea, flow.name(), notGiven, null);
-            try { record = notGiven != null ? StepExecutor.notSent(step, notGiven) : OrganizerLog.during(flow, step, () -> stepExecutor.execute(effective, stepContext, httpClient)); }
+            try { record = notGiven != null ? StepExecutor.notSent(step, notGiven, requireInputs) : OrganizerLog.during(flow, step, () -> stepExecutor.execute(effective, stepContext, httpClient, controlState.got)); }
             catch (RuntimeException failure) {
                 if (observing) report(controlState, new StepExecutionProgress(context.runId(), flow.id(), flow.name(), step.id(), step.name(),
                         StepExecutionProgress.Phase.FAILED, attempt, 0, Objects.requireNonNullElse(failure.getMessage(), "Step failed")));
@@ -263,6 +267,7 @@ public final class FlowEngine {
                     record.success() ? StepExecutionProgress.Phase.COMPLETED : StepExecutionProgress.Phase.FAILED,
                     attempt, record.responseStatusCode(), record.errorMessage()));
             allRecords.add(record);
+            ran.add(new FlowInputValidator.Ran(flow, record));
             if (controlState.watch != null) controlState.watch.sent(List.copyOf(controlState.via), effective, record);
             logStep(flow, step, record);
 
@@ -272,10 +277,10 @@ public final class FlowEngine {
                     || record.failureType() == ExecutionFailureType.INPUT_ERROR
                     || InteractionAbortedException.isAborted(record.errorMessage())
                     || SessionBindingException.isAborted(record.errorMessage())
-                    || ("true".equals(currentContext.metadata().get(FlowInputValidator.REQUIRE_INPUTS))
+                    || (requireInputs
                     && record.errorMessage().startsWith(FlowInputValidator.FAILURE_PREFIX)))) {
                 String reason = record.errorMessage();
-                if (reason.startsWith(FlowInputValidator.FAILURE_PREFIX)) {
+                if (notGiven == null && reason.startsWith(FlowInputValidator.FAILURE_PREFIX)) {
                     String dependencies = FlowInputDiagnostics.describe(flow, effective, currentContext);
                     if (!dependencies.isBlank()) reason += "; " + dependencies;
                 }
@@ -324,10 +329,12 @@ public final class FlowEngine {
                         actionOutcome.message());
             }
             if (actionOutcome.control() == ActionControl.RETRY_CURRENT_STEP) {
+                ran.subList(beforeRan, ran.size()).clear();
                 continue;
             }
             if (actionOutcome.control() == ActionControl.RETRY_FLOW_FROM_START) {
                 currentContext = startContext;
+                ran.subList(startRan, ran.size()).clear();
                 if (cookies != null) cookies.restart();
                 stepIndex = 0;
                 continue;
@@ -718,6 +725,8 @@ public final class FlowEngine {
         private final java.util.ArrayDeque<String> flowStack = new java.util.ArrayDeque<>();
         private final Map<String, Integer> stepRetryCounts = new HashMap<>();
         private final Map<String, Integer> flowRetryCounts = new HashMap<>();
+        private final List<FlowInputValidator.Ran> ran = new ArrayList<>();
+        private final Map<String, StepExecutor.Got> got = new HashMap<>();
     }
 
     private record StepKey(String flowId, String stepId) { }

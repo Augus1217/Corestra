@@ -139,7 +139,9 @@ public final class LiveTrafficPanel extends JPanel implements javax.swing.Scroll
                 "On: cookies and headers the request was captured with (this provider's names and the usual session"
                         + " names) are removed before this user's session is injected, so a request captured as Alice and"
                         + " sent as Bob does not keep Alice's cookies. Off: only the names the rules set are replaced."
-                        + " A request that names its user (X-Corestra-User or a PwnFox colour) never keeps them.",
+                        + " Off, a live request that names its user (X-Corestra-User or a PwnFox colour) still sends what else is"
+                        + " written in it, and Why this session says so; a Flowise or Manual Testing step that names its user"
+                        + " leaves out a login it was captured with either way.",
                 stripRow);
         JPanel notReadyRow = flow();
         notReadyRow.add(notReady);
