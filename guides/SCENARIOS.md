@@ -201,7 +201,9 @@ Danh sách **For each value** được đọc trước khi gửi bất cứ gì,
 
 ### Bộ giá trị
 
-Danh sách nằm ngay trong file scenario, nên đi theo scenario khi bạn chia sẻ. Ngăn cách bằng dấu phẩy hoặc xuống dòng. **Insert ▾** chèn bộ có sẵn (**Broken numbers**, **Broken ids**, **Odd texts**, **Broken dates**, **Other JSON types**) thành chữ để bạn sửa. Dòng dưới ô đếm số giá trị, hoặc nói vì sao danh sách không đọc được.
+Mọi ô danh sách dùng chung một khung, có hai nguồn: **Typed or a file** và **A function**. Trong bài test, danh sách ngắn gõ thẳng vào ô; **List…** mở khung đầy đủ. Danh sách dài hiện là một nút ghi số giá trị.
+
+**Gõ hoặc nạp file.** Ngăn cách bằng dấu phẩy hoặc xuống dòng. File `.txt`, `.csv` hoặc một mảng JSON được chép vào danh sách: mỗi dòng (hoặc mỗi phần tử) là một giá trị, dòng trùng được bỏ và khung nói đã bỏ bao nhiêu. Corestra không đọc lại file sau đó. Danh sách nằm trong scenario thì đi theo file scenario khi bạn chia sẻ. **Insert ▾** chèn bộ có sẵn (**Broken numbers**, **Broken ids**, **Odd texts**, **Broken dates**, **Other JSON types**) thành chữ để bạn sửa. Dòng dưới ô đếm số giá trị, hoặc nói vì sao danh sách không đọc được.
 
 | Viết | Được gửi |
 | --- | --- |
@@ -214,19 +216,59 @@ Danh sách nằm ngay trong file scenario, nên đi theo scenario khi bạn chia
 | `"""nói "hi", it's"""` | Có cả hai loại ngoặc: đặt trong ba dấu ngoặc mỗi bên |
 | `long(5000)` | Chữ dài 5.000 ký tự |
 
-Server trả `500` cho một giá trị đang thử thì case là **Check** (server không xử lý được giá trị đó), không phải **No verdict**. `502`, `503`, `504` vẫn là không rõ. Tối đa 1.000 giá trị một danh sách; dò số lượng lớn hơn từ file là việc của Intruder.
+**Lấy từ một function.** Chọn function và kết quả của nó, ví dụ `list_orders.ids`, đọc dưới tên ai, và lấy nhiều nhất bao nhiêu giá trị. Danh sách được đọc lại mỗi lần chạy, trước case đầu tiên. **Read now** gửi request một lần để xem trước. Đọc không được, hoặc danh sách rỗng, thì bài test dừng và nói lý do, không có case nào OK. Viết bằng chữ: `each(list_orders.ids as other up to 200)`. Function được gọi ở đây không nhận tham số: mọi thứ đi như lúc capture.
+
+**Cặp giá trị.** Đặt tên có dấu phẩy ở **Value name**, ví dụ `user, password`: mỗi *dòng* của danh sách là một cặp `alice, Winter26!`, và các bước bên trong dùng `{{user}}` với `{{password}}`. Dòng thiếu hoặc thừa phần thì bài test chưa chạy được và nói đó là dòng nào.
+
+**Tất cả trong một case.** Bật **All of them in one case** khi các giá trị phải đi lần lượt trong cùng một case, ví dụ ba mã giảm giá trên một đơn. Bình thường mỗi giá trị là một case riêng.
+
+Tối đa 10.000 giá trị cho một danh sách và 10.000 case cho một lần chạy.
+
+Server trả `500` cho một giá trị đang thử thì case là **Check** (server không xử lý được giá trị đó), không phải **No verdict**. `502`, `503`, `504` vẫn là không rõ.
 
 **Skip** một bước cho ra giá trị thì có thêm case: các request sau được gửi không có field đó, và gửi với field rỗng.
 
 **Điều phải đúng** (**Must always hold**): giá trị không được tăng, không được giảm, không được thành một chữ nào đó, người này được bao nhiêu thì người kia mất bấy nhiêu, giống lần chạy bình thường, hoặc người kia (hay một người có tên) phải bị từ chối. Có thể chỉ xét khi server chấp nhận, hoặc chỉ khi server từ chối.
 
-## 6. Đọc kết quả
+### Chỉ quan sát, chưa có luật
+
+Không phải lúc nào cũng biết trước điều gì phải đúng. Bài test không có rule nào (không **Must always hold**, không lệnh gọi nào có **Must be refused** hay **At most…**) vẫn chạy được: mỗi case ghi **Observed** cùng câu trả lời của nó. Observed không phải là OK, và không bao giờ là lỗi. Dùng bảng kết quả để lọc và sắp xếp, tìm câu trả lời khác thường, rồi mới thêm luật và chạy lại.
+
+## 6. Chạy với nhiều giá trị
+
+### Từ một request trong Repeater
+
+Bôi đen giá trị cần thay trong Repeater, chuột phải, **Corestra › Run with many values…**. Không bôi đen thì chọn chỗ trong danh sách.
+
+| Dòng | Nghĩa |
+| --- | --- |
+| **Run as** | Người mà request đang gửi dưới tên, chọn sẵn |
+| **For each** | Chỗ được thay. Bôi đen một *phần* của giá trị (`2024` trong `report-2024.pdf`) thì chỉ phần đó thay đổi |
+| **Values** | Gõ, nạp file, hoặc một function |
+| **Before each**, **After each** | Lấy sẵn từ các header `X-Corestra-Before` và `X-Corestra-After` của request; thêm hoặc bỏ được. Lời gọi trước mà không được nhận thì case đó là **No verdict** |
+| **Check** | **Only observe** (mặc định), **Must be refused**, hoặc **A value must hold**: ví dụ `balance.value` thay đổi đúng 0 |
+
+Dòng cuối nói sẽ có bao nhiêu case, khoảng bao nhiêu request và bao lâu. **Run N cases** chạy luôn; **Prepare only** chỉ tạo. Kết quả là một bài test bình thường trong **Scenarios**, một function, và một flow trong nhóm **From Repeater** của Manual Testing; **Undo** bỏ cả ba. Library không đổi. Muốn sửa: mở bài test, **Change what it runs…**.
+
+### Trong một lần chạy dài
+
+- **Gọi đối chứng.** Danh sách từ hơn 50 case: sau mỗi 100 case, Corestra gửi lại flow nguyên bản, hoặc một case đã được nhận trước đó. Nếu lần này cũng bị từ chối, session, tài khoản hoặc dữ liệu đã hỏng ở đâu đó giữa hai lần đối chứng: các lần từ chối trong đoạn đó không còn là bằng chứng.
+- **Chạy lại giá trị bị báo lỗi.** Bật **Run a broken rule once more** ở **More** (tự bật khi danh sách tạo hơn 50 case). Giá trị vi phạm được chạy thêm một lần riêng. Vẫn sai thì **Rule broken**, ghi "Broken again when run once more". Lần sau lại đúng thì là **Check**, vì một trong hai lần do chuyện khác gây ra.
+- **Stop after** cho tối đa 50.000 request. Request throttle của project vẫn áp dụng.
+- Trong lúc chạy vẫn xem, lọc và sắp xếp được các dòng đã có.
+
+### Khi nào vẫn nên dùng Intruder
+
+Khi chỉ cần gửi thật nhanh một request với rất nhiều payload và tự nhìn câu trả lời. Scenarios chạy lần lượt từng case, vì case sau có thể phụ thuộc case trước. Intruder cũng dùng được giá trị mới trước mỗi request: bật **Auto trigger** cho bước tạo giá trị đó trong Flowise. Các header `X-Corestra-Before` và `X-Corestra-After` chỉ chạy trong Repeater.
+
+## 7. Đọc kết quả
 
 | Kết quả | Nghĩa |
 | --- | --- |
 | **Rule broken** | Một điều phải đúng đã sai. Có lý do và giá trị trước/sau |
 | **Check** | Server chấp nhận một việc mà chỉ bạn biết có được phép hay không. Bấm **This must be refused** thì từ lần sau, chấp nhận việc đó là **Rule broken** trong bài test này. Nếu app được phép làm vậy thì bấm **Allowed here…** |
 | **No verdict** | Không đủ bằng chứng. Lý do nói thiếu gì. Không bao giờ được tính là OK |
+| **Observed** | Bài test không có luật nào: chỉ ghi lại điều đã xảy ra |
 | **OK** | Server từ chối một request mà nó nhận ở chỗ khác trong lần chạy này ([vì sao](#khi-nào-bị-từ-chối-là-bằng-chứng)), hoặc các giá trị cho thấy không có gì sai |
 
 **No verdict** xuất hiện khi, ví dụ:
@@ -240,10 +282,17 @@ Server trả `500` cho một giá trị đang thử thì case là **Check** (ser
 - gửi cùng lúc khi session hết hạn mà chỉ đăng nhập lại được một trong hai người: các request không được gửi lại, lý do ghi rõ ai không đăng nhập được;
 - gửi cùng lúc mà bước chuẩn bị của một số lệnh (ví dụ tạo đơn) đã bị từ chối: các lệnh đó không có cơ hội lọt, nên không kết luận được gì về race;
 - gửi cùng lúc mà tất cả đều bị từ chối: chưa thấy được có thể lọt hơn một request hay không (trừ khi chính scenario yêu cầu phải bị từ chối);
-- số có dấu chấm không rõ nghĩa (mục 7), hoặc một phép tính cần một giá trị không chắc chắn là số;
+- số có dấu chấm không rõ nghĩa (mục 8), hoặc một phép tính cần một giá trị không chắc chắn là số;
 - một lệnh gọi bị từ chối sau khi một lệnh khác đã bị chặn vì thử quá nhiều lần.
 
 Trong danh sách bài test, **Partly checked** nghĩa là các case đều OK nhưng có điều phải đúng không được kiểm tra vì một function đang để **Not used**.
+
+**Bảng kết quả.** Mỗi danh sách có một cột riêng với giá trị đã thử, rồi tới **Answer** (status của request quyết định), **Result**, và **What happened**. Bấm tiêu đề cột để sắp xếp, bấm lần thứ ba để về thứ tự chạy. Từ 15 case trở lên có ô lọc (tìm trong giá trị, câu trả lời, lý do) và các chip câu trả lời, ví dụ `200 · 3`, `403 · 4,938`. Chuột phải:
+
+- **New test with these N values…** tạo bài test mới, giống bài này nhưng chỉ còn các giá trị đang chọn. Bài test cũ và Library không đổi.
+- **Copy values** chép các giá trị, mỗi dòng một giá trị. **Save as CSV…** ghi các dòng đang hiện.
+
+Danh sách lấy từ function có một dòng phía trên bảng: bao nhiêu giá trị, bao nhiêu cái mới hoặc đã mất so với lần chạy trước. **Show list** xem lại chúng. **Keep these values** thay function bằng đúng các giá trị đó, để lần sau chạy lại y như vậy.
 
 Bộ lọc: **All | Findings | Changed | Allowed**. **Findings** là mọi case không OK, **Changed** là khác lần chạy trước, **Allowed** là các case bạn đã cho phép. Chuột phải một case: chạy lại, **This must be refused**, **Allowed here…**, **Open in Manual Testing…**, **Send to Repeater**, **Add to Organizer**, **Create Burp issue…** (bản Professional), chép báo cáo Markdown. **Save report…** ghi mọi case ra file Markdown. Corestra không tự tạo Burp issue.
 
@@ -262,7 +311,7 @@ Bộ lọc: **All | Findings | Changed | Allowed**. **Findings** là mọi case 
 
 **Open in Manual Testing…** tạo một flow mới gồm các bước đúng như case đã gửi: bước bị bỏ vẫn còn nhưng đang tắt, bước lặp có hai lần, thứ tự đã đổi. Giá trị của case nằm trong **Variables**, mỗi người là một actor, các rule extract/inject và If/Then được giữ. Không có gì được gửi và không flow nào bị ghi đè. Một cửa sổ nói những gì flow này không làm giống case, ví dụ gửi cùng lúc hoặc function **Reset**. Flow được tạo từ kịch bản và cài đặt hiện tại; nếu chúng đã đổi sau lần chạy thì cửa sổ đó cũng nói.
 
-## 7. Cách đọc số tiền
+## 8. Cách đọc số tiền
 
 | Trong response | Được đọc là |
 | --- | --- |
@@ -277,7 +326,7 @@ Giới hạn bạn gõ được đọc giống số tiền: khi tiền dùng d�
 
 Khi giá trị được đọc khác với chữ trên màn hình, Corestra ghi thêm `(read as …)`. Hãy nhìn chỗ đó trước khi tin một kết quả về tiền. Nếu số không rõ, chọn một field khác trong response, ví dụ số thô trong JSON.
 
-## 8. Answer rules: server trả 200 nhưng nghĩa là từ chối
+## 9. Answer rules: server trả 200 nhưng nghĩa là từ chối
 
 Không có rule thì Corestra đọc status:
 
@@ -310,7 +359,7 @@ Rule được dùng ở:
 
 Flow, If/Then và error strategy không đọc rule này.
 
-## 9. "Send a new one each time?"
+## 10. "Send a new one each time?"
 
 Nhiều app gắn vào mỗi request một id riêng (`X-Request-Id`, idempotency key, nonce…). Gửi lại id cũ thì server có thể từ chối, và bạn tưởng đó là bảo vệ thật.
 
@@ -321,7 +370,7 @@ Khi ít nhất hai request của flow có cùng field như vậy với giá tr�
 
 Nếu request có thứ giống chữ ký, Corestra cảnh báo: đổi id có thể làm chữ ký sai.
 
-## 10. Lưu ở đâu, chia sẻ thế nào
+## 11. Lưu ở đâu, chia sẻ thế nào
 
 - Mỗi scenario là một file `.yaml` trong thư mục `Corestra/scenarios` ở home của bạn. Thư mục con là một nhóm (sâu tối đa 3 cấp).
 - **Scenario folder…** chọn thư mục khác, ví dụ một repo Git dùng chung. **Reload from disk** đọc lại. Nếu file đã đổi ở ngoài, Corestra hỏi giữ bản nào.
@@ -329,9 +378,9 @@ Nếu request có thứ giống chữ ký, Corestra cảnh báo: đổi id có t
 - Bài test, function và answer rules nằm trong project Burp, đi theo project export/import (dòng **Scenario tests and functions, answer rules, compare ignore rules and retest baselines**). File scenario không nằm trong đó, nhưng mỗi bài test đã chạy hoặc vừa tạo mang theo bản kịch bản của nó, nên vẫn chạy được ở máy khác.
 - Lần chạy cuối của mỗi bài test lưu trong project, chỉ kèm request của case không OK. Nó, và lựa chọn **HTTP status is enough**, không được export.
 
-## 11. Giới hạn và những việc không làm
+## 12. Giới hạn và những việc không làm
 
-- Tối đa 5.000 case và 20.000 request mỗi lần chạy, 30 request cùng lúc, 1.000 giá trị cho một danh sách, 256 KB cho một file scenario.
+- Tối đa 10.000 case và 50.000 request mỗi lần chạy, 30 request cùng lúc, 10.000 giá trị cho một danh sách, 256 KB cho một file scenario.
 - **Gửi cùng lúc** nghĩa là gần nhau hết mức Burp làm được: Burp giữ đoạn cuối của mọi request rồi thả cùng lúc, nên chúng thường tới server cách nhau khoảng một phần nghìn giây (HTTP/2 gửi trên một kết nối, HTTP/1 mỗi request một kết nối). Không ai bảo đảm được đúng cùng một thời điểm. Khi không gửi được thành một loạt, các request đi sát nhau từng cái một và kết quả ghi cảnh báo.
 - **Change the flow** chỉ dùng một lần trong một scenario, không cùng lúc với **At the same time** hay **Every order**.
 - Corestra không tự đoán nghiệp vụ: bạn phải nói điều gì luôn đúng. OK chỉ có nghĩa là các case đã chạy không cho thấy vi phạm.
