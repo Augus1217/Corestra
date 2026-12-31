@@ -31,6 +31,10 @@ class ManualStoresQuarantineTest {
         assertEquals(new ManualMark(ManualMark.Kind.NOTE, "n"), new ManualMarkStore(stored).marks("flow").get("s1"));
     }
 
+    @Test void versions() {
+        assertKeepsBothCopies(ManualVersionStore.STORAGE_KEY, d -> new ManualVersionStore(d).close());
+    }
+
     @Test void compareIgnoreRules() {
         assertKeepsBothCopies(ManualIgnoreRules.STORAGE_KEY, ManualIgnoreRules::load);
         data.put(ManualIgnoreRules.STORAGE_KEY, "[{\"where\":\"HEADER\",\"pattern\":\"X-A\",\"future\":true}]");

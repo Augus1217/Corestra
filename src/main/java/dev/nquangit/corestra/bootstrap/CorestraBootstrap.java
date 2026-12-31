@@ -466,6 +466,7 @@ public final class CorestraBootstrap {
         projectData.setPendingSaves(() -> {
             flowSaves.flush();
             manualSaves.flush();
+            manualPanel.versionSaves().flush();
             accessSaves.flush();
         });
         AtomicReference<dev.nquangit.corestra.ui.scenario.ScenariosPanel> scenarios = new AtomicReference<>(); // made below, before anything can be cleaned or imported
@@ -505,6 +506,7 @@ public final class CorestraBootstrap {
 
         flowSaves.setProblemListener(reason -> rootPanel.showSaveProblem("Flowise flows", reason, flowSaves::retry));
         manualSaves.setProblemListener(reason -> rootPanel.showSaveProblem("Manual Testing flows", reason, manualSaves::retry));
+        manualPanel.versionSaves().setProblemListener(reason -> rootPanel.showSaveProblem("Manual Testing versions", reason, manualPanel.versionSaves()::retry));
         accessSaves.setProblemListener(reason -> rootPanel.showSaveProblem("Authentication and Access Testing", reason, accessSaves::retry));
         registry.registerCloseable(rootPanel::closeDrawers); // no drawer (or its timers, forms) outlives unload
         // "Test this request as other actors…" (Burp context menu, palette): rows, runs and a results drawer in Access.

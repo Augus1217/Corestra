@@ -2,6 +2,7 @@ package dev.nquangit.corestra.manual;
 
 import dev.nquangit.corestra.flow.StoredRequestTemplate;
 import dev.nquangit.corestra.http.WireText;
+import dev.nquangit.corestra.http.WireText;
 import dev.nquangit.corestra.session.SessionExecutionBinding;
 import java.net.URI;
 import java.util.*;
@@ -11,12 +12,19 @@ public final class ManualRequestCodec {
     private ManualRequestCodec() { }
     /** Formats a request for the native editable message editor. */
     public static String format(StoredRequestTemplate t) {
+        return head(t) + "\r\n\r\n" + t.body();
+    }
+    private static String head(StoredRequestTemplate t) {
         List<String> headers = new ArrayList<>(t.headerLines());
         if (headers.stream().noneMatch(h -> h.regionMatches(true, 0, "Host:", 0, 5))) {
             boolean usual = t.port() == (t.scheme().equalsIgnoreCase("https") ? 443 : 80);
             headers.addFirst("Host: " + t.host() + (usual ? "" : ":" + t.port()));
         }
-        return t.method() + " " + t.pathAndQuery() + " " + t.httpVersion() + "\r\n" + String.join("\r\n", headers) + "\r\n\r\n" + t.body();
+        return t.method() + " " + t.pathAndQuery() + " " + t.httpVersion() + "\r\n" + String.join("\r\n", headers);
+    }
+    /** Whether both send the same bytes to the same place; the Host line and the encoding the editor adds are no difference. */
+    public static boolean same(StoredRequestTemplate a, StoredRequestTemplate b) {
+        return a.equals(b) || origin(a).equals(origin(b)) && WireText.keepBytes(head(a)).equals(WireText.keepBytes(head(b))) && a.wireBody().equals(b.wireBody());
     }
     /** Returns the exact service origin, including port. */
     public static String origin(StoredRequestTemplate t) {

@@ -443,7 +443,7 @@ public final class ProjectPanel extends JPanel implements AutoCloseable {
         return section;
     }
 
-    private static final String CLEANED = "Flowise and Manual Testing flows (with actors, marks and ignore rules), Authentication and Access Testing"
+    private static final String CLEANED = "Flowise and Manual Testing flows (with actors, marks, versions and ignore rules), Authentication and Access Testing"
             + " configuration/results/evidence, Session Handler profiles/state, scenario setups, functions and last runs, answer rules, watches,"
             + " project metadata and settings";
     static final String CLEAN_HINT = "Permanently deletes from this Burp project: " + CLEANED + ". Scenario files in their folder on disk stay.";
