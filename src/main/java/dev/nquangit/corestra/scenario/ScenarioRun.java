@@ -31,8 +31,9 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
 
     /** What a result is about: whose sessions, which values, and which places of which flows. Limits and switched off changes only decide how much was tried; “must be refused” is about one case, and offers to run it again. */
     public static String settings(Scenario scenario, ScenarioSetup setup, java.util.function.Function<String, java.util.Optional<ProjectFunction>> functions) {
-        List<String> parts = new ArrayList<>(List.of(setup.me(), ScenarioPlanner.usesOther(scenario) ? setup.other() : ""));
-        for (Scenario.Who who : ScenarioPlanner.people(scenario)) if (who.named()) parts.add(who + "=" + setup.person(who));
+        Scenario asked = ScenarioPlanner.asked(scenario, setup);
+        List<String> parts = new ArrayList<>(List.of(setup.me(), ScenarioPlanner.usesOther(asked) ? setup.other() : ""));
+        for (Scenario.Who who : ScenarioPlanner.people(asked)) if (who.named()) parts.add(who + "=" + setup.person(who));
         for (Scenario.Input input : scenario.inputs()) parts.add(input.name() + "=" + setup.inputs().getOrDefault(input.name(), input.value()));
         for (Scenario.Fn fn : scenario.functions()) {
             ScenarioSetup.Passed passed = setup.functions().get(fn.name());
@@ -126,7 +127,7 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
         for (ScenarioResult.Verdict verdict : ScenarioResult.Verdict.values()) for (int i = 0; i < out.length; i++) {
             ScenarioResult row = rows.get(i);
             if (row.verdict() != verdict) continue;
-            boolean ok = verdict == ScenarioResult.Verdict.OK;
+            boolean ok = verdict == ScenarioResult.Verdict.OK || verdict == ScenarioResult.Verdict.OBSERVED;
             if (ok && (listed += row.sent().size()) > STORED_OK_REQUESTS) {
                 List<String> reasons = new ArrayList<>(row.reasons());
                 reasons.add("Its requests were not stored with the project, to save space");

@@ -152,7 +152,8 @@ class ScenarioCoreTest {
         assertTrue(ScenarioPlanner.problems(badTogether).contains("At the same time allows at most 30 calls"));
         Scenario mixed = badTogether.withRun(List.of(badTogether.run().getFirst().withRepeat("1")));
         assertEquals(List.of(), ScenarioPlanner.problems(mixed));
-        assertTrue(ScenarioPlanner.problems(mixed.withRules(List.of())).stream().anyMatch(line -> line.contains("say how many of them may be accepted")));
+        assertTrue(ScenarioPlanner.problems(mixed.withRules(List.of(Scenario.Rule.refused(Scenario.Who.ME)))).stream().anyMatch(line -> line.contains("say how many of them may be accepted")));
+        assertEquals(List.of(), ScenarioPlanner.problems(mixed.withRules(List.of())), "without a rule it is only observed");
         assertEquals(List.of(), ScenarioPlanner.problems(mixed.withRules(List.of()).withRun(List.of(mixed.run().getFirst().withAllow("1")))));
         assertNull(mixed.run().getFirst().withAllow("1").withTogether(false).allow());
         assertTrue(ScenarioPlanner.problems(mixed.withRun(List.of(Scenario.Block.repeat("1", List.of()).withTogether(true)))).stream().anyMatch(line -> line.contains("needs function calls inside")));

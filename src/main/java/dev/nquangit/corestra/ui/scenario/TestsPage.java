@@ -221,7 +221,7 @@ final class TestsPage extends JPanel {
             @Override public void keep(String list, List<String> values) { keepValues(list, values); }
         });
         plan = new ScenarioCanvas(() -> scenario, selected -> { if (selected != null) readOnly(); }, null);
-        manyValues = new ManyValuesDialog(project, flows, people, lists(), this::made);
+        manyValues = new ManyValuesDialog(project, flows, people, how -> lists(() -> NOTHING, how), this::made);
         functionsView = new FunctionsView(project, runner, flows, people, this::usedBy, () -> running, this::changeFunctions, api);
         functionRows.setLayout(new javax.swing.BoxLayout(functionRows, javax.swing.BoxLayout.Y_AXIS));
         actions = RowActions.on(list.list)
@@ -838,10 +838,10 @@ final class TestsPage extends JPanel {
     void openInManual(ScenarioResult row) {
         commitSetupFields();
         Scenario its = scenario; ScenarioSetup now = setup;
-        boolean changed = changedSinceRun(test) || settingsChangedSinceRun(test);
+        boolean changed = changedSinceRun(test) || settingsChangedSinceRun(test); Map<String, List<String>> lists = kept.containsKey(test.id()) ? kept.get(test.id()).lists() : Map.of();
         background.execute(() -> {
             try {
-                CaseFlow made = runner.caseFlow(its, now, ScenarioRun.label(row));
+                CaseFlow made = runner.caseFlow(its, now, lists, ScenarioRun.label(row));
                 var copy = made.toManual(flows);
                 List<String> notes = new ArrayList<>(made.left());
                 if (changed) notes.addFirst("The scenario or the settings changed after this run. This flow is made from what they are now");
@@ -1108,20 +1108,24 @@ final class TestsPage extends JPanel {
     private void changeMade() { manyValues.change(this, test.withSetup(setup)); }
 
     /** What a list of a test can be read from: every function of the project, called as somebody of this test. */
-    private ListBox.Source lists() {
+    private ListBox.Source lists() { return lists(() -> scenario, () -> setup); }
+    private ListBox.Source lists(Supplier<Scenario> its, Supplier<ScenarioSetup> how) {
         return new ListBox.Source() {
             @Override public List<String> results() { return project.functions().stream().flatMap(function -> function.returns().keySet().stream().map(result -> function.name() + "." + result)).distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList(); }
             @Override public List<Scenario.Who> people() {
-                java.util.Set<Scenario.Who> all = new java.util.TreeSet<>(ScenarioPlanner.people(scenario));
-                all.add(Scenario.Who.ME);
-                return List.copyOf(all);
+                return java.util.stream.Stream.of(List.of(Scenario.Who.ME, Scenario.Who.OTHER), ScenarioPlanner.people(its.get())).flatMap(List::stream).distinct().toList();
             }
-            @Override public ListBox.Read read(dev.nquangit.corestra.scenario.LiveList list) { return TestsPage.this.read(list); }
+            @Override public ListBox.Read read(dev.nquangit.corestra.scenario.LiveList list) { return TestsPage.this.read(list, its.get(), how.get()); }
         };
     }
 
     /** Sends the requests of a live list once and gives its values; off the UI thread. */
-    private ListBox.Read read(dev.nquangit.corestra.scenario.LiveList list) { throw new UnsupportedOperationException("part A"); }
+    private ListBox.Read read(dev.nquangit.corestra.scenario.LiveList list, Scenario its, ScenarioSetup how) {
+        if (running) return new ListBox.Read(List.of(), 0, "A test is running. Stop it or wait, then read the list");
+        ScenarioRunner.ListRead got = runner.readList(list, its, how);
+        CorestraLog.info(CorestraLog.Area.SCENARIOS, list.shown(), got.problem().isEmpty() ? "Read " + got.values().size() + " values" : "Not read: " + got.problem(), "");
+        return new ListBox.Read(got.values(), got.leftOut() + got.over(), got.problem());
+    }
 
     /** Behind an input that reads as several values: how many cases they make, or that they are sent as one text. */
     private JLabel howMany(String input, ValuesField field) {
@@ -1700,7 +1704,7 @@ final class TestsPage extends JPanel {
         return "“" + String.join("”, “", labels.subList(0, Math.min(3, labels.size()))) + "”" + (labels.size() > 3 ? " and " + (labels.size() - 3) + " more" : "");
     }
 
-    /** What this run read from functions. */
+    /** What the lists of this run gave, as its thread reported it. */
     private Map<String, List<String>> readNow = Map.of();
 
     private void startRun(List<String> only) {
@@ -1714,6 +1718,8 @@ final class TestsPage extends JPanel {
         usedNow = ScenarioRun.settings(snapshot, setupSnapshot, project::function);
         if (only == null || test.scenario() == null) test = test.withScenario(snapshot); // the results are judged by this one
         tested = test;
+        // Chosen cases run again with the values they had; a whole run reads its lists anew.
+        Map<String, List<String>> lists = new LinkedHashMap<>(only == null || !kept.containsKey(tested.id()) ? Map.of() : kept.get(tested.id()).lists());
         ScenarioTest judgedBy = tested.withSetup(setup);
         writeProject(() -> {
             try { if (!project.test(judgedBy.id()).equals(java.util.Optional.of(judgedBy))) project.saveTest(judgedBy); }
@@ -1733,11 +1739,15 @@ final class TestsPage extends JPanel {
         view.setSelected(View.RESULTS);
         updateActions();
         refreshRows();
+        java.util.concurrent.atomic.AtomicBoolean told = new java.util.concurrent.atomic.AtomicBoolean();
         runThread = new Thread(() -> {
             ScenarioRunner.Summary summary;
             try {
-                summary = runner.run(snapshot, setupSnapshot, only,
-                        result -> runEvents.add(new RunEvent.Result(id, only == null ? result : result.named(offset + result.number(), ScenarioRun.AGAIN + result.label()))),
+                summary = runner.run(snapshot, setupSnapshot, only, lists,
+                        result -> {
+                            if (!lists.isEmpty() && !told.getAndSet(true)) runEvents.add(new RunEvent.Read(id, new LinkedHashMap<>(lists))); // read before the first case
+                            runEvents.add(new RunEvent.Result(id, only == null ? result : result.named(offset + result.number(), ScenarioRun.AGAIN + result.label())));
+                        },
                         value -> runEvents.add(new RunEvent.Progress(id, value)));
             } catch (Throwable failure) { // whatever it was, the page must not stay on "Running"
                 summary = new ScenarioRunner.Summary(Thread.currentThread().isInterrupted() ? ScenarioRunner.End.STOPPED

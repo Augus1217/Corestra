@@ -102,7 +102,7 @@ class ManyValuesDialogTest {
             @Override public List<Scenario.Who> people() { return List.of(Scenario.Who.ME); }
             @Override public ListBox.Read read(LiveList list) { throw new UnsupportedOperationException(); }
         };
-        ManyValuesDialog dialog = new ManyValuesDialog(project, new ScenarioFlows(List::of, List::of, List::of), List::of, lists, (made, anchor) -> { });
+        ManyValuesDialog dialog = new ManyValuesDialog(project, new ScenarioFlows(List::of, List::of, List::of), List::of, how -> lists, (made, anchor) -> { });
         ManyValuesDialog.Made[] made = new ManyValuesDialog.Made[1];
         SwingUtilities.invokeAndWait(() -> {
             ManyValuesDialog.Form form = dialog.new Form(source, null, null, new ManyValuesDialog.Sender("", ""));

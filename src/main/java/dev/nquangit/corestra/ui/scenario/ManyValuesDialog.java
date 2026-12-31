@@ -63,13 +63,14 @@ public final class ManyValuesDialog {
     private final ScenarioProject project;
     private final ScenarioFlows flows;
     private final Supplier<List<ScenariosPanel.Person>> people;
-    private final ListBox.Source lists;
+    /** Lists read with the people chosen in the dialog. */
+    private final Function<Supplier<ScenarioSetup>, ListBox.Source> source;
     private final java.util.function.BiConsumer<Made, Component> done;
     private volatile Function<HttpRequest, Sender> sender = request -> new Sender("", "");
     private volatile Function<HttpRequestResponse, FlowDefinition> capture = pair -> { throw new IllegalStateException("Not ready yet"); };
 
-    ManyValuesDialog(ScenarioProject project, ScenarioFlows flows, Supplier<List<ScenariosPanel.Person>> people, ListBox.Source lists, java.util.function.BiConsumer<Made, Component> done) {
-        this.project = project; this.flows = flows; this.people = people; this.lists = lists; this.done = done;
+    ManyValuesDialog(ScenarioProject project, ScenarioFlows flows, Supplier<List<ScenariosPanel.Person>> people, Function<Supplier<ScenarioSetup>, ListBox.Source> source, java.util.function.BiConsumer<Made, Component> done) {
+        this.project = project; this.flows = flows; this.people = people; this.source = source; this.done = done;
     }
     /** @param capture a request as a flow of Manual Testing with one step, not stored */
     void connect(Function<HttpRequest, Sender> sender, Function<HttpRequestResponse, FlowDefinition> capture) { this.sender = sender; this.capture = capture; }
@@ -205,6 +206,7 @@ public final class ManyValuesDialog {
 
         Form(Source source, ManyValues many, ScenarioTest old, Sender from) {
             super(new BorderLayout(0, 6));
+            ListBox.Source lists = ManyValuesDialog.this.source.apply(() -> readAs);
             this.source = source; this.oldMany = many; this.old = old;
             flowId = source == null ? many.main().flowId() : source.flow().id();
             wait.setRepeats(false);
@@ -284,10 +286,12 @@ public final class ManyValuesDialog {
                 @Override public void removeUpdate(javax.swing.event.DocumentEvent event) { changed(); }
                 @Override public void changedUpdate(javax.swing.event.DocumentEvent event) { changed(); }
             });
+            readAs = ScenarioSetup.empty().withPeople(chosen(me), chosen(other));
             count();
         }
 
         private void changed() {
+            readAs = ScenarioSetup.empty().withPeople(chosen(me), chosen(other));
             problem = "Still counting the cases";
             FormDialogs.blockOk(this, problem);
             wait.restart();
@@ -344,6 +348,9 @@ public final class ManyValuesDialog {
             ScenarioTest test = many().test(title, values.getText(), person, old);
             return readByOther() && other.getSelectedItem() instanceof ScenariosPanel.Person chosen ? test.withSetup(test.setup().withPerson(Scenario.Who.OTHER, chosen.id())) : test;
         }
+        /** Who the lists are read as; kept, because they are read off the UI thread. */
+        private volatile ScenarioSetup readAs = ScenarioSetup.empty();
+        private String chosen(JComboBox<ScenariosPanel.Person> box) { return box.getSelectedItem() instanceof ScenariosPanel.Person person ? person.id() : ""; }
         private boolean readByOther() { return LiveList.all(values.getText()).stream().anyMatch(list -> list.as() == Scenario.Who.OTHER); }
 
         private String shown(ManyValues.Step step) {
@@ -360,7 +367,7 @@ public final class ManyValuesDialog {
             ProjectFunction main = many().main();
             FlowDefinition flow = flow();
             ScenarioPlanner planner = new ScenarioPlanner(id -> id.equals(main.id()) ? Optional.of(main) : project.function(id), id -> flow != null && id.equals(flow.id()) ? Optional.of(flow) : flows.resolve(id),
-                    id -> flow != null && id.equals(flow.id()) || flows.manual(id));
+                    id -> flow != null && id.equals(flow.id()) || flows.manual(id), project::functions);
             counting = new SwingWorker<>() {
                 @Override protected ScenarioPlanner.Estimate doInBackground() { return planner.estimate(test.scenario(), test.setup().withLimits(ScenarioSetup.MAX_REQUESTS, 0)); }
                 @Override protected void done() {

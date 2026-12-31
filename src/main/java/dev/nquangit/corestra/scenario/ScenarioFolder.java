@@ -300,7 +300,7 @@ public final class ScenarioFolder {
         for (String option : List.of("name", "must-accept", "blocked-after", "blocked-text", "ended-is-refused")) OPTIONS.put(option, List.of("call"));
         OPTIONS.put("as", List.of("call", "mutate")); OPTIONS.put("with", List.of("call", "mutate")); OPTIONS.put("allow", List.of("call", "together"));
         OPTIONS.put("changes", List.of("mutate")); OPTIONS.put("together", List.of("repeat")); OPTIONS.put("prepare-once", List.of("together"));
-        OPTIONS.put("values", List.of("vary")); OPTIONS.put("do", List.of("repeat", "vary", "orders"));
+        OPTIONS.put("values", List.of("vary")); OPTIONS.put("in-one-case", List.of("vary")); OPTIONS.put("do", List.of("repeat", "vary", "orders"));
     }
 
     /** Refuses an option where it means nothing: it would be left out without a word. Only for files; a scenario stored in a project keeps loading. */

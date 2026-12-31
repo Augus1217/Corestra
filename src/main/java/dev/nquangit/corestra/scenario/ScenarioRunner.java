@@ -81,32 +81,38 @@ public final class ScenarioRunner {
     }
 
     /** @param only labels of the cases to run, in the order of the plan (after the normal run, when the scenario has one); null = all */
-    public Summary run(Scenario scenario, ScenarioSetup setup, Collection<String> only, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
+    public Summary run(Scenario scenario, ScenarioSetup setup, Collection<String> only, Consumer<ScenarioResult> results, Consumer<Progress> progress) { return run(scenario, setup, only, new LinkedHashMap<>(), results, progress); }
+
+    /** @param lists what lists from functions gave ({@link LiveList#text()} → values): those in it are used as they are, the others are read when the run starts and put in */
+    public Summary run(Scenario scenario, ScenarioSetup setup, Collection<String> only, Map<String, List<String>> lists, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
         Objects.requireNonNull(results); Objects.requireNonNull(progress);
         ScenarioRunner once = new ScenarioRunner(planner.frozen(), caller, answers, names);
         once.settleMillis = settleMillis; once.lateMillis = lateMillis; once.ignoredEverywhere = ignoredEverywhere;
         ScenarioSetup filled = setup == null ? ScenarioSetup.empty() : setup;
-        Summary done = once.runFrozen(scenario, filled, only, results, progress);
+        Summary done = once.runFrozen(scenario, filled, only, lists, results, progress);
         List<String> left = ScenarioPlanner.leftOut(scenario, filled);
         if (left.isEmpty() || done.cases() == 0) return done;
         String unchecked = NOT_CHECKED + "the rules that read " + String.join(" and ", left) + ", because no flow was chosen for " + (left.size() == 1 ? "it" : "them");
         return new Summary(done.end(), done.cases(), done.requests(), done.note(), java.util.stream.Stream.concat(java.util.stream.Stream.of(unchecked), done.warnings().stream()).toList());
     }
 
-    private Summary runFrozen(Scenario whole, ScenarioSetup setup, Collection<String> wanting, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
-        var estimate = planner.estimate(whole, setup);
+    private Summary runFrozen(Scenario whole, ScenarioSetup given, Collection<String> wanting, Map<String, List<String>> lists, Consumer<ScenarioResult> results, Consumer<Progress> progress) {
+        var estimate = planner.estimate(whole, given);
         if (!estimate.problems().isEmpty()) return new Summary(End.FAILED, 0, 0, estimate.problems().getFirst());
-        Scenario scenario = ScenarioPlanner.used(whole, setup);
+        Scenario start = ScenarioPlanner.used(whole, given);
         Set<String> only = wanting == null ? null : wanting.stream().map(label -> label.startsWith(AT_END) ? label.substring(AT_END.length()) : label).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         Set<String> gone = new LinkedHashSet<>(only == null ? Set.of() : only);
-        RunState run = new RunState(scenario, setup, results, progress, names);
+        RunState run = new RunState(start, given, results, progress, names);
         run.ignore = new DiffIgnoreRules(List.of(), ignoredEverywhere.get());
-        run.changingReads.addAll(scenario.rules().stream().filter(rule -> rule.refuse() == null).flatMap(rule -> rule.value().stream()).map(Scenario.Term::call).filter(name -> planner.decider(name, setup) instanceof FlowStep step && ScenarioPlanner.changesState(step)).toList());
-        for (String function : java.util.stream.Stream.concat(ScenarioPlanner.flatten(scenario.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull), run.changingReads.stream()).toList()) {
-            FlowStep decider = planner.decider(function, setup);
+        run.changingReads.addAll(start.rules().stream().filter(rule -> rule.refuse() == null).flatMap(rule -> rule.value().stream()).map(Scenario.Term::call).filter(name -> planner.decider(name, given) instanceof FlowStep step && ScenarioPlanner.changesState(step)).toList());
+        for (String function : java.util.stream.Stream.concat(ScenarioPlanner.flatten(start.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull), run.changingReads.stream()).toList()) {
+            FlowStep decider = planner.decider(function, given);
             if (decider != null) run.deciders.put(decider.id(), decider.name());
         }
         try {
+            Summary unread = readLists(run, lists);
+            if (unread != null) return unread;
+            Scenario scenario = run.scenario; ScenarioSetup setup = run.setup;
             String unreadable = readFirst(run);
             if (unreadable != null) return run.end(End.FAILED, unreadable);
             List<Vary> varies = varies(scenario.run());
@@ -144,13 +150,13 @@ public final class ScenarioRunner {
                     String label = caseLabel(values, varies, variant);
                     if (only != null && !only.contains(label)) continue;
                     gone.remove(label);
-                    if (run.cases >= ScenarioPlanner.MAX_CASES) return run.end(End.FAILED, "A scenario may contain at most 5000 cases");
+                    if (run.cases >= ScenarioPlanner.MAX_CASES) return run.end(End.FAILED, "A scenario may contain at most " + ScenarioPlanner.MAX_CASES + " cases");
                     try {
                         CaseOutcome outcome = executeCase(run, values, variant, label, false);
                         run.emit(outcome.result);
                         if (outcome.whole) run.unconfirmed.values().removeIf(outcome.called::containsAll); else if (!outcome.refusal.isEmpty()) run.unconfirmed.put(outcome.result, outcome.refusal);
                         Good once = new Good(label, () -> confirm(run, values, variant, label, outcome.called, outcome.result));
-                        if (outcome.whole && !mutates) if (outcome.result.verdict() == ScenarioResult.Verdict.OK) run.good.put(outcome.called, once); else run.good.putIfAbsent(outcome.called, once); // a finding is sent again only when nothing better was accepted
+                        if (outcome.whole && !mutates) if (fine(outcome.result)) run.good.put(outcome.called, once); else run.good.putIfAbsent(outcome.called, once); // a finding is sent again only when nothing better was accepted
                         run.runtimeFailures = 0;
                         run.blind = outcome.blind ? run.blind + 1 : 0;
                         if (run.blind >= MAX_BLIND) return run.end(End.FAILED, MAX_BLIND + " cases in a row went nowhere, so nothing more was sent. The last one: " + outcome.result.reasons().getFirst());
@@ -198,7 +204,7 @@ public final class ScenarioRunner {
      * @param first  what it was before; null = the unchanged flow. When that was not OK, what it did then may be why it is refused now, so the refusals before it are for a person to judge
      */
     private void confirm(RunState run, Map<String, String> values, Variant variant, String label, Set<String> called, ScenarioResult first) {
-        boolean normal = called == null, fine = first == null || first.verdict() == ScenarioResult.Verdict.OK; run.first = first;
+        boolean normal = called == null, fine = first == null || fine(first); run.first = first;
         List<ScenarioResult> open = run.unconfirmed.entrySet().stream().filter(row -> normal || called.containsAll(row.getValue())).map(Map.Entry::getKey).toList();
         if (open.isEmpty()) return;
         CaseOutcome again;
@@ -225,7 +231,7 @@ public final class ScenarioRunner {
             return;
         }
         run.resting.remove(row.number()); run.quietRows.remove(row.label());
-        run.emit(with(row, row.verdict() == ScenarioResult.Verdict.OK ? ScenarioResult.Verdict.NO_ANSWER : row.verdict(), row.reasons().stream().map(line -> line.replace("does not work yet", "does not work any more")).toList()));
+        run.emit(with(row, fine(row) ? ScenarioResult.Verdict.NO_ANSWER : row.verdict(), row.reasons().stream().map(line -> line.replace("does not work yet", "does not work any more")).toList()));
         String why = again.refused != null ? "Its refusal proves nothing: " + name + " was refused as well when it was run again at the end (" + again.refused + "), so " + (run.block == null ? "" : run.block + " and that may still hold, or ") + "the server may refuse everything by now (a firewall or a limit), or something it needs may be used up, such as a one-time code. Under “Reset”, choose a function that puts it back"
                 : "Its refusal proves nothing: " + name + " did not work either when it was run again at the end (" + row.reasons().getFirst() + ")";
         for (ScenarioResult each : open) {
@@ -234,6 +240,8 @@ public final class ScenarioRunner {
         }
     }
 
+    /** Nothing was found in it and nothing is open. */
+    private static boolean fine(ScenarioResult row) { return row.verdict() == ScenarioResult.Verdict.OK || row.verdict() == ScenarioResult.Verdict.OBSERVED; }
     private static final String SAID = "What was found in it is said at ";
     /** A case that was accepted, to be run once more at the end. */
     private record Good(String label, Runnable once) { }
@@ -269,7 +277,10 @@ public final class ScenarioRunner {
      *
      * @throws IllegalArgumentException when the scenario cannot run or has no such case (any more)
      */
-    public CaseFlow caseFlow(Scenario whole, ScenarioSetup setup, String row) {
+    public CaseFlow caseFlow(Scenario whole, ScenarioSetup setup, String row) { return caseFlow(whole, setup, Map.of(), row); }
+    /** @param lists what the lists of the run the case is from gave */
+    public CaseFlow caseFlow(Scenario asked, ScenarioSetup settings, Map<String, List<String>> lists, String row) {
+        var filled = ScenarioPlanner.filled(asked, settings, lists); Scenario whole = filled.scenario(); ScenarioSetup setup = filled.setup();
         CaseFlow.Recorder recorder = new CaseFlow.Recorder();
         ScenarioRunner dry = new ScenarioRunner(planner.frozen(), recorder, (person, record) -> Answer.byStatus(record.responseStatusCode()), names);
         return dry.madeFlow(whole, setup, row.startsWith(AT_END) ? row.substring(AT_END.length()) : row, recorder);
@@ -310,6 +321,92 @@ public final class ScenarioRunner {
                 : List.of(new Variant("", "", null, List.of()));
     }
 
+    /** Label of the row a run has when it could not begin with its cases. */
+    public static final String NOTHING = "Nothing was tested";
+
+    /** Reads every list of the run once and writes its values where they are asked for. Null = done, else how the run ended: shown as a row of its own, with what was sent. */
+    private Summary readLists(RunState run, Map<String, List<String>> lists) {
+        List<LiveList> all = ScenarioPlanner.lists(run.scenario, ScenarioPlanner.inputValues(run.scenario, run.setup));
+        if (all.isEmpty()) return null;
+        CaseState state = run.current = new CaseState(run, Map.of(), new Variant("", "", null, List.of()), NOTHING); Map<String, List<String>> used = new LinkedHashMap<>(); List<String> notes = new ArrayList<>(); String problem = null;
+        for (LiveList list : all) {
+            List<String> values = lists.get(list.text());
+            if (values == null) try {
+                if (!run.putBack) { problem = putBack(state); run.putBack = true; if (problem != null) break; }
+                FlowStep changes = ScenarioPlanner.decider(planner.flow(planner.source(list, run.scenario, run.setup).function()).map(FlowDefinition::steps).orElse(List.of())); if (changes != null) run.deciders.put(changes.id(), changes.name());
+                ListRead read = read(state, list);
+                if (!read.problem().isEmpty()) { problem = read.problem(); break; }
+                lists.put(list.text(), values = read.values()); String left = read.left(); if (!left.isEmpty()) notes.add(list.shown() + ": " + left);
+            } catch (RequestLimit limit) {
+                run.emitUnfinished(limit.what + " was reached while " + list.shown() + " was read"); return run.end(End.REQUEST_LIMIT, limit.getMessage());
+            }
+            used.put(list.text(), values);
+        }
+        if (problem == null) {
+            var filled = ScenarioPlanner.filled(run.scenario, run.setup, used); run.scenario = filled.scenario(); run.setup = filled.setup(); run.listNote = String.join("; ", notes);
+            List<String> problems = planner.estimate(run.scenario, run.setup).problems(); // the values may be too many, or not what a calculation needs
+            if (problems.isEmpty()) { run.current = null; return null; }
+            problem = "With the values that were read: " + problems.getFirst();
+        }
+        run.emitUnfinished(problem);
+        return run.end(End.FAILED, NOTHING + ". " + problem);
+    }
+
+    /**
+     * What a list from a function gave.
+     *
+     * @param values  each once, none of them blank
+     * @param leftOut how many were blank or there already
+     * @param over    how many more there were than the list may have
+     * @param sent    the requests that read it
+     * @param problem why it cannot be used, or blank
+     */
+    public record ListRead(List<String> values, int leftOut, int over, List<ScenarioResult.Sent> sent, String problem) {
+        /** What of the answer is not used, or blank. */
+        public String left() {
+            return (leftOut == 0 ? "" : leftOut + " blank or double value" + (leftOut == 1 ? " was" : "s were") + " left out") + (leftOut > 0 && over > 0 ? ", " : "") + (over == 0 ? "" : "only the first " + values.size() + " of " + (values.size() + over) + " are used");
+        }
+    }
+
+    /** Reads a list now, as a run of this test would. Sends real requests and blocks; an interrupt stops it. Never throws. */
+    public ListRead readList(LiveList list, Scenario scenario, ScenarioSetup setup) {
+        CaseState state = new CaseState(new RunState(scenario, setup, ignored -> { }, ignored -> { }, names), Map.of(), new Variant("", "", null, List.of()), "");
+        String problem;
+        try { return read(state, list); }
+        catch (Stopped stopped) { Thread.currentThread().interrupt(); problem = "Stopped"; }
+        catch (RequestLimit limit) { problem = "Request limit reached"; }
+        catch (RuntimeException failed) { problem = shortMessage(failed); }
+        return new ListRead(List.of(), 0, 0, List.copyOf(state.sent), problem);
+    }
+
+    private ListRead read(CaseState state, LiveList list) {
+        ScenarioPlanner.ListSource source = planner.source(list, state.run.scenario, state.run.setup); int from = state.sent.size(), answered = state.answered.size();
+        if (!source.problem().isEmpty()) return new ListRead(List.of(), 0, 0, List.of(), source.problem());
+        CallResult called = callFunction(state, new Scenario.Fn(list.function(), List.of(), List.of(list.result()), ""), source.function(), source.passed(), Map.of(), list.as(), null, true);
+        String gave = list.function() + " gave no " + list.result(), text = called.outputs.get(list.result());
+        String problem = tryProblem(state, planner.flow(source.function()).orElseThrow(), source.function(), called.problem);
+        if (problem.isEmpty() && text != null && !text.isBlank()) problem = unread(state, source.function(), source.passed(), list.result(), state.answered.subList(answered, state.answered.size())).replaceFirst("^: ", "");
+        List<ScenarioResult.Sent> sent = List.copyOf(state.sent.subList(from, state.sent.size()));
+        if (!problem.isEmpty()) return new ListRead(List.of(), 0, 0, sent, gave + ": " + problem);
+        List<String> all = text == null ? List.of() : listed(text), values = all.stream().filter(value -> !value.isBlank()).distinct().toList();
+        if (values.isEmpty()) return new ListRead(List.of(), all.size(), 0, sent, gave + " (" + state.lastAnswer.shown() + ")");
+        int most = list.limit() > 0 ? Math.min(list.limit(), values.size()) : values.size();
+        return new ListRead(values.subList(0, most), all.size() - values.size(), values.size() - most, sent, most <= ScenarioPlanner.MAX_VALUES ? "" : list.shown() + " gave " + most + " values, and a list may have at most " + ScenarioPlanner.MAX_VALUES + ". Use only the first of them: each(" + list.shown() + " up to " + ScenarioPlanner.MAX_VALUES + ")");
+    }
+
+    /** The items of a JSON array, or the text as one value. */
+    static List<String> listed(String text) {
+        JsonNode all;
+        try { all = LIST.readTree(text); } catch (com.fasterxml.jackson.core.JsonProcessingException plain) { return List.of(text); }
+        if (all == null || !all.isArray()) return List.of(text);
+        List<String> values = new ArrayList<>(all.size());
+        for (JsonNode each : all) values.add(each.isNull() ? "" : each.isBigDecimal() ? each.decimalValue().toPlainString() : each.isValueNode() ? each.asText() : each.toString());
+        return values;
+    }
+    /** Numbers as they were written, and nothing after the array. */
+    private static final com.fasterxml.jackson.databind.ObjectReader LIST = new ObjectMapper().setNodeFactory(com.fasterxml.jackson.databind.node.JsonNodeFactory.withExactBigDecimals(true)).reader()
+            .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS, com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
     /** Reads the values once before anything is changed: null = they can be judged, else why not (shown as a row of its own). */
     private String readFirst(RunState run) {
         Map<String, String> inputs = ScenarioPlanner.inputValues(run.scenario, run.setup);
@@ -317,7 +414,7 @@ public final class ScenarioRunner {
         // A read that needs a value of a case (e.g. an id under test) can only be made inside that case.
         if (rules.isEmpty() || rules.stream().flatMap(rule -> rule.with().values().stream()).anyMatch(text -> !renders(text, inputs))) return null;
         CaseState state = run.current = new CaseState(run, inputs, new Variant("", "", null, List.of()), "Read values first");
-        String notReset = putBack(state);
+        String notReset = run.putBack ? null : putBack(state);
         if (notReset != null) {
             run.emitUnfinished(notReset);
             return "Nothing was tested. " + notReset;
@@ -344,7 +441,7 @@ public final class ScenarioRunner {
         ProjectFunction function = planner.projectFunction(setup.before()).orElseThrow();
         Prepared prepared = prepare(planner.flow(function).orElseThrow(), new Scenario.Fn(function.name(), List.of(), List.of(), ""),
                 function, new ScenarioSetup.Passed(function.id(), Map.of()), Map.of());
-        var called = invoke(state, prepared.flow, ScenarioPlanner.people(state.run.scenario).getFirst(), prepared.variables, false, " · before the case");
+        var called = invoke(state, prepared.flow, ScenarioPlanner.people(state.run.scenario, false).getFirst(), prepared.variables, false, " · before the case");
         Answer answer = state.lastAnswer;
         // An answer rule that knows nothing about this request is no reason to stop; a refusal, a lost session or an error is.
         boolean worked = answer.is(Answer.Meaning.ACCEPTED) || answer.is(Answer.Meaning.UNCLEAR) && !called.records().isEmpty() && called.records().getLast().responseStatusCode() < 400;
@@ -510,14 +607,15 @@ public final class ScenarioRunner {
         if (normal && !run.quiet.isEmpty() && differ(run, before, after)) run.movedAfterQuiet(); // it was not waited for, see above
         if (normal) { run.normalBefore = before; run.normalAfter = after; run.normalContext = state.context; }
         if (!differ(run, before, after) && lateMillis > 0 && state.through() && !state.watched && !after.values.isEmpty()) run.quiet.put(label, acted);
-        Set<String> refusal = judged.verdict() != ScenarioResult.Verdict.OK ? Set.of() : state.calls.stream().filter(call -> call.block.blockedAfter() == null) // the block it was after is its own proof
+        boolean observed = judged.verdict() == ScenarioResult.Verdict.OBSERVED, fine = observed || judged.verdict() == ScenarioResult.Verdict.OK;
+        Set<String> refusal = !fine ? Set.of() : state.calls.stream().filter(call -> call.block.blockedAfter() == null) // the block it was after is its own proof
                 .filter(call -> call.decision.is(Answer.Meaning.REFUSED) && (!state.through() || run.workedBefore(state, call))).map(Call::key).collect(java.util.stream.Collectors.toSet());
         run.count(state);
         // A 500 to a value is a finding, but while nothing of the server has worked in this run it may as well be broken.
-        boolean blind = !state.through() && !state.endedByRule && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && before.values.isEmpty() && judged.verdict() == ScenarioResult.Verdict.CHECK);
-        var sent = run.memory.keep(state.sent, judged.verdict() != ScenarioResult.Verdict.OK);
+        boolean blind = !state.through() && !state.endedByRule && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && before.values.isEmpty() && (observed || judged.verdict() == ScenarioResult.Verdict.CHECK));
+        var sent = run.memory.keep(state.sent, !fine);
         ScenarioResult result = new ScenarioResult(run.cases + 1, label, variant.cell, judged.verdict(), withReads(state, judged.reasons()), judged.values(), sent, Math.max(0, state.focus), judged.findings(), judged.open(), Map.of());
-        if (!normal && result.verdict() == ScenarioResult.Verdict.OK) run.rests(state, result, judged.context());
+        if (!normal && fine) run.rests(state, result, judged.context());
         if (run.quiet.containsKey(label) && result.verdict() != ScenarioResult.Verdict.NO_ANSWER) run.quietRows.computeIfAbsent(label, any -> new ArrayList<>()).add(result);
         return new CaseOutcome(result,
                 judged.measures(), judged.unchangedFailure(), blind, normal ? normalSteps(state) : Map.of(), whole(state) && judged.unchangedFailure() == null,
@@ -671,7 +769,10 @@ public final class ScenarioRunner {
      */
     private String unread(CaseState state, String function, String result, List<StepSent> sent) {
         ScenarioSetup.Passed passed = state.run.setup.functions().get(function);
-        ProjectFunction project = planner.projectFunction(passed.functionId()).orElseThrow(); ProjectFunction.Slot slot = project.returns().get(passed.name(result));
+        return unread(state, planner.projectFunction(passed.functionId()).orElseThrow(), passed, result, sent);
+    }
+    private String unread(CaseState state, ProjectFunction project, ScenarioSetup.Passed passed, String result, List<StepSent> sent) {
+        ProjectFunction.Slot slot = project.returns().get(passed.name(result));
         String key = slot.isVariable() ? slot.selector() : "__out_" + result;
         StepSent source = null;
         for (StepSent each : sent) if (each.record.extractedVariables().containsKey(key) && (each.inner == null || source == null || source.inner != null)) source = each;
@@ -702,9 +803,28 @@ public final class ScenarioRunner {
                     else { state.rounds++; try { for (int i = 0; i < count; i++) executeBlocks(block.blocks(), state); } finally { state.rounds--; } }
                 }
                 case ORDERS -> { for (int index : state.order) executeBlocks(List.of(block.blocks().get(index)), state); }
-                case VARY -> executeBlocks(block.blocks(), state);
+                case VARY -> { if (block.oneCase()) inOneCase(block, state); else executeBlocks(block.blocks(), state); }
             }
         }
+    }
+
+    /** Runs what is inside once for every value, one after the other, in this case. */
+    private void inOneCase(Scenario.Block block, CaseState state) {
+        List<String> names = block.varied(); List<List<ScenarioPlanner.Item>> all; String problem = null;
+        try { all = ScenarioPlanner.tuples(names, block.values(), state.context); if (all.size() > ScenarioPlanner.MAX_IN_ONE) problem = ScenarioPlanner.tooMany(block, all.size()); }
+        catch (IllegalArgumentException bad) { all = List.of(); problem = bad.getMessage(); }
+        if (problem != null) { state.problem(problem); state.stop = state.cut = true; return; }
+        String around = state.turn; state.rounds++;
+        try {
+            for (int i = 0; i < all.size(); i++) {
+                if (state.stop) { state.cut = true; return; }
+                put(state.context, names, all.get(i));
+                names.forEach(name -> { state.tried.put(name, shown(state.context, name)); String how = state.context.get(Calculation.HOW + name); if (how != null) state.how.add(name + " = " + state.context.get(name) + ", calculated as " + how); });
+                state.turn = around + " · #" + (i + 1) + " " + String.join(", ", names.stream().map(name -> name + " = " + state.tried.get(name)).toList());
+                String bad = names.stream().map(name -> state.context.get(Calculation.BAD + name)).filter(Objects::nonNull).findFirst().orElse(null);
+                if (bad != null) { state.problem(bad + ". Nothing was sent with this value"); state.cut = true; } else executeBlocks(block.blocks(), state);
+            }
+        } finally { state.rounds--; state.turn = around; for (String name : names) { clear(state.context, name); state.tried.remove(name); } }
     }
 
     private void prepareBorrow(CaseState state) {
@@ -1418,9 +1538,10 @@ public final class ScenarioRunner {
                 if (!state.run.alive.contains(who)) state.problems.add("The session of " + who.shown() + " had ended (" + answer.shown() + "), but it was not seen working before, so nothing shows that this case ended it. Add a call as " + (who == Scenario.Who.OTHER ? "other" : "me") + " that is accepted first");
             }
             if (who == Scenario.Who.OTHER) { state.run.otherAsked = true; state.run.otherAccepted |= answer.is(Answer.Meaning.ACCEPTED); }
-            String label = step == null ? "request" : (inner == null ? label(flow, step) : inside(flow, inner)) + (blocks && state.named != null ? " (" + state.named + ")" : "") + suffix;
+            String label = step == null ? "request" : (inner == null ? label(flow, step) : inside(flow, inner)) + (blocks && state.named != null ? " (" + state.named + ")" : "") + (blocks ? state.turn : "") + suffix;
             state.sent.add(new ScenarioResult.Sent(label, who.name(), record.responseStatusCode(), cut(record.renderedRequest()), cut(record.receivedResponse()), record.errorMessage(), false, origin(record, step), record.responseStatusCode() > 0 ? answer.why().equals(BLOCKED) ? answer.words().replaceFirst("^refused", "blocked") : answer.words() : "", record.startedAtEpochMillis(), Math.max(0, record.completedAtEpochMillis() - record.startedAtEpochMillis()), state.run.name(person(state, who)), bare.id()));
             StepSent known = new StepSent(record, who, label, answer, inner);
+            if (blocks && !state.tried.isEmpty()) state.triedWith.put(known, Map.copyOf(state.tried));
             if (blocks && inner != null && answer.is(Answer.Meaning.SESSION_LOST)) state.problem("The session of " + who.shown() + " was lost at " + label + " (it answered " + answer.shown() + "). That request belongs to a flow that an If/Then rule runs, so nothing was sent again. Run this case again once the session works");
             if (blocks && state.newSession.contains(who)) state.afterSignIn.add(known);
             if (!doubt.isEmpty()) (state.run.inNormal ? state.notes : state.problems).add(label + " was refused with " + answer.shown() + ", but that proves nothing: " + doubt);
@@ -1562,11 +1683,11 @@ public final class ScenarioRunner {
         return block.function() + (arguments && !block.with().isEmpty() ? "(" + String.join(", ", block.with().values()) + ")" : "") + (block.name() != null ? " (" + block.name() + ")" : "") + (block.as() == null ? "" : block.as().as());
     }
 
-    static List<Vary> varies(List<Scenario.Block> blocks) { List<Vary> out = new ArrayList<>(); for (var block : blocks) { if (block.kind() == Scenario.Block.Kind.VARY) out.add(new Vary(block.vary(), block.values())); out.addAll(varies(block.blocks())); } return out; }
+    static List<Vary> varies(List<Scenario.Block> blocks) { List<Vary> out = new ArrayList<>(); for (var block : blocks) { if (block.kind() == Scenario.Block.Kind.VARY && !block.oneCase()) out.add(new Vary(block.varied(), block.values())); out.addAll(varies(block.blocks())); } return out; }
     static Iterable<Map<String, String>> combinations(List<Vary> varies, Map<String, String> base) {
         return () -> new Iterator<>() {
             private final Map<String, String> current = new LinkedHashMap<>(base);
-            private final List<List<ScenarioPlanner.Item>> choices = new ArrayList<>();
+            private final List<List<List<ScenarioPlanner.Item>>> choices = new ArrayList<>();
             private final int[] indexes = new int[varies.size()];
             private int depth;
             private Map<String, String> next;
@@ -1581,31 +1702,36 @@ public final class ScenarioRunner {
                 while (depth >= 0) {
                     if (depth == varies.size()) { next = Map.copyOf(current); depth--; return; }
                     if (choices.size() == depth) {
-                        choices.add(ScenarioPlanner.items(varies.get(depth).values, current));
+                        choices.add(ScenarioPlanner.tuples(varies.get(depth).names, varies.get(depth).values, current));
                         indexes[depth] = 0;
                     }
-                    List<ScenarioPlanner.Item> values = choices.get(depth);
+                    List<List<ScenarioPlanner.Item>> values = choices.get(depth);
                     if (indexes[depth] < values.size()) {
-                        ScenarioPlanner.Item item = values.get(indexes[depth]++); String name = varies.get(depth).name;
-                        clear(name); current.put(name, item.value()); if (item.text()) current.put(QUOTED + name, "");
-                        item.marks().forEach((mark, value) -> current.put(mark + name, value));
+                        put(current, varies.get(depth).names, values.get(indexes[depth]++));
                         depth++;
                         while (choices.size() > depth) choices.removeLast();
                     } else {
-                        choices.removeLast(); clear(varies.get(depth).name); depth--;
+                        choices.removeLast(); varies.get(depth).names.forEach(name -> clear(current, name)); depth--;
                     }
                 }
             }
-            private void clear(String name) { for (String mark : List.of("", QUOTED, Calculation.INPUT, Calculation.DOTS, Calculation.HOW, Calculation.BAD, Calculation.NEAR)) current.remove(mark + name); }
         };
     }
+    private static void put(Map<String, String> context, List<String> names, List<ScenarioPlanner.Item> values) {
+        for (int i = 0; i < names.size(); i++) {
+            String name = names.get(i); ScenarioPlanner.Item item = values.get(i);
+            clear(context, name); context.put(name, item.value()); if (item.text()) context.put(QUOTED + name, "");
+            item.marks().forEach((mark, value) -> context.put(mark + name, value));
+        }
+    }
+    private static void clear(Map<String, String> context, String name) { for (String mark : List.of("", QUOTED, Calculation.INPUT, Calculation.DOTS, Calculation.HOW, Calculation.BAD, Calculation.NEAR)) context.remove(mark + name); }
     /** "null" in quotes is another case than null; a long text is named by its ends, its length and, unless it is one repeated letter, a mark of its own: a verdict hangs on the name. */
     static String shown(Map<String, String> values, String name) {
         String value = values.get(name), text = value.length() <= 60 ? value : value.substring(0, 20) + "…" + (value.chars().distinct().count() == 1 ? "" : value.substring(value.length() - 10)) + " (" + value.length() + " characters" + (value.chars().distinct().count() == 1 ? ")" : String.format(", #%08x)", value.hashCode()));
         return value.isBlank() || values.containsKey(QUOTED + name) && !values.containsKey(Calculation.BAD + name) && (ScenarioPlanner.values(quote(value), Map.of()).size() != 1 || JsonCast.valid("json", value)) ? "\"" + text + "\"" : text;
     }
     private static String quote(String value) { return value.contains("\"") ? "'" + value.replace("'", "") + "'" : "\"" + value + "\""; }
-    private static String caseLabel(Map<String, String> values, List<Vary> varies, Variant variant) { List<String> parts = new ArrayList<>(); Set<String> names = new LinkedHashSet<>(); for (Vary vary : varies) if (names.add(vary.name)) parts.add(vary.name + " = " + shown(values, vary.name)); if (!variant.label.isEmpty()) parts.add(variant.label); return parts.isEmpty() ? "Whole scenario" : String.join(", ", parts); }
+    private static String caseLabel(Map<String, String> values, List<Vary> varies, Variant variant) { List<String> parts = new ArrayList<>(); Set<String> names = new LinkedHashSet<>(); for (Vary vary : varies) for (String name : vary.names) if (names.add(name)) parts.add(name + " = " + shown(values, name)); if (!variant.label.isEmpty()) parts.add(variant.label); return parts.isEmpty() ? "Whole scenario" : String.join(", ", parts); }
 
     /** The value read for a term, or null when it was not read. */
     static String value(Readings readings, Scenario.Rule rule, Scenario.Term term, Map<String, String> context) {
@@ -1696,7 +1822,8 @@ public final class ScenarioRunner {
     private static FlowDefinition range(FlowDefinition flow, int first, int last) { List<FlowStep> steps = new ArrayList<>(); for (int i = 0; i < flow.steps().size(); i++) steps.add(flow.steps().get(i).withEnabled(i >= first && i <= last && flow.steps().get(i).enabled())); return copy(flow, steps); }
     private static FlowStep copyId(FlowStep s, String id) { return new FlowStep(id, s.name(), s.enabled(), s.notes(), s.requestTemplate(), s.extractRules(), s.injectRules(), s.preconditions(), s.errorStrategy(), s.lastResponseRaw(), s.triggerRule(), s.includeInAggregation(), s.conditionActionRules(), s.sendModeOverride(), s.manualInjectRulesEnabled(), s.targetRule(), s.organizerLog()); }
 
-    record Vary(String name, String values) { }
+    /** A list that makes cases; {@code names} = what one case takes from it. */
+    record Vary(List<String> names, String values) { }
     /** Before the name of a value or argument: it was written in quotes, so it is sent as a text whatever it looks like. No name can start with it. */
     static final String QUOTED = "\"";
     /**
@@ -1818,7 +1945,7 @@ public final class ScenarioRunner {
         }
         void problem(String why) { if (!problems.contains(why)) problems.add(why); }
         /** How many Repeats are around the call that runs, and what its earlier rounds gave that is gone now. */
-        int rounds; final Set<String> dropped = new LinkedHashSet<>();
+        int rounds; /** Which value of “All in one case” runs: " · #3 v = 10". */ String turn = ""; /** The same by name, and what each request was sent with. */ final Map<String, String> tried = new LinkedHashMap<>(); final Map<StepSent, Map<String, String>> triedWith = new IdentityHashMap<>(); final Set<String> dropped = new LinkedHashSet<>();
         /** An If/Then rule of the user ended a flow before the step that decides. */
         boolean endedByRule;
         /** In a Repeat a call starts afresh: without an id of its own, the calls after it must not work on the one of the round before. */
@@ -1847,7 +1974,8 @@ public final class ScenarioRunner {
         boolean through() { return calls.stream().anyMatch(call -> call.decision.is(Answer.Meaning.ACCEPTED)); }
     }
     static final class RunState {
-        final Scenario scenario; final ScenarioSetup setup; final Consumer<ScenarioResult> results; final Consumer<Progress> progress; final Memory memory = new Memory(); int cases; int requests; int runtimeFailures, blind, failedNormal; Map<Integer, BigDecimal> normal = Map.of(); Map<String, NormalStep> normalSteps = Map.of(); Readings after; CaseState current;
+        /** Both change once, when the lists that a function gives were read. */
+        Scenario scenario; ScenarioSetup setup; /** What the inputs were when the run began, as part of every finding. */ final List<String> asGiven = new ArrayList<>(); String listNote = ""; /** The function before each case ran once already, for the lists. */ boolean putBack; final Consumer<ScenarioResult> results; final Consumer<Progress> progress; final Memory memory = new Memory(); int cases; int requests; int runtimeFailures, blind, failedNormal; Map<Integer, BigDecimal> normal = Map.of(); Map<String, NormalStep> normalSteps = Map.of(); Readings after; CaseState current;
         DiffIgnoreRules ignore = DiffIgnoreRules.builtIn();
         final List<String> warnings = new ArrayList<>(); final Map<String, Integer> refusals = new TreeMap<>(); int accepted; boolean steady;
         /** Why a person could not be signed in again. */
@@ -1965,7 +2093,8 @@ public final class ScenarioRunner {
         }
         private final java.util.function.UnaryOperator<String> names; private final Map<String, String> known = new HashMap<>();
         String name(String id) { return known.computeIfAbsent(id == null ? "" : id, one -> one.isBlank() ? "as captured" : Objects.toString(names.apply(one), "")); }
-        RunState(Scenario scenario, ScenarioSetup setup, Consumer<ScenarioResult> results, Consumer<Progress> progress, java.util.function.UnaryOperator<String> names) { this.names = names; this.scenario = scenario; this.setup = setup; this.results = results; this.progress = progress; }
+        RunState(Scenario scenario, ScenarioSetup setup, Consumer<ScenarioResult> results, Consumer<Progress> progress, java.util.function.UnaryOperator<String> names) { this.names = names; this.scenario = scenario; this.setup = setup; Map<String, String> inputs = ScenarioPlanner.inputValues(scenario, setup);
+            scenario.inputs().forEach(input -> { String value = inputs.getOrDefault(input.name(), ""); if (!value.isBlank()) asGiven.add(Allowed.WITH + input.name() + " = " + (value.length() <= 5_000 ? value : value.substring(0, 1_000) + String.format("… (%d characters, #%08x)", value.length(), value.hashCode()))); }); this.results = results; this.progress = progress; }
         /** The last call that was blocked after refused tries ("guess was blocked with 429 in “…”"), or null, and who and what was accepted since. */
         String block; private final Set<String> sinceBlock = new HashSet<>();
         /** Whom or what a block stops nobody can see: until the same person and function was accepted again, a refusal may be that block. */
@@ -2049,13 +2178,14 @@ public final class ScenarioRunner {
             for (Call call : state.calls) if (call.block.blockedAfter() == null) for (StepSent each : java.util.stream.Stream.of(call.at, call.copy).filter(Objects::nonNull).distinct().toList()) for (String place : state.usedUp.getOrDefault(each, List.of()))
                 claims.add(new Claim("again " + place, call.who, each.label.replaceFirst(AT_ONCE + ".*", ", sent at once,") + call.who.as() + " was refused with " + each.answer.shown() + ", but that proves nothing: its " + field(place) + " is the one an accepted request had sent as well, and some servers take such a value only once. "
                         + (csrf(place) ? "To give every request a new one, turn on CSRF tokens at the Auth Provider, or let the flow read it again before each of these requests" : "Give every request a new one: an inject rule on this step that writes {{runtime.uuid}} there"), field(place)));
+            if (row.verdict() == ScenarioResult.Verdict.OBSERVED) claims.removeIf(claim -> claim.token.isEmpty()); // it says no more than that it was refused
             if (!claims.isEmpty()) resting.put(row.number(), new Resting(row, claims, context));
         }
 
         /** Another verdict or other words for a row that was given already. */
         void replace(ScenarioResult row) {
             results.accept(row);
-            resting.computeIfPresent(row.number(), (number, old) -> row.verdict() == ScenarioResult.Verdict.OK ? new Resting(row, old.claims, old.context) : null);
+            resting.computeIfPresent(row.number(), (number, old) -> fine(row) ? new Resting(row, old.claims, old.context) : null);
         }
 
         /** Takes back every OK that rests on a refusal of something nobody had accepted. */
@@ -2105,7 +2235,7 @@ public final class ScenarioRunner {
             if (accepted == 0 && !refusals.isEmpty() && block == null) warnings.addFirst("Every call was refused (" + refusals.entrySet().stream().map(e -> e.getKey() + (e.getValue() > 1 ? " × " + e.getValue() : "")).collect(java.util.stream.Collectors.joining(", "))
                     + "). If a normal call is refused too, nothing was really tested: try the function once under Functions, and check who it runs as.");
             if (otherAsked && !otherAccepted) warnings.add("Nothing was ever accepted from the other person. If their session does not work at all, “refused” proves nothing: try a function once as them under Functions.");
-            return new Summary(end, cases, requests, note, warnings);
+            return new Summary(end, cases, requests, note.isBlank() || listNote.isBlank() ? note + listNote : note + ". " + listNote, warnings);
         }
     }
     private static final class Memory {

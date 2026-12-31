@@ -24,13 +24,20 @@ public final class ScenarioReport {
         for (String warning : summary.warnings()) out.append("> **Warning:** ").append(line(warning)).append("\n\n");
         long allowed = rows.stream().filter(Allowed::is).count();
         if (allowed > 0) out.append(allowed).append(allowed == 1 ? " finding is" : " findings are").append(" allowed by the tester, and marked so below.\n\n");
+        List<ScenarioResult> observed = rows.stream().filter(row -> row.verdict() == ScenarioResult.Verdict.OBSERVED).toList();
+        if (!observed.isEmpty()) out.append("No rule says what must hold in the cases marked Observed: they show what happened, not whether it is right.\n\n");
         out.append("| # | Case | Result | What happened |\n|---|---|---|---|\n");
         for (ScenarioResult row : rows) out.append("| ").append(row.number()).append(" | ").append(cell(row.label())).append(" | ").append(words(row))
                 .append(" | ").append(cell(String.join("; ", row.reasons()))).append(" |\n");
-        rows.stream().filter(row -> row.verdict() != ScenarioResult.Verdict.OK || Allowed.is(row)).sorted(java.util.Comparator.comparing(ScenarioResult::verdict)) // broken rules first
+        java.util.Set<ScenarioResult> left = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()); left.addAll(observed.stream().skip(OBSERVED).toList());
+        rows.stream().filter(row -> (row.verdict() != ScenarioResult.Verdict.OK || Allowed.is(row)) && !left.contains(row)).sorted(java.util.Comparator.comparing(ScenarioResult::verdict)) // broken rules first
                 .forEach(row -> out.append('\n').append(result(row)));
+        if (!left.isEmpty()) out.append("\nThe requests of ").append(left.size()).append(left.size() == 1 ? " more observed case are" : " more observed cases are").append(" not in this report.\n");
         return out.toString();
     }
+
+    /** So many observed cases are reported with their requests: a list may have thousands. */
+    private static final int OBSERVED = 50;
 
     /** "OK · allowed" for a finding the user accepts, so that it never reads as a case that found nothing. */
     public static String words(ScenarioResult row) { return row.verdict().words + (Allowed.is(row) ? " · allowed" : ""); }
