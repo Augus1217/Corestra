@@ -578,12 +578,15 @@ class ScenarioListsTest {
         cases.put(scenario(List.of(create, PAY, BALANCE, cancel), List.of(each("code", "A, BAD", order.withMustAccept(true), value.withAllow("0"), after)), moves), CHECK);
         cases.put(scenario(List.of(create, PAY, BALANCE, cancel), List.of(each("code", "A, BAD", order.withMustAccept(true), value.withAllow("0"), after.withMustAccept(true))), moves), OK);
         cases.put(scenario(List.of(redeem, PAY, BALANCE), List.of(each("code", "A, BAD", get, value)), moves), NO_ANSWER);
+        Scenario.Block sure = Scenario.Block.call("cancel", null, Map.of("id", "1")).withMustAccept(true); // cancel for BAD is refused below
+        cases.put(scenario(List.of(create, PAY, BALANCE, cancel), List.of(each("code", "A, BAD", order.withMustAccept(true), sure, after.withAllow("0"), value.withAllow("0"))), moves), NO_ANSWER);
         cases.put(scenario(List.of(redeem, PAY, BALANCE), List.of(each("code", "A, BAD", get, value.withAllow("0"))), moves), NO_ANSWER);
         cases.forEach((scenario, verdict) -> {
             int[] money = {100}; Set<String> paid = new HashSet<>(); boolean[] called = {false};
             run(scenario, setup(scenario), (name, who, values) -> {
                 if (name.equals("balance")) { values.put("money", "" + money[0]); if (called[0]) paid.clear(); called[0] = false; return 200; } // the next case
                 called[0] = true;
+                if (name.equals("cancel") && sent.stream().filter(call -> call.startsWith("cancel") && call.contains("id=1}")).count() > 0 && values.get("id").equals("BAD")) return 403;
                 if (!name.equals("pay")) return 200;
                 if (values.get("id").equals("BAD") || who.equals("bob")) return 403;
                 if (!paid.add(values.get("id"))) return 409;

@@ -262,8 +262,8 @@ final class CaseJudge {
             Call refused = changing.stream().filter(call -> call.decision().is(REFUSED)).reduce((first, second) -> second).orElse(null);
             if (rule.when() != Scenario.When.ACCEPTED || rule.againstNormal() || refused == null || changing.stream().anyMatch(call -> call.decision().is(ACCEPTED) && call.function().equals(refused.function()))) return false;
             Call other = java.util.stream.Stream.concat(changing.stream(), state.calls.stream()).filter(call -> call.decision().is(ACCEPTED) && !prepares(call)).findFirst().orElse(null);
-            if (other == null) return false;
-            checks.add(finding + ", but " + refused.label() + refused.who().as() + " was refused as it must be. If " + other.name() + " is not expected to change the value, set it to “Must be accepted”: then this is no finding. If it is, this is one");
+            if (other == null) unknown.add(finding + ". That proves nothing: " + refused.label() + refused.who().as() + " was refused as it must be, and what was accepted only prepares the case");
+            else checks.add(finding + ", but " + refused.label() + refused.who().as() + " was refused as it must be. If " + other.name() + " is not expected to change the value, set it to “Must be accepted”: then this is no finding. If it is, this is one");
             return true;
         }
         unknown.add(finding + ". That proves nothing: " + (failed == null ? "not every call of this case was made" : failed.label() + failed.who().as() + " " + became(failed.decision()) + (failed.decision().is(SESSION_LOST) ? " and the session was lost" : "")) + ", so nothing may have been there to move it");
