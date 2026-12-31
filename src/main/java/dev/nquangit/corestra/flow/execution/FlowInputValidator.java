@@ -113,18 +113,17 @@ public final class FlowInputValidator {
      * value it uses and did not, and nothing else gives one, so the captured value (somebody else's record) would go out.
      *
      * @param step the step with the flow settings merged in
-     * @param records what this run of the flow has sent so far
+     * @param ran what this run has sent so far, steps of triggered flows included, without what a retry starts again
      * @return the reason to show, or null when the step may be sent
      */
-    static String notGiven(FlowDefinition flow, FlowStep step, ExecutionContext context, List<StepExecutionRecord> records) {
+    static String notGiven(FlowDefinition flow, FlowStep step, ExecutionContext context, List<Ran> ran) {
         String area = context.metadata().get(OrganizerLog.AREA);
-        if (area == null || records.isEmpty() || !changesSomething(step) || step.id().equals(context.metadata().get(StepExecutor.RENDER_ONLY_STEP))
+        if (area == null || ran.isEmpty() || !changesSomething(step) || step.id().equals(context.metadata().get(StepExecutor.RENDER_ONLY_STEP))
                 || step.id().equals(context.metadata().get(StepExecutor.REQUEST_OVERRIDE_STEP))) return null;
         boolean manual = OrganizerLog.MANUAL.equals(area);
         LinkedHashSet<String> keys = new LinkedHashSet<>();
         if (manual) keys.addAll(dev.nquangit.corestra.flow.ManualRequestTemplate.variableKeys(step.requestTemplate()));
-        else if (step.targetRule() != null && step.targetRule().enabled()) keys.addAll(step.targetRule().variableKeys());
-        if (!manual || step.manualInjectRulesEnabled()) for (InjectRule rule : step.injectRules()) if (rule.enabled()) {
+        if (!manual || step.manualInjectRulesEnabled()) for (InjectRule rule : step.injectRules()) if (rule.enabled() && replacesCaptured(rule, step.requestTemplate())) {
             keys.addAll(rule.referencedVariableKeys());
             for (String transform : rule.transformChain()) {
                 try { keys.addAll(dev.nquangit.corestra.flow.rule.InjectValueTemplate.variableKeys(transform)); }
@@ -133,20 +132,63 @@ public final class FlowInputValidator {
         }
         keys.removeIf(key -> context.variables().get(key) != null);
         if (keys.isEmpty()) return null;
-        for (int i = records.size() - 1; i >= 0; i--) {
-            StepExecutionRecord record = records.get(i);
-            FlowStep giver = flow.steps().stream().filter(other -> other.id().equals(record.stepId())).findFirst().orElse(null);
-            if (giver == null || giver.id().equals(step.id())) continue;
-            String key = dev.nquangit.corestra.flow.FlowStepEffective.of(flow, giver).extractRules().stream().filter(ExtractRule::enabled)
+        for (int i = ran.size() - 1; i >= 0; i--) {
+            StepExecutionRecord record = ran.get(i).record();
+            FlowDefinition of = ran.get(i).flow();
+            boolean here = of.id().equals(flow.id());
+            FlowStep giver = of.steps().stream().takeWhile(other -> !here || !other.id().equals(step.id())).filter(other -> other.id().equals(record.stepId())).findFirst().orElse(null);
+            if (giver == null) continue;
+            String key = dev.nquangit.corestra.flow.FlowStepEffective.of(of, giver).extractRules().stream().filter(ExtractRule::enabled)
                     .map(ExtractRule::targetVariableName).filter(keys::contains).findFirst().orElse(null);
             if (key == null) continue;
-            String from = flow.stepLabel(giver), how = record.responseStatusCode() > 0 ? "it answered " + record.responseStatusCode()
+            String from = of.stepLabel(giver) + (here ? "" : " of '" + of.name() + "'"), how = record.responseStatusCode() > 0 ? "it answered " + record.responseStatusCode()
                     : record.renderedRequest().isEmpty() ? "it was not sent" : "it got no answer";
             return flow.stepLabel(step.id()) + " was not sent: " + from + " gave no " + key + " (" + how + ")"
                     + (manual ? ". Fix " + from + ", or give " + key + " a value in Variables"
                     : ", and the captured " + key + " could be somebody else's. Fix " + from + ", or give " + key + " a default value in Flow settings");
         }
         return null;
+    }
+
+    /** A step this run has executed and the flow it belongs to. */
+    record Ran(FlowDefinition flow, StepExecutionRecord record) { }
+
+    /** Whether {@code rule} would have replaced a value the request was captured with, which goes out when the rule has none. */
+    private static boolean replacesCaptured(InjectRule rule, dev.nquangit.corestra.flow.StoredRequestTemplate request) {
+        boolean sign = rule.target() == InjectRule.Target.REQUEST_AWS_SIGV4;
+        if (!sign && rule.writeStrategy() != InjectRule.WriteStrategy.OVERWRITE) return false;
+        String at = sign ? "Authorization" : java.util.Objects.requireNonNullElse(rule.targetSelector(), "").strip(), body = request.body();
+        int query = request.pathAndQuery().indexOf('?');
+        return switch (rule.target()) {
+            case REQUEST_HEADER, REQUEST_AWS_SIGV4 -> request.headerLines().stream().map(line -> line.split(":", 2))
+                    .anyMatch(header -> header.length == 2 && header[0].strip().equalsIgnoreCase(at) && !header[1].isBlank());
+            case REQUEST_COOKIE -> !dev.nquangit.corestra.http.cookie.CookieJar.pairs(request.headerLines()).getOrDefault(at, "").isBlank();
+            case REQUEST_QUERY_PARAMETER -> query >= 0 && holds(request.pathAndQuery().substring(query + 1), at);
+            case REQUEST_FORM_FIELD -> holds(body, at);
+            case REQUEST_JSON_PATH -> dev.nquangit.corestra.http.json.JsonPathSelector.bodyValues(body, at).stream().anyMatch(value -> !value.isBlank());
+            case REQUEST_REGEX_REPLACEMENT -> matches(rule.targetSelector(), body);
+            case REQUEST_FULL_REGEX_REPLACEMENT -> matches(rule.targetSelector(), request.method() + " " + request.pathAndQuery() + " " + request.httpVersion() + "\r\n"
+                    + String.join("\r\n", request.headerLines()) + "\r\n\r\n" + body);
+            case REQUEST_RAW_BODY_REPLACE -> !body.isBlank();
+            default -> false;
+        };
+    }
+
+    private static boolean holds(String pairs, String name) {
+        for (String pair : pairs.split("&")) {
+            String[] parts = pair.split("=", 2);
+            if (parts.length == 2 && !parts[1].isBlank() && name.equals(decoded(parts[0]))) return true;
+        }
+        return false;
+    }
+
+    private static String decoded(String name) {
+        try { return java.net.URLDecoder.decode(name, java.nio.charset.StandardCharsets.UTF_8); } catch (IllegalArgumentException raw) { return name; }
+    }
+
+    private static boolean matches(String regex, String text) {
+        try { return dev.nquangit.corestra.http.Regexes.compile(regex, 0).matcher(dev.nquangit.corestra.http.Regexes.bounded(text)).find(); }
+        catch (java.util.regex.PatternSyntaxException | dev.nquangit.corestra.http.Regexes.Timeout unusable) { return false; } // the rule itself reports it
     }
 
     /** By method; a GraphQL query sent with POST only reads. */
