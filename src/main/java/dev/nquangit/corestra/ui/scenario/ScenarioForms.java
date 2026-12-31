@@ -395,7 +395,7 @@ final class ScenarioForms {
             help.setForeground(UiPalette.muted());
             form.add("", help);
         }
-        if (block.call() != null && (now != Allowed.ANY || block.endRefused())) {
+        if (block.call() != null && (now == Allowed.NONE || now == Allowed.SOME || block.endRefused())) {
             SwitchBox ended = new SwitchBox("An ended session counts as refused", block.endRefused());
             ended.setToolTipText(Tooltips.text("For a logout or a changed password: the old session has to stop working. Corestra then does not sign in again at this call. The session must have worked earlier in the case."));
             ended.addActionListener(event -> replace(path, block(path).withEndRefused(ended.isSelected()), "call.ended", false));
@@ -488,9 +488,9 @@ final class ScenarioForms {
             });
             form.add(param, argument);
         }
-        if (rule.value().size() < 2) form.add("Of", who(rule.of(), value -> { // else every value has its own
+        if (rule.value().size() < 2) form.add("Of", who(rule.value().isEmpty() ? rule.of() : rule.person(rule.value().getFirst()), value -> { // else every value has its own
             Scenario.Rule now = rule(index);
-            actions.rule(index, copy(now.value(), value, now.with(), now.measure(), now.must(), now.than(), now.when(), now.fee()), "rule.person", false);
+            actions.rule(index, copy(now.value().stream().map(term -> new Scenario.Term(term.call(), term.get(), term.times(), null)).toList(), value, now.with(), now.measure(), now.must(), now.than(), now.when(), now.fee()), "rule.person", false);
         }));
         JComboBox<Scenario.Measure> measure = new JComboBox<>(Scenario.Measure.values());
         measure.setSelectedItem(rule.measure());

@@ -187,6 +187,11 @@ class ScenarioFormsTest {
             people.apply(new ScenarioCanvas.Selection(true, List.of(0))).setSelected(maker);
             assertEquals(List.of(maker, checker), scenario.get().rules().getFirst().value().stream().map(Scenario.Term::of).toList());
 
+            scenario.set(scenario.get().withRules(List.of(new Scenario.Rule(List.of(new Scenario.Term("pay", "total", "", checker)), null, null, null, null, "0", null, null))));
+            assertEquals(checker, people.apply(new ScenarioCanvas.Selection(true, List.of(0))).getSelected(), "a file may name the person at the value itself");
+            people.apply(new ScenarioCanvas.Selection(true, List.of(0))).setSelected(maker);
+            assertEquals(maker, scenario.get().rules().getFirst().person(scenario.get().rules().getFirst().value().getFirst()));
+
             scenario.set(scenario.get().withPeople(List.of(new Scenario.Person("checker", ""))));
             JComboBox<?> gone = ScenariosPanelTest.find(forms(scenario).form(new ScenarioCanvas.Selection(false, List.of(0))), JComboBox.class, box -> "field:Person".equals(box.getName()));
             assertEquals(maker, gone.getSelectedItem());
@@ -242,6 +247,7 @@ class ScenarioFormsTest {
             SwitchBox blocked = ScenariosPanelTest.find(form, SwitchBox.class, box -> box.getText().startsWith("Must be blocked"));
             assertFalse(blocked.isEnabled());
             assertTrue(blocked.getToolTipText().contains("Must be accepted"), blocked.getToolTipText());
+            assertNull(ScenariosPanelTest.find(form, SwitchBox.class, box -> box.getText().startsWith("An ended session")));
             ScenariosPanelTest.find(form, JComboBox.class, box -> "field:Function".equals(box.getName())).setSelectedItem("buy");
             assertTrue(now.get().mustAccept(), "another function keeps it");
             press(forms(scenario).form(card), "Must be refused");

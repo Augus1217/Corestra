@@ -57,7 +57,7 @@ rules:
   - value:
       - call: status
         get: status
-        of: maker
+    of: maker
     with:
       id: '{{skipped.id}}'
     measure: end

@@ -884,6 +884,14 @@ final class TestsPage extends JPanel {
     }
 
     /** Stays on one line when the row wraps. */
+    /** A choice behind its name; a narrow window never parts them. */
+    private static JComponent named(JLabel name, JComponent choice) {
+        JPanel pair = new JPanel(new BorderLayout(5, 0));
+        pair.add(name, BorderLayout.WEST);
+        pair.add(choice, BorderLayout.CENTER);
+        return pair;
+    }
+
     private static JComponent together(JComponent... parts) {
         JPanel group = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 5, 0));
         for (JComponent part : parts) group.add(part);
@@ -951,7 +959,7 @@ final class TestsPage extends JPanel {
             if (who == Scenario.Who.ME) peopleRow.add(me);
             else if (who == Scenario.Who.OTHER) {
                 otherLabel.setText(used.contains(Scenario.Who.ME) ? "and the other person" : "The other person");
-                peopleRow.add(together(otherLabel, other));
+                peopleRow.add(named(otherLabel, other));
             } else {
                 JComboBox<ScenariosPanel.Person> choice = new JComboBox<>();
                 JLabel name = new JLabel(who.name());
@@ -960,7 +968,7 @@ final class TestsPage extends JPanel {
                 for (JComponent part : List.of(name, choice)) part.setToolTipText(Tooltips.text(about));
                 choice.addActionListener(event -> peopleChanged());
                 named.put(who, choice);
-                peopleRow.add(together(name, choice));
+                peopleRow.add(named(name, choice));
             }
         }
         peopleRow.revalidate();
@@ -1010,6 +1018,7 @@ final class TestsPage extends JPanel {
     private JLabel howMany(String input, ValuesField field) {
         JLabel note = new JLabel();
         note.setForeground(UiPalette.muted());
+        note.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 0, 0, 8)); // the next value starts right behind it
         boolean list = isList(scenario, input);
         Runnable show = () -> {
             String says = field.says();

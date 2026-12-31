@@ -47,7 +47,7 @@ rules:
   - value:
       - call: status
         get: status
-        of: both
+    of: both
     with:
       id: '{{own.id}}'
     measure: end
