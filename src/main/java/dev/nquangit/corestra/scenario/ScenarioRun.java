@@ -119,10 +119,10 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
         return known;
     }
 
-    /** Every verdict, reason and value, but request texts only for findings and only up to {@link #STORED_TEXT}. */
+    /** Every verdict and reason, but request texts only for findings, and those and long tried values only up to {@link #STORED_TEXT} each; a longer value is then kept as the label has it. */
     ScenarioRun forStorage() {
         ScenarioResult[] out = new ScenarioResult[rows.size()];
-        long[] left = {STORED_TEXT};
+        long[] left = {STORED_TEXT, STORED_TEXT};
         int listed = 0;
         for (ScenarioResult.Verdict verdict : ScenarioResult.Verdict.values()) for (int i = 0; i < out.length; i++) {
             ScenarioResult row = rows.get(i);
@@ -138,6 +138,10 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
                 left[0] -= size;
                 return sent;
             }).toList());
+            if (row.tried().values().stream().anyMatch(value -> value.length() > 200)) {
+                long size = row.tried().values().stream().mapToLong(String::length).sum();
+                if (size <= left[1]) left[1] -= size; else { Map<String, String> tried = new LinkedHashMap<>(row.tried()); tried.replaceAll((name, value) -> ScenarioRunner.brief(value, 200)); out[i] = out[i].withTried(tried); }
+            }
         }
         return new ScenarioRun(at, summary, List.of(out), before, used, lists, listsBefore);
     }

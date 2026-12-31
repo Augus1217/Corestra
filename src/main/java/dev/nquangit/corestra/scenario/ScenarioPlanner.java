@@ -217,7 +217,7 @@ public final class ScenarioPlanner {
         return lists(scenario, inputValues(scenario, ScenarioSetup.empty())).stream().noneMatch(list -> list.function().equals(function)) && flatten(scenario.run()).stream().noneMatch(block -> function.equals(block.function())
                 || java.util.stream.Stream.concat(block.with().values().stream(), java.util.stream.Stream.of(block.repeat(), block.values(), block.orders(), block.allow(), block.blockedAfter(), block.blockedText())).anyMatch(text -> reads(text, function)));
     }
-    private static boolean reads(String text, String function) { return text != null && TEMPLATE.matcher(text).results().anyMatch(match -> match.group(1).strip().startsWith(function + ".")); }
+    private static boolean reads(String text, String function) { return text != null && TEMPLATE.matcher(hide(text)).results().anyMatch(match -> match.group(1).strip().startsWith(function + ".")); }
     private static boolean reads(Scenario.Rule rule, String function) {
         return rule.refuse() == null && (rule.value().stream().anyMatch(term -> term.call().equals(function) || reads(term.times(), function))
                 || rule.with().values().stream().anyMatch(text -> reads(text, function)) || reads(rule.than(), function) || reads(rule.fee(), function));
@@ -335,6 +335,7 @@ public final class ScenarioPlanner {
             if (!source.problem().isEmpty()) { out.add(source.problem()); continue; }
             List<FlowStep> read = flow(source.function()).map(flow -> FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of()); FlowStep changes = decider(read);
             requests += read.size(); notes.add(list.shown() + " is read when the test runs, so it counts as one value here");
+            String captured = asCaptured(source.function(), source.passed(), List.of()); if (!captured.isEmpty()) notes.add(list.shown() + " is read" + list.as().as() + " with " + captured + (list.as() == Scenario.Who.ME ? "" : ". Its values may not be theirs, so what breaks a rule with them is only a Check"));
             if (changes != null) { deciding.merge(changes.name(), 1L, Long::sum); notes.add("Reading " + list.shown() + " sends " + changes.name() + ", which changes something. Read the list with a function that only reads"); }
         }
         for (Scenario.Fn fn : scenario.functions()) {
@@ -363,6 +364,7 @@ public final class ScenarioPlanner {
             for (String param : fn.params()) { String gone = placeProblem(source, param, project.params().get(passed.name(param))); if (!gone.isEmpty()) out.add(fn.name() + ": " + gone); }
             fn.returns().forEach(result -> slotProblem(fn, result, project.returns().get(passed.name(result)), on, out));
         }
+        asCaptured(scenario, setup, notes);
         calculations(scenario, inputs, out);
         numbers(scenario, inputs, out);
         for (Scenario.Block block : flatten(scenario.run())) if (block.mustAccept()) for (String text : block.with().values()) // else every case ends without a verdict, after everything was sent
@@ -410,13 +412,27 @@ public final class ScenarioPlanner {
 
     /** The lists a run has to read first: those of every For each value, written there or in an input it takes its values from. */
     static List<LiveList> lists(Scenario scenario, Map<String, String> inputs) {
-        LinkedHashSet<LiveList> found = new LinkedHashSet<>();
-        for (Scenario.Block block : flatten(scenario.run())) if (block.vary() != null) {
-            found.addAll(LiveList.all(block.values()));
-            if (hasTemplate(block.values())) for (String name : names(unquoted(block.values()))) found.addAll(LiveList.all(inputs.get(name)));
-        }
-        return List.copyOf(found);
+        return flatten(scenario.run()).stream().filter(block -> block.vary() != null).flatMap(block -> lists(block, inputs).stream()).distinct().toList();
     }
+    static List<LiveList> lists(Scenario.Block block, Map<String, String> inputs) {
+        List<LiveList> found = new ArrayList<>(LiveList.all(block.values()));
+        if (hasTemplate(block.values())) for (String name : names(unquoted(block.values()))) found.addAll(LiveList.all(inputs.get(name)));
+        return found;
+    }
+
+    /** What a call sends as captured because nobody gives it a value ({@code given} = the names the scenario gives): "user as captured, alice"; blank = nothing. */
+    String asCaptured(ProjectFunction project, ScenarioSetup.Passed passed, java.util.Collection<String> given) {
+        return project == null ? "" : flow(project).map(flow -> FunctionSlots.sentAsCaptured(flow, project, given.stream().map(passed::name).collect(java.util.stream.Collectors.toSet()))).orElse("");
+    }
+    /** Every function of the scenario that sends something nobody gives it, once per person and wording. */
+    private void asCaptured(Scenario scenario, ScenarioSetup setup, List<String> notes) {
+        java.util.function.BiFunction<String, java.util.Collection<String>, String> sends = (name, given) -> { ScenarioSetup.Passed passed = setup.functions().get(name); return passed == null || passed.functionId() == null ? "" : asCaptured(functions.apply(passed.functionId()).orElse(null), passed, given); };
+        LinkedHashSet<String> found = new LinkedHashSet<>();
+        for (Scenario.Block block : flatten(scenario.run())) if (block.function() != null) { String what = sends.apply(block.function(), block.with().keySet()); if (!what.isEmpty()) found.add(sentAs(block.function(), block.as() == null ? Scenario.Who.ME : block.as(), what)); }
+        for (Scenario.Rule rule : scenario.rules()) if (rule.refuse() == null) for (Scenario.Term term : rule.value()) { String what = sends.apply(term.call(), rule.with().keySet()); if (!what.isEmpty()) found.add(sentAs(term.call(), rule.person(term), what)); }
+        notes.addAll(found);
+    }
+    static String sentAs(String function, Scenario.Who who, String what) { return function + who.as() + " is sent with " + what + ", because the scenario gives no value for it"; }
     /** What is wrong with where such lists stand and how they are written. */
     private static void lists(Scenario scenario, Map<String, String> inputs, List<String> out) {
         Set<String> live = new LinkedHashSet<>(); List<String> texts = new ArrayList<>();
@@ -427,7 +443,7 @@ public final class ScenarioPlanner {
                 if (block.varied().size() > 1 && (LiveList.in(block.values()) || plain.stream().anyMatch(live::contains))) out.add("“For each " + block.vary() + "” takes its values " + block.varied().size() + " at a time, which only works with typed values, not with a list from a function");
                 java.util.stream.Stream.concat(java.util.stream.Stream.of(block.values()), plain.stream().map(name -> inputs.getOrDefault(name, ""))).filter(list -> list.contains("each(")).flatMap(list -> splitValues(list).stream()).map(String::strip)
                         .filter(item -> ALMOST_LIVE.matcher(item).matches() && LiveList.of(item) == null).forEach(item -> out.add("“" + item + "” cannot be read. Write each(function.result), each(function.result as other) or each(function.result up to 200), or put it in quotes if that text is meant"));
-                List<String> quoted = new ArrayList<>(names(block.values())); plain.forEach(quoted::remove); quoted.forEach(name -> texts.add("{{" + name + "}}"));
+                List<String> quoted = new ArrayList<>(names(hide(block.values()))); plain.forEach(quoted::remove); quoted.forEach(name -> texts.add("{{" + name + "}}"));
             }
             texts.addAll(block.with().values()); java.util.stream.Stream.of(block.repeat(), block.orders(), block.allow(), block.blockedAfter(), block.blockedText()).filter(Objects::nonNull).forEach(texts::add);
         }
@@ -464,7 +480,7 @@ public final class ScenarioPlanner {
     static Filled filled(Scenario scenario, ScenarioSetup setup, Map<String, List<String>> lists) {
         if (lists.isEmpty()) return new Filled(scenario, setup);
         Map<String, String> inputs = new LinkedHashMap<>(setup.inputs()), items = new HashMap<>();
-        lists.forEach((list, values) -> items.put(list, values.stream().map(ScenarioPlanner::asItem).collect(java.util.stream.Collectors.joining(", "))));
+        lists.forEach((list, values) -> items.put(list, values.stream().map(ScenarioPlanner::asReadItem).collect(java.util.stream.Collectors.joining(", "))));
         inputValues(scenario, setup).forEach((name, value) -> { if (LiveList.in(value)) inputs.put(name, filled(value, items)); });
         return new Filled(scenario.withRun(filled(scenario.run(), items)), setup.withInputs(inputs));
     }
@@ -556,7 +572,7 @@ public final class ScenarioPlanner {
     /** {@code count} for every set of tried values, added up; how often a block repeats may depend on them. */
     private static long overValues(Scenario scenario, Map<String, String> inputs, long combinations, ToLongFunction<Map<String, String>> count) {
         List<Scenario.Block> repeats = flatten(scenario.run()).stream().filter(block -> block.repeat() != null || block.oneCase()).toList();
-        if (combinations > MAX_CASES || repeats.stream().flatMap(block -> names(block.oneCase() ? block.values() : block.repeat()).stream()).allMatch(inputs::containsKey)) return saturatingMultiply(combinations, count.applyAsLong(inputs));
+        if (combinations > MAX_CASES || repeats.stream().flatMap(block -> names(block.oneCase() ? hide(block.values()) : block.repeat()).stream()).allMatch(inputs::containsKey)) return saturatingMultiply(combinations, count.applyAsLong(inputs));
         Map<List<Integer>, Long> known = new HashMap<>(); long total = 0;
         try {
             for (Map<String, String> values : ScenarioRunner.combinations(ScenarioRunner.varies(scenario.run()), inputs))
@@ -793,8 +809,8 @@ public final class ScenarioPlanner {
      * The values of a list, as many at a time as there are {@code names}. Each written line has to come out even on its own, so that one
      * value left out does not shift all that come after it.
      */
-    static List<List<Item>> tuples(List<String> names, String source, Map<String, String> context) {
-        int width = names.size(); List<Item> all = items(source, context); List<List<Item>> result = new ArrayList<>();
+    static List<List<Item>> tuples(List<String> names, String list, Map<String, String> context) {
+        String source = hide(list); int width = names.size(); List<Item> all = items(source, context); List<List<Item>> result = new ArrayList<>();
         if (width > 1) {
             String each = " values, and each case needs " + width + ": " + String.join(", ", names);
             for (String line : split(source, true).stream().flatMap(line -> hasTemplate(unquoted(line)) && splitValues(line).stream().noneMatch(Calculation::is) ? split(fill(line, context), true).stream() : java.util.stream.Stream.of(line)).toList()) {
@@ -827,7 +843,8 @@ public final class ScenarioPlanner {
         return !parts.isEmpty() && parts.stream().allMatch(part -> TEMPLATE.matcher(part).matches() && inputs.getOrDefault(names(part).getFirst(), "open").isBlank()) ? names : List.of();
     }
 
-    static List<Item> items(String source, Map<String, String> context) {
+    static List<Item> items(String source, Map<String, String> context) { return read(hide(source), context).stream().map(item -> item.value().indexOf(HIDDEN) < 0 ? item : new Item(item.value().replace(String.valueOf(HIDDEN), ""), item.text(), item.marks())).toList(); }
+    private static List<Item> read(String source, Map<String, String> context) {
         List<String> parts = splitValues(source);
         if (parts.stream().noneMatch(part -> Calculation.is(part) || almost(part))) return written(source, context);
         List<Item> result = new ArrayList<>();
@@ -842,7 +859,7 @@ public final class ScenarioPlanner {
     private static List<Item> written(String source, Map<String, String> context) {
         List<Item> result = new ArrayList<>();
         for (String part : splitValues(source)) if (quoted(part.strip())) result.add(new Item(fill(unquote(part.strip()), context, true), true));
-        else for (String raw : splitValues(fill(part, context))) {
+        else for (String raw : splitValues(hide(fill(part, context)))) {
             String item = raw.strip();
             if (quoted(item)) { result.add(new Item(unquote(item), true)); continue; }
             if (item.startsWith("\"") || item.startsWith("'")) { String line = item.lines().findFirst().orElse(item).strip(); // one that closes on a later line has taken the values between for its own
@@ -901,6 +918,8 @@ public final class ScenarioPlanner {
 
     /** The names in the {{…}} of a text. */
     static List<String> names(String text) { return text == null ? List.of() : TEMPLATE.matcher(text).results().map(match -> match.group(1).strip()).toList(); }
+    /** The same of a list, where a backslash makes {{name}} a text. */
+    static List<String> namesIn(String list) { return names(hide(list)); }
     /** Whether a text holds {{name}}. */
     static boolean holds(String text, String name) { return TEMPLATE.matcher(text).results().anyMatch(match -> match.group(1).strip().equals(name)); }
 
@@ -918,7 +937,7 @@ public final class ScenarioPlanner {
     }
 
     /** The parts of a list that are not in quotes: a name in quotes that nothing gives is a text. */
-    private static String unquoted(String list) { return splitValues(list).stream().filter(part -> !quoted(part.strip())).collect(java.util.stream.Collectors.joining(",")); }
+    private static String unquoted(String list) { return splitValues(hide(list)).stream().filter(part -> !quoted(part.strip())).collect(java.util.stream.Collectors.joining(",")); }
 
     /** The text with its values filled in; a calculation in it stays a text. */
     static String fill(String text, Map<String, String> context) { return fill(text, context, false); }
@@ -996,7 +1015,7 @@ public final class ScenarioPlanner {
                 templates(unquoted(block.values()), supplied, out);
                 Set<String> early = scenario.inputs().stream().map(Scenario.Input::name).collect(java.util.stream.Collectors.toSet());
                 ScenarioRunner.varies(scenario.run()).forEach(vary -> early.addAll(vary.names()));
-                names(block.values()).stream().filter(name -> supplied.contains(name) && !early.contains(name)).distinct().forEach(name -> out.add("For each value: {{" + name + "}} is not known yet when the cases are made. Only inputs and the values of a list around this one work here; put a calculation with it into the call instead"));
+                names(hide(block.values())).stream().filter(name -> supplied.contains(name) && !early.contains(name)).distinct().forEach(name -> out.add("For each value: {{" + name + "}} is not known yet when the cases are made. Only inputs and the values of a list around this one work here; put a calculation with it into the call instead"));
                 splitValues(block.values()).stream().filter(Calculation::is).forEach(value -> numeric(value, out));
                 try {
                     Map<String, String> known = inputValues(scenario, ScenarioSetup.empty());
@@ -1167,7 +1186,7 @@ public final class ScenarioPlanner {
         List<String> open = flatten(blocks).stream().filter(block -> block.kind() == Scenario.Block.Kind.VARY).flatMap(block -> unfilled(block, inputs).stream()).distinct().toList();
         open.forEach(name -> problems.add("Enter the values of “" + name + "”")); if (!open.isEmpty()) return 1;
         List<ScenarioRunner.Vary> varies = ScenarioRunner.varies(blocks);
-        if (varies.stream().anyMatch(vary -> hasTemplate(vary.values()))) try { // the values of one block may depend on those of another
+        if (varies.stream().anyMatch(vary -> hasTemplate(hide(vary.values())))) try { // the values of one block may depend on those of another
             long all = 0;
             for (var each : ScenarioRunner.combinations(varies, inputs)) if (++all > MAX_CASES) break;
             return all;
@@ -1305,7 +1324,24 @@ public final class ScenarioPlanner {
         return quotes + text + quotes;
     }
 
-    /** {@code text} written so that a list reads it as exactly this one value: as it is where that works, else in quotes. */
+    /**
+     * In a list {@code \{{name}}} is that very text and no value of ours, as in a call from Repeater: an odd number of backslashes, of which the
+     * others count half. While a list is read, {@link #HIDDEN} stands between the two braces of such a text. {{7*7}} needs none: it is no name.
+     */
+    private static final Pattern LITERAL = Pattern.compile("(\\\\*)\\{(\\{\\s*([^{}]+?)\\s*}})");
+    private static final char HIDDEN = '\uE000';
+    private static String hide(String list) {
+        return list == null || !list.contains("\\{{") ? list : LITERAL.matcher(list).replaceAll(found -> { int slashes = found.group(1).length();
+            return Matcher.quoteReplacement(slashes % 2 == 0 || NO_NAME.matcher(found.group(3)).find() ? found.group() : "\\".repeat(slashes / 2) + "{" + HIDDEN + found.group(2)); });
+    }
+    /** {@link #asItem} for a text nobody typed, such as one an answer gave: {{name}} in it is text as well. */
+    public static String asReadItem(String text) {
+        String literal = literal(text);
+        return literal.equals(text) ? asItem(text) : quote(literal);
+    }
+    static String literal(String text) { return LITERAL.matcher(text).replaceAll(found -> Matcher.quoteReplacement(NO_NAME.matcher(found.group(3)).find() ? found.group() : found.group(1).repeat(2) + "\\{" + found.group(2))); }
+
+    /** {@code text} written so that a list reads it as exactly this one value: as it is where that works, else in quotes. {{name}} in it stands for a value. */
     public static String asItem(String text) {
         List<String> alone = splitValues(text + ","); // an open bracket would take the values after it too, and so would three quotes
         if (LiveList.of(text) == null && !text.stripLeading().startsWith("\"\"\"") && !text.stripLeading().startsWith("'''") && alone.size() == 2 && alone.getFirst().equals(text) && (hasTemplate(text) ? !text.contains("..") && text.equals(text.strip()) && !text.startsWith("\"") && !text.startsWith("'") : readsAs(text, text))) return text;

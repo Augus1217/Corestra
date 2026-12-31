@@ -170,7 +170,7 @@ final class Calculation {
     private static final Pattern MONEY = Pattern.compile(GAP + "[-+\\u2212]?" + GAP + UNIT + GAP + "[-+\\u2212]?" + GAP + "\\d[\\d.,'\\u2019\\s\\u00a0\\u202f]*(?:[eE][+-]?\\d+)?" + GAP + UNIT + GAP);
 
     /** The number, or null while more than one reading is possible: "950.000" without a unit, "1,234", or "007", which is an id. */
-    private static BigDecimal clear(String text, Boolean dots) {
+    static BigDecimal clear(String text, Boolean dots) {
         if (Boolean.FALSE.equals(dots) && text.matches("-?\\d+(\\.\\d+)?")) return ScenarioRunner.decimal(text);
         if (text.length() > 200 || !MONEY.matcher(text).matches() || text.matches("[-+]?0\\d.*") || text.matches("[-+]?\\d{1,3},\\d{3}") || dots == null && ScenarioRunner.ONE_DOT.matcher(text).matches()) return null;
         return ScenarioRunner.number(text, dots);

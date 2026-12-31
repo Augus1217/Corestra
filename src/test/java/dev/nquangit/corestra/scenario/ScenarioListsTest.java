@@ -169,6 +169,16 @@ class ScenarioListsTest {
         problem(scenario.withFunctions(List.of(new Scenario.Fn("pay", List.of("id"), List.of("x"), ""))).withRules(List.of(asks)), "cannot say which object a check reads");
     }
 
+    @Test void aTriedValueIsOnlyALimitWhenItIsClearlyANumber() {
+        shop(); int[] money = {1000}; Server takesFive = (name, who, values) -> { if (name.equals("pay")) money[0] += 5; else values.put("money", "" + money[0]); return 200; };
+        Scenario scenario = scenario(List.of(PAY, BALANCE), List.of(each("n", "1.000, 10%, 007, 3, 10, 2.5, x", pay("{{n}}"))), Scenario.Rule.change("balance", "money", Scenario.Compare.AT_MOST, "{{n}}", Scenario.When.ALWAYS));
+        run(scenario, setup(scenario), takesFive);
+        for (String odd : List.of("1.000", "10%", "007", "x")) is(NO_ANSWER, "n = " + odd, "is not a number that can be read for certain (" + odd + ")");
+        is(PROVEN, "n = 3", ""); is(OK, "n = 10", ""); is(PROVEN, "n = 2.5", "");
+        Scenario times = scenario.withRules(List.of(new Scenario.Rule(List.of(new Scenario.Term("balance", "money", "{{n}}")), null, null, null, Scenario.Compare.AT_MOST, "4", null, null)));
+        run(times, setup(times), takesFive); is(NO_ANSWER, "n = 10%", "The factor of money is not a number that can be read for certain (10%)"); is(PROVEN, "n = 3", "");
+    }
+
     @Test void aListWithoutADefaultIsAskedOfTheTest() {
         shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("id", "{{ids}}", pay("{{id}}")))).withInputs(List.of(new Scenario.Input("ids", "", "")));
         assertEquals(List.of(), ScenarioPlanner.problems(scenario)); assertEquals(List.of("Enter the values of “ids”"), problems(scenario, setup(scenario)));
@@ -209,10 +219,31 @@ class ScenarioListsTest {
     }
 
     @Test void whatIsNoListOfJsonIsOneValueAndNoValueIsReadAsMoreThanItself() {
-        assertEquals(List.of("a, b"), ScenarioRunner.listed("a, b")); assertEquals(List.of("[1] x"), ScenarioRunner.listed("[1] x")); assertEquals(List.of("12345678901234567890", "true"), ScenarioRunner.listed("[12345678901234567890, true]"));
+        Scenario orders = everyOrder("each(list_orders.ids)");
+        for (String one : List.of("a, b", "{\"a\": [1]}")) { lists.clear(); var summary = read(orders, setup(orders), orders(one)); assertEquals("pay/alice{id=" + one + "}", sent.getLast()); assertEquals("list_orders.ids: what it gave is no JSON list, so all of it is one value", summary.note()); }
+        for (String half : List.of("[1] x", " [1, 2")) { lists.clear(); assertEquals(ScenarioRunner.End.FAILED, read(orders, setup(orders), orders(half)).end()); is(NO_ANSWER, ScenarioRunner.NOTHING, "it starts like a JSON list, but cannot be read as one: " + half); assertEquals(1, sent.size()); }
+        assertEquals(List.of("1E+500000000", "0.10", "100000"), ScenarioRunner.listed("[1e500000000, 0.10, 1e5]")); assertEquals(List.of("12345678901234567890", "true"), ScenarioRunner.listed("[12345678901234567890, true]"));
         List<String> odd = List.of("each(a.b)", "1..5", "5 * 3", "a, b", "x\ny", "'", "\"q\"", "(", " pad "); Scenario scenario = everyOrder("each(list_orders.ids)");
         var filled = ScenarioPlanner.filled(scenario, setup(scenario), Map.of("each(list_orders.ids)", odd));
         assertEquals(odd, ScenarioPlanner.values(filled.scenario().run().getFirst().values(), Map.of()));
+    }
+
+    private static final List<String> NAMES = List.of("{{id}}", "a {{ note }} b", "\\{{note}}", "\\\\{{note}}\"", "{{7*7}}", "\\{{7*7}}", "{{note}} * 2", "{{gone}}, \"'", "{{list_orders.ids}}", "C:\\x");
+
+    @Test void aNameInWhatAFunctionGaveStaysText() throws Exception {
+        String answer = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(NAMES), live = "each(list_orders.ids)"; shop();
+        for (String values : List.of(live, "{{ids}}")) {
+            Scenario scenario = scenario(List.of(PAY, ORDERS), List.of(each("id", values, pay("{{id}}")))).withInputs(List.of(new Scenario.Input("note", "SECRET", ""), new Scenario.Input("ids", live, ""))); lists.clear();
+            read(scenario, setup(scenario), orders(answer)); List<String> asked = List.copyOf(sent).subList(1, sent.size()); assertEquals(NAMES.stream().map(name -> "pay/alice{id=" + name + "}").toList(), asked, rows.values().toString());
+            var kept = TriedValues.keep(scenario, setup(scenario), live, NAMES); read(kept.scenario(), kept.setup(), orders("[]")); assertEquals(asked, sent); // kept, they go out the same way
+            var again = TriedValues.only(scenario, setup(scenario), List.copyOf(rows.values())); read(again.scenario(), again.setup(), orders("[]")); assertEquals(asked, sent);
+        }
+    }
+
+    @Test void aTypedNameKeepsItsMeaning() {
+        Map<String, String> context = Map.of("note", "x"); assertEquals(List.of("x", "a x", "{{note}}", "\\{{note}}", "\\\\x", "{{gone}}"), ScenarioPlanner.values("{{note}}, \"a {{note}}\", \\{{note}}, \"\\\\\\{{note}}\", \\\\{{note}}, \"{{gone}}\"", context));
+        assertEquals("{{note}}", ScenarioPlanner.asItem("{{note}}")); assertEquals("\"\\{{note}}\"", ScenarioPlanner.asReadItem("{{note}}"));
+        assertEquals(1, ScenarioPlanner.tuples(List.of("a", "b"), "{{note}}, \\{{gone}}", context).size());
     }
 
     @Test void aListThatGivesNothingEndsTheRunWithItsRequest() {
@@ -251,6 +282,36 @@ class ScenarioListsTest {
         lists.clear(); read(scenario, setup(scenario), orders("[" + "1,".repeat(3) + String.join(",", java.util.stream.IntStream.range(0, 10_001).mapToObj(String::valueOf).toList()) + "]")); is(NO_ANSWER, ScenarioRunner.NOTHING, "gave 10001 values");
     }
 
+    // --- what nobody gives a value
+
+    /** The function also takes these fields of its form, which the scenario does not know. */
+    private void captured(String name, String method, String body, String... fields) {
+        ProjectFunction known = functions.get(name); Map<String, ProjectFunction.Slot> in = new LinkedHashMap<>(known.params());
+        for (String field : fields) in.put(field, new ProjectFunction.Slot(name, "REQUEST_FORM_FIELD", field));
+        functions.put(name, new ProjectFunction(name, name, name, in, known.returns()));
+        flows.computeIfPresent(name, (id, flow) -> new FlowDefinition(id, id, "", true, List.of(flow.steps().getFirst().withRequestTemplate(new StoredRequestTemplate(method, "https", "shop.test", 443, "/" + name, List.of("Content-Type: application/x-www-form-urlencoded"), body))), null, null, null));
+    }
+
+    @Test void aListReadAsSomebodyElseWithACapturedNameProvesNothing() {
+        Scenario scenario = everyOrder("each(list_orders.ids as other), 9").withRules(List.of(REFUSED)); captured("list_orders", "POST", "user=alice&page=1", "user"); fine(scenario);
+        assertTrue(planner().estimate(scenario, setup(scenario)).notes().stream().anyMatch(line -> line.startsWith("list_orders.ids is read as other with user as captured, alice")), planner().estimate(scenario, setup(scenario)).notes().toString());
+        for (int again = 0; again < 2; again++) { // the second time with the list it had
+            read(scenario, setup(scenario).withRecheck(true), orders("[1, 2]"));
+            is(CHECK, "id = 1", "the list list_orders.ids was read as other, but with user as captured, alice"); assertTrue(row("id = 1").reasons().getFirst().contains("I was not refused"), row("id = 1").reasons().toString()); is(PROVEN, "id = 9", "I was not refused");
+        }
+        Scenario mine = everyOrder("each(list_orders.ids)").withRules(List.of(REFUSED)); captured("list_orders", "POST", "user=alice&page=1", "user", "page"); lists.clear();
+        read(mine, setup(mine), orders("[1]")); is(PROVEN, "id = 1", "I was not refused"); assertTrue(planner().estimate(mine, setup(mine)).notes().toString().contains("user as captured, alice and page as captured, 1"));
+    }
+
+    @Test void aParameterTheScenarioDoesNotKnowIsNamed() {
+        shop(); captured("pay", "POST", "otp=123456&note=x", "otp"); String said = "pay as other is sent with otp as captured, 123456, because the scenario gives no value for it";
+        Scenario scenario = scenario(List.of(PAY), List.of(each("id", "1, 2", Scenario.Block.call("pay", Scenario.Who.OTHER, Map.of("id", "{{id}}")))), Scenario.Rule.refused(Scenario.Who.OTHER)); fine(scenario);
+        assertTrue(planner().estimate(scenario, setup(scenario)).notes().contains(said), planner().estimate(scenario, setup(scenario)).notes().toString());
+        run(scenario, setup(scenario), (name, who, values) -> values.get("id").equals("1") ? 200 : 403);
+        is(CHECK, "id = 1", said); assertEquals(OK, row("id = 2").verdict(), row("id = 2").toString()); assertFalse(row("id = 2").reasons().contains(said));
+        captured("pay", "POST", "note=x", "otp"); assertFalse(planner().estimate(scenario, setup(scenario)).notes().toString().contains("otp")); // the request has no such field
+    }
+
     // --- long lists: the control on the way, broken once more, what is kept
 
     private Scenario orders(int from, int to, Scenario.Rule... rules) { shop(); return scenario(List.of(PAY), List.of(each("id", from + ".." + to, pay("{{id}}"))), rules); }
@@ -275,6 +336,15 @@ class ScenarioListsTest {
         only = Set.of("After 50 cases: id = 1"); run(scenario, setup(scenario), (name, who, values) -> 200); assertEquals(List.of("id = 1"), rows.values().stream().map(ScenarioResult::label).toList());
     }
 
+    @Test void aFailedControlAlsoSpeaksForServerErrorsSinceTheLastAcceptedCase() {
+        for (Scenario scenario : List.of(orders(1, 6), orders(1, 6, REFUSED))) {
+            int[] asked = {0}; Server breaks = (name, who, values) -> switch (++asked[0]) { case 1, 3 -> 200; case 2, 4 -> 500; default -> 403; }; boolean observed = scenario.rules().isEmpty();
+            run(scenario, setup(scenario), breaks); String why = "The value may not be the reason: “id = " + (observed ? 3 : 1) + "” was refused as well when it was run again at the end";
+            is(observed ? OBSERVED : CHECK, "id = 4", why); assertFalse(row("id = 4").reasons().getFirst().contains(why)); assertFalse(row("id = 2").reasons().toString().contains("may not be the reason"), row("id = 2").toString());
+            asked[0] = 0; run(scenario, setup(scenario), (name, who, values) -> asked[0] == 6 ? 200 : breaks.answer(name, who, values)); assertFalse(rows.values().toString().contains("may not be the reason"));
+        }
+    }
+
     @Test void aShortListHasNoControlOnTheWay() {
         Scenario scenario = orders(1, 50); run(scenario, setup(scenario), (name, who, values) -> values.get("id").equals("1") ? 200 : 403);
         assertEquals(51, rows.size()); assertTrue(rows.containsKey(51) && rows.get(51).label().startsWith(ScenarioRunner.AT_END));
@@ -290,7 +360,53 @@ class ScenarioListsTest {
         is(CHECK, "id = 2", "The second time: "); assertEquals("Broken once, but not when it was run again", row("id = 2").reasons().getFirst()); assertEquals(List.of(200, 403), row("id = 2").sent().stream().map(ScenarioResult.Sent::status).toList());
         assertEquals("1 pay · run again", row("id = 2").sent().getLast().step()); assertEquals(Map.of("id", "2"), row("id = 2").tried());
         run(scenario, setup(scenario), (name, who, values) -> 200); assertEquals(3, sent.size()); assertEquals(3, count(PROVEN)); // a short list: only when the test says so
-        run(scenario, setup, (name, who, values) -> sent.stream().filter(each -> each.contains("id=1")).count() > 1 ? 0 : 200); is(CHECK, "id = 1", "Broken once"); assertFalse(row("id = 1").open().isBlank());
+        run(scenario, setup, (name, who, values) -> sent.stream().filter(each -> each.contains("id=1")).count() > 1 ? 0 : 200); is(PROVEN, "id = 1", "It could not be checked by running it once more: "); assertEquals("", row("id = 1").open());
+    }
+
+    @Test void aFindingWhoseSecondRunWasRefusedMakesNoRefusalCount() {
+        for (int second : new int[]{403, 401}) {
+            Scenario scenario = orders(1, 120, REFUSED); int[] asked = {0};
+            var summary = run(scenario, setup(scenario), (name, who, values) -> ++asked[0] == 1 ? 200 : asked[0] == 2 ? second : 403);
+            assertEquals(0, count(OK), rows.values().toString()); assertEquals(ScenarioRunner.End.FAILED, summary.end()); assertTrue(summary.note().contains("70 cases were not tried"), summary.note());
+            is(second == 403 ? CHECK : PROVEN, "id = 1", second == 403 ? "Broken once" : "It could not be checked by running it once more: "); is(NO_ANSWER, "id = 2", "was refused as well when it was run again after 50 cases");
+            Scenario few = orders(1, 3, REFUSED); asked[0] = 0;
+            run(few, setup(few).withRecheck(true), (name, who, values) -> ++asked[0] == 1 ? 200 : asked[0] == 2 ? second : 403);
+            assertEquals(0, count(OK), rows.values().toString()); is(CHECK, "id = 3", "Its refusal proves nothing");
+        }
+    }
+
+    @Test void theControlTakesAFindingThatWentThroughTwiceFirst() {
+        Scenario scenario = orders(1, 4, REFUSED); int[] first = {0};
+        run(scenario, setup(scenario).withRecheck(true), (name, who, values) -> switch (values.get("id")) { case "1" -> ++first[0] == 1 ? 200 : 403; case "2" -> 200; default -> 403; });
+        is(OK, "id = 4", ""); is(OK, "At the end: id = 2", "Accepted again");
+    }
+
+    @Test void aSecondRunWhoseValueMovesLateIsStillTheSameFinding() {
+        shop(); late = 1_000; Scenario scenario = scenario(List.of(PAY, BALANCE), List.of(each("id", "1, 2, 3", pay("{{id}}"))), Scenario.Rule.change("balance", "money", Scenario.Compare.AT_LEAST, "0", Scenario.When.ALWAYS));
+        Map<String, Integer> times = new HashMap<>(); int[] money = {1000}; long[] due = {0};
+        run(scenario, setup(scenario).withRecheck(true), (name, who, values) -> {
+            if (due[0] != 0 && System.nanoTime() > due[0]) { money[0] -= 10; due[0] = 0; }
+            if (name.equals("balance")) values.put("money", "" + money[0]);
+            else if (!values.get("id").equals("3")) { if (times.merge(values.get("id"), 1, Integer::sum) == 1) money[0] -= 10; else due[0] = System.nanoTime() + 300_000_000; }
+            return 200;
+        });
+        is(PROVEN, "id = 1", "Broken again when run once more"); is(PROVEN, "id = 2", "Broken again when run once more"); is(OK, "id = 3", "");
+        // the one look at a quiet case is used up by id = 3, and only the last finding is late the second time
+        Scenario more = scenario.withRun(List.of(each("id", "1, 3, 2, 4", pay("{{id}}")))); times.clear(); money[0] = 1000; due[0] = 0;
+        run(more, setup(scenario).withRecheck(true), (name, who, values) -> {
+            if (due[0] != 0 && System.nanoTime() > due[0]) { money[0] -= 10; due[0] = 0; }
+            if (name.equals("balance")) values.put("money", "" + money[0]);
+            else if (Integer.parseInt(values.get("id")) < 3) { if (times.merge(values.get("id"), 1, Integer::sum) == 2 && values.get("id").equals("2")) due[0] = System.nanoTime() + 300_000_000; else money[0] -= 10; }
+            return 200;
+        });
+        is(PROVEN, "id = 2", "Broken again when run once more"); is(OK, "id = 3", ""); is(OK, "id = 4", "");
+    }
+
+    @Test void aSecondRunThatShowsNothingLeavesTheFinding() {
+        shop(); Scenario.Fn role = new Scenario.Fn("balance", List.of(), List.of("role"), ""); function("balance", "GET", List.of(), "role"); String[] now = {"user"};
+        Scenario scenario = scenario(List.of(PAY, role), List.of(each("id", "admin", pay("{{id}}"))), new Scenario.Rule(List.of(new Scenario.Term("balance", "role", "")), null, null, Scenario.Measure.END, Scenario.Compare.IS, "user", null, null));
+        run(scenario, setup(scenario).withRecheck(true), (name, who, values) -> { if (name.equals("pay")) now[0] = values.get("id"); else values.put("role", now[0]); return 200; });
+        is(PROVEN, "id = admin", "It could not be checked by running it once more: "); is(PROVEN, "id = admin", "it was already “admin” before this case");
     }
 
     @Test void brokenOnceMoreIsDoneFiftyTimesAndAutomaticallyOnlyForLongLists() {
@@ -339,6 +455,29 @@ class ScenarioListsTest {
     }
 
     // --- what was stored
+
+    @Test void aStoredRunStaysSmallAndItsCasesAreFoundAgain() throws Exception {
+        var json = dev.nquangit.corestra.persistence.StoredJson.mapper("test"); shop(); String big = "x".repeat(4_990) + "0123456789";
+        Scenario scenario = scenario(List.of(PAY), List.of(each("id", "{{ids}}", pay("{{id}}"))), REFUSED).withInputs(List.of(new Scenario.Input("ids", "", ""), new Scenario.Input("note", big, "")));
+        String many = String.join(", ", java.util.stream.IntStream.range(0, 300).mapToObj(i -> i + "y".repeat(20_000)).toList()) + ", long(100000), short"; ScenarioSetup setup = setup(scenario).withInputs(Map.of("ids", many)).withRecheck(false);
+        var summary = run(scenario, setup, (name, who, values) -> 200); String text = json.writeValueAsString(new ScenarioRun(1, summary, List.copyOf(rows.values()), Map.of(), "").forStorage()); assertTrue(text.length() < 4_000_000, "" + text.length());
+        List<ScenarioResult> stored = json.readValue(text, ScenarioRun.class).rows(); assertEquals(rows.values().stream().map(ScenarioResult::label).toList(), stored.stream().map(ScenarioResult::label).toList());
+        for (String end : List.of("299y", "AAAA", "short")) {
+            ScenarioResult row = stored.stream().filter(each -> each.label().startsWith("id = " + end)).findFirst().orElseThrow(); String value = end.equals("299y") ? "299" + "y".repeat(20_000) : end.equals("AAAA") ? "A".repeat(100_000) : end;
+            assertEquals("", TriedValues.rest(row)); only = Set.of(row.label()); run(scenario, setup, (name, who, values) -> 200); assertEquals(List.of("pay/alice{id=" + value + "}"), sent);
+            only = null; var again = TriedValues.only(scenario, setup, List.of(row)); run(again.scenario(), again.setup(), (name, who, values) -> 200); assertEquals(List.of("pay/alice{id=" + value + "}"), sent);
+        }
+        ScenarioResult cut = stored.stream().filter(each -> each.label().startsWith("id = 299y")).findFirst().orElseThrow();
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> TriedValues.only(scenario, setup.withInputs(Map.of("ids", "1")), List.of(cut))).getMessage().contains("too long to be stored whole"));
+    }
+
+    @Test void whatWasAllowedWithALongInputIsStillAllowed() {
+        shop(); String big = "x".repeat(4_990) + "0123456789"; Scenario scenario = scenario(List.of(PAY), List.of(pay("1")), REFUSED).withInputs(List.of(new Scenario.Input("note", big, "")));
+        run(scenario, setup(scenario), (name, who, values) -> 200); ScenarioResult row = row("Whole scenario"); String now = row.findings().stream().filter(each -> each.startsWith(Allowed.WITH)).findFirst().orElseThrow(); assertTrue(now.length() < 100, now);
+        Allowed made = Allowed.of(row, ""); List<String> before = made.what().stream().map(each -> each.equals(now) ? Allowed.WITH + "note = " + big : each).toList();
+        assertTrue(Allowed.of(row, List.of(new Allowed(made.key(), before, made.seen(), ""))).isPresent()); assertTrue(Allowed.of(row, List.of(made)).isPresent());
+        assertTrue(Allowed.of(row, List.of(new Allowed(made.key(), before.stream().map(each -> each.replace("x0123", "y0123")).toList(), made.seen(), ""))).isEmpty());
+    }
 
     @Test void whatWasStoredBeforeReadsTheSameAndWhatIsNewComesBack() throws Exception {
         var json = dev.nquangit.corestra.persistence.StoredJson.mapper("test"); Scenario scenario = orders(1, 2, REFUSED); ScenarioSetup setup = setup(scenario);
