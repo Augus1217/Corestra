@@ -258,7 +258,13 @@ final class CaseJudge {
         List<Call> changing = state.calls.stream().filter(CaseJudge::changes).toList();
         Call failed = changing.stream().filter(call -> !call.decision().is(ACCEPTED) && !byDesign(call)).findFirst()
                 .orElse(changing.stream().noneMatch(call -> call.decision().is(ACCEPTED)) ? changing.stream().findFirst().orElse(null) : null);
-        if (failed == null && !state.cut) return false;
+        if (failed == null && !state.cut) {
+            if (rule.when() != Scenario.When.ACCEPTED || rule.againstNormal() || !lastRefused()) return false;
+            Call last = changing.getLast(), other = changing.stream().filter(call -> call.decision().is(ACCEPTED)).findFirst().orElse(null);
+            if (other == null || changing.stream().anyMatch(call -> call.decision().is(ACCEPTED) && call.function().equals(last.function()))) return false;
+            checks.add(finding + ", but " + last.label() + last.who().as() + " was refused as it must be. If " + other.name() + " only prepares the case, set it to “Must be accepted”: then this is no finding. If it should have changed the value, it is one");
+            return true;
+        }
         unknown.add(finding + ". That proves nothing: " + (failed == null ? "not every call of this case was made" : failed.label() + failed.who().as() + " " + became(failed.decision()) + (failed.decision().is(SESSION_LOST) ? " and the session was lost" : "")) + ", so nothing may have been there to move it");
         return true;
     }
@@ -434,11 +440,11 @@ final class CaseJudge {
         return last != null && state.calls.stream().filter(call -> call == last || sameBurst(call, last)).allMatch(call -> call.decision().is(REFUSED));
     }
 
-    /** Whether the calls the case is about were all refused, so that what was accepted only prepared for them: those that get a value of a list, or are changed. */
+    /** Whether the calls the case is about were all refused, and what was accepted only prepared for them, which the scenario itself says: “Must be accepted”. */
     private boolean onlyPrepared() {
-        List<String> tried = ScenarioRunner.varies(state.planned()).stream().flatMap(vary -> vary.names().stream()).toList();
-        List<Call> about = state.calls.stream().filter(call -> call.mutation() != null || call.block() != null && call.block().with().values().stream().anyMatch(text -> ScenarioPlanner.namesIn(text).stream().anyMatch(tried::contains))).toList();
-        return !about.isEmpty() && lastRefused() && about.stream().allMatch(call -> call.decision().is(REFUSED));
+        java.util.Map<Boolean, List<Call>> prepares = state.calls.stream().collect(java.util.stream.Collectors.partitioningBy(call -> call.mutation() == null && call.block() != null && call.block().mustAccept()));
+        List<Call> rest = prepares.get(false), changing = rest.stream().filter(CaseJudge::changes).toList(), about = changing.isEmpty() ? rest : changing;
+        return !about.isEmpty() && about.stream().allMatch(call -> call.decision().is(REFUSED) && prepares.get(true).stream().noneMatch(before -> before.function().equals(call.function())));
     }
 
     /** A value that moved although the last call was refused may have been moved by a call before it that was accepted: for a person to judge. */

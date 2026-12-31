@@ -360,16 +360,17 @@ public final class ManyValuesDialog {
             for (ManyValues.Step step : before) for (String result : step.function().returns().keySet()) { Given each = new Given(step, result); if (!source.filled().containsKey(each.name())) byName.put(each.name(), each); }
             List<Given> results = List.copyOf(byName.values());
             if (!results.equals(items(given))) {
-                Object was = given.getSelectedItem();
+                Object old = given.getSelectedItem();
+                Given was = old == null ? null : byName.get(((Given) old).name());
                 given.removeAllItems(); results.forEach(given::addItem);
-                if (was != null && results.contains(was)) given.setSelectedItem(was); else chosenByHand = false;
+                if (was != null) given.setSelectedItem(was); else chosenByHand = false;
             }
             Object now = goes.getSelectedItem();
             List<Object> places = new ArrayList<>(List.of(NOWHERE));
             if (place.getSelectedItem() instanceof Place varied) source.places().stream().filter(each -> each != varied && !each.marked() && !each.now().contains("{{") && !(varied.marked() && holdsMark(each, varied))).forEach(places::add);
             if (!places.equals(items(goes))) { goes.removeAllItems(); places.forEach(goes::addItem); }
             Given from = (Given) given.getSelectedItem();
-            if (!places.contains(now) || !chosenByHand && !java.util.Objects.equals(from, placed)) {
+            if (!places.contains(now) || !chosenByHand && (from == null || placed == null || !from.name().equals(placed.name()))) {
                 List<Object> fits = from == null ? List.of() : places.stream().filter(each -> each instanceof Place other && fits(from, other)).toList();
                 goes.setSelectedItem(fits.size() == 1 ? fits.getFirst() : NOWHERE);
                 chosenByHand = false;
@@ -390,7 +391,7 @@ public final class ManyValuesDialog {
         private static boolean fits(Given from, Place place) {
             if (place.choice().slot().kind().contains("HEADER")) return false;
             List<String> gives = nameWords(from.result()), takes = nameWords(place.choice().name());
-            return takes.equals(gives) || takes.size() == gives.size() + 1 && takes.subList(1, takes.size()).equals(gives) && nameWords(from.step().function().name()).contains(takes.getFirst());
+            return takes.equals(gives) || takes.size() == gives.size() + 1 && takes.subList(1, takes.size()).equals(gives) && nameWords(from.step().function().name().replaceAll("[\\W_\\d]+$", "")).reversed().stream().findFirst().filter(takes.getFirst()::equals).isPresent();
         }
         private static List<String> nameWords(String name) { return java.util.Arrays.stream(name.replaceAll("([a-z0-9])([A-Z])", "$1 $2").toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\d]+")).filter(word -> !word.isEmpty()).map(word -> word.replaceAll("(?<=...)s$", "")).toList(); }
         /** The parameter that takes it, or null. */

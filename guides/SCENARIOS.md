@@ -147,7 +147,7 @@ Bạn (**Me**) và người kia (**Other**) luôn có sẵn. Khi việc cần th
 
 ### Phải được chấp nhận
 
-Đặt **Must be accepted** cho lệnh gọi chuẩn bị (tạo yêu cầu) và cho lệnh gọi chứng tỏ request chạy được. Nếu lệnh đó không được nhận, case là **No verdict** và nêu tên nó, thay vì để các lần bị từ chối phía sau trông như đã được bảo vệ. Nếu trong case đó vẫn có một điều phải đúng bị phá thì case vẫn là **Rule broken**.
+Đặt **Must be accepted** cho lệnh gọi chuẩn bị (tạo yêu cầu) và cho lệnh gọi chứng tỏ request chạy được. Nếu lệnh đó không được nhận, case là **No verdict** và nêu tên nó, thay vì để các lần bị từ chối phía sau trông như đã được bảo vệ. Nếu trong case đó vẫn có một điều phải đúng bị phá thì case vẫn là **Rule broken**. Dấu này cũng nói rằng lệnh gọi chỉ để chuẩn bị: rule "khi server chấp nhận" (ví dụ số dư phải đổi) nhìn vào các lệnh gọi còn lại. Không đánh dấu mà chỉ lệnh chuẩn bị được nhận thì case là **Check** hoặc **No verdict**, vì Corestra không đoán lệnh nào phải làm giá trị thay đổi.
 
 Không dùng cùng lúc với **Must be refused**, **At most…**, **Must be blocked after refused tries** và **An ended session counts as refused**.
 
@@ -257,7 +257,7 @@ Dòng cuối nói sẽ có bao nhiêu case, khoảng bao nhiêu request và bao 
 
 ### Trong một lần chạy dài
 
-- **Gọi đối chứng.** Danh sách từ hơn 50 case: cứ 50 case, nếu có lần bị từ chối, Corestra chạy lại một case đã được nhận trước đó, hiện ở dòng **After 50 cases: …**. Nếu lần này cũng bị từ chối, session, tài khoản hoặc dữ liệu đã hỏng ở đâu đó giữa hai lần đối chứng: các lần từ chối trong đoạn đó không còn là bằng chứng, và lần chạy dừng lại ở đó.
+- **Gọi đối chứng.** Danh sách từ hơn 50 case: cứ 50 case, nếu có lần bị từ chối hoặc lỗi, Corestra chạy lại một case đã được nhận trước đó, hiện ở dòng **After 50 cases: …**. Nếu lần này cũng bị từ chối, session, tài khoản hoặc dữ liệu đã hỏng ở đâu đó giữa hai lần đối chứng: các lần từ chối trong đoạn đó không còn là bằng chứng, và lần chạy dừng lại ở đó.
 - **Chạy lại giá trị bị báo lỗi.** Bật **Run a broken rule once more** ở **More** (tự bật khi danh sách tạo hơn 50 case). Giá trị vi phạm được chạy thêm một lần riêng. Vẫn sai thì **Rule broken**, ghi "Broken again when run once more". Lần sau lại đúng thì là **Check**, vì một trong hai lần do chuyện khác gây ra. Lần sau không có câu trả lời rõ ràng thì kết quả đầu được giữ, kèm lý do vì sao chưa kiểm tra lại được. Chỉ 50 vi phạm đầu tiên được chạy lại; các vi phạm sau ghi rõ là chưa được chạy lại.
 - **Stop after** cho tối đa 50.000 request. Request throttle của project vẫn áp dụng.
 - **Chạy chậm qua HTTP/1?** Với kết nối keep-alive, Burp có thể mất khoảng một giây cho mỗi request. Thêm header `Connection: close` vào request thì danh sách dài chạy nhanh hơn nhiều.

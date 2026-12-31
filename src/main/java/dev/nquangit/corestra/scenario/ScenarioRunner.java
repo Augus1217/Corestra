@@ -272,8 +272,8 @@ public final class ScenarioRunner {
         boolean end = when.equals(AT_END); String then = Character.toLowerCase(when.charAt(0)) + when.substring(1, when.indexOf(':'));
         boolean normal = called == null, fine = first == null || fine(first); run.first = first;
         List<ScenarioResult> open = run.unconfirmed.entrySet().stream().filter(row -> normal || called.containsAll(row.getValue())).map(Map.Entry::getKey).toList();
-        List<ScenarioResult> blamed = run.blamed.entrySet().stream().filter(row -> normal || called.containsAll(row.getValue())).map(Map.Entry::getKey).toList();
-        if (open.isEmpty() && blamed.isEmpty()) return false; // it could not answer for any of them
+        java.util.function.Supplier<List<ScenarioResult>> failed = () -> run.blamed.entrySet().stream().filter(row -> normal || called.containsAll(row.getValue())).map(Map.Entry::getKey).toList();
+        if (open.isEmpty() && failed.get().isEmpty()) return false; // it could not answer for any of them
         String count = open.isEmpty() ? "" : ", so the refusals before it count";
         CaseOutcome again;
         try { again = executeCase(run, values, variant, when + label, normal); }
@@ -283,6 +283,7 @@ public final class ScenarioRunner {
             if (!end) throw limit;
             return false;
         }
+        List<ScenarioResult> blamed = failed.get(); // some may have got another reason meanwhile
         open.forEach(run.unconfirmed::remove);
         blamed.forEach(run.blamed::remove);
         String name = normal ? "the unchanged flow" : "“" + label + "”";

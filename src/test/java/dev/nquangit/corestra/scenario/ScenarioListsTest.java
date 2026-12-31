@@ -559,6 +559,33 @@ class ScenarioListsTest {
             assertEquals(verdict, row("code = FREE").verdict(), scenario.run() + " " + rows.values());
         });
     }
+    /** Nobody said that the first call only prepares: whether it should have moved the value is for a person to judge, or nobody knows. */
+    @Test void anAcceptedCallThatIsNotMarkedAsPreparingIsNeverTakenForIt() {
+        shop(); function("create_order", "POST", List.of("id")); Scenario.Fn create = new Scenario.Fn("create_order", List.of("id"), List.of(), "");
+        Scenario.Rule moves = Scenario.Rule.change("balance", "money", Scenario.Compare.NOT, "0", Scenario.When.ACCEPTED);
+        Scenario.Block value = pay("{{code}}"), other = value.withAs(Scenario.Who.OTHER), fixed = pay("1"), order = Scenario.Block.call("create_order", null, Map.of("id", "{{code}}"));
+        Map<Scenario, ScenarioResult.Verdict> cases = new LinkedHashMap<>();
+        cases.put(scenario(List.of(PAY, BALANCE), List.of(each("code", "A, BAD", fixed, other)), moves, Scenario.Rule.refused(Scenario.Who.OTHER)), CHECK); // the money never moved in the whole run
+        cases.put(scenario(List.of(PAY, BALANCE), List.of(each("code", "A, BAD", value.withAllow("0"), fixed, fixed.withAllow("0"))), moves), PROVEN);
+        cases.put(scenario(List.of(PAY, BALANCE), List.of(each("code", "A, BAD", fixed, value)), moves), NO_ANSWER);
+        cases.put(scenario(List.of(PAY, BALANCE), List.of(each("code", "A, BAD", fixed.withMustAccept(true), value.withAllow("0"))), moves), PROVEN);
+        cases.put(scenario(List.of(create, PAY, BALANCE), List.of(each("code", "A, BAD", order, value.withAllow("0"))), moves), CHECK);
+        cases.put(scenario(List.of(create, PAY, BALANCE), List.of(each("code", "A, BAD", order, other)), moves, Scenario.Rule.refused(Scenario.Who.OTHER)), CHECK);
+        cases.put(scenario(List.of(create, PAY, BALANCE), List.of(each("code", "A, BAD", order.withMustAccept(true), value)), moves), OK);
+        cases.forEach((scenario, verdict) -> {
+            int[] money = {100}; Set<String> paid = new HashSet<>(); boolean[] called = {false};
+            run(scenario, setup(scenario), (name, who, values) -> {
+                if (name.equals("balance")) { values.put("money", "" + money[0]); if (called[0]) paid.clear(); called[0] = false; return 200; } // the next case
+                called[0] = true;
+                if (name.equals("create_order")) return 201;
+                if (values.get("id").equals("BAD") || who.equals("bob")) return 403;
+                if (!paid.add(values.get("id"))) return 409;
+                if (values.get("id").equals("A")) money[0] -= 10;
+                return 200;
+            });
+            assertEquals(verdict, row("code = BAD").verdict(), row("code = BAD").reasons() + " " + sent + " " + scenario.run());
+        });
+    }
     /** pay cannot answer for a refund that always fails, so it is not sent once more for it. */
     @Test void noAcceptedCaseRunsAgainForACallItDoesNotMake() {
         shop(); function("refund", "POST", List.of("id")); Scenario.Fn refund = new Scenario.Fn("refund", List.of("id"), List.of(), "");
@@ -568,7 +595,7 @@ class ScenarioListsTest {
     }
     @Test void aRuleForAcceptedCasesLeavesARefusedOneAloneAlsoAfterACallThatPreparedForIt() {
         shop(); function("create_order", "POST", List.of(), "id"); Scenario.Fn create = new Scenario.Fn("create_order", List.of(), List.of("id"), "");
-        Scenario scenario = scenario(List.of(create, PAY, BALANCE), List.of(each("code", "SALE, A, FREE, B, THIEF", Scenario.Block.call("create_order", null, Map.of()), pay("{{code}}"))),
+        Scenario scenario = scenario(List.of(create, PAY, BALANCE), List.of(each("code", "SALE, A, FREE, B, THIEF", Scenario.Block.call("create_order", null, Map.of()).withMustAccept(true), pay("{{code}}"))),
                 Scenario.Rule.change("balance", "money", Scenario.Compare.NOT, "0", Scenario.When.ACCEPTED)); int[] money = {100};
         run(scenario, setup(scenario), (name, who, values) -> switch (name) {
             case "balance" -> { values.put("money", "" + money[0]); yield 200; }
@@ -576,7 +603,7 @@ class ScenarioListsTest {
             default -> 201;
         });
         is(OK, "code = SALE", ""); is(PROVEN, "code = FREE", "did not change"); is(OK, "code = A", "It was not accepted"); is(OK, "code = B", "It was not accepted");
-        Scenario least = scenario(List.of(create, PAY, BALANCE), List.of(each("code", "SALE, THIEF", Scenario.Block.call("create_order", null, Map.of()), pay("{{code}}"))), Scenario.Rule.change("balance", "money", Scenario.Compare.AT_LEAST, "0", Scenario.When.ACCEPTED));
+        Scenario least = scenario(List.of(create, PAY, BALANCE), List.of(each("code", "SALE, THIEF", Scenario.Block.call("create_order", null, Map.of()).withMustAccept(true), pay("{{code}}"))), Scenario.Rule.change("balance", "money", Scenario.Compare.AT_LEAST, "0", Scenario.When.ACCEPTED));
         run(least, setup(least), (name, who, values) -> { if (name.equals("balance")) values.put("money", "" + money[0]); if (name.equals("pay")) money[0] -= 10; return name.equals("pay") && values.get("id").equals("THIEF") ? 422 : 200; });
         assertFalse(row("code = THIEF").verdict() == OK, "the money is gone although the last call was refused");
     }
