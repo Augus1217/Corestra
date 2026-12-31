@@ -133,10 +133,13 @@ public final class ChipField extends JPanel {
         return this;
     }
 
-    /** Text shown on each chip (default: the value itself); values and listeners are unchanged. */
+    /** Text shown on each chip (default: the value itself); values, listeners and a chip being pressed are unchanged. */
     public ChipField labels(Function<String, String> labels) {
         this.labels = Objects.requireNonNull(labels, "labels");
-        rebuild();
+        for (Component c : getComponents()) if (c instanceof Chip chip) {
+            chip.setText(labels.apply(chip.value));
+            if (options != null) chip.getAccessibleContext().setAccessibleName(chip.getText());
+        }
         return this;
     }
 

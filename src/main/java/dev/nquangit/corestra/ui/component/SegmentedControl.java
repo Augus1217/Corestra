@@ -101,6 +101,11 @@ public final class SegmentedControl<T> extends JPanel {
         }
     }
 
+    /** Another text on one segment, such as a count that grew. */
+    public void setSegmentLabel(T value, String label) {
+        for (Segment segment : segments) if (Objects.equals(segment.value, value) && !label.equals(segment.getText())) segment.setText(label);
+    }
+
     @Override
     public void setEnabled(boolean enabled) {
         super.setEnabled(enabled);
