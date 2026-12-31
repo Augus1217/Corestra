@@ -256,6 +256,8 @@ everything and registers tabs, context menus, the session-handling action and HT
   (scoped session injection), `AutoTriggerHttpHandler` (per-step trigger rules; prerequisites →
   inject → send → **extract from live response before running downstream steps**).
   `CorestraTrafficOrigin` (per-send nonce + message IDs) stops Corestra reprocessing its own traffic.
+  `X-Corestra-Proxy-Pipeline` counts as its own only from Proxy (Proxy history shows it, so Send to Repeater copies it: `CorestraTrafficOrigin` removes it from
+  every other tool first); Burp session rules, which know no tool, ask `ProxyPipelineHttpClient.isSending`.
 - Auto Trigger stopped request = `AutoTriggerHttpHandler.stopped`: `StoppedResponse` 503 (header `X-Corestra-Blocked`; flow, step, reason, log id) for every tool but
   SCANNER/EXTENSIONS (drop). `StoppedResponse.is` keeps Global Retry and `CorestraSessionHttpHandler` (relogin, live extract) off it.
 - Auto Trigger Auth Profile `TriggerInputBindings.SAME_USER` (`@session`, not an id): resolved per run in `processMatch` = `SessionFlowBindingService.linkedAuthProfileId`
