@@ -805,7 +805,7 @@ public final class CorestraBootstrap {
                 accessUiController::activeAuthProfiles, accessUiController::authProvider, controller::flows,
                 authenticationPanel::authStateChanged));
         java.util.function.Supplier<String> callKey = () -> dev.nquangit.corestra.integration.calls.CallHeaders.projectKey(api.persistence().extensionData());
-        var callDialog = new dev.nquangit.corestra.ui.scenario.CallDialog(scenarioProject::functions, callKey, () -> {
+        var callDialog = new dev.nquangit.corestra.ui.scenario.CallDialog(scenarioProject::functions, scenarioFlows::notGiven, callKey, () -> {
             dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel);
             rootPanel.viewRail().show("Functions");
         });
@@ -865,7 +865,7 @@ public final class CorestraBootstrap {
         registry.registerCloseable(sessionHttpHandler);
         // Functions called around a Repeater request: before() ahead of the Session Handler, so the session is read after
         // the calls and signs what they filled in; after() is registered last, below.
-        var functionCalls = new dev.nquangit.corestra.integration.FunctionCallHandlers(trafficOrigin, callKey, scenarioProject::functions,
+        var functionCalls = new dev.nquangit.corestra.integration.FunctionCallHandlers(trafficOrigin, callKey, scenarioProject::functions, scenarioFlows::notGiven,
                 functionRunner::tryFunction, sessionHttpHandler::personOf, java.time.Duration.ofSeconds(60));
         registry.registerCloseable(functionCalls);
         hotkeys.setQuickList(new dev.nquangit.corestra.actions.QuickListAction(flowSender, sessionManager::profilesAnonymousLast,

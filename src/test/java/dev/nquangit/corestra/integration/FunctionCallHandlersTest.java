@@ -120,7 +120,7 @@ class FunctionCallHandlersTest {
     }
 
     private FunctionCallHandlers handlers(Duration limit) {
-        return new FunctionCallHandlers(null, () -> "k7f2", () -> functions, (function, args, profile) -> {
+        return new FunctionCallHandlers(null, () -> "k7f2", () -> functions, function -> function.name().equals("refund") ? Map.of("payment", new dev.nquangit.corestra.scenario.FunctionSlots.NotGiven("p-0", "as captured, p-0")) : Map.of(), (function, args, profile) -> {
             assertTrue(Thread.currentThread().getName().startsWith("corestra-call-"), Thread.currentThread().getName());
             synchronized (calls) { calls.add(function.name() + args + " as " + (profile.isEmpty() ? "captured" : manager.profiles().stream().filter(p -> p.id().equals(profile)).findFirst().orElseThrow().name())); }
             return answers.get(function.name()).apply(args);
@@ -150,6 +150,14 @@ class FunctionCallHandlersTest {
         assertEquals(List.of("{\"order.id\": \"1042\", \"undo\": \"done\", \"undo.status\": \"refunded\"}"), result(shown));
         assertEquals("{\"data\":{\"paymentId\":\"p-1\"}}", shown.bodyToString());
         assertEquals(2, log.snapshot().stream().filter(e -> e.level() == CorestraLog.Level.INFO && e.area() == CorestraLog.Area.FUNCTIONS).count(), log.snapshot().toString());
+    }
+
+    @Test void aParameterThatIsNotGivenIsNamedInTheLog() {
+        String body = stop("Alice", PAY.formatted("X-Corestra-Before: k7f2 undo = refund {\"payment\": \"p-1\"}\r\n"));
+        assertTrue(body.contains("needs a value for “order”"), body);
+        send("Alice", PAY.formatted("X-Corestra-Before: k7f2 order = create_order {\"amount\": 5}\r\nX-Corestra-Before: k7f2 undo = refund {\"order\": \"7\"}\r\n"));
+        assertEquals("refund{order=7} as Alice", calls.getLast());
+        assertTrue(log.snapshot().stream().anyMatch(entry -> entry.details().contains("payment: as captured, p-0")), log.snapshot().toString());
     }
 
     @Test void aMissingValueSkipsOnlyItsOwnCall() {

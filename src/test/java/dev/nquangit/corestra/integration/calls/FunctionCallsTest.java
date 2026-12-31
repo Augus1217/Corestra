@@ -96,7 +96,7 @@ class FunctionCallsTest {
 
     @Test void twoFunctionsWithOneNameAreNotGuessed() {
         List<String> problems = new ArrayList<>();
-        CallPlan.of(List.of(before("order = create_order {\"amount\": 1}")), List.of(CREATE, function("create_order", List.of(), List.of())), List.of(), problems);
+        CallPlan.of(List.of(before("order = create_order {\"amount\": 1}")), List.of(CREATE, function("create_order", List.of(), List.of())), function -> Map.of(), List.of(), problems);
         assertTrue(problems.toString().contains("two functions are named “create_order”"), problems.toString());
     }
 
@@ -239,7 +239,7 @@ class FunctionCallsTest {
 
     private static List<String> problems(String request, CallHeaders.Call... calls) {
         List<String> problems = new ArrayList<>();
-        CallPlan.of(List.of(calls), List.of(CREATE, REFUND, RESET), List.of(request), problems);
+        CallPlan.of(List.of(calls), List.of(CREATE, REFUND, RESET), function -> Map.of(), List.of(request), problems);
         return problems;
     }
 

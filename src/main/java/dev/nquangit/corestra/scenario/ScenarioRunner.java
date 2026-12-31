@@ -1154,7 +1154,7 @@ public final class ScenarioRunner {
         public Tried { outputs = Collections.unmodifiableMap(new LinkedHashMap<>(outputs)); sent = List.copyOf(sent); }
     }
 
-    /** Runs a project function once, outside any scenario. Blocking; an interrupt stops it. Never throws. */
+    /** Runs a project function once, outside any scenario; a parameter that {@code args} leaves out goes out as captured. Blocking; an interrupt stops it. Never throws. */
     public Tried tryFunction(ProjectFunction function, Map<String, String> args, String sessionProfileId) {
         Scenario.Fn fn = new Scenario.Fn(function.name(), List.copyOf(function.params().keySet()), List.copyOf(function.returns().keySet()), "");
         ScenarioSetup setup = ScenarioSetup.empty().withPeople(sessionProfileId == null ? "" : sessionProfileId, "");
@@ -1168,7 +1168,9 @@ public final class ScenarioRunner {
             if (!part.isEmpty()) return new Tried(Map.of(), List.of(), function.name() + ": " + part);
             if (flow.steps().stream().noneMatch(FlowStep::enabled)) return new Tried(Map.of(), List.of(), "The flow has no enabled steps");
             Map<String, String> filled = new LinkedHashMap<>();
-            fn.params().forEach(param -> filled.put(param, args.getOrDefault(param, "")));
+            Map<String, FunctionSlots.NotGiven> captured = FunctionSlots.notGiven(flow, function);
+            for (String param : fn.params()) if (args.get(param) != null) filled.put(param, args.get(param)); // the others go out as captured
+                else if (!captured.containsKey(param)) return new Tried(Map.of(), List.of(), function.name() + ": “" + param + "” needs a value, because it is a variable of the flow without a default");
             CallResult called = callFunction(state, fn, function, new ScenarioSetup.Passed(function.id(), Map.of()), filled, Scenario.Who.ME, null, true);
             String unread = fn.returns().stream().filter(result -> !called.outputs.containsKey(result)).findFirst().map(result -> result + " could not be read").orElse("");
             return new Tried(called.outputs, state.sent, tryProblem(state, flow, function, called.problem.isBlank() ? unread : called.problem));
@@ -1473,6 +1475,7 @@ public final class ScenarioRunner {
         List<FlowStep> steps = new ArrayList<>(flow.steps().stream().filter(FlowStep::enabled).toList()); Map<String, String> variables = new LinkedHashMap<>();
         for (String param : fn.params()) {
             String value = args.get(param); ProjectFunction.Slot slot = project.params().get(passed.name(param));
+            if (value == null) continue; // not given: sent as captured
             if (slot.isVariable()) variables.put(slot.selector(), value);
             else {
                 int at = index(steps, slot.stepId()); FlowStep step = steps.get(at); InjectRule.Target target = InjectRule.Target.valueOf(slot.kind()); List<InjectRule> rules = new ArrayList<>(step.injectRules());
@@ -1485,7 +1488,7 @@ public final class ScenarioRunner {
         for (String result : fn.returns()) {
             ProjectFunction.Slot slot = project.returns().get(passed.name(result)); if (slot.isVariable()) continue;
             int at = index(steps, slot.stepId()); FlowStep step = steps.get(at); List<ExtractRule> rules = new ArrayList<>(step.extractRules());
-            rules.add(new ExtractRule(UUID.randomUUID().toString(), "Scenario " + result, true, ExtractRule.SourceSide.RESPONSE, ExtractRule.ExtractorType.valueOf(slot.kind()), slot.selector(), "__out_" + result, List.of()));
+            rules.add(new ExtractRule(UUID.randomUUID().toString(), "Scenario " + result, true, ExtractRule.SourceSide.RESPONSE, ExtractRule.ExtractorType.valueOf(slot.kind()), slot.selector(), "__out_" + result, List.of()).withJsonResultMode(FunctionSlots.every(slot) ? ExtractRule.JsonResultMode.ALL : ExtractRule.JsonResultMode.SINGLE));
             steps.set(at, step.withExtractRules(rules));
         }
         return new Prepared(copy(flow, steps), Map.copyOf(variables));

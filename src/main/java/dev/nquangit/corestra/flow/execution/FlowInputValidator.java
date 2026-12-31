@@ -165,6 +165,7 @@ public final class FlowInputValidator {
             case REQUEST_COOKIE -> !dev.nquangit.corestra.http.cookie.CookieJar.pairs(request.headerLines()).getOrDefault(at, "").isBlank();
             case REQUEST_QUERY_PARAMETER -> query >= 0 && holds(request.pathAndQuery().substring(query + 1), at);
             case REQUEST_FORM_FIELD -> holds(body, at);
+            case REQUEST_PATH_PART -> dev.nquangit.corestra.http.inject.PathPart.span(request.pathAndQuery(), at) != null;
             case REQUEST_JSON_PATH -> dev.nquangit.corestra.http.json.JsonPathSelector.bodyValues(body, at).stream().anyMatch(value -> !value.isBlank());
             case REQUEST_REGEX_REPLACEMENT -> matches(rule.targetSelector(), body);
             case REQUEST_FULL_REGEX_REPLACEMENT -> matches(rule.targetSelector(), request.method() + " " + request.pathAndQuery() + " " + request.httpVersion() + "\r\n"

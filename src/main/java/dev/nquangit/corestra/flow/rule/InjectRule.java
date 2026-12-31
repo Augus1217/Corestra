@@ -409,7 +409,10 @@ public final class InjectRule {
         REQUEST_STRIP_IDENTITY,
 
         /** Writes the cookies a {@code http.cookie.CookieJar} (the value) holds for the request's host and path; the selector is the Auth Provider's id. Generated, not offered in rule editors. */
-        REQUEST_COOKIE_JAR;
+        REQUEST_COOKIE_JAR,
+
+        /** Writes one part of the path, percent-encoded; the selector is a {@code http.inject.PathPart}. Made for the parameters of functions, not offered in rule editors. */
+        REQUEST_PATH_PART;
 
         /** Returns whether this target reads the selector (name, JSON path or regex); raw body and signing targets do not. */
         public boolean usesTargetSelector() {
@@ -419,7 +422,7 @@ public final class InjectRule {
 
         /** The targets a user can pick in a rule editor (everything but generated ones). */
         public static Target[] editable() {
-            return java.util.Arrays.stream(values()).filter(target -> target != REQUEST_STRIP_IDENTITY && target != REQUEST_COOKIE_JAR).toArray(Target[]::new);
+            return java.util.Arrays.stream(values()).filter(target -> target != REQUEST_STRIP_IDENTITY && target != REQUEST_COOKIE_JAR && target != REQUEST_PATH_PART).toArray(Target[]::new);
         }
 
         /** Returns whether the write strategy applies; regex and raw body targets ignore it. */

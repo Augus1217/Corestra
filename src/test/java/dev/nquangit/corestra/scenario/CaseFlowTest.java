@@ -68,6 +68,18 @@ class CaseFlowTest {
     }
     private List<String> scenarioCases(Scenario scenario) { return new ScenarioRunner(new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), flows::resolve, flows::manual), (flow, person, variables) -> null).cases(scenario, setup, 100); }
 
+    @Test void aValueInThePathStaysInItsPlace() {
+        FlowDefinition open = flow("open", step("Open", "GET", "/orders/7/view?x=1", ""));
+        ProjectFunction function = new ProjectFunction("open", "Open", "open", Map.of("id", new Slot("Open", "REQUEST_PATH_PART", "/orders/*/view")), Map.of());
+        ScenarioFlows own = new ScenarioFlows(() -> List.of(open), List::of, List::of);
+        CaseFlow made = new ScenarioRunner(new ScenarioPlanner(id -> Optional.of(function), own::resolve, own::manual), (flow, person, variables) -> { throw new AssertionError("sends nothing"); })
+                .caseFlow(Scenario.create("s", "Shop").withFunctions(List.of(new Scenario.Fn("open", List.of("id"), List.of(), ""))).withRun(List.of(Scenario.Block.call("open", null, Map.of("id", "a b/c")))),
+                        ScenarioSetup.empty().withFunctions(Map.of("open", new ScenarioSetup.Passed("open", Map.of()))), "Whole scenario");
+        FlowDefinition manual = made.toManual(own).flows().getFirst();
+        assertEquals("a b/c", manual.rules().defaultVariables().get("id"));
+        assertEquals("/orders/a%20b%2Fc/view?x=1", ManualRequestTemplate.render(manual.steps().getFirst().requestTemplate(), manual.rules().defaultVariables()).pathAndQuery());
+    }
+
     @Test void twoCallsKeepTheirOwnValuesAndAManualFlowItsPlaceholders() {
         FlowDefinition flow = manual(made(scenario(call("typed", null, "amount", "5").withAllow("0"), call("typed", null, "amount", "7"), call("buy", null, "amount", "9"), call("buy", null, "amount", "9")), setup, "Whole scenario"));
         assertEquals(List.of("/typed?a={{amount}}&b=\\{{b}}", "/typed?a={{amount_2}}&b=\\{{b}}"), flow.steps().stream().limit(2).map(step -> step.requestTemplate().pathAndQuery()).toList());

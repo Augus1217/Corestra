@@ -31,6 +31,8 @@ Trong ô request của Repeater: chuột phải → **Extensions > Corestra** �
 Chọn hàm, đặt tên cho lời gọi, điền tham số rồi nhấn **Write the header**. Danh sách **Values you can use** cho biết các giá trị
 dùng được kèm giá trị hiện có: nhấp một dòng để chèn vào chỗ con trỏ. Gửi request một lần trước thì danh sách có luôn các trường của response.
 
+Ô tham số để trống = không ghi vào lời gọi: chữ mờ trong ô cho biết cái gì sẽ được gửi, ví dụ *as captured, 5*. Muốn gửi giá trị rỗng thì gõ `""`.
+
 Request đã có lời gọi thì ô **Call** cho chọn lời gọi cũ để sửa; đặt con trỏ ở dòng header nào thì form mở đúng lời gọi đó. Header cũng gõ tay được.
 
 ## Cú pháp
@@ -42,7 +44,7 @@ Request đã có lời gọi thì ô **Call** cho chọn lời gọi cũ để s
 | Khoá | Mã của project, do menu ghi. Nhờ nó, một request nhận từ người khác hoặc từ trang web không tự gọi được hàm của bạn |
 | Tên | Chữ cái đầu, sau đó chữ, số, `_`; mỗi lời gọi một tên. Không dùng: `request`, `response`, `auth`, `credentials`, `session`, `runtime`, `profile`, `totp`, `pkce`, `data`, `csrf` |
 | Hàm | Đúng tên trong **Functions**, mỗi tên chỉ dùng cho một hàm. Tên có dấu được ghi dạng `\u1ea1` vì header chỉ nhận ASCII; gõ tay thì dạng nào cũng đọc được |
-| Tham số | Bỏ được khi hàm không có tham số. Phải đủ mọi tham số; muốn để trống thì ghi `""` |
+| Tham số | Tham số không ghi ra thì được gửi như lúc capture. Muốn gửi giá trị rỗng thì ghi `""`. Chỉ tham số là biến của flow mà không có giá trị mặc định mới bắt buộc |
 
 Nhiều lời gọi = nhiều header, chạy **từ trên xuống dưới**.
 
@@ -99,7 +101,7 @@ Mọi lời gọi được kiểm tra **trước khi gửi bất cứ thứ gì*
 | Header của project khác | 503. Mở lại lời gọi bằng menu và ghi lại |
 | Gửi từ Intruder, Proxy, Scanner… | 503: chỉ Repeater gọi được hàm. Header mang khoá của project khác thì chỉ bị gỡ bỏ, kèm cảnh báo trong Log |
 
-Các header này không bao giờ tới target. Mỗi lời gọi có một dòng trong view **Log** (khu vực Functions): ai, tham số, kết quả, các request đã gửi.
+Các header này không bao giờ tới target. Mỗi lời gọi có một dòng trong view **Log** (khu vực Functions): ai, tham số, tham số không ghi ra (*Not given*: `amount: as captured, 5`), kết quả, các request đã gửi.
 
 ## Giới hạn
 

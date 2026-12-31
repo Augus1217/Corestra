@@ -30,6 +30,15 @@ public final class ScenarioFlows {
         return find(flowise, id).or(() -> find(manual, id).map(ScenarioFlows::asManualSendsIt));
     }
 
+    /** See {@link FunctionSlots#notGiven}; when the flow is gone, that is what stops a call, not a value it does not give. */
+    public java.util.Map<String, FunctionSlots.NotGiven> notGiven(ProjectFunction function) {
+        return resolve(function.flowId()).map(flow -> FunctionSlots.notGiven(flow, function)).orElseGet(() -> {
+            java.util.Map<String, FunctionSlots.NotGiven> all = new java.util.HashMap<>();
+            function.params().keySet().forEach(param -> all.put(param, new FunctionSlots.NotGiven(null, "as captured")));
+            return all;
+        });
+    }
+
     public boolean manual(String id) { return find(flowise, id).isEmpty() && find(manual, id).isPresent(); }
 
     /** "Group → Flow", with "Manual Testing · " before the flows of that tab. */

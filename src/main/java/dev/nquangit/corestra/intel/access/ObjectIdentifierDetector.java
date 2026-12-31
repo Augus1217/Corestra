@@ -203,6 +203,12 @@ public final class ObjectIdentifierDetector {
         return words.size() == 1 && OBJECT_WORDS.contains(last);
     }
 
+    /** What a part of a path after {@code previous} names, "orderId" after "orders", or null when it is a plain word or a version. */
+    public static String pathName(String previous, String part) {
+        boolean code = part.matches("\\d.*|.*[-_]\\d+|.*\\d{3}.*"); // A-1009, not oauth2
+        return code || pathKind(part) != null ? nameFromPath(previous, part) : null;
+    }
+
     private static Kind pathKind(String segment) {
         if (segment.isEmpty()) {
             return null;
