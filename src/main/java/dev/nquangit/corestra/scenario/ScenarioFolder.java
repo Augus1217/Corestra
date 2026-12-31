@@ -340,8 +340,12 @@ public final class ScenarioFolder {
     }
     private static IOException parseError(String yaml, JsonProcessingException failed) {
         JsonLocation at = failed.getLocation(); int line = at == null || at.getLineNr() < 1 ? 1 : at.getLineNr();
+        Class<?> meant = failed instanceof com.fasterxml.jackson.databind.exc.MismatchedInputException wrong ? wrong.getTargetType()
+                : failed instanceof com.fasterxml.jackson.databind.exc.ValueInstantiationException refused && refused.getType() != null ? refused.getType().getRawClass() : null;
         String why = failed instanceof com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException unknown
                 ? "Unknown field “" + unknown.getPropertyName() + "”; it can be " + unknown.getKnownPropertyIds().stream().map(String::valueOf).sorted().collect(java.util.stream.Collectors.joining(", "))
+                : meant == Scenario.Person.class ? "write each person as “- name: maker”"
+                : meant == Scenario.Who.class ? "write a person here: me, other, or a name from people"
                 : oneLine(failed);
         if (failed instanceof com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException unknown) line = lineOf(yaml, unknown.getPropertyName(), line);
         return new IOException("Line " + line + ": " + why, failed);

@@ -50,6 +50,22 @@ class PeopleTest {
         assertTrue(problems(scenario, ScenarioSetup.empty().withInputs(Map.of("good", "7"))).stream().noneMatch(problem -> problem.contains("good")));
     }
 
+    @Test void meAndTheOtherPersonAreComparedOnlyWhereBothSend() {
+        Scenario scenario = scenario(Scenario.Block.call("approve", Scenario.Who.of("maker"), Map.of("id", "7")));
+        ScenarioSetup same = ScenarioSetup.empty().withPeople("s1", "s1");
+        assertTrue(problems(scenario, same).stream().noneMatch(problem -> problem.contains("must be different")), problems(scenario, same).toString());
+        assertTrue(problems(scenario(Scenario.Block.call("approve", null, Map.of("id", "7")), Scenario.Block.call("approve", Scenario.Who.OTHER, Map.of("id", "7"))), same).contains("Me and the other person must be different"));
+    }
+
+    @Test void aFileSaysWhatAPersonLooksLike() {
+        for (String as : List.of("5", "''", "[a]")) {
+            String said = org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class, () -> ScenarioFolder.read("corestra: scenario\nversion: 2\nid: x\nname: X\nfunctions:\n  - name: go\nrun:\n  - call: go\n    as: " + as + "\n")).getMessage();
+            assertTrue(said.contains("write a person here: me, other, or a name from people"), said);
+        }
+        String said = org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class, () -> ScenarioFolder.read("corestra: scenario\nversion: 2\nid: x\nname: X\npeople: [maker]\n")).getMessage();
+        assertTrue(said.contains("- name: maker") && !said.contains("nquangit"), said);
+    }
+
     @Test void aPersonHasToBeChosenDeclaredAndDifferent() {
         Scenario both = scenario(as(MAKER), as(CHECKER));
         assertTrue(problems(both, ScenarioSetup.empty()).containsAll(List.of("Choose who maker is", "Choose who checker is")));

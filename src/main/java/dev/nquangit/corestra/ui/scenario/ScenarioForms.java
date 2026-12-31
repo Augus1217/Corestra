@@ -662,7 +662,7 @@ final class ScenarioForms {
 
     private void editInput(Scenario.Input current, int index) {
         JTextField name = new JTextField(current == null ? "" : current.name(), 24);
-        ValuesField value = new ValuesField(current == null ? "" : current.value(), 24);
+        ValuesField value = new ValuesField(current == null ? "" : current.value(), 24, current == null || TestsPage.isList(scenario.get(), current.name()));
         WrappedText many = new WrappedText("", 300);
         Runnable count = () -> {
             String says = value.says();

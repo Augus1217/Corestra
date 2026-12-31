@@ -337,7 +337,7 @@ public final class ScenarioPlanner {
                 if (inputs.containsKey(name) && inputs.get(name).isBlank()) out.add("Fill in " + name + ": " + block.shown() + " must be accepted with it");
         boolean other = usesOther(scenario);
         if (other && setup.other().isBlank()) out.add("Choose who the other person is");
-        if (!setup.me().isBlank() && setup.me().equals(setup.other())) out.add("Me and the other person must be different");
+        if (other && people(scenario).contains(Scenario.Who.ME) && !setup.me().isBlank() && setup.me().equals(setup.other())) out.add("Me and the other person must be different");
         people(scenario, setup, out);
         return new Estimate(distinct(out), Math.min(cases, Long.MAX_VALUE), Math.min(requests, Long.MAX_VALUE), java.util.Collections.unmodifiableMap(deciding), again, List.copyOf(notes));
     }
@@ -672,11 +672,11 @@ public final class ScenarioPlanner {
 
     /** The values of a list without calculations. */
     private static List<Item> written(String source, Map<String, String> context) {
-        String rendered = splitValues(source).stream().map(part -> fill(part, context, QUOTED.matcher(part.strip()).matches())).collect(java.util.stream.Collectors.joining(","));
+        String rendered = splitValues(source).stream().map(part -> quoted(part.strip()) ? quote(fill(unquote(part.strip()), context, true), part.strip().charAt(0)) : fill(part, context)).collect(java.util.stream.Collectors.joining(","));
         List<Item> result = new ArrayList<>();
         for (String raw : splitValues(rendered)) {
             String item = raw.strip();
-            if (QUOTED.matcher(item).matches()) { result.add(new Item(item.substring(1, item.length() - 1), true)); continue; }
+            if (quoted(item)) { result.add(new Item(unquote(item), true)); continue; }
             if (item.startsWith("\"") || item.startsWith("'")) { String line = item.lines().findFirst().orElse(item).strip(); // one that closes on a later line has taken the values between for its own
                 if (item.indexOf(item.charAt(0), 1) < 0 || item.length() > line.length()) throw new IllegalArgumentException("A quote is not closed: " + (line.length() > 30 ? line.substring(0, 30) + "…" : line) + ". If it belongs to the value, put the whole value in the other kind of quotes: " + (item.startsWith("'") ? "\"' OR 1=1--\"" : "'\"><b>'")); }
             else if (item.chars().filter(c -> "([{".indexOf(c) >= 0).count() > item.chars().filter(c -> ")]}".indexOf(c) >= 0).count()) throw new IllegalArgumentException("A bracket is not closed: " + (item.length() > 30 ? item.substring(0, 30) + "…" : item) + ". Put the value in quotes if that is meant");
@@ -750,7 +750,7 @@ public final class ScenarioPlanner {
     }
 
     /** The parts of a list that are not in quotes: a name in quotes that nothing gives is a text. */
-    private static String unquoted(String list) { return splitValues(list).stream().filter(part -> !QUOTED.matcher(part.strip()).matches()).collect(java.util.stream.Collectors.joining(",")); }
+    private static String unquoted(String list) { return splitValues(list).stream().filter(part -> !quoted(part.strip())).collect(java.util.stream.Collectors.joining(",")); }
 
     /** The text with its values filled in; a calculation in it stays a text. */
     static String fill(String text, Map<String, String> context) { return fill(text, context, false); }
@@ -1061,6 +1061,7 @@ public final class ScenarioPlanner {
     static boolean changesState(FlowStep step) {
         var request = step.requestTemplate();
         if (Set.of("GET", "HEAD", "OPTIONS").contains(request.method().toUpperCase(java.util.Locale.ROOT))) return false;
+        if (!request.method().equalsIgnoreCase("POST")) return true; // GraphQL reads with POST
         String head = (request.pathAndQuery() + request.headerLines()).toLowerCase(java.util.Locale.ROOT);
         return !(request.body().contains("\"query\"") || head.contains("query=") || head.contains("graphql")) // reading a large body each time is slow
                 || new dev.nquangit.corestra.intel.access.OperationClassifier().classify(request).metadata().stateChanging();
@@ -1080,7 +1081,11 @@ public final class ScenarioPlanner {
     private static List<String> splitValues(String source) {
         List<String> parts = new ArrayList<>(); StringBuilder part = new StringBuilder(); int parens = 0; char quote = 0;
         for (int i = 0; i < source.length(); i++) { char c = source.charAt(i);
-            if (quote != 0) { part.append(c); if (c == quote) quote = 0; continue; }
+            if (quote != 0) {
+                part.append(c);
+                if (c == quote) { if (i + 1 < source.length() && source.charAt(i + 1) == quote) part.append(source.charAt(++i)); else quote = 0; }
+                continue;
+            }
             if ((c == '\'' || c == '"') && part.toString().isBlank()) { quote = c; part.append(c); } // inside a word it is an apostrophe
             else if (c == '(' || c == '[' || c == '{') { parens++; part.append(c); }
             else if ((c == ')' || c == ']' || c == '}') && parens > 0) { parens--; part.append(c); }
@@ -1090,15 +1095,39 @@ public final class ScenarioPlanner {
         parts.add(part.toString()); return parts;
     }
 
-    private static final Pattern QUOTED = Pattern.compile("(?s)\"[^\"]*\"|'[^']*'"), LONG = Pattern.compile("(?i)long\\(\\s*(\\d+)\\s*\\)");
+    /** Whether an item of a list stands in quotes; the same quote inside is written twice. */
+    private static boolean quoted(String item) {
+        if (item.length() < 2 || item.charAt(0) != '"' && item.charAt(0) != '\'') return false;
+        for (int i = 1; i < item.length(); i++) if (item.charAt(i) == item.charAt(0)) {
+            if (i == item.length() - 1) return true;
+            if (item.charAt(++i) != item.charAt(0)) return false;
+        }
+        return false;
+    }
+    private static String unquote(String item) { String quote = item.substring(0, 1); return item.substring(1, item.length() - 1).replace(quote + quote, quote); }
+    private static String quote(String text, char quote) { return quote + text.replace("" + quote, "" + quote + quote) + quote; }
+
+    /** {@code text} written so that a list reads it as exactly this one value: as it is where that works, else in quotes. */
+    public static String asItem(String text) {
+        if (hasTemplate(text) ? splitValues(text).size() == 1 && !text.contains("..") && text.equals(text.strip()) && !text.startsWith("\"") && !text.startsWith("'") : readsAs(text, text)) return text;
+        return quote(text, text.contains("\"") && !text.contains("'") ? '\'' : '"');
+    }
+    private static boolean readsAs(String list, String value) {
+        try { List<Item> items = items(list, Map.of()); return items.size() == 1 && items.getFirst().value().equals(value); }
+        catch (IllegalArgumentException noList) { return false; }
+    }
+    /** A list written over several lines on one; a line break inside a value stays. */
+    public static String onOneLine(String list) { return !list.contains("\n") ? list : splitValues(list).stream().map(String::strip).filter(part -> !part.isEmpty()).collect(java.util.stream.Collectors.joining(", ")); }
+
+    private static final Pattern LONG = Pattern.compile("(?i)long\\(\\s*(\\d+)\\s*\\)");
     /** The texts of a comma list; quotes keep a comma or an empty text. */
     static List<String> texts(String source) {
-        return splitValues(source).stream().map(String::strip).filter(item -> !item.isEmpty()).map(item -> QUOTED.matcher(item).matches() ? item.substring(1, item.length() - 1) : item).toList();
+        return splitValues(source).stream().map(String::strip).filter(item -> !item.isEmpty()).map(item -> quoted(item) ? unquote(item) : item).toList();
     }
     /** The same with its values filled in: what an answer gave is one text, whatever commas are in it. */
     static List<String> texts(String list, Map<String, String> context) {
         return splitValues(list).stream().flatMap(part -> !OF_ANSWER.matcher(part).find() ? texts(renderList(part, context)).stream()
-                : java.util.stream.Stream.of(render(QUOTED.matcher(part.strip()).matches() ? part.strip().substring(1, part.strip().length() - 1) : part, context).strip())).toList();
+                : java.util.stream.Stream.of(render(quoted(part.strip()) ? unquote(part.strip()) : part, context).strip())).toList();
     }
     private static final Pattern OF_ANSWER = Pattern.compile("\\{\\{\\s*[^{}.]+\\.[^{}]+}}");
     /** A whole number from 0 on, or -1. */

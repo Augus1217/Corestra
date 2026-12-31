@@ -83,7 +83,11 @@ public record Scenario(String corestra, int version, String id, String name, Str
         public static final Who ME = of("me"), OTHER = of("other");
         private final String name;
         private Who(String name) { this.name = name; }
-        @com.fasterxml.jackson.annotation.JsonCreator public static Who of(String name) { return KNOWN.computeIfAbsent(text(name).strip(), Who::new); }
+        @com.fasterxml.jackson.annotation.JsonCreator static Who read(String name) {
+            if (name == null || name.isBlank()) throw new IllegalArgumentException("blank");
+            return of(name);
+        }
+        public static Who of(String name) { return KNOWN.computeIfAbsent(text(name).strip(), Who::new); }
         @com.fasterxml.jackson.annotation.JsonValue public String name() { return name; }
         /** Neither me nor the other person, so one of the scenario's own. */
         public boolean named() { return this != ME && this != OTHER; }

@@ -540,7 +540,7 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(() -> panel.testsPage.open("one"));
         java.util.function.Function<String, ValuesField> field = name -> (ValuesField) find(panel.testsPage, javax.swing.JLabel.class, label -> name.equals(label.getText()) && label.getLabelFor() instanceof ValuesField).getLabelFor();
         SwingUtilities.invokeAndWait(() -> {
-            assertEquals("a, b", field.apply("memo").getText());
+            assertEquals("a\nb", field.apply("memo").getText());
             assertNotNull(find(panel.testsPage, javax.swing.JLabel.class, label -> label.isVisible() && "sent as one text".equals(label.getText())));
             field.apply("amounts").selectAll();
             field.apply("amounts").replaceSelection("500\n1,000\n5000\n");

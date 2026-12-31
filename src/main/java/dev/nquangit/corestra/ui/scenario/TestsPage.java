@@ -958,7 +958,7 @@ final class TestsPage extends JPanel {
         named.clear();
         peopleRow.removeAll();
         for (Scenario.Who who : used) {
-            if (who == Scenario.Who.ME) peopleRow.add(me);
+            if (who == Scenario.Who.ME) peopleRow.add(used.stream().anyMatch(Scenario.Who::named) ? named(new JLabel("me"), me) : me);
             else if (who == Scenario.Who.OTHER) {
                 otherLabel.setText(used.contains(Scenario.Who.ME) ? "and the other person" : "The other person");
                 peopleRow.add(named(otherLabel, other));
@@ -995,7 +995,7 @@ final class TestsPage extends JPanel {
         setupFields.keySet().retainAll(limitFields());
         for (Scenario.Input input : scenario.inputs()) {
             String value = setup.inputs().getOrDefault(input.name(), input.value());
-            ValuesField field = new ValuesField("", Math.clamp(value.length() + 1, 6, 24));
+            ValuesField field = new ValuesField("", Math.clamp(value.length() + 1, 6, 24), isList(scenario, input.name()));
             fill(field, value);
             field.setToolTipText(Tooltips.text(input.about() + (input.value().isBlank() ? "" : "\nThe scenario says: " + input.value())));
             takesOver(field, () -> inputChanged(input, field.getText()));
@@ -1025,7 +1025,8 @@ final class TestsPage extends JPanel {
         Runnable show = () -> {
             String says = field.says();
             note.setText(!says.matches("\\d+ values") ? "" : list ? says : "sent as one text");
-            note.setToolTipText(note.getText().isEmpty() || list ? null : Tooltips.text("No “For each value” of this scenario uses " + input + ", so it is not a list here"));
+            if (note.getText().isEmpty() && field.getText().contains("\n")) note.setText("⏎ = line break");
+            note.setToolTipText(!note.getText().equals("sent as one text") ? null : Tooltips.text("No “For each value” of this scenario uses " + input + ", so it is not a list here"));
             note.setVisible(!note.getText().isEmpty());
             inputFields.revalidate();
         };
@@ -1039,7 +1040,7 @@ final class TestsPage extends JPanel {
     }
 
     /** Whether the scenario reads this input as a list: the values of a “For each value”, or the texts a value may end as. */
-    private static boolean isList(Scenario scenario, String input) {
+    static boolean isList(Scenario scenario, String input) {
         java.util.regex.Pattern used = java.util.regex.Pattern.compile("\\{\\{\\s*" + java.util.regex.Pattern.quote(input) + "\\s*}}");
         return scenario.rules().stream().anyMatch(rule -> rule.refuse() == null && rule.must().text() && used.matcher(rule.than()).find()) || isList(scenario.run(), used);
     }
