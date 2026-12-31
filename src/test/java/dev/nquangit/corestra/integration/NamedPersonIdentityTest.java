@@ -81,7 +81,7 @@ class NamedPersonIdentityTest {
             assertEquals("/register?api_key=APP", rig.sent.getLast().path());
             assertEquals(body, rig.sent.getLast().bodyToString());
             // In Manual Testing it may have been typed by hand, so the step says it.
-            assertEquals(!typed ? List.of() : List.of("Not sent: Authorization, X-Amz-Date. It is written in this request, but this step names checker. To send it, remove the X-Corestra-User header"),
+            assertEquals(!typed ? List.of() : List.of(NOT_SENT.formatted("Authorization, X-Amz-Date")),
                     result.stepRecords().getFirst().skippedRules());
         }
         assertEquals(2, rig.infos().stream().filter("Authorization, X-Amz-Date left out: captured with the request, and this step names checker"::equals).count(), rig.infos().toString());
@@ -103,6 +103,108 @@ class NamedPersonIdentityTest {
                 InjectRule.ValueSourceType.STATIC, "", "Bearer own", InjectRule.WriteStrategy.SKIP_IF_PRESENT));
         assertTrue(rig.flowise(flow(skips)).success());
         isChecker(rig.sent.getLast());
+    }
+
+    private static final String NOT_SENT = "Not sent: %s. It is written in this request, but this step names checker. To send it too, put it in a variable and write {{name}} there";
+
+    /** The notes of one step that names the checker, in Flowise and typed in Manual Testing. */
+    private List<List<String>> notes(List<String> headers, String path, InjectRule... own) {
+        InjectRule[] rules = new InjectRule[own.length + 1];
+        rules[0] = as("checker"); System.arraycopy(own, 0, rules, 1, own.length);
+        List<String> named = new ArrayList<>(headers); named.add("X-Corestra-User: checker");
+        List<List<String>> notes = new ArrayList<>();
+        for (ExecutionResult result : List.of(rig.flowise(flow(step("approve", "POST", path, headers, List.of(), rules))),
+                rig.manual(flow(step("approve", "POST", path, named, List.of(), own)), options(SCOPED, "")))) {
+            assertTrue(result.success(), result.failureMessage());
+            notes.add(result.stepRecords().getFirst().skippedRules());
+        }
+        return notes;
+    }
+    private List<HttpRequest> lastTwo() { return rig.sent.subList(rig.sent.size() - 2, rig.sent.size()); }
+
+    @Test void theGateOfATestSiteStaysAndTheStepSaysSo() {
+        for (String gate : List.of("Basic c3RhZ2luZzpnYXRl", "digest username=\"staging\"")) {
+            assertEquals(List.of(List.of(stays("Authorization")), List.of(stays("Authorization"))), notes(List.of("Authorization: " + gate, "Cookie: sid=cap"), "/approve"));
+            for (HttpRequest sent : lastTwo()) { assertEquals(gate, sent.headerValue("Authorization")); assertEquals("sid=checker-sid", sent.headerValue("Cookie")); }
+        }
+        assertTrue(TransportOptions.aboutPerson(stays("Authorization")), "so the step is marked to check");
+        rig.provider(AuthInjectionLocation.HEADER, "Authorization", "Bearer {{auth.sid}}");
+        assertEquals(List.of(List.of(), List.of()), notes(List.of("Authorization: Basic c3RhZ2luZzpnYXRl"), "/approve"), "the session writes it");
+        lastTwo().forEach(sent -> assertEquals("Bearer checker-sid", sent.headerValue("Authorization")));
+    }
+
+    @Test void aCapturedLoginThatStaysIsSaidButNotTheKeyOfAnApplication() {
+        List<String> said = List.of(stays("Query parameter access_token"), stays("X-Auth-Token"), stays("X-Session-Token"));
+        assertEquals(List.of(said, said), notes(List.of("X-Auth-Token: cap", "X-Session-Token: cap", "X-API-Key: app"), "/approve?access_token=cap&api_key=app&apikey=app"));
+        lastTwo().forEach(sent -> assertEquals("cap", sent.headerValue("X-Auth-Token")));
+    }
+
+    @Test void ofTwoValuesOfOneFieldOnlyTheCapturedOneGoes() {
+        InjectRule second = new InjectRule("b", "b", true, InjectRule.Target.REQUEST_HEADER, "Authorization", InjectRule.ValueSourceType.STATIC, "", "Bearer own", InjectRule.WriteStrategy.APPEND);
+        assertEquals(List.of(List.of(CHECK), List.of(NOT_SENT.formatted("the other Authorization"), CHECK)), notes(List.of("Authorization: Bearer cap"), "/approve", second));
+        for (HttpRequest sent : lastTwo())
+            assertEquals(List.of("Bearer own"), sent.headers().stream().filter(header -> header.name().equals("Authorization")).map(header -> header.value()).toList());
+
+        InjectRule own = put(InjectRule.Target.REQUEST_COOKIE, "Token", InjectRule.ValueSourceType.STATIC, "own");
+        notes(List.of("Cookie: token=cap; lang=vi"), "/approve", own);
+        for (HttpRequest sent : lastTwo()) assertEquals(java.util.Set.of("lang=vi", "Token=own", "sid=checker-sid"), java.util.Set.of(sent.headerValue("Cookie").split("; ")));
+    }
+
+    private void stripOption() {
+        var bank = rig.access.authProvider("bank").orElseThrow();
+        rig.access.saveAuthProvider(bank.withLiveResend(bank.liveResend().withStripCapturedIdentity(true)));
+    }
+
+    @Test void theOptionTakesOutTheStepsOwnLoginAndTheStepSaysSo() {
+        stripOption();
+        String gone = "Not sent: %s. This step names checker, but its own %s writes it, and \"Strip captured identity\" in the provider takes it out. Turn that off to send it";
+        var sign = put(InjectRule.Target.REQUEST_AWS_SIGV4, "", InjectRule.ValueSourceType.STATIC, "accessKey=AKIA\nsecretKey=secret\nregion=eu-west-1\nservice=execute-api");
+        List<String> said = List.of(gone.formatted("the AWS signature", "rule"));
+        assertEquals(List.of(said, said), notes(List.of(), "/approve", sign));
+        said = List.of(gone.formatted("Authorization", "rule"));
+        assertEquals(List.of(said, said), notes(List.of(), "/approve", put(InjectRule.Target.REQUEST_HEADER, "Authorization", InjectRule.ValueSourceType.STATIC, "Bearer own")));
+        rig.sent.forEach(sent -> assertNull(sent.headerValue("Authorization")));
+        assertTrue(TransportOptions.aboutPerson(said.getFirst()));
+        rig.server = request -> ManualTestMessages.response("{\"token\":\"t\"}");
+        ExecutionResult typed = rig.manual(flow(step("login", "POST", "/login", List.of(), List.of(gives("token"))),
+                step("approve", "POST", "/approve", List.of("Authorization: Bearer {{token}}", "X-Corestra-User: checker"), List.of())), options(SCOPED, ""));
+        assertEquals(List.of(gone.formatted("Authorization", "{{token}}")), typed.stepRecords().get(1).skippedRules());
+        assertEquals(List.of(List.of(), List.of(NOT_SENT.formatted("Authorization").replace("too, put", "too, turn off \"Strip captured identity\" in the provider, put"))),
+                notes(List.of("Authorization: Bearer cap", "X-Auth-Token: cap"), "/approve"), "a variable alone would not bring it back");
+    }
+
+    @Test void aTokenOfAnEarlierPartOfTheWorkNeedsNoCheckEither() {
+        rig.server = request -> ManualTestMessages.response("{\"token\":\"step-up\"}");
+        var transport = rig.manualTransport();
+        var runner = new dev.nquangit.corestra.manual.ManualTestRunner(new dev.nquangit.corestra.flow.execution.FlowEngine(rig.extraction, rig.injection, transport), transport);
+        for (String who : List.of("checker", "maker")) {
+            FlowDefinition flow = flow(step("otp", "POST", "/otp", List.of("X-Corestra-User: " + who), List.of(gives("token"))),
+                    step("approve", "POST", "/approve", List.of("Authorization: Bearer {{token}}", "X-Corestra-User: checker"), List.of()));
+            var first = runner.run(flow, 0, 0, true, Map.of(), dev.nquangit.corestra.manual.ManualTestRunner.State.empty(), options(SCOPED, ""), new java.util.concurrent.atomic.AtomicBoolean());
+            var then = runner.run(flow, 1, 1, true, first.state().variables(), first.state(), options(SCOPED, ""), new java.util.concurrent.atomic.AtomicBoolean());
+            assertEquals("Bearer step-up", rig.sent.getLast().headerValue("Authorization"));
+            assertEquals(who.equals("checker") ? List.of() : List.of(CHECK.replace("its own rule", "its own {{token}}")), then.result().stepRecords().getLast().skippedRules(), who);
+            var typed = runner.run(flow, 1, 1, true, Map.of("token", "typed"), first.state(), options(SCOPED, ""), new java.util.concurrent.atomic.AtomicBoolean());
+            assertEquals(1, typed.result().stepRecords().getLast().skippedRules().size(), "a value typed since is nobody's");
+        }
+    }
+
+    @Test void aRenderSaysItAndHandEditedTextGoesOutAsItIs() {
+        FlowDefinition flow = flow(step("approve", "POST", "/approve", captured("X-Corestra-User: checker"), List.of()));
+        var transport = rig.manualTransport();
+        var runner = new dev.nquangit.corestra.manual.ManualTestRunner(new dev.nquangit.corestra.flow.execution.FlowEngine(rig.extraction, rig.injection, transport), transport);
+        var none = dev.nquangit.corestra.manual.ManualTestRunner.State.empty();
+        var rendered = runner.run("r", flow, 0, 0, true, Map.of(), none, options(SCOPED, ""), new java.util.concurrent.atomic.AtomicBoolean(), event -> { }, "approve").result().stepRecords().getFirst();
+        assertFalse(rendered.renderedRequest().contains("Bearer cap"));
+        assertEquals(List.of(NOT_SENT.formatted("Authorization")), rendered.skippedRules());
+        assertEquals(List.of(), rig.sent);
+        assertEquals(List.of(), rig.infos().stream().filter(line -> line.contains("left out")).toList(), "nothing was sent yet");
+        var sent = runner.run("s", flow, 0, 0, true, Map.of(), none, options(SCOPED, ""), new java.util.concurrent.atomic.AtomicBoolean(), event -> { }, null,
+                new dev.nquangit.corestra.manual.ManualTestRunner.RequestOverride("approve", "POST /approve HTTP/1.1\r\nHost: bank.test\r\nAuthorization: Bearer typed\r\nCookie: remember=typed\r\n\r\n{}")).result();
+        assertTrue(sent.success(), sent.failureMessage());
+        assertEquals("Bearer typed", rig.sent.getLast().headerValue("Authorization"));
+        assertEquals("remember=typed", rig.sent.getLast().headerValue("Cookie"));
+        assertEquals(List.of(), sent.stepRecords().getFirst().skippedRules());
     }
 
     private static final String CHECK = "This step names checker, but its own rule writes Authorization. Check that it is checker's: a server may go by it instead of the session";
@@ -207,6 +309,14 @@ class NamedPersonIdentityTest {
         assertEquals(List.of(), rig.warnings());
     }
 
+    @Test void aSessionWithoutAValueYetIsNotSaidToLeaveItsOwnFieldAlone() {
+        rig.provider(AuthInjectionLocation.COOKIE, "sid", "{{auth.later}}");
+        var provider = rig.access.authProvider("bank").orElseThrow();
+        rig.access.saveAuthProvider(provider.withLiveResend(provider.liveResend().withNotReady(dev.nquangit.corestra.auth.LiveResendPolicy.NotReady.SEND)));
+        live("POST /approve HTTP/1.1\r\nX-Corestra-User: checker\r\nAuthorization: Bearer cap\r\nCookie: sid=cap; lang=vi\r\n\r\n");
+        assertEquals(List.of(stays("Authorization"), stays("Cookie sid").replace("does not set it", "has no value for it yet")), decisions.snapshot().getFirst().skipped());
+    }
+
     @Test void aLiveRequestThatNamesNobodyFollowsTheProviderOption() {
         SessionProfile checker = rig.manager.profiles().stream().filter(p -> p.name().equals("checker")).findFirst().orElseThrow();
         rig.manager.saveProfile(checker.withConfig("checker", SessionScope.custom(List.of(new SessionScopeCriterion(SessionCriterionType.HOST, "", "bank.test"))),
@@ -275,6 +385,38 @@ class NamedPersonIdentityTest {
                 rig.manual(flow(step("approve", "POST", "/approve", List.of("X-Corestra-User: checker"), List.of())), options(SCOPED, "")),
                 rig.manual(flow(step("approve", "POST", "/approve", List.of(), List.of())), options(FIXED, rig.session("checker")))))
             assertEquals(Map.of("approve", "session lost (401)"), dev.nquangit.corestra.http.answer.AnswerGuess.sessionLost(dev.nquangit.corestra.http.answer.AnswerRules.NONE, result.stepRecords()));
+    }
+
+    private static Map<String, String> lost(ExecutionResult result) {
+        return dev.nquangit.corestra.http.answer.AnswerGuess.sessionLost(dev.nquangit.corestra.http.answer.AnswerRules.NONE, result.stepRecords());
+    }
+
+    @Test void onlyASessionThatWasWrittenCanBeLost() {
+        rig.server = request -> ManualTestMessages.response("HTTP/1.1 401 No\r\n\r\n{}");
+        List<String> analytics = List.of("Cookie: _ga=1; lang=vi");
+        assertEquals(Map.of("a", "session lost (401)"), lost(rig.flowise(flow(step("a", "GET", "/a", analytics, List.of(), as("checker"))))));
+        assertEquals(Map.of("a", "session lost (401)"), lost(rig.manual(flow(step("a", "GET", "/a", analytics, List.of())), options(FIXED, rig.session("checker")))));
+        assertEquals(Map.of("a", "not signed in (401)"), lost(rig.manual(flow(step("a", "GET", "/a", analytics, List.of())), options(NONE, ""))));
+        assertEquals(Map.of("a", "not signed in (401)"), lost(rig.manual(flow(step("a", "GET", "/a", captured(), List.of())), new ManualRunOptions(NONE, "", "REPEATER", List.of(), true))));
+        assertEquals(Map.of("a", "session lost or not signed in (401)"), lost(rig.manual(flow(step("a", "GET", "/a", captured(), List.of())), options(NONE, ""))));
+        assertEquals(Map.of("a", "session lost or not signed in (401)"), lost(rig.flowise(flow(step("a", "GET", "/a", captured(), List.of())))));
+        assertEquals(Map.of("a", "401: wrong password, or the session is lost"), lost(rig.manual(flow(body(step("a", "POST", "/a", List.of("Content-Type: application/json"), List.of()), "{\"amount\":1,\"password\":\"bad\"}")),
+                options(FIXED, rig.session("checker")))));
+    }
+
+    @Test void whereNothingWasWrittenOnlyAFailureRuleCanSayThatTheSessionIsLost() {
+        var bank = rig.access.authProvider("bank").orElseThrow();
+        HttpRequest request = ManualTestMessages.parse(ManualTestMessages.service("bank.test", 443, true), "GET /a HTTP/1.1\r\nHost: bank.test\r\n\r\n");
+        for (boolean rule : List.of(false, true)) {
+            if (rule) rig.access.saveAuthProvider(new dev.nquangit.corestra.auth.AuthProvider("bank", "Bank", "", true, "login", "", "", bank.injectionRules(), List.of(),
+                    List.of(new dev.nquangit.corestra.auth.AuthFailureRule("401", "Unauthorized", true, dev.nquangit.corestra.auth.AuthRuleType.STATUS_CODE, "", "401")), null, null));
+            var about = new TransportOptions.About(null);
+            TransportOptions.capturingSent(about, () -> {
+                TransportOptions.noteLost(rig.manager, rig.session("checker"), List.of(), request, ManualTestMessages.response("HTTP/1.1 401 No\r\n\r\n"));
+                return null;
+            });
+            assertEquals(rule ? List.of("Session lost: failure rule “Unauthorized”") : List.of(), List.copyOf(about.notes()));
+        }
     }
 
     @Test void anAnswerAFailureRuleReadsAsTheEndOfTheSessionIsSaidOnTheStep() {

@@ -110,10 +110,10 @@ public final class ManualSwapDialog extends JPanel {
             + " new body. ↺ Re-render discards the edit.";
 
     /** Prepares the paused step for one lane as {@code draft} leaves it, without sending. Called off the EDT. */
-    @FunctionalInterface public interface Renderer { String render(Decision draft, String laneId) throws Exception; }
+    @FunctionalInterface public interface Renderer { ManualLaneRunner.Rendered render(Decision draft, String laneId) throws Exception; }
 
     /** As {@link Renderer}, for any pause (see {@link ManualLaneRunner#render}). */
-    @FunctionalInterface public interface PauseRenderer { String render(ManualLaneRunner.Pause pause, Decision draft, String laneId) throws Exception; }
+    @FunctionalInterface public interface PauseRenderer { ManualLaneRunner.Rendered render(ManualLaneRunner.Pause pause, Decision draft, String laneId) throws Exception; }
 
     private final ManualSwapModel model;
     private final Function<String, String> laneName;
@@ -434,7 +434,7 @@ public final class ManualSwapDialog extends JPanel {
         boolean bodyShown;
         final JLabel status = new JLabel(" ");
         final JPanel panel = new JPanel(new BorderLayout(0, 3));
-        String baseline, error; Decision draft; long renderedAt; boolean rendering;
+        String baseline, error, notes = ""; Decision draft; long renderedAt; boolean rendering;
 
         Side(String lane) {
             this.lane = lane;
@@ -471,12 +471,12 @@ public final class ManualSwapDialog extends JPanel {
         void render() {
             rendering = true; error = null; showStatus();
             Decision now = model.decision(Action.CONTINUE);
-            new SwingWorker<String, Void>() {
-                @Override protected String doInBackground() throws Exception { return renderer.render(now, lane); }
+            new SwingWorker<ManualLaneRunner.Rendered, Void>() {
+                @Override protected ManualLaneRunner.Rendered doInBackground() throws Exception { return renderer.render(now, lane); }
                 @Override protected void done() {
                     rendering = false;
                     try {
-                        editor.setText(get()); baseline = editor.text(); draft = now; renderedAt = System.currentTimeMillis();
+                        editor.setText(get().request()); notes = String.join(" · ", get().notes()); baseline = editor.text(); draft = now; renderedAt = System.currentTimeMillis();
                         if (bodyShown) bodyEditor.setText(bodyOf(baseline));
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt(); error = "cancelled";
@@ -496,14 +496,14 @@ public final class ManualSwapDialog extends JPanel {
             String time = renderedAt == 0 ? "" : LocalTime.ofInstant(java.time.Instant.ofEpochMilli(renderedAt), java.time.ZoneId.systemDefault())
                     .format(DateTimeFormatter.ofPattern("HH:mm:ss"));
             boolean edited = edited();
-            status.setForeground(edited || error != null ? EDITED : UIManager.getColor("Label.disabledForeground"));
+            status.setForeground(edited || error != null || !notes.isEmpty() ? EDITED : UIManager.getColor("Label.disabledForeground"));
             status.setText(rendering ? "Rendering…"
                     : error != null ? "Not rendered: " + error
                     : baseline == null ? "Not rendered yet"
                     : edited && stale() ? "● Edited · session/variables changed since this edit — ↺ Re-render?"
                     : edited ? "● Edited, sent as shown · rendered " + time
                             + (System.currentTimeMillis() - renderedAt > STALE_MILLIS ? " · TOTP codes / nonces may be stale" : "")
-                    : "Rendered " + time + " · prepared again when sent");
+                    : (notes.isEmpty() ? "Rendered " : notes + " · Rendered ") + time + " · prepared again when sent");
             status.setToolTipText(Tooltips.text(status.getText()));
         }
     }

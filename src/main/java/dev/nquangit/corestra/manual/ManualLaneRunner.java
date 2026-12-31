@@ -129,9 +129,9 @@ public final class ManualLaneRunner {
 
     /**
      * Prepares the paused step for one lane as {@code draft} would leave it (edited variables, swapped session) without
-     * sending it, and returns the raw request. Nothing is kept: the run continues from the pause state. Not on the EDT.
+     * sending it. Nothing is kept: the run continues from the pause state. Not on the EDT.
      */
-    public String render(Pause pause, Decision draft, String laneId, AtomicBoolean cancelled) {
+    public Rendered render(Pause pause, Decision draft, String laneId, AtomicBoolean cancelled) {
         Map<String, Lane> active = new LinkedHashMap<>();
         pause.lanes().forEach(snapshot -> active.put(snapshot.lane().laneId(), snapshot.lane()));
         apply(draft, active);
@@ -147,8 +147,11 @@ public final class ManualLaneRunner {
         // A refused step also keeps its text: the request before the session, i.e. with the captured identity.
         if (record == null || record.failureType() != dev.nquangit.corestra.flow.execution.ExecutionFailureType.RENDERED)
             throw new IllegalStateException(record == null ? "The request could not be prepared" : record.errorMessage());
-        return record.renderedRequest();
+        return new Rendered(record.renderedRequest(), record.skippedRules());
     }
+
+    /** A raw request that was prepared and not sent, and what the user must know of it: a login it will not hold, a rule that did not apply. */
+    public record Rendered(String request, List<String> notes) { }
 
     /**
      * Runs every lane and returns one outcome per started lane, in input order. A lane failure does not stop the

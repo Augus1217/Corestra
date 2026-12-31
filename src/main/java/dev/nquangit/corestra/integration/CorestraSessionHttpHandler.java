@@ -392,7 +392,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
                 debugApplied("Session selected; nothing to inject", plan, requestToBeSent);
                 decision.rules = csrfNotes(csrf);
                 decision.skipped = Stream.of(decision.skipped, notApplied(csrf, rendered, List.of()),
-                        staysAsWritten(namedPerson, requestToBeSent, mutable.requestLine(), mutable.headers(), rules)).flatMap(List::stream).toList();
+                        staysAsWritten(namedPerson, requestToBeSent, mutable.requestLine(), mutable.headers(), plan)).flatMap(List::stream).toList();
                 if (decision.outcome == null) decision.outcome = "sent with session (nothing to inject)";
                 return RequestToBeSentAction.continueWith(stripped);
             }
@@ -405,7 +405,7 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
             decision.rules = rules.stream().map(rule -> rule.name().isBlank() ? String.valueOf(rule.target()) : rule.name()).toList();
             decision.rules = Stream.concat(csrfNotes(csrf).stream(), decision.rules.stream()).toList();
             decision.skipped = Stream.of(decision.skipped, notApplied(csrf, rendered, mutated.problems()),
-                    staysAsWritten(namedPerson, requestToBeSent, mutated.requestLine(), mutated.headers(), rules)).flatMap(List::stream).toList();
+                    staysAsWritten(namedPerson, requestToBeSent, mutated.requestLine(), mutated.headers(), plan)).flatMap(List::stream).toList();
             noteDebug(requestToBeSent.messageId(), debugNote(plan, selectedId, choosingSession, context,
                     rules.size() - mutated.problems().size(), mutated.problems(), templated != mutable));
             HttpRequest modified = HttpRequestMutationAdapter.apply(decision.request, mutated);
@@ -553,13 +553,12 @@ public final class CorestraSessionHttpHandler implements HttpHandler, AutoClosea
     private final java.util.Set<String> warnedStays = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** The identity a request that names {@code person} (null = nobody) carries and their session leaves, in words. It is sent: a tester may want it there. */
-    private List<String> staysAsWritten(SessionProfile person, HttpRequestToBeSent written, String line, List<String> headers, List<InjectRule> rules) {
-        var known = person == null || rules.stream().anyMatch(rule -> rule.id().equals(dev.nquangit.corestra.auth.runtime.AuthInjectionRuleRenderer.STRIP_CAPTURED_IDENTITY_ID))
+    private List<String> staysAsWritten(SessionProfile person, HttpRequestToBeSent written, String line, List<String> headers, SessionInjectionPlan plan) {
+        var known = person == null || plan.rules().stream().anyMatch(rule -> rule.id().equals(dev.nquangit.corestra.auth.runtime.AuthInjectionRuleRenderer.STRIP_CAPTURED_IDENTITY_ID))
                 ? null : sessionManager.othersIdentity(person).orElse(null);
         if (known == null) return List.of();
-        return NamedPerson.stays(known, false, HttpRequestMutationAdapter.message(written), line, headers, rules).stream().map(field -> {
-            String note = Character.toUpperCase(field.charAt(0)) + field.substring(1) + " stays as written: the session of " + person.name()
-                    + " does not set it. A server may take that identity instead; turn on \"Strip captured identity\" in the provider to remove it";
+        return NamedPerson.stays(known, HttpRequestMutationAdapter.message(written), line, headers, plan.rules()).keySet().stream().map(field -> {
+            String note = NamedPerson.staysNote(field, person.name(), !plan.ready() && known.sets(field));
             if (warnedStays.size() < 1_000 && warnedStays.add(person.id() + " " + field)) log(CorestraLog.Level.WARN, note, () -> describe(written));
             return note;
         }).toList();

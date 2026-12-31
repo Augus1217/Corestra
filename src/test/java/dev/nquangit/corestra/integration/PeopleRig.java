@@ -97,10 +97,14 @@ final class PeopleRig implements AutoCloseable {
 
     /** @param asked the project's "Send with session"; its question is answered with the maker */
     ExecutionResult manual(FlowDefinition flow, ManualRunOptions options, SessionSelectionConfig asked) {
-        var transport = new ManualSessionHttpClient(target, manager, new SessionSelectionService(manager, () -> asked,
-                (context, choices, timeout) -> choices.stream().map(choice -> choice.profileId()).filter(session("maker")::equals).findFirst()), injection);
+        var transport = manualTransport(asked);
         return new ManualTestRunner(new FlowEngine(extraction, injection, transport), transport).run(flow, 0, flow.steps().size() - 1, false,
                 Map.of(), ManualTestRunner.State.empty(), options, new AtomicBoolean()).result();
+    }
+    ManualSessionHttpClient manualTransport() { return manualTransport(SessionSelectionConfig.disabled()); }
+    private ManualSessionHttpClient manualTransport(SessionSelectionConfig asked) {
+        return new ManualSessionHttpClient(target, manager, new SessionSelectionService(manager, () -> asked,
+                (context, choices, timeout) -> choices.stream().map(choice -> choice.profileId()).filter(session("maker")::equals).findFirst()), injection);
     }
     static ManualRunOptions options(ManualRunOptions.Mode mode, String profileId) { return new ManualRunOptions(mode, profileId, "REPEATER", List.of()); }
 
