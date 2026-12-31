@@ -9,14 +9,18 @@ import dev.nquangit.corestra.flow.execution.FlowInputValidator;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
 import dev.nquangit.corestra.http.extract.ResponseExtractionSuggestionService;
+import dev.nquangit.corestra.http.inject.PathPart;
 import dev.nquangit.corestra.intel.RawHttpMessages;
+import dev.nquangit.corestra.intel.access.ObjectIdentifierDetector;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /** Lists the places of a flow a function parameter can fill or a result can be read from, and applies them. */
@@ -26,7 +30,10 @@ public final class FunctionSlots {
     private FunctionSlots() { }
 
     /** @param label e.g. "Step 2 Pay · JSON amount" or "Variable amount"; preview = current value */
-    public record Choice(ProjectFunction.Slot slot, String label, String preview, String name) { }
+    public record Choice(ProjectFunction.Slot slot, String label, String preview, String name) {
+        /** A plain word in a path: a place, but not one for just any value. */
+        public boolean word() { return slot.kind().equals("REQUEST_PATH_PART") && name.equals("part" + PathPart.number(slot.selector())); }
+    }
 
     /** Variables the flow reads that none of its steps or defaults gives; {@code manual} = also those written in its requests. */
     public static List<String> needs(FlowDefinition source, boolean manual) {
@@ -126,7 +133,7 @@ public final class FunctionSlots {
         return List.copyOf(out);
     }
 
-    /** Flow variables the flow reads, then query, form, JSON, path-independent header fields of each request. */
+    /** Flow variables the flow reads, then query, form, JSON, ids in the path and headers of each request; the plain words of the paths come last. */
     public static List<Choice> params(FlowDefinition source, boolean manual) {
         FlowDefinition flow = FlowStepEffective.materialize(source);
         List<Choice> out = new ArrayList<>(); Set<String> seen = new LinkedHashSet<>();
@@ -135,7 +142,7 @@ public final class FunctionSlots {
                     flow.rules().defaultVariables().getOrDefault(variable, ""), variable));
         flow.rules().defaultVariables().forEach((variable, value) -> add(out, seen,
                 new Choice(ProjectFunction.Slot.variable(variable), "Variable " + variable, preview(value), variable)));
-        List<FlowStep> steps = flow.steps();
+        List<FlowStep> steps = flow.steps(); List<Choice> words = new ArrayList<>();
         for (int i = 0; i < steps.size() && out.size() < MAX; i++) {
             FlowStep step = steps.get(i); String prefix = "Step " + (i + 1) + " " + step.name() + " · ";
             if (!step.enabled()) continue; // never sent
@@ -151,6 +158,12 @@ public final class FunctionSlots {
                         choice(step, InjectRule.Target.REQUEST_JSON_PATH, selector, prefix + "JSON " + selector, value))); }
                 catch (Exception ignored) { }
             }
+            List<String> parts = PathPart.parts(path);
+            for (int part = 1; part < parts.size(); part++) if (!parts.get(part).isBlank()) {
+                String selector = PathPart.selector(path, part), value = PathPart.value(path, selector), id = ObjectIdentifierDetector.pathName(parts.get(part - 1), value);
+                Choice place = new Choice(new ProjectFunction.Slot(step.id(), InjectRule.Target.REQUEST_PATH_PART.name(), selector), prefix + "Path · part " + part, preview(value), id == null ? "part" + part : id);
+                if (id == null) words.add(place); else add(out, seen, place);
+            }
             for (String header : step.requestTemplate().headerLines()) {
                 int colon = header.indexOf(':'); if (colon <= 0) continue;
                 String name = header.substring(0, colon).strip();
@@ -158,6 +171,7 @@ public final class FunctionSlots {
                 add(out, seen, choice(step, InjectRule.Target.REQUEST_HEADER, name, prefix + "header " + name, header.substring(colon + 1).strip()));
             }
         }
+        words.forEach(place -> add(out, seen, place));
         return List.copyOf(out.size() > MAX ? out.subList(0, MAX) : out);
     }
     /** Variables the flow extracts, then JSON leaves, status code and useful headers of each saved response. */
@@ -180,9 +194,87 @@ public final class FunctionSlots {
                     new ProjectFunction.Slot(step.id(), candidate.type().name(), candidate.selector()),
                     prefix + label(candidate.type()) + (candidate.selector().isBlank() ? "" : " " + candidate.selector().replaceFirst("^pointer:/", "")),
                     ScenarioRunner.display(preview(candidate.preview())), candidate.variable()));
+            Map<String, Every> lists = new LinkedHashMap<>();
+            try { if (snapshot.body().length() <= ResponseExtractionSuggestionService.MAX_JSON_CHARS) every(JSON.readTree(snapshot.body()), "$", "", "", lists); } catch (Exception notJson) { }
+            lists.forEach((selector, every) -> add(out, seen, new Choice(new ProjectFunction.Slot(step.id(), ExtractRule.ExtractorType.JSON_PATH.name(), selector),
+                    prefix + "JSON every " + (every.field.isEmpty() ? "value" : every.field) + " in " + (every.list.isEmpty() ? "the list" : every.list),
+                    preview(every.values.toString()), plural(every.field.isEmpty() ? lastWord(every.list) : every.field))));
         }
         return List.copyOf(out.size() > MAX ? out.subList(0, MAX) : out);
     }
+    /** One field of every object of a list, or every value of it; {@code list} = its path as people read it. */
+    private record Every(String field, String list, com.fasterxml.jackson.databind.node.ArrayNode values) { }
+    /** Whether a slot reads every match: a JSON array text. */
+    static boolean every(ProjectFunction.Slot slot) { return slot.kind().equals(ExtractRule.ExtractorType.JSON_PATH.name()) && slot.selector().startsWith("$") && slot.selector().contains("[*]"); }
+    /** @param list the innermost list {@code node} is in, blank outside of one, and {@code field} its path inside an item */
+    private static void every(JsonNode node, String path, String list, String field, Map<String, Every> out) {
+        if (node.isArray()) for (JsonNode item : node) every(item, path + "[*]", (path + "[*]").replaceFirst("^\\$\\.?", ""), "", out);
+        else if (node.isObject()) node.fields().forEachRemaining(entry -> every(entry.getValue(), path + (entry.getKey().matches("[A-Za-z_][A-Za-z0-9_]*") ? "." + entry.getKey() : "['" + entry.getKey().replace("\\", "\\\\").replace("'", "\\'") + "']"),
+                list, field.isEmpty() ? entry.getKey() : field + "." + entry.getKey(), out));
+        else if (path.contains("[*]") && !node.isNull() && (out.size() < MAX || out.containsKey(path)))
+            out.computeIfAbsent(path, any -> new Every(field, list.replaceAll("\\[\\*]|\\['|(?<!\\\\)']", ""), JSON.createArrayNode())).values.add(node);
+    }
+    private static String lastWord(String path) { return path.isEmpty() ? "values" : path.replaceAll(".*[.\\]]", ""); }
+    private static String plural(String name) { String word = lastWord(name); return word.endsWith("s") ? word : word + "s"; }
+
+    /**
+     * What a place holds when a call gives no value for it.
+     *
+     * @param value the captured value to begin with; null = it is no fixed text
+     * @param says  such as "as captured, 5"
+     */
+    public record NotGiven(String value, String says) { }
+
+    /** What goes out for each parameter a call leaves out. One that is missing here has to be given: a variable of the flow without a default. */
+    public static Map<String, NotGiven> notGiven(FlowDefinition source, ProjectFunction function) {
+        FlowDefinition flow = FlowStepEffective.materialize(source); Map<String, NotGiven> out = new LinkedHashMap<>();
+        function.params().forEach((param, slot) -> {
+            String given = flow.rules().defaultVariables().getOrDefault(slot.selector(), "");
+            if (slot.isVariable()) { if (!given.isBlank()) out.put(param, new NotGiven(given, "the flow’s default, " + given)); return; }
+            int at = ProjectFunction.at(flow, slot.stepId());
+            String value = at < 0 ? null : value(flow.steps().get(at), slot);
+            boolean rule = at >= 0 && flow.steps().get(at).injectRules().stream().anyMatch(each -> each.enabled() && each.target().name().equals(slot.kind()) && each.targetSelector().equalsIgnoreCase(slot.selector()));
+            out.put(param, rule ? new NotGiven(null, "set by a rule of the flow") : value == null ? new NotGiven(null, "as captured")
+                    : value.contains("{{") ? new NotGiven(null, "as the flow has it, " + value) : new NotGiven(value, "as captured, " + (value.isEmpty() ? "empty" : value)));
+        });
+        return out;
+    }
+
+    /** "amount: as captured, 5; note: as captured, empty": the parameters that are not among {@code given}, or blank. */
+    public static String leftToCapture(Map<String, NotGiven> places, Set<String> given, String between) {
+        return places.entrySet().stream().filter(each -> !given.contains(each.getKey())).map(each -> each.getKey() + ": " + each.getValue().says()).collect(java.util.stream.Collectors.joining(between));
+    }
+
+    /** The value a place holds in the captured request, or null when it has no such place. */
+    static String value(FlowStep step, ProjectFunction.Slot slot) {
+        var request = step.requestTemplate(); String path = request.pathAndQuery(), name = slot.selector();
+        return switch (slot.kind()) {
+            case "REQUEST_QUERY_PARAMETER" -> path.indexOf('?') < 0 ? null : pair(path.substring(path.indexOf('?') + 1), name);
+            case "REQUEST_FORM_FIELD" -> pair(request.body(), name);
+            case "REQUEST_JSON_PATH" -> json(request.body(), name);
+            case "REQUEST_HEADER" -> RawHttpMessages.header(request.headerLines(), name).orElse(null);
+            case "REQUEST_COOKIE" -> request.headerLines().stream().filter(line -> line.regionMatches(true, 0, "Cookie:", 0, 7)).flatMap(line -> java.util.Arrays.stream(line.substring(7).split(";")))
+                    .map(pair -> pair.strip().split("=", 2)).filter(pair -> pair[0].equals(name)).map(pair -> pair.length < 2 ? "" : pair[1]).findFirst().orElse(null);
+            case "REQUEST_PATH_PART" -> PathPart.value(path, name);
+            default -> "";
+        };
+    }
+    private static String pair(String pairs, String name) {
+        for (String pair : pairs.split("&")) { String[] parts = pair.split("=", 2); if (decode(parts[0]).equals(name)) return parts.length < 2 ? "" : decode(parts[1]); }
+        return null;
+    }
+    private static String json(String body, String selector) {
+        // {"id": {{id|number}}} in Manual Testing is no JSON: with quotes it is, unless the text has some of its own
+        for (String text : List.of(body, body.replaceAll("([:\\[,]\\s*)(\\{\\{[^{}]*}})", "$1\"$2\""), body.replaceAll("\\{\\{[^{}]*}}", "0"))) {
+            JsonNode root;
+            try { root = JSON.readTree(text); } catch (Exception notJson) { continue; }
+            String[] found = {null}; jsonLeaves(root, "", (path, value) -> { if (path.equals(selector)) found[0] = value; });
+            if (found[0] != null) return found[0];
+            return dev.nquangit.corestra.http.json.JsonPathSelector.select(root, selector).stream().findFirst().map(node -> node.isTextual() ? node.textValue() : node.toString()).orElse(null);
+        }
+        return null;
+    }
+
     /**
      * "JSON amount in 2 Pay, but that request has no such field": the captured request no longer holds the place a value goes to, so the
      * value would go into a new field that the server most likely ignores. Blank = it is there, or a rule of the step adds it on purpose.
@@ -190,26 +282,16 @@ public final class FunctionSlots {
     static String gone(FlowDefinition source, ProjectFunction.Slot slot) {
         FlowDefinition flow = FlowStepEffective.materialize(source); int at = ProjectFunction.at(flow, slot.stepId());
         if (slot.isVariable() || at < 0) return "";
-        FlowStep step = flow.steps().get(at); var request = step.requestTemplate(); String path = request.pathAndQuery(), name = slot.selector();
+        FlowStep step = flow.steps().get(at); String name = slot.selector(), in = " in " + (at + 1) + " " + step.name();
         for (InjectRule rule : step.injectRules()) if (rule.enabled() && (rule.target().name().equals(slot.kind()) && rule.targetSelector().equalsIgnoreCase(name)
                 || rule.target() == InjectRule.Target.REQUEST_RAW_BODY_REPLACE || rule.target() == InjectRule.Target.REQUEST_FULL_REGEX_REPLACEMENT)) return "";
-        String kind = switch (slot.kind()) {
-            case "REQUEST_QUERY_PARAMETER" -> path.indexOf('?') >= 0 && names(path.substring(path.indexOf('?') + 1)).contains(name) ? "" : "query";
-            case "REQUEST_FORM_FIELD" -> names(request.body()).contains(name) ? "" : "form";
-            case "REQUEST_JSON_PATH" -> holds(request.body(), name) ? "" : "JSON";
-            case "REQUEST_HEADER" -> RawHttpMessages.header(request.headerLines(), name).isPresent() ? "" : "header";
-            case "REQUEST_COOKIE" -> request.headerLines().stream().filter(line -> line.regionMatches(true, 0, "Cookie:", 0, 7)).flatMap(line -> java.util.Arrays.stream(line.substring(7).split(";")))
-                    .anyMatch(pair -> pair.split("=", 2)[0].strip().equals(name)) ? "" : "cookie";
-            default -> "";
+        if (!step.enabled() || value(step, slot) != null) return "";
+        return switch (slot.kind()) {
+            case "REQUEST_PATH_PART" -> "part " + PathPart.number(name) + " of the path" + in + ", but that request does not have the path " + name;
+            case "REQUEST_HEADER" -> "header " + name + in + ", but that request has no such header";
+            case "REQUEST_COOKIE" -> "cookie " + name + in + ", but that request has no such cookie";
+            default -> (slot.kind().equals("REQUEST_JSON_PATH") ? "JSON " : slot.kind().equals("REQUEST_FORM_FIELD") ? "form " : "query ") + name + in + ", but that request has no such field";
         };
-        return kind.isEmpty() || !step.enabled() ? "" : kind + " " + name + " in " + (at + 1) + " " + step.name() + ", but that request has no such " + (kind.equals("header") || kind.equals("cookie") ? kind : "field");
-    }
-    private static Set<String> names(String pairs) { return java.util.Arrays.stream(pairs.split("&")).map(pair -> decode(pair.split("=", 2)[0])).collect(java.util.stream.Collectors.toSet()); }
-    private static boolean holds(String body, String selector) {
-        JsonNode root;
-        try { root = JSON.readTree(body.replaceAll("\\{\\{[^{}]*}}", "0")); } catch (Exception notJson) { return false; } // {"id": {{id|number}}} in Manual Testing
-        boolean[] leaf = {false}; jsonLeaves(root, "", (path, value) -> leaf[0] |= path.equals(selector));
-        return leaf[0] || !dev.nquangit.corestra.http.json.JsonPathSelector.select(root, selector).isEmpty();
     }
 
     /** Best choice for a parameter/result name (same name first, then same last segment), or null. */
@@ -218,10 +300,11 @@ public final class FunctionSlots {
         String wanted = normalized(name);
         for (Choice choice : choices) if (normalized(choice.name()).equals(wanted)) return choice;
         for (Choice choice : choices) {
-            if (last(choice.slot().selector()).equals(wanted)) return choice;
+            if (last(choice.slot()).equals(wanted)) return choice;
         }
         return null;
     }
+    private static String last(ProjectFunction.Slot slot) { return slot.kind().equals("REQUEST_PATH_PART") ? "" : last(slot.selector()); } // the words beside it are no name
     private static String last(String selector) {
         String[] parts = selector.replaceAll("^pointer:/", "").split("[./\\[\\]]+");
         return parts.length == 0 ? "" : normalized(parts[parts.length - 1]);
@@ -229,12 +312,12 @@ public final class FunctionSlots {
 
     /** Later steps that send a value of the same name as it was captured: the server may go by theirs, and {@code slot} does not reach it. */
     static List<String> elsewhere(FlowDefinition flow, boolean manual, ProjectFunction.Slot slot) {
-        if (slot == null || slot.isVariable()) return List.of();
+        if (slot == null || slot.isVariable() || last(slot).isEmpty()) return List.of();
         FlowDefinition effective = FlowStepEffective.materialize(flow);
         List<String> order = effective.steps().stream().map(FlowStep::id).toList();
         Set<String> names = new LinkedHashSet<>();
         for (Choice choice : params(flow, manual)) {
-            if (choice.slot().isVariable() || order.indexOf(choice.slot().stepId()) <= order.indexOf(slot.stepId()) || !last(choice.slot().selector()).equals(last(slot.selector())) || choice.preview().contains("{{")) continue;
+            if (choice.slot().isVariable() || order.indexOf(choice.slot().stepId()) <= order.indexOf(slot.stepId()) || !last(choice.slot()).equals(last(slot)) || choice.preview().contains("{{")) continue;
             effective.steps().stream().filter(step -> step.id().equals(choice.slot().stepId()) && step.enabled() && step.injectRules().stream().noneMatch(rule -> rule.enabled()
                     && rule.target().name().equals(choice.slot().kind()) && last(rule.targetSelector()).equals(last(slot.selector())))).forEach(step -> names.add(step.name()));
         }

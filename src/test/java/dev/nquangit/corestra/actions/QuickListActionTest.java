@@ -91,7 +91,7 @@ class QuickListActionTest {
         FlowSender sender = new FlowSender(flowise, flows.controller(), null, null, List::of, g -> { }, List::of);
         list = new QuickListAction(sender, manager::profiles, access::authProfiles, manager::requestTemplateValues,
                 SessionProfile::linkedAuthProfileId, handler::personOf, handler::whyNotFilled,
-                new CallDialog(List::of, () -> "k", () -> { }), copied::add, () -> NOW);
+                new CallDialog(List::of, function -> Map.of(), () -> "k", () -> { }), copied::add, () -> NOW);
     }
 
     private void user(String id, String name, String password) {

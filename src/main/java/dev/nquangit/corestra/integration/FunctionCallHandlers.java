@@ -17,6 +17,7 @@ import dev.nquangit.corestra.integration.calls.CallHeaders;
 import dev.nquangit.corestra.integration.calls.CallPlaceholders;
 import dev.nquangit.corestra.integration.calls.CallPlan;
 import dev.nquangit.corestra.integration.calls.CallValues;
+import dev.nquangit.corestra.scenario.FunctionSlots;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.ScenarioResult;
 import dev.nquangit.corestra.scenario.ScenarioRunner.Tried;
@@ -38,6 +39,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -71,6 +73,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
     private final CorestraTrafficOrigin origin;
     private final Supplier<String> key;
     private final Supplier<List<ProjectFunction>> functions;
+    private final Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven;
     private final Caller caller;
     private final BiFunction<HttpRequest, String, CorestraSessionHttpHandler.Person> person;
     private final Duration limit;
@@ -85,14 +88,17 @@ public final class FunctionCallHandlers implements AutoCloseable {
     /**
      * @param origin what Corestra sends itself, which never calls functions (null = unknown)
      * @param key    the key of this project
+     * @param notGiven see {@link CallPlan#of}
      * @param person whom the Session Handler will send a request of a tool (its name) as
      * @param limit  how long one call may take
      */
-    public FunctionCallHandlers(CorestraTrafficOrigin origin, Supplier<String> key, Supplier<List<ProjectFunction>> functions, Caller caller,
+    public FunctionCallHandlers(CorestraTrafficOrigin origin, Supplier<String> key, Supplier<List<ProjectFunction>> functions,
+                                Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven, Caller caller,
                                 BiFunction<HttpRequest, String, CorestraSessionHttpHandler.Person> person, Duration limit) {
         this.origin = origin;
         this.key = Objects.requireNonNull(key);
         this.functions = Objects.requireNonNull(functions);
+        this.notGiven = Objects.requireNonNull(notGiven);
         this.caller = Objects.requireNonNull(caller);
         this.person = Objects.requireNonNull(person);
         this.limit = Objects.requireNonNull(limit);
@@ -200,7 +206,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
             catch (IllegalArgumentException unreadable) { problems.add(unreadable.getMessage()); }
         });
         if (!problems.isEmpty()) { // a call that could not be read would only make others look wrong
-            CallPlan.of(calls, functions.get(), List.of(), problems);
+            CallPlan.of(calls, functions.get(), notGiven, List.of(), problems);
             return null;
         }
         List<String> known = CallPlaceholders.shown(path);
@@ -209,7 +215,7 @@ public final class FunctionCallHandlers implements AutoCloseable {
         List<String> texts = new ArrayList<>(headers);
         texts.add(path);
         texts.add(body);
-        return CallPlan.of(calls, functions.get(), texts, problems);
+        return CallPlan.of(calls, functions.get(), notGiven, texts, problems);
     }
 
     private static String already(List<String> done) {
@@ -275,9 +281,10 @@ public final class FunctionCallHandlers implements AutoCloseable {
         Map<String, String> args;
         try { args = values.arguments(step.call()); }
         catch (IllegalArgumentException missing) { return new Failure("not run: " + missing.getMessage(), ""); }
+        String left = args.size() == step.function().params().size() ? "" : FunctionSlots.leftToCapture(notGiven.apply(step.function()), args.keySet(), "; ");
         long start = System.nanoTime();
         Tried tried = call(step, args, who);
-        String details = CorestraLog.details("Person", who.name() + " (" + who.why() + ")", "Arguments", CallHeaders.json(args), "Results", CallHeaders.json(tried.outputs()),
+        String details = CorestraLog.details("Person", who.name() + " (" + who.why() + ")", "Arguments", CallHeaders.json(args), "Not given", left, "Results", CallHeaders.json(tried.outputs()),
                 "Requests", String.join(", ", tried.sent().stream().map(FunctionCallHandlers::sent).toList()),
                 "Took", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) + " ms");
         if (!tried.problem().isBlank()) return new Failure((after ? "failed: " : "") + tried.problem()

@@ -41,6 +41,7 @@ public final class EnumLabels {
         put(InjectRule.Target.REQUEST_REMOVE_HEADER, "Remove header");
         put(InjectRule.Target.REQUEST_STRIP_IDENTITY, "Remove auth (Anonymous)");
         put(InjectRule.Target.REQUEST_COOKIE_JAR, "All cookies");
+        put(InjectRule.Target.REQUEST_PATH_PART, "Path part");
         put(dev.nquangit.corestra.auth.AuthInjectionLocation.COOKIE_JAR, "All cookies");
         put(InjectRule.ValueSourceType.STATIC, "Static value");
         put(InjectRule.ValueSourceType.INTERACTIVE, "Ask when sending");

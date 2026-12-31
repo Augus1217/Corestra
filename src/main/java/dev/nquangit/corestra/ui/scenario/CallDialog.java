@@ -11,6 +11,7 @@ import dev.nquangit.corestra.http.extract.ContentDecoding;
 import dev.nquangit.corestra.integration.calls.CallHeaders;
 import dev.nquangit.corestra.integration.calls.CallPlaceholders;
 import dev.nquangit.corestra.integration.calls.CallPlan;
+import dev.nquangit.corestra.scenario.FunctionSlots;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.ui.component.FilterField;
 import dev.nquangit.corestra.ui.component.FormDialogs;
@@ -53,6 +54,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Writes or changes a header that calls a project function around the request open in a Burp editor. */
@@ -62,15 +64,18 @@ public final class CallDialog {
     private static final int MAX_FIELDS = 300, MAX_VALUE = 80;
 
     private final Supplier<List<ProjectFunction>> functions;
+    private final Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven;
     private final Supplier<String> key;
     private final Runnable openFunctions;
 
     /**
+     * @param notGiven      what goes out for a parameter a call leaves out ({@link CallPlan#of})
      * @param key           the key of this project
      * @param openFunctions shows where functions are made
      */
-    public CallDialog(Supplier<List<ProjectFunction>> functions, Supplier<String> key, Runnable openFunctions) {
+    public CallDialog(Supplier<List<ProjectFunction>> functions, Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven, Supplier<String> key, Runnable openFunctions) {
         this.functions = Objects.requireNonNull(functions);
+        this.notGiven = Objects.requireNonNull(notGiven);
         this.key = Objects.requireNonNull(key);
         this.openFunctions = Objects.requireNonNull(openFunctions);
     }
@@ -83,7 +88,7 @@ public final class CallDialog {
             return;
         }
         HttpRequest request = editor.requestResponse().request();
-        Form form = new Form(before, all, lines(request), atCaret(request, editor), request, editor.requestResponse().response(), key.get());
+        Form form = new Form(before, all, notGiven, lines(request), atCaret(request, editor), request, editor.requestResponse().response(), key.get());
         while (FormDialogs.showForm(anchor, form, before ? "Call a function before sending" : "Call a function after the response", "scenario.call",
                 "Write the header")) {
             if (form.refused()) continue;
@@ -138,7 +143,7 @@ public final class CallDialog {
         final JComboBox<Object> which = new JComboBox<>();
         final JComboBox<ProjectFunction> function;
         final JTextField name = new JTextField(20);
-        final Map<String, JTextField> fields = new LinkedHashMap<>();
+        final Map<String, ArgumentField> fields = new LinkedHashMap<>();
         final DefaultListModel<Value> model = new DefaultListModel<>();
         final JList<Value> values = new JList<>(model);
         final WrappedText preview = new WrappedText("", 620), problem = new WrappedText("", 620), usage = new WrappedText("", 460);
@@ -150,6 +155,7 @@ public final class CallDialog {
         private final boolean before;
         private final String key;
         private final List<ProjectFunction> functions;
+        private final Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven;
         private final List<Line> existing;
         private final HttpRequest request;
         private final HttpResponse response;
@@ -163,9 +169,9 @@ public final class CallDialog {
         private String suggested = "";
         private boolean loading, tried;
 
-        Form(boolean before, List<ProjectFunction> functions, List<Line> existing, String atCaret, HttpRequest request, HttpResponse response, String key) {
+        Form(boolean before, List<ProjectFunction> functions, Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven, List<Line> existing, String atCaret, HttpRequest request, HttpResponse response, String key) {
             super(new BorderLayout(0, 8));
-            this.before = before; this.functions = List.copyOf(functions); this.existing = List.copyOf(existing); this.request = request; this.response = response; this.key = key;
+            this.before = before; this.functions = List.copyOf(functions); this.notGiven = notGiven; this.existing = List.copyOf(existing); this.request = request; this.response = response; this.key = key;
             function = new JComboBox<>(functions.toArray(ProjectFunction[]::new));
             function.setRenderer(new DefaultListCellRenderer() {
                 @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
@@ -246,7 +252,7 @@ public final class CallDialog {
             else { // a deleted function is shown as "Choose a function", never as another one
                 function.setSelectedItem(functions.stream().filter(one -> one.name().equals(call.function())).findFirst().orElse(null));
                 read.putAll(call.args());
-                readAs.putAll(call.texts());
+                call.texts().forEach((param, text) -> readAs.put(param, ArgumentField.typed(text)));
                 typed.putAll(readAs);
             }
             suggested = call == null ? "" : null;
@@ -266,8 +272,9 @@ public final class CallDialog {
             for (Component old : head.getComponents()) if (grid.getConstraints(old).gridy >= firstParam) head.remove(old);
             target = null;
             int row = firstParam;
+            Map<String, FunctionSlots.NotGiven> left = picked() == null ? Map.of() : notGiven.apply(picked());
             if (picked() != null) for (String param : picked().params().keySet()) {
-                JTextField field = new JTextField(typed.getOrDefault(param, ""), 34);
+                ArgumentField field = new ArgumentField(param, typed.getOrDefault(param, ""), left.get(param), 34);
                 if (read.containsKey(param) && typed.get(param).equals(readAs.get(param))) readAs.put(param, field.getText()); // as the field shows it
                 field.getDocument().addDocumentListener(onChange());
                 field.addFocusListener(new FocusAdapter() { @Override public void focusGained(FocusEvent event) { target = field; } });
@@ -276,6 +283,11 @@ public final class CallDialog {
                 add(head, row++, label, field);
                 fields.put(param, field);
                 if (target == null) target = field;
+            }
+            if (!left.isEmpty()) {
+                WrappedText how = new WrappedText(ArgumentField.HOW, 460);
+                how.setForeground(UiPalette.muted());
+                add(head, row, null, how);
             }
             usable.setVisible(!fields.isEmpty());
             all = usable(before, earlier(), request, response);
@@ -347,7 +359,10 @@ public final class CallDialog {
         /** The header value as it will be written. */
         String value() {
             Map<String, JsonNode> args = new LinkedHashMap<>();
-            fields.forEach((param, field) -> args.put(param, read.containsKey(param) && field.getText().equals(readAs.get(param)) ? read.get(param) : TextNode.valueOf(field.getText())));
+            fields.forEach((param, field) -> {
+                if (read.containsKey(param) && field.getText().equals(readAs.get(param))) args.put(param, read.get(param));
+                else if (field.argument() != null) args.put(param, TextNode.valueOf(field.argument()));
+            });
             return CallHeaders.write(key, name.getText().strip(), picked().name(), args);
         }
 
@@ -369,8 +384,8 @@ public final class CallDialog {
             String wrong = CallHeaders.nameProblem(name.getText().strip());
             if (wrong != null) return wrong + ".";
             List<String> with = new ArrayList<>(), without = new ArrayList<>();
-            CallPlan.of(calls(lines()), functions, List.of(), with);
-            CallPlan.of(calls(others()), functions, List.of(), without);
+            CallPlan.of(calls(lines()), functions, notGiven, List.of(), with);
+            CallPlan.of(calls(others()), functions, notGiven, List.of(), without);
             with.removeAll(without); // mistakes of the other calls are not this one's
             return with.isEmpty() ? null : with.getFirst() + ".";
         }

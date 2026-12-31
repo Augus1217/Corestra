@@ -234,6 +234,7 @@ final class RuleRowText {
             case REQUEST_REMOVE_HEADER -> "Remove header";
             case REQUEST_STRIP_IDENTITY -> "Remove auth";
             case REQUEST_COOKIE_JAR -> "All cookies";
+            case REQUEST_PATH_PART -> "Path";
         };
     }
 

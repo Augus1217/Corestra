@@ -67,6 +67,19 @@ class EngineFlowCallerTest {
         assertEquals("{\"amount\":-5}", sent.getFirst().bodyToString(), "also when the step's own rules are switched off");
     }
 
+    @Test void whatIsNotGivenGoesOutAsCaptured() {
+        var function = new ProjectFunction("f", "Pay", "pay", Map.of("order", ProjectFunction.Slot.variable("orderId"), "amount", new ProjectFunction.Slot("one", "REQUEST_JSON_PATH", "amount"),
+                "folder", new ProjectFunction.Slot("one", "REQUEST_PATH_PART", "/*/{{orderId}}")), Map.of());
+        assertEquals("", runner.tryFunction(function, Map.of("order", "7"), "").problem());
+        assertEquals("/orders/7 {\"amount\":1}", sent.getFirst().path() + " " + sent.getFirst().bodyToString());
+        assertEquals("", runner.tryFunction(function, Map.of("order", "7", "amount", "", "folder", "a b/c"), "").problem());
+        assertEquals("/a%20b%2Fc/7 {\"amount\":\"\"}", sent.getLast().path() + " " + sent.getLast().bodyToString());
+
+        String problem = runner.tryFunction(function, Map.of("amount", "5"), "").problem();
+        assertTrue(problem.contains("“order” needs a value"), problem);
+        assertEquals(2, sent.size(), "nothing else was sent");
+    }
+
     @Test void whatTheTransportRefusesIsLoggedUnderItsOwnArea() {
         var log = new dev.nquangit.corestra.diagnostics.CorestraLog();
         dev.nquangit.corestra.diagnostics.CorestraLog.install(log);

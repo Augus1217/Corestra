@@ -26,6 +26,9 @@ class CallDialogTest {
             function("refund", List.of("order", "payment"), List.of("status")), function("Đặt lại", List.of(), List.of()));
     private static final String ORDER = "X-Corestra-Before: k7f2 order = create_order {\"amount\": 5}\r\n";
     private static final String UNDO = "X-Corestra-After: k7f2 undo = refund {\"order\": \"{{order.id}}\", \"payment\": {\"id\": \"{{response.json.id}}\"}}\r\n";
+    /** amount is a place of a captured request, order and payment are variables without a default. */
+    private static final java.util.function.Function<ProjectFunction, Map<String, dev.nquangit.corestra.scenario.FunctionSlots.NotGiven>> NOT_GIVEN = function -> function.params().containsKey("amount")
+            ? Map.of("amount", new dev.nquangit.corestra.scenario.FunctionSlots.NotGiven("5", "as captured, 5")) : Map.of();
     private MontoyaObjectFactory old;
 
     @BeforeEach void setUp() { old = ObjectFactoryLocator.FACTORY; ObjectFactoryLocator.FACTORY = ManualTestMessages.factory(); }
@@ -111,6 +114,26 @@ class CallDialogTest {
         assertTrue(offered.stream().noneMatch(value -> value.contains("Corestra-Result") || value.contains("|") || value.contains("{z}")), offered.toString());
     }
 
+    @Test void anEmptyFieldIsNotGivenAndTwoQuotesAreAnEmptyValue() {
+        CallDialog.Form form = form(true, request(""), null, "");
+        assertEquals("as captured, 5", form.fields.get("amount").getClientProperty("JTextField.placeholderText"));
+        assertEquals("key order = create_order", form.value());
+        assertFalse(form.refused(), form.problem.getText());
+        form.fields.get("amount").setText("\"\"");
+        assertEquals("key order = create_order {\"amount\": \"\"}", form.value());
+
+        HttpRequest request = request("X-Corestra-Before: k7f2 order = create_order {\"amount\": \"\"}\r\n");
+        form = form(true, request, null, CallDialog.lines(request).getFirst().value());
+        assertEquals("\"\"", form.fields.get("amount").getText(), "what the header says stays");
+        assertEquals("key order = create_order {\"amount\": \"\"}", form.value());
+
+        form = form(true, request(""), null, "");
+        form.function.setSelectedItem(FUNCTIONS.get(1));
+        assertEquals("needs a value", form.fields.get("order").getClientProperty("JTextField.placeholderText"));
+        assertTrue(form.refused());
+        assertTrue(form.problem.getText().contains("needs a value for “order”"), form.problem.getText());
+    }
+
     @Test void aCallOfADeletedFunctionIsNotTurnedIntoAnotherOne() {
         HttpRequest request = request("X-Corestra-Before: k7f2 a = gone {\"x\": 1}\r\n");
         CallDialog.Form form = form(true, request, null, CallDialog.lines(request).getFirst().value());
@@ -120,7 +143,7 @@ class CallDialogTest {
     }
 
     private static CallDialog.Form form(boolean before, HttpRequest request, HttpResponse response, String caret) {
-        return new CallDialog.Form(before, FUNCTIONS, CallDialog.lines(request), caret, request, response, "key");
+        return new CallDialog.Form(before, FUNCTIONS, NOT_GIVEN, CallDialog.lines(request), caret, request, response, "key");
     }
 
     private static HttpRequest request(String calls) {

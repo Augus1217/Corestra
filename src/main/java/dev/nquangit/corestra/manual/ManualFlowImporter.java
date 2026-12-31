@@ -107,6 +107,7 @@ public final class ManualFlowImporter {
                 String expression;
                 List<String> encoding = switch (rule.target()) {
                     case REQUEST_QUERY_PARAMETER, REQUEST_FORM_FIELD -> List.of("urlEncode");
+                    case REQUEST_PATH_PART -> List.of("urlEncode", "replaceRegex:[+]=>%20"); // a plus is no space in a path
                     case REQUEST_JSON_PATH -> JsonCast.of(rule.transformChain()).isPresent() ? List.of()
                             : List.of(jsonEncoding(mutable.body(), rule.targetSelector()));
                     default -> List.of();

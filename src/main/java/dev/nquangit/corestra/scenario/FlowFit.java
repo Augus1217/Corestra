@@ -65,7 +65,7 @@ public final class FlowFit {
         Map<String, ScenarioSetup.Passed> functions = new LinkedHashMap<>();
         ProjectFunction own = forFlow(subject, flow, made);
         functions.put(subject.name(), new ScenarioSetup.Passed(own.id(), Map.of()));
-        if (!subject.params().isEmpty() && subject.params().stream().noneMatch(own.params()::containsKey) && FunctionSlots.params(flow, planner.manual(flow.id())).isEmpty())
+        if (!subject.params().isEmpty() && subject.params().stream().noneMatch(own.params()::containsKey) && FunctionSlots.params(flow, planner.manual(flow.id())).stream().allMatch(FunctionSlots.Choice::word))
             return no(scenario, "nothing in this flow can take " + String.join(" or ", subject.params()));
         List<ScenarioTest> sameFlow = tests.stream().filter(test -> flow.id().equals(flowOf(test))).toList();
         for (Scenario.Fn fn : scenario.functions()) if (!fn.equals(subject)) {
