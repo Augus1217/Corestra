@@ -1,5 +1,6 @@
 package dev.nquangit.corestra.ui.scenario;
 
+import dev.nquangit.corestra.scenario.LiveList;
 import dev.nquangit.corestra.scenario.Scenario;
 import dev.nquangit.corestra.scenario.ScenarioSetup;
 
@@ -21,28 +22,38 @@ final class ScenarioRefactor {
                 ? new Scenario.Fn(newName, fn.params(), fn.returns(), text(fn.about(), oldName, newName), fn.optional())
                 : new Scenario.Fn(fn.name(), fn.params(), fn.returns(), text(fn.about(), oldName, newName), fn.optional())).toList();
         List<Scenario.Input> inputs = scenario.inputs().stream().map(input -> new Scenario.Input(input.name(),
-                text(input.value(), oldName, newName), text(input.about(), oldName, newName))).toList();
+                lists(text(input.value(), oldName, newName), OF, oldName, newName), text(input.about(), oldName, newName))).toList();
         Scenario renamed = new Scenario(scenario.corestra(), scenario.version(), scenario.id(), scenario.name(),
                 text(scenario.about(), oldName, newName), functions, inputs,
-                blocks(scenario.run(), oldName, newName), rules(scenario.rules(), oldName, newName), scenario.people());
+                lists(blocks(scenario.run(), oldName, newName), OF, oldName, newName), rules(scenario.rules(), oldName, newName), scenario.people());
 
         Map<String, ScenarioSetup.Passed> bindings = new LinkedHashMap<>(setup.functions());
         ScenarioSetup.Passed passed = bindings.remove(oldName);
         if (passed != null) bindings.put(newName, passed);
         Map<String, String> setupInputs = new LinkedHashMap<>();
-        setup.inputs().forEach((key, value) -> setupInputs.put(key, text(value, oldName, newName)));
+        setup.inputs().forEach((key, value) -> setupInputs.put(key, lists(text(value, oldName, newName), OF, oldName, newName)));
         return new Renamed(renamed, setup.withFunctions(bindings).withInputs(setupInputs));
     }
 
     /** Gives a person of the scenario another name; whoever sends, is read or must be refused under the old one follows. */
     static Scenario person(Scenario scenario, String oldName, Scenario.Person person) {
         java.util.function.UnaryOperator<Scenario.Who> who = one -> one == Scenario.Who.of(oldName) ? Scenario.Who.of(person.name()) : one;
-        return scenario.withPeople(scenario.people().stream().map(each -> each.name().equals(oldName) ? person : each).toList()).withRun(as(scenario.run(), who))
+        return scenario.withPeople(scenario.people().stream().map(each -> each.name().equals(oldName) ? person : each).toList()).withRun(lists(as(scenario.run(), who), AS, oldName, person.name()))
+                .withInputs(scenario.inputs().stream().map(input -> new Scenario.Input(input.name(), lists(input.value(), AS, oldName, person.name()), input.about())).toList())
                 .withRules(scenario.rules().stream().map(rule -> new Scenario.Rule(rule.value().stream().map(term -> new Scenario.Term(term.call(), term.get(), term.times(), who.apply(term.of()))).toList(),
                         who.apply(rule.of()), rule.with(), rule.measure(), rule.must(), rule.than(), rule.when(), who.apply(rule.refuse()), rule.fee())).toList());
     }
     private static List<Scenario.Block> as(List<Scenario.Block> blocks, java.util.function.UnaryOperator<Scenario.Who> who) {
         return blocks.stream().map(block -> block.withAs(who.apply(block.as())).withBlocks(as(block.blocks(), who))).toList();
+    }
+
+    /** What stands before the function, and before the person, of a list that a function gives. */
+    private static final String OF = "((?:^|[,\\n])\\s*each\\(\\s*)%s(?=\\.)", AS = "((?:^|[,\\n])\\s*each\\([^()]*\\sas\\s+)%s(?=[\\s)])";
+    private static String lists(String value, String place, String oldName, String newName) {
+        return !LiveList.in(value) ? value : value.replaceAll(place.formatted(Pattern.quote(oldName)), "$1" + Matcher.quoteReplacement(newName));
+    }
+    private static List<Scenario.Block> lists(List<Scenario.Block> blocks, String place, String oldName, String newName) {
+        return blocks.stream().map(block -> (LiveList.in(block.values()) ? block.withValues(lists(block.values(), place, oldName, newName)) : block).withBlocks(lists(block.blocks(), place, oldName, newName))).toList();
     }
 
     private static List<Scenario.Block> blocks(List<Scenario.Block> blocks, String oldName, String newName) {
