@@ -35,7 +35,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-/** The project's functions (flows with a name, called by scenario tests and by requests in Repeater): add, edit, delete, and try one on its own. */
+/** The project's functions (flows with a name, called by scenario tests and by requests in Repeater or Intruder): add, edit, delete, and try one on its own. */
 public final class FunctionsView extends JPanel {
     private final ScenarioProject project;
     private ScenarioRunner runner;
@@ -78,9 +78,9 @@ public final class FunctionsView extends JPanel {
                 .remove("Delete…", this::delete).install();
         JPanel top = new JPanel(new BorderLayout());
         top.add(actions.headerBar("Functions of this project"), BorderLayout.NORTH);
-        top.add(EmptyHint.wrap(table, "A function is one of your flows with a name, such as transfer(amount) or checkBalance(). Scenario tests and requests in Repeater call it.",
+        top.add(EmptyHint.wrap(table, "A function is one of your flows with a name, such as transfer(amount) or checkBalance(). Scenario tests and requests in Repeater or Intruder call it.",
                 EmptyHint.action("+ New function", this::create)), BorderLayout.CENTER);
-        WrappedText callers = new WrappedText("Requests in Repeater call a function by its name. They are not listed here.", 320);
+        WrappedText callers = new WrappedText("Requests in Repeater or Intruder call a function by its name. They are not listed here.", 320);
         callers.setForeground(UiPalette.muted());
         callers.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
         top.add(callers, BorderLayout.SOUTH);

@@ -261,7 +261,7 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
                     keys.insertVariable())));
         }
         var calls = functionCalls;
-        // Calls run only for Repeater: elsewhere the request would be stopped.
+        // Written in Repeater, where one Send shows whether they work; Intruder takes the headers over with the request.
         if (calls != null && event.isFromTool(burp.api.montoya.core.ToolType.REPEATER)
                 && event.isFrom(burp.api.montoya.ui.contextmenu.InvocationType.MESSAGE_EDITOR_REQUEST)) {
             event.messageEditorRequestResponse().ifPresent(editor -> {

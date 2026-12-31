@@ -250,7 +250,8 @@ Bôi đen giá trị cần thay trong Repeater, chuột phải, **Corestra › R
 | **For each** | Chỗ được thay. Bôi đen một *phần* của giá trị (`2024` trong `report-2024.pdf`) thì chỉ phần đó thay đổi, và giá trị được đặt vào đúng như bạn gõ, không mã hoá. Method và phiên bản HTTP không thay được |
 | **Values** | Gõ, nạp file, hoặc một function |
 | **Before each**, **After each** | Lấy sẵn từ các header `X-Corestra-Before` và `X-Corestra-After` của request; thêm hoặc bỏ được. Lời gọi trước mà không được nhận thì case đó là **No verdict** |
-| **Check** | **Only observe** (mặc định), **Must be refused**, hoặc **A value must hold**: ví dụ `balance.value` thay đổi đúng 0 |
+| **Put … into …** | Hiện ra khi một lời gọi trước trả về kết quả: đặt kết quả đó vào một chỗ của request, ví dụ id của đơn vừa tạo vào đường dẫn. Nhờ vậy mỗi case dùng một đơn mới |
+| **Check** | **Only observe** (mặc định), **Must be refused**, hoặc **A value must hold**: ví dụ `balance.value` thay đổi đúng 0. Rule chỉ kiểm tra khi request được nhận: một giá trị bị từ chối mà không làm gì thay đổi là OK |
 
 Dòng cuối nói sẽ có bao nhiêu case, khoảng bao nhiêu request và bao lâu. **Run N cases** chạy luôn; **Prepare only** chỉ tạo. Kết quả là một bài test bình thường trong **Scenarios**, một function, và một flow trong nhóm **From Repeater** của Manual Testing. Sau **Prepare only**, **Undo** bỏ cả ba; đã chạy thì chúng ở lại cùng kết quả, xoá bài test và flow nếu không cần. Library không đổi. Muốn sửa: mở bài test, **Change what it runs…**.
 
@@ -259,11 +260,12 @@ Dòng cuối nói sẽ có bao nhiêu case, khoảng bao nhiêu request và bao 
 - **Gọi đối chứng.** Danh sách từ hơn 50 case: cứ 50 case, nếu có lần bị từ chối, Corestra chạy lại một case đã được nhận trước đó, hiện ở dòng **After 50 cases: …**. Nếu lần này cũng bị từ chối, session, tài khoản hoặc dữ liệu đã hỏng ở đâu đó giữa hai lần đối chứng: các lần từ chối trong đoạn đó không còn là bằng chứng, và lần chạy dừng lại ở đó.
 - **Chạy lại giá trị bị báo lỗi.** Bật **Run a broken rule once more** ở **More** (tự bật khi danh sách tạo hơn 50 case). Giá trị vi phạm được chạy thêm một lần riêng. Vẫn sai thì **Rule broken**, ghi "Broken again when run once more". Lần sau lại đúng thì là **Check**, vì một trong hai lần do chuyện khác gây ra. Lần sau không có câu trả lời rõ ràng thì kết quả đầu được giữ, kèm lý do vì sao chưa kiểm tra lại được. Chỉ 50 vi phạm đầu tiên được chạy lại; các vi phạm sau ghi rõ là chưa được chạy lại.
 - **Stop after** cho tối đa 50.000 request. Request throttle của project vẫn áp dụng.
+- **Chạy chậm qua HTTP/1?** Với kết nối keep-alive, Burp có thể mất khoảng một giây cho mỗi request. Thêm header `Connection: close` vào request thì danh sách dài chạy nhanh hơn nhiều.
 - Trong lúc chạy vẫn xem, lọc và sắp xếp được các dòng đã có.
 
 ### Khi nào vẫn nên dùng Intruder
 
-Khi chỉ cần gửi thật nhanh một request với rất nhiều payload và tự nhìn câu trả lời. Scenarios chạy lần lượt từng case, vì case sau có thể phụ thuộc case trước. Intruder cũng dùng được giá trị mới trước mỗi request: bật **Auto trigger** cho bước tạo giá trị đó trong Flowise. Các header `X-Corestra-Before` và `X-Corestra-After` chỉ chạy trong Repeater.
+Khi chỉ cần gửi thật nhanh một request với rất nhiều payload và tự nhìn câu trả lời. Scenarios chạy lần lượt từng case, vì case sau có thể phụ thuộc case trước. Intruder cũng dùng được giá trị mới trước mỗi request: bật **Auto trigger** cho bước tạo giá trị đó trong Flowise. Hoặc gửi request có header `X-Corestra-Before` sang Intruder: hàm chạy một lần cho mỗi payload ([Gọi hàm](CALL_FUNCTIONS.md#trong-intruder)).
 
 ## 7. Đọc kết quả
 

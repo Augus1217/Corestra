@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * The headers of a Repeater request that call project functions:
+ * The headers of a request in Repeater or Intruder that call project functions:
  * {@code X-Corestra-Before: k7f2 order = create_order {"amount": 5}}. The first word is the key of the project, so a
  * header planted by a tested page calls nothing.
  */

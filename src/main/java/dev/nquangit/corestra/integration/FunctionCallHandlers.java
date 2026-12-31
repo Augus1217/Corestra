@@ -43,7 +43,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * Project functions called around one Repeater request ({@link CallHeaders}). {@link #before} runs the Before calls and
+ * Project functions called around one request of Repeater or Intruder ({@link CallHeaders}). {@link #before} runs the Before calls and
  * fills the request; it is registered before the Session Handler, so the session is read after the calls. {@link #after}
  * is registered last: it runs the After calls on the response Burp shows. Whatever goes wrong before the request
  * leaves stops it with a 503 that says why; after that it is only told, the response stays the server's.
@@ -135,15 +135,16 @@ public final class FunctionCallHandlers implements AutoCloseable {
                 return RequestToBeSentAction.continueWith(plain);
             }
             List<String> lines = request.headers().stream().filter(header -> CallHeaders.isCall(header.name())).map(header -> header.value()).toList();
-            boolean repeater = request.toolSource().toolType() == ToolType.REPEATER;
+            ToolType from = request.toolSource().toolType();
+            boolean calls = from == ToolType.REPEATER || from == ToolType.INTRUDER; // Intruder: once per payload
             String own = key.get();
-            if (!repeater && lines.stream().noneMatch(line -> CallHeaders.keyOf(line).equals(own))) {
+            if (!calls && lines.stream().noneMatch(line -> CallHeaders.keyOf(line).equals(own))) {
                 CorestraLog.warn(CorestraLog.Area.FUNCTIONS, "Function calls", "Removed a function call that was written for another project; nothing was called",
                         CorestraLog.details("Request", RequestLogText.of(request), "Tool", RequestLogText.tool(request), "Header", String.join("\n", lines)));
                 return RequestToBeSentAction.continueWith(plain);
             }
-            if (!repeater) throw new Stop("function calls work only in Repeater", "Function calls work only in Repeater, this request comes from "
-                    + request.toolSource().toolType().toolName() + ". Send it from Repeater, or remove the " + CallHeaders.BEFORE + " and " + CallHeaders.AFTER + " headers.");
+            if (!calls) throw new Stop("function calls work only in Repeater and Intruder", "Function calls work only in Repeater and Intruder, this request comes from "
+                    + from.toolName() + ". Send it from Repeater, or remove the " + CallHeaders.BEFORE + " and " + CallHeaders.AFTER + " headers.");
             if (closed) throw new Stop("Corestra is unloaded", "Corestra is being unloaded, so it cannot call functions.");
             if (lines.stream().anyMatch(line -> !CallHeaders.keyOf(line).equals(own))) throw new Stop("function call of another project",
                     "A function call of this request was written for another project, so nothing was called. Right-click the request > Extensions > Corestra > Call a function…, open that call and write it again.");

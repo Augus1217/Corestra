@@ -278,9 +278,22 @@ class FunctionCallHandlersTest {
         assertTrue(stop("Alice", PAY.formatted(BEFORE)).contains("unloaded"));
     }
 
-    @Test void onlyRepeaterWithTheKeyOfThisProjectCalls() {
+    @Test void intruderCallsOncePerPayload() {
+        int[] made = {0};
+        answers.put("create_order", args -> done(Map.of("id", "9" + made[0]++)));
         tool = ToolType.INTRUDER;
-        assertTrue(stop("Alice", PAY.formatted(BEFORE)).contains("only in Repeater"));
+        for (int payload = 0; payload < 3; payload++) {
+            HttpRequest sent = send("Alice", PAY.formatted(BEFORE));
+            assertTrue(sent.toString().contains("9" + payload), sent.toString());
+            assertFalse(sent.hasHeader("X-Corestra-Before"));
+        }
+        assertEquals(3, calls.size());
+        assertTrue(stop("Alice", "GET / HTTP/1.1\r\nHost: app.test\r\nX-Corestra-Before: evil a = reset\r\n\r\n").contains("another project"));
+    }
+
+    @Test void onlyRepeaterAndIntruderWithTheKeyOfThisProjectCall() {
+        tool = ToolType.SCANNER;
+        assertTrue(stop("Alice", PAY.formatted(BEFORE)).contains("only in Repeater and Intruder"));
         String planted = "GET / HTTP/1.1\r\nHost: app.test\r\nX-Corestra-Before: evil a = reset\r\n\r\n";
         tool = ToolType.PROXY;
         assertFalse(send("Alice", planted).hasHeader("X-Corestra-Before"), "a page cannot plant a call");

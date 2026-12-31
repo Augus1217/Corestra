@@ -803,7 +803,7 @@ class ScenariosPanelTest {
         MemoryProject project = new MemoryProject();
         ScenariosPanel panel = threeTests(project);
         assertEquals(List.of(), panel.testsOfFlow("other"));
-        assertTrue(panel.testsOfFlow("f").getFirst().endsWith(", with every request in Repeater that calls it"), panel.testsOfFlow("f").toString());
+        assertTrue(panel.testsOfFlow("f").getFirst().endsWith(", with every request in Repeater or Intruder that calls it"), panel.testsOfFlow("f").toString());
         assertTrue(panel.testsOfFlow("f").getLast().startsWith("3 scenario tests: The "), panel.testsOfFlow("f").toString());
         project.functions.clear();
         SwingUtilities.invokeAndWait(panel::projectChanged);

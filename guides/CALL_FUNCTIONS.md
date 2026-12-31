@@ -1,4 +1,4 @@
-# Gọi hàm trước và sau một request (Repeater)
+# Gọi hàm trước và sau một request (Repeater, Intruder)
 
 Một request thử trong Repeater thường cần chuẩn bị trước (tạo đơn mới) và dọn dẹp sau (hoàn tiền, huỷ đơn). Thay vì tự
 chạy từng bước, ghi vào request header gọi **hàm** của project. Hàm là một flow Flowise hoặc Manual Testing đã được đặt tên ở
@@ -86,6 +86,16 @@ live session đang tắt, thì gửi như trong flow (*as captured*); Log ghi r�
 Một lời gọi được tính là **thành công** khi bước quyết định của hàm được chấp nhận: bước chọn ở **Step that decides**, nếu không chọn thì mọi bước
 làm thay đổi dữ liệu (POST, PUT, PATCH, DELETE…). Flow kiểu “tìm giỏ hàng, chưa có thì tạo” dừng sớm vẫn là thành công khi đã đọc đủ kết quả. Một request GET phía sau trả 200 không che được bước chính đã bị từ chối. Kết quả hiểu theo [quy tắc trả lời](SCENARIOS.md) của project.
 
+## Trong Intruder
+
+Gửi request từ Repeater sang Intruder (**Ctrl+I**): các header đi theo, và các hàm chạy **một lần cho mỗi payload**. Nhờ vậy mỗi payload dùng một đơn mới, một token mới. Vị trí payload có thể nằm cả trong tham số của lời gọi: `create_order {"amount": §5§}`.
+
+- Tab **Request** của kết quả vẫn hiện `{{order.id}}`: Burp lưu request trước khi Corestra điền. Giá trị thật nằm ở header `X-Corestra-Result` của response, và ở **Logger**.
+- Lời gọi lỗi thì dòng đó là 503 của Corestra, request của payload đó không được gửi. Sắp theo **Status code** để thấy các dòng này, rồi gửi lại chúng.
+- Intruder gửi nhiều request cùng lúc. Nếu hàm đọc một giá trị dùng chung, ví dụ số dư, trước và sau mỗi request, hãy chọn **Resource pool** có 1 request đồng thời, nếu không giá trị của payload này lẫn vào payload khác.
+- Mỗi payload tốn thêm các request của hàm. Chúng theo request throttle của project, request của Intruder thì không.
+- Muốn Corestra tự kết luận từng giá trị thì dùng **Run with many values…** ([Scenarios](SCENARIOS.md), mục 6).
+
 ## Khi có gì sai
 
 Mọi lời gọi được kiểm tra **trước khi gửi bất cứ thứ gì**: sai tên hàm, thiếu tham số, gõ nhầm `{{...}}` ở cả phần After đều dừng ngay, chưa hàm nào chạy.
@@ -99,7 +109,7 @@ Mọi lời gọi được kiểm tra **trước khi gửi bất cứ thứ gì*
 | Request bị Corestra chặn (session chưa sẵn sàng…) | Lời gọi After không chạy |
 | Không có response (mất kết nối, bấm Cancel) | Lời gọi After không chạy. Sau 150 giây Log có cảnh báo kèm tên các lời gọi đó, để bạn tự dọn dẹp |
 | Header của project khác | 503. Mở lại lời gọi bằng menu và ghi lại |
-| Gửi từ Intruder, Proxy, Scanner… | 503: chỉ Repeater gọi được hàm. Muốn thử nhiều giá trị: **Run with many values…** ([Scenarios](SCENARIOS.md), mục 6) lấy theo cả các lời gọi này. Header mang khoá của project khác thì chỉ bị gỡ bỏ, kèm cảnh báo trong Log |
+| Gửi từ Proxy, Scanner… | 503: chỉ Repeater và Intruder gọi được hàm. Header mang khoá của project khác thì chỉ bị gỡ bỏ, kèm cảnh báo trong Log |
 
 Các header này không bao giờ tới target. Mỗi lời gọi có một dòng trong view **Log** (khu vực Functions): ai, tham số, tham số không ghi ra (*Not given*: `amount: as captured, 5`), kết quả, các request đã gửi.
 

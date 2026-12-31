@@ -732,7 +732,7 @@ final class TestsPage extends JPanel {
         List<String> functions = project.functions().stream().filter(function -> function.flowId().equals(flowId)).map(ProjectFunction::name).toList();
         List<String> names = calling.isEmpty() ? List.of() : tests().stream().filter(each -> calling.stream().anyMatch(id -> uses(each, id))).map(this::nameOf).toList();
         List<String> out = new ArrayList<>();
-        if (!functions.isEmpty()) out.add((functions.size() == 1 ? "Function " : "Functions ") + few(functions) + ", with every request in Repeater that calls " + (functions.size() == 1 ? "it" : "them"));
+        if (!functions.isEmpty()) out.add((functions.size() == 1 ? "Function " : "Functions ") + few(functions) + ", with every request in Repeater or Intruder that calls " + (functions.size() == 1 ? "it" : "them"));
         if (!names.isEmpty()) out.add((names.size() == 1 ? "1 scenario test: " : names.size() + " scenario tests: ") + few(names));
         return out;
     }
@@ -1039,7 +1039,7 @@ final class TestsPage extends JPanel {
 
     private static final String FILLED = "corestra.filled";
     private static void fill(JTextField field, String text) {
-        if (!text.equals(field.getText())) field.setText(text);
+        if (!text.equals(field.getText())) { field.setText(text); field.setCaretPosition(0); } // a long list shows its start
         field.putClientProperty(FILLED, field.getText()); // not the text: a field shows lines in its own way
     }
     /** Typed since the field was filled, and not taken over yet. */

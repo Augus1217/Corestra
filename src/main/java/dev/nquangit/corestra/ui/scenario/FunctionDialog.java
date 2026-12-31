@@ -107,7 +107,7 @@ final class FunctionDialog {
     /** What happens to requests in Repeater when this function no longer has its name; they cannot be listed. */
     static String callsWithout(ProjectFunction function, List<ProjectFunction> known, String stopped) {
         long same = known.stream().filter(each -> !each.id().equals(function.id()) && each.name().equals(function.name())).count();
-        String calls = "Requests in Repeater that call “" + function.name() + "” ";
+        String calls = "Requests in Repeater or Intruder that call “" + function.name() + "” ";
         return same == 0 ? calls + stopped + "." : stopped.isEmpty() ? "" : same == 1 ? calls + "run the other function of that name from then on." : calls + "stay stopped: other functions still share that name.";
     }
 
@@ -639,9 +639,9 @@ final class FunctionDialog {
             List<String> lost = stored.returns().keySet().stream().filter(result -> returns.stream().noneMatch(row -> row.name.equals(result))).toList();
             String text = !name.getText().strip().equals(stored.name()) ? callsWithout(stored, known, "are stopped until they use the new name")
                     : callsWithout(stored, known, "").isEmpty() ? "" // its name is used twice: they are stopped already
-                    : !lost.isEmpty() ? "Requests in Repeater that use the result " + String.join(", ", lost) + " of “" + stored.name() + "” are stopped."
-                    : !removed.isEmpty() ? "Requests in Repeater that give " + String.join(", ", removed) + " to “" + stored.name() + "” are stopped."
-                    : !needed.isEmpty() ? "Requests in Repeater that call “" + stored.name() + "” are stopped until they give " + String.join(", ", needed) + " a value." : "";
+                    : !lost.isEmpty() ? "Requests in Repeater or Intruder that use the result " + String.join(", ", lost) + " of “" + stored.name() + "” are stopped."
+                    : !removed.isEmpty() ? "Requests in Repeater or Intruder that give " + String.join(", ", removed) + " to “" + stored.name() + "” are stopped."
+                    : !needed.isEmpty() ? "Requests in Repeater or Intruder that call “" + stored.name() + "” are stopped until they give " + String.join(", ", needed) + " a value." : "";
             if (text.equals(callers.getText())) return;
             callers.setText(text);
             callers.setVisible(!text.isEmpty());
@@ -664,7 +664,7 @@ final class FunctionDialog {
             if (name.getText().isBlank()) return "Give the function a name.";
             String typed = name.getText().strip(); // a name that was used twice before this rule may stay
             if ((stored == null || !typed.equals(stored.name())) && known.stream().anyMatch(each -> each.name().equals(typed) && (stored == null || !each.id().equals(stored.id()))))
-                return "Another function is named “" + typed + "”. Requests in Repeater call a function by its name, so each needs its own.";
+                return "Another function is named “" + typed + "”. Requests in Repeater or Intruder call a function by its name, so each needs its own.";
             if (flow.getSelectedItem() == null) return "Choose a flow.";
             String steps = partProblem();
             if (steps != null) return steps;

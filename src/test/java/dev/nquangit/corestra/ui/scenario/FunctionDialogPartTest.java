@@ -193,7 +193,7 @@ class FunctionDialogPartTest {
         onEdt(() -> { editor.likelyParams.getFirst().check.doClick(); return null; });
         assertEquals("", onEdt(editor.callers::getText), "a call that does not give it sends it as captured");
         onEdt(() -> { editor.params.stream().filter(row -> row.name.equals("order")).findFirst().orElseThrow().label.setText("orderId"); return null; });
-        assertTrue(onEdt(editor.callers::getText).startsWith("Requests in Repeater that give order to"), editor.callers.getText());
+        assertTrue(onEdt(editor.callers::getText).startsWith("Requests in Repeater or Intruder that give order to"), editor.callers.getText());
     }
 
     @Test void theUnsavedFunctionIsTriedWithTheCapturedValues() throws Exception {
