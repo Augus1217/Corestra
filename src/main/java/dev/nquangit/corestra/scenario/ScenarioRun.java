@@ -13,11 +13,21 @@ import java.util.Map;
  * @param before what was last known of each case before this run, by case label; empty after the first run
  * @param used   {@link #settings} it ran with; blank = not known
  * @param lists  what each list read from a function gave ({@link LiveList#text()} → its values)
+ * @param listsBefore what they gave the time before; null = this was the first time
  */
 public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<ScenarioResult> rows, Map<String, ScenarioResult.Verdict> before, String used,
-                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY) Map<String, List<String>> lists) {
+                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY) Map<String, List<String>> lists,
+                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Lists listsBefore) {
+    /** The lists of the run that ended {@code at}. */
+    public record Lists(long at, Map<String, List<String>> lists) {
+        public Lists { lists = lists == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(lists)); }
+    }
     public ScenarioRun(long at, ScenarioRunner.Summary summary, List<ScenarioResult> rows, Map<String, ScenarioResult.Verdict> before) { this(at, summary, rows, before, "", Map.of()); }
     public ScenarioRun(long at, ScenarioRunner.Summary summary, List<ScenarioResult> rows, Map<String, ScenarioResult.Verdict> before, String used) { this(at, summary, rows, before, used, Map.of()); }
+    public ScenarioRun(long at, ScenarioRunner.Summary summary, List<ScenarioResult> rows, Map<String, ScenarioResult.Verdict> before, String used, Map<String, List<String>> lists) { this(at, summary, rows, before, used, lists, null); }
+
+    /** The lists the next run is compared with. */
+    public Lists lastLists() { return lists.isEmpty() ? listsBefore : new Lists(at, lists); }
 
     /** What a result is about: whose sessions, which values, and which places of which flows. Limits and switched off changes only decide how much was tried; “must be refused” is about one case, and offers to run it again. */
     public static String settings(Scenario scenario, ScenarioSetup setup, java.util.function.Function<String, java.util.Optional<ProjectFunction>> functions) {
@@ -72,14 +82,14 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
             if (!earlier(row)) reasons.add((finished == null ? EARLIER : UNFINISHED) + when);
             all.add(row.judged(row.verdict(), reasons).named(++number, row.label()));
         }
-        return new ScenarioRun(at, summary, all, before, used, lists);
+        return new ScenarioRun(at, summary, all, before, used, lists, listsBefore);
     }
 
     /** The same run, judged by an older scenario: that is said by {@code why}, so its settings are not compared any more. */
     public ScenarioRun doubted(String why) {
         if (summary.warnings().contains(why)) return this;
         List<String> warnings = new ArrayList<>(summary.warnings()); warnings.add(why);
-        return new ScenarioRun(at, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), warnings), rows, before, "", lists);
+        return new ScenarioRun(at, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), warnings), rows, before, "", lists, listsBefore);
     }
 
     /** Whether the row comes from a run before the last one. */
@@ -91,7 +101,7 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
     public ScenarioRun judgedBy(List<Allowed> allowed) { 
         if (allowed.isEmpty()) return this;
         Map<String, List<Allowed>> byKey = Allowed.byKey(allowed);
-        return new ScenarioRun(at, summary, rows.stream().map(row -> Allowed.judged(row, byKey.getOrDefault(Allowed.key(row), List.of()))).toList(), before, used, lists);
+        return new ScenarioRun(at, summary, rows.stream().map(row -> Allowed.judged(row, byKey.getOrDefault(Allowed.key(row), List.of()))).toList(), before, used, lists, listsBefore);
     }
 
     /** One row per case, for counting: a case run again by hand counts with its newest verdict, not twice. */
@@ -128,10 +138,10 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
                 return sent;
             }).toList());
         }
-        return new ScenarioRun(at, summary, List.of(out), before, used, lists);
+        return new ScenarioRun(at, summary, List.of(out), before, used, lists, listsBefore);
     }
 
-    public ScenarioRun withoutTexts() { return new ScenarioRun(at, summary, rows.stream().map(row -> row.withSent(row.sent().stream().map(ScenarioRun::bare).toList())).toList(), before, used, lists); }
+    public ScenarioRun withoutTexts() { return new ScenarioRun(at, summary, rows.stream().map(row -> row.withSent(row.sent().stream().map(ScenarioRun::bare).toList())).toList(), before, used, lists, listsBefore); }
 
     public long textSize() { return rows.stream().flatMap(row -> row.sent().stream()).mapToLong(sent -> sent.request().length() + (long) sent.response().length()).sum(); }
 

@@ -405,6 +405,81 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
     }
 
+    private static dev.nquangit.corestra.scenario.ScenarioResult observed(int number, String value) {
+        return new dev.nquangit.corestra.scenario.ScenarioResult(number, "n = " + value, "", dev.nquangit.corestra.scenario.ScenarioResult.Verdict.OBSERVED, List.of("Accepted (200)"), List.of(), List.of(), 0, List.of(), "", Map.of("n", value));
+    }
+
+    @Test
+    void chosenValuesBecomeATestBesideTheOldOneAndUndoTakesItBack() throws Exception {
+        Scenario written = calling("one", "One").withRun(List.of(Scenario.Block.vary("n", "1, 2, 3", List.of(Scenario.Block.call("act", Scenario.Who.OTHER, Map.of())))));
+        Scenario fed = written.withIdentity("two", "Two").withInputs(List.of(new Scenario.Input("list", "1, 2, 3", ""))).withRun(List.of(written.run().getFirst().withValues("{{list}}")));
+        ScenarioFolder files = new ScenarioFolder(folder);
+        files.save(null, written, false); files.save(null, fed, false);
+        MemoryProject project = new MemoryProject();
+        project.put("one", readyToRun()); project.put("two", readyToRun());
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> { throw new AssertionError("nothing may be sent"); });
+        List<Scenario> library = panel.scenarios();
+        until(() -> panel.testsPage.rows().size() == 2);
+
+        for (String old : List.of("one", "two")) {
+            SwingUtilities.invokeAndWait(() -> { panel.testsPage.open(old); panel.testsPage.newTest(List.of(observed(1, "2"), observed(3, "a, b"))); });
+            until(() -> project.tests.size() == 3 && !panel.testsPage.testForTest().id().equals(old));
+            ScenarioTest made = panel.testsPage.testForTest();
+            assertFalse(panel.testsPage.running()); assertEquals(project.tests.get(made.id()), made);
+            assertEquals(project.setup(old).functions(), made.setup().functions());
+            if (old.equals("two")) { assertEquals("two", made.scenarioId()); assertEquals(Map.of("list", "2, \"a, b\""), made.setup().inputs()); }
+            else {
+                assertFalse(made.scenarioId().equals("one")); assertEquals("One · 2 values", made.scenario().name());
+                assertEquals("2, \"a, b\"", made.scenario().run().getFirst().values());
+            }
+            SwingUtilities.invokeAndWait(() -> undo(panel));
+            until(() -> project.tests.size() == 2 && panel.testsPage.rows().size() == 2);
+            assertEquals(old, panel.testsPage.testForTest().id());
+        }
+        assertEquals(library, panel.scenarios(), "a test never writes the Library");
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
+    @Test
+    void aListThatWasReadCanBeKeptInTheTest() throws Exception {
+        String live = "each(act.ids)";
+        Scenario written = calling("one", "One").withRun(List.of(Scenario.Block.vary("n", live, List.of(Scenario.Block.call("act", Scenario.Who.OTHER, Map.of())))));
+        Scenario fed = written.withIdentity("two", "Two").withInputs(List.of(new Scenario.Input("list", "1", ""))).withRun(List.of(written.run().getFirst().withValues("{{list}}")));
+        ScenarioFolder files = new ScenarioFolder(folder);
+        files.save(null, written, false); files.save(null, fed, false);
+        MemoryProject project = new MemoryProject();
+        project.put("one", readyToRun()); project.put("two", readyToRun().withInputs(Map.of("list", live)));
+        for (String each : List.of("one", "two")) project.runs.put(each, new ScenarioRun(5, new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 2, 3, ""), List.of(observed(1, "7"), observed(2, "8")), Map.of(), "", Map.of(live, List.of("7", "8"))));
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> { throw new AssertionError("nothing may be sent"); });
+        List<Scenario> library = panel.scenarios();
+        until(() -> panel.testsPage.rows().size() == 2 && panel.testsPage.rows().stream().allMatch(row -> row.pill() != null && "Observed".equals(row.pill().text())));
+        java.util.function.Supplier<javax.swing.AbstractButton> keep = () -> find(panel.testsPage.results.lists, javax.swing.AbstractButton.class, each -> "Keep these values".equals(each.getText()));
+
+        for (String id : List.of("one", "two")) {
+            ScenarioTest before = project.tests.get(id);
+            SwingUtilities.invokeAndWait(() -> { panel.testsPage.open(id); assertTrue(panel.testsPage.results.lists.isVisible()); keep.get().doClick(); });
+            until(() -> keep.get() == null);
+            ScenarioTest now = project.tests.get(id);
+            if (id.equals("one")) { assertFalse(now.scenarioId().equals("one")); assertEquals("7, 8", now.scenario().run().getFirst().values()); }
+            else { assertEquals("two", now.scenarioId()); assertEquals("7, 8", now.setup().inputs().get("list")); }
+            SwingUtilities.invokeAndWait(() -> undo(panel));
+            until(() -> keep.get() != null);
+            assertEquals(before.scenarioId(), project.tests.get(id).scenarioId()); assertEquals(before.setup(), project.tests.get(id).setup());
+        }
+        assertEquals(library, panel.scenarios());
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
+    @Test
+    void aRunThatOnlyObservesSaysHowTheServerAnswered() {
+        java.util.function.BiFunction<Integer, String, dev.nquangit.corestra.scenario.ScenarioResult> row = (status, answer) -> new dev.nquangit.corestra.scenario.ScenarioResult(status, "n", "", dev.nquangit.corestra.scenario.ScenarioResult.Verdict.OBSERVED, List.of("x"), List.of(),
+                List.of(new dev.nquangit.corestra.scenario.ScenarioResult.Sent("1 Pay", "me", status, "", "", "", false, "", answer, 1, 1, "", "")), 0);
+        var rows = List.of(row.apply(403, "refused: 403"), row.apply(200, "accepted: 200"), row.apply(200, "accepted: 200"), row.apply(500, "unclear: 500"));
+        assertEquals("2 accepted, 1 refused, 1 unclear", TestsPage.counts(rows));
+        var outcome = TestsPage.outcome(new ScenarioRun(1, new ScenarioRunner.Summary(ScenarioRunner.End.DONE, 4, 4, ""), rows, Map.of()));
+        assertEquals("Observed", outcome.text()); assertEquals(dev.nquangit.corestra.ui.component.UiPalette.Tone.MUTED, outcome.tone());
+    }
+
     /** The results stay readable by the scenario they were judged by; the next run takes the newest one. */
     @Test
     void anEditedScenarioReachesItsTestsAndARunKeepsTheOneItUsed() throws Exception {
