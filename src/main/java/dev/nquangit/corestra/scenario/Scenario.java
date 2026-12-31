@@ -183,6 +183,7 @@ public record Scenario(String corestra, int version, String id, String name, Str
         public Block withName(String name) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
         public Block withMustAccept(boolean must) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, must, oneCase); }
         public Block withBlocked(String after, String text) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, after, text, mustAccept, oneCase); }
+        public Block withVary(String names) { return new Block(call, mutate, repeat, names, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
         public Block withValues(String values) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
         public Block withOneCase(boolean one) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, one); }
     }

@@ -1144,6 +1144,11 @@ public final class ScenarioPlanner {
     /** A list written over several lines on one; a line break inside a value stays. */
     public static String onOneLine(String list) { return !list.contains("\n") ? list : splitValues(list).stream().map(String::strip).filter(part -> !part.isEmpty()).collect(java.util.stream.Collectors.joining(", ")); }
 
+    /** A long list on one line with one value per line, as a text area shows it best; a list over several lines stays as it is. */
+    public static String onLines(String list) {
+        if (list.contains("\n") || list.length() < 200) return list;
+        return splitValues(list).stream().map(String::strip).filter(part -> !part.isEmpty()).collect(java.util.stream.Collectors.joining("\n"));
+    }
     private static final Pattern LONG = Pattern.compile("(?i)long\\(\\s*(\\d+)\\s*\\)");
     /** The texts of a comma list; quotes keep a comma or an empty text. */
     static List<String> texts(String source) {
