@@ -82,6 +82,19 @@ public final class OneTimeValues {
         return out;
     }
 
+    /**
+     * The fields of a request, by name, that surely carry a value the client made up for this one request. A “requestId” in a body may
+     * as well be the id of a thing, so there only a nonce and an idempotency key count. Ids for tracing are left out: no server refuses a second one.
+     */
+    public static Map<String, String> sent(StoredRequestTemplate request) {
+        Map<String, String> found = new LinkedHashMap<>();
+        read(request, (at, value) -> { if (!value.isBlank() && (at.target() == InjectRule.Target.REQUEST_HEADER ? NAMED : NEVER_A_THING).matcher(at.selector()).matches() && !TRACE.matcher(at.selector()).matches()) found.put(at.selector(), value); });
+        return found;
+    }
+    /** Whether a header names an id that most servers only log and some take as an idempotency key. */
+    public static boolean maybeLogged(String header) { return header.matches("(?i)(x-)?request[-_]?id"); }
+    private static final Pattern NEVER_A_THING = Pattern.compile("(?i).*(idempoten|nonce).*"), TRACE = Pattern.compile("(?i).*(correlation|trace).*");
+
     /** The flow with a rule on every step that makes the field new for each request. */
     public static FlowDefinition apply(FlowDefinition flow, List<Field> fields) {
         List<FlowStep> steps = flow.steps().stream().map(step -> {

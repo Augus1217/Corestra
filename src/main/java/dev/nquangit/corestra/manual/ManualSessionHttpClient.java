@@ -52,6 +52,8 @@ public final class ManualSessionHttpClient implements HttpClient {
         private SessionInjectionPlan currentPlan;
         /** What happened to the CSRF fields of the request being sent, for its response; blank = nothing. */
         private String csrf = "";
+        /** Steps whose other person was logged in this run. */
+        private final Set<String> toldOtherPerson = new HashSet<>();
         private dev.nquangit.corestra.http.csrf.CsrfTokens.Applied tokens;
         private Run(String id, ManualRunOptions options, Map<String, String> previous, AtomicBoolean cancelled) {
             this.id = id; this.options = options; this.cancelled = cancelled;
@@ -147,10 +149,7 @@ public final class ManualSessionHttpClient implements HttpClient {
 
     // shortcut: a body token written through a transform is not recognised as this run's own, compare transformed values if that comes up.
     private static HttpRequest stripIdentity(HttpRequest request, ExecutionContext context) {
-        var scrubbed = CAPTURED_IDENTITY.scrub(request.method() + " " + request.path() + " " + request.httpVersion(),
-                request.headers().stream().map(h -> h.name() + ": " + h.value()).toList(), request.bodyToString(), context.variables().values(), HttpRequestMutationAdapter.authority(request));
-        return HttpRequestMutationAdapter.apply(request, dev.nquangit.corestra.http.inject.RequestMutationResult.of(
-                scrubbed.requestLine(), scrubbed.headers(), scrubbed.body(), List.of()));
+        return HttpRequestMutationAdapter.scrub(request, CAPTURED_IDENTITY, context.variables().values());
     }
 
     private HttpRequest prepare(HttpRequest request, ExecutionContext context) {
@@ -170,6 +169,7 @@ public final class ManualSessionHttpClient implements HttpClient {
         SessionInjectionPlan plan;
         boolean pin = run.options.mode() == ManualRunOptions.Mode.FIXED || run.options.mode() == ManualRunOptions.Mode.ASK;
         String stripHeader = "";
+        dev.nquangit.corestra.http.inject.IdentityScrubber others = null;
         if (run.options.mode() == ManualRunOptions.Mode.ASK) plan = selector.chooseExisting(traffic, 300);
         else if (run.options.mode() == ManualRunOptions.Mode.SCOPED && config.matches(traffic)) {
             plan = selector.choose(traffic, config); pin = true; stripHeader = config.stripHeader();
@@ -185,6 +185,10 @@ public final class ManualSessionHttpClient implements HttpClient {
             SessionGuard.enter();
             try { plan = manager.prepareInjectionRules(profile, traffic); }
             finally { SessionGuard.exit(); }
+            if (!pin && SessionManager.actorHeader(traffic).isPresent()) { // the step names somebody: nobody else's captured login stays beside theirs
+                others = manager.othersIdentity(profile).orElse(null);
+                request = NamedPerson.withoutCaptured(request, SessionManager.actorHeader(traffic).get(), others);
+            }
             boolean configured = profile.usesLinkedAuthProfile() || profile.injectionRules().stream().anyMatch(r -> r.enabled() && r.allowsTool(traffic.toolTypeName()));
             if (configured || pin) plan = pin ? manager.prepareBoundSession(profile.id(), traffic) : manager.prepareScopedSession(profile.id(), traffic);
         }
@@ -206,10 +210,14 @@ public final class ManualSessionHttpClient implements HttpClient {
                 "Profile", profileName(applied.profileId()), "Generation", applied.authenticationGeneration(),
                 "Rules", applied.rules().size()));
         request = csrf(plan.profileId(), request, plan.rules(), context);
-        if (plan.rules().isEmpty()) return request;
-        var mutated = injections.applyRequired(plan.rules(), Map.of(), HttpRequestMutationAdapter.message(request));
-        SessionFlowBindingService.warnProblems(mutated);
-        return paired(run, HttpRequestMutationAdapter.apply(request, mutated));
+        HttpRequest prepared = request;
+        if (!plan.rules().isEmpty()) {
+            var mutated = injections.applyRequired(plan.rules(), Map.of(), HttpRequestMutationAdapter.message(request));
+            SessionFlowBindingService.warnProblems(mutated);
+            prepared = paired(run, HttpRequestMutationAdapter.apply(request, mutated));
+        }
+        NamedPerson.note(others, request, prepared, plan.rules());
+        return prepared;
     }
 
     /** {@link dev.nquangit.corestra.http.csrf.CsrfTokens.Applied#paired} */
@@ -266,6 +274,29 @@ public final class ManualSessionHttpClient implements HttpClient {
         } catch (RuntimeException noSession) { return null; }
     }
 
+    /** A step that names a person in a run that sends everything as one actor: said on the step, because its answer is not that person's. */
+    private void noteOtherPerson(Run run, HttpRequest request) {
+        try {
+            SessionTrafficContext traffic = SessionTrafficContexts.fromRequest(request, run.options.tool());
+            String named = SessionManager.actorHeader(traffic).orElse("");
+            boolean pinned = !run.binding.isEmpty();
+            if (named.isEmpty() || !pinned && run.options.mode() != ManualRunOptions.Mode.NONE) return;
+            String actor = pinned ? run.boundProfile() : "";
+            if (pinned && (manager.namesNobodyElse(actor, traffic) || manager.namesNobodyElse(run.options.profileId(), traffic))) return;
+            String who = pinned ? profileName(actor) : "";
+            boolean lanes = logArea == CorestraLog.Area.MANUAL_TESTING; // a scenario or a function call chooses its person per call
+            boolean chosen = run.options.mode() == ManualRunOptions.Mode.SCOPED; // pinned all the same: "Send with session" asked
+            String what = " names " + named + ", but " + (pinned ? (chosen ? "\"Send with session\" sends this whole run as " + who : lanes ? "the actor of this lane is " + who : "it belongs to a call of " + who) + ": it was sent as " + who
+                    : run.options.stripIdentity() ? "this run has no session: it was sent without one" : "this run sends every step as captured: it was sent as captured");
+            String advice = pinned && chosen ? ". Turn off \"Send with session\" in Session Handler to send each step as the person it names" : lanes ? ". Choose Session Handler for this actor to send each step as the person it names"
+                    : ". Remove " + SessionManager.ACTOR_HEADER + " from the step, or give the call the person it names";
+            TransportOptions.note("This step" + what + advice);
+            var step = dev.nquangit.corestra.flow.execution.OrganizerLog.currentStep();
+            if (run.toldOtherPerson.add(step == null ? describe(request) : step.id()))
+                log(CorestraLog.Level.WARN, (step == null ? "A step" : "Step '" + step.name() + "'") + what + advice, () -> CorestraLog.details("Request", describe(request)));
+        } catch (RuntimeException ignored) { /* The answer is there: what is said about it must not lose it. */ }
+    }
+
     @Override public HttpResponse send(HttpRequest request) { throw new SessionBindingException("Manual requests require a registered execution context"); }
 
     @Override public HttpResponse send(HttpRequest request, HttpSendMode mode, ExecutionContext context) {
@@ -297,8 +328,10 @@ public final class ManualSessionHttpClient implements HttpClient {
         SessionGuard.enter();
         try {
             ManualWatchHook hook = watch;
-            HttpResponse response = hook == null ? delegate.send(request, mode)
-                    : hook.around(context.runId(), request, () -> delegate.send(request, mode));
+            HttpResponse response;
+            try { response = hook == null ? delegate.send(request, mode) : hook.around(context.runId(), request, () -> delegate.send(request, mode)); }
+            finally { noteOtherPerson(run, request); } // a send that failed was one as somebody else too
+            if (carried != null) TransportOptions.noteLost(manager, carried.profileId(), carried.rules(), request, response);
             SessionInjectionPlan plan = sentPlan;
             if (exact) learnCsrf(carried, epoch, request, response);
             if (exact && carried != null) manager.receivedCookies(carried.profileId(), carried.authenticationGeneration(), epoch, request, response);

@@ -74,6 +74,7 @@ Content-Type: application/json
 ```
 
 - Placeholder mà session không có thì được gửi nguyên văn và được liệt kê trong **Extensions > Corestra > Errors**. Các `{{...}}` khác (không thuộc `auth`, `credentials`, `session`, `data`) không bao giờ bị đụng tới.
+- Session có giá trị nhưng biến đổi bị lỗi (ví dụ `{{auth.token | base64Decode}}` với giá trị không phải Base64, hoặc secret TOTP sai) thì request **không được gửi**: Burp nhận 503 của Corestra ghi tên giá trị và lý do.
 - Request không đi qua session nào thì không được render.
 - Repeater vẫn hiển thị template bạn viết; request thực sự đã gửi (đã render) xem trong **Logger**.
 - Không cần nhớ tên biến: trong request editor nhấn **Ctrl+Alt+V** (hoặc chuột phải → **Corestra → Insert session variable**). Popup tại con trỏ liệt kê biến của session đang khớp với request (xem trước giá trị nguyên bản, TOTP hiện mã đang chạy); nếu chưa session nào khớp thì liệt kê biến của mọi profile. Chọn xong, placeholder được chèn tại con trỏ hoặc thay đoạn đang bôi đen.

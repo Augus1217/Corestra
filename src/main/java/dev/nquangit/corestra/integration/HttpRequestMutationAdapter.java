@@ -5,6 +5,7 @@ import burp.api.montoya.http.message.HttpHeader;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import dev.nquangit.corestra.http.WireText;
 import dev.nquangit.corestra.http.csrf.CsrfTokens;
+import dev.nquangit.corestra.http.inject.IdentityScrubber;
 import dev.nquangit.corestra.http.inject.InjectionService;
 import dev.nquangit.corestra.http.inject.RequestMutationResult;
 
@@ -29,6 +30,17 @@ public final class HttpRequestMutationAdapter {
         return new InjectionService.MutableHttpRequest(request.method() + " " + request.path() + " " + request.httpVersion(),
                 request.headers().stream().map(header -> header.name() + ": " + header.value()).toList(),
                 Objects.requireNonNullElse(request.bodyToString(), ""), authority(request));
+    }
+
+    /**
+     * {@code request} without the identity {@code scrubber} knows.
+     *
+     * @param ownValues values this run obtained: a body field holding one stays
+     */
+    public static HttpRequest scrub(HttpRequest request, IdentityScrubber scrubber, java.util.Collection<String> ownValues) {
+        InjectionService.MutableHttpRequest message = message(request);
+        IdentityScrubber.Scrubbed clean = scrubber.scrub(message.requestLine(), message.headers(), message.body(), ownValues, message.defaultAuthority());
+        return apply(request, RequestMutationResult.of(clean.requestLine(), clean.headers(), clean.body(), List.of()));
     }
 
     /** {@code host[:port]} the request is sent to, blank when unknown. */

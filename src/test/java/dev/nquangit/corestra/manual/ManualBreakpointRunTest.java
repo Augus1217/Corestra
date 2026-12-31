@@ -130,7 +130,7 @@ class ManualBreakpointRunTest {
             int before = sent.size();
             var model = new ManualSwapModel(pause);
             model.edit("bob", "who", "mallory");
-            String bob = lanes.render(pause, model.decision(Action.CONTINUE), "bob", new AtomicBoolean());
+            String bob = lanes.render(pause, model.decision(Action.CONTINUE), "bob", new AtomicBoolean()).request();
             assertTrue(bob.startsWith("GET /three"), bob);
             assertTrue(bob.contains("X-Who: mallory") && bob.contains("X-Actor: bob"), "variables and session applied: " + bob);
             assertEquals(before, sent.size(), "rendering sends nothing");
@@ -211,12 +211,12 @@ class ManualBreakpointRunTest {
             String runId = pause.lanes().getFirst().runId();
             // Continue begins the next segment under the lane's run id while a render may still be running.
             try (var segment = transport.begin(runId, pause.lanes().getFirst().lane().options(), Map.of(), new AtomicBoolean())) {
-                assertTrue(lanes.render(pause, model.decision(Action.CONTINUE), "alice", new AtomicBoolean()).startsWith("POST /two"));
+                assertTrue(lanes.render(pause, model.decision(Action.CONTINUE), "alice", new AtomicBoolean()).request().startsWith("POST /two"));
             }
             var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
             try {
-                var a = pool.submit(() -> lanes.render(pause, model.decision(Action.CONTINUE), "alice", new AtomicBoolean()));
-                var b = pool.submit(() -> lanes.render(pause, model.decision(Action.CONTINUE), "alice", new AtomicBoolean()));
+                var a = pool.submit(() -> lanes.render(pause, model.decision(Action.CONTINUE), "alice", new AtomicBoolean()).request());
+                var b = pool.submit(() -> lanes.render(pause, model.decision(Action.CONTINUE), "alice", new AtomicBoolean()).request());
                 assertEquals(a.get(), b.get());
             } catch (java.util.concurrent.ExecutionException e) { fail(e.getCause()); }
             finally { pool.shutdownNow(); }

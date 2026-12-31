@@ -47,7 +47,7 @@ class CaseFlowTest {
 
     @Test void theStepsOfACaseWithItsValuesAndWhatOneCallHandsToTheNext() {
         Scenario scenario = scenario(Scenario.Block.vary("n", "100, 200", List.of(new Scenario.Block(null, "buy", null, null, null, Scenario.Who.ME, Map.of("amount", "{{n}}"),
-                List.of(Scenario.Change.SKIP, Scenario.Change.REPEAT, Scenario.Change.SWAP), null, false, null, null, false, false, null, null, null), call("refund", Scenario.Who.OTHER, "id", "{{buy.order}}"))));
+                List.of(Scenario.Change.SKIP, Scenario.Change.REPEAT, Scenario.Change.SWAP), null, false, null, null, false, false, null, null, null, false), call("refund", Scenario.Who.OTHER, "id", "{{buy.order}}"))));
         CaseFlow made = made(scenario, setup, "n = 200, Swap 2 Apply and 3 Pay");
         assertEquals(List.of("alice", "bob"), made.people());
         assertTrue(made.left().stream().anyMatch(line -> line.startsWith("Two people take part")), made.left().toString());

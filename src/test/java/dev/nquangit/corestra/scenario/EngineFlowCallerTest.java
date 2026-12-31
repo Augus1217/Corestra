@@ -117,7 +117,7 @@ class EngineFlowCallerTest {
         assertEquals(List.of(), runner.run(race, setup, rows::add, ignored -> { }).warnings());
         assertEquals(List.of(5), batches);
         assertEquals(5, sent.stream().filter(request -> request.path().equals("/orders/7")).count());
-        assertTrue(rows.getFirst().reasons().getLast().startsWith("5 requests left together in one batch"), rows.toString());
+        assertTrue(rows.getFirst().reasons().stream().anyMatch(line -> line.startsWith("5 requests left together in one batch")), rows.toString());
 
         obstacle = "the project's request throttle allows 2 at a time per host";
         var summary = runner.run(race, setup, rows::add, ignored -> { });

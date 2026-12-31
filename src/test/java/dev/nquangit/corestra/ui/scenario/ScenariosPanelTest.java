@@ -464,6 +464,96 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
     }
 
+    /** Everybody the scenario names is chosen under Run as; a rename in the scenario keeps the choice, and a deleted session says whose it was. */
+    @Test
+    void theScenariosOwnPeopleAreChosenUnderRunAs() throws Exception {
+        Scenario.Who maker = Scenario.Who.of("maker"), checker = Scenario.Who.of("checker");
+        Scenario two = Scenario.create("one", "One").withFunctions(List.of(new Scenario.Fn("act", List.of(), List.of(), ""))).withPeople(List.of(new Scenario.Person("maker", "Creates"), new Scenario.Person("checker", "Approves")))
+                .withRun(List.of(Scenario.Block.call("act", checker, Map.of()), Scenario.Block.call("act", maker, Map.of()))).withRules(List.of(Scenario.Rule.refused(maker)));
+        new ScenarioFolder(folder).save(null, two, false);
+        MemoryProject project = new MemoryProject();
+        project.functions.put("fn", new ProjectFunction("fn", "Act", "f", Map.of(), Map.of()));
+        project.put("one", readyToRun().withPeople("", "").withPerson(checker, "gone"));
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "no answer"));
+        until(() -> panel.testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.open("one"));
+        java.util.function.Function<String, javax.swing.JComboBox<?>> choice = name -> {
+            javax.swing.JLabel label = find(panel.testsPage, javax.swing.JLabel.class, each -> name.equals(each.getText()) && each.getLabelFor() instanceof javax.swing.JComboBox);
+            return label == null ? null : (javax.swing.JComboBox<?>) label.getLabelFor();
+        };
+        SwingUtilities.invokeAndWait(() -> {
+            assertEquals("Not chosen", String.valueOf(choice.apply("maker").getSelectedItem()));
+            assertEquals("Creates", choice.apply("maker").getToolTipText());
+            assertEquals("Deleted session", String.valueOf(choice.apply("checker").getSelectedItem()));
+            assertEquals(null, find(panel.testsPage, javax.swing.JComboBox.class, box -> box.getItemCount() > 0 && "As captured".equals(String.valueOf(box.getItemAt(0)))), "nothing is sent as me");
+            choice.apply("maker").setSelectedIndex(1);
+        });
+        until(() -> project.setup("one").person(maker).equals("bob") && panel.testsPage.rows().getFirst().detail().equals("The session chosen for checker was deleted; choose another"));
+
+        SwingUtilities.invokeAndWait(() -> { panel.libraryPage.show("one"); });
+        until(() -> panel.libraryPage.scenarioForTest().id().equals("one"));
+        SwingUtilities.invokeAndWait(() -> panel.libraryPage.formsForTest().renamePerson("maker", new Scenario.Person("author", "Writes")));
+        until(() -> "bob".equals(project.setup("one").person(Scenario.Who.of("author"))));
+        SwingUtilities.invokeAndWait(() -> assertEquals("Bob", String.valueOf(choice.apply("author").getSelectedItem())));
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
+    /** A step that decides which was only guessed does not hold the test back, but the user reads it before pressing Test. */
+    @Test
+    void whatThePlannerOnlyGuessedIsShownAboveThePlan() throws Exception {
+        new ScenarioFolder(folder).save(null, calling("one", "One"), false);
+        java.util.function.Function<String, dev.nquangit.corestra.flow.FlowStep> step = name -> new dev.nquangit.corestra.flow.FlowStep(name, name, true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "example.test", 443, "/", List.of(), ""),
+                List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("f", "Act", "", true, List.of(step.apply("Pay"), step.apply("Track")), null, null, null);
+        MemoryProject project = new MemoryProject();
+        project.functions.put("fn", new ProjectFunction("fn", "Act", "f", Map.of(), Map.of()));
+        project.put("one", readyToRun());
+        ScenarioPlanner planner = new ScenarioPlanner(project::function, id -> Optional.of(flow));
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> ref.set(new ScenariosPanel(project, planner, new ScenarioRunner(planner, (sent, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "no answer")),
+                new ScenarioFlows(() -> List.of(flow), List::of, List::of), () -> List.of(new ScenariosPanel.Person("bob", "Bob")), () -> folder, ignored -> { }, null)));
+        until(() -> ref.get().testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> ref.get().testsPage.open("one"));
+        java.util.function.Supplier<dev.nquangit.corestra.ui.component.InlineMessage> note = () -> find(ref.get().testsPage, dev.nquangit.corestra.ui.component.InlineMessage.class, each -> each.isVisible() && each.message().contains("nobody said which one counts"));
+        until(() -> note.get() != null && note.get().message().contains("2 Track"));
+        assertTrue(find(ref.get(), javax.swing.AbstractButton.class, button -> "▶ Test".equals(button.getText())).isEnabled());
+
+        SwingUtilities.invokeAndWait(() -> {
+            project.functions.put("fn", new ProjectFunction("fn", "Act", "f", Map.of(), Map.of(), "Pay"));
+            ref.get().testsPage.open("one");
+        });
+        until(() -> note.get() == null);
+        SwingUtilities.invokeAndWait(ref.get()::close);
+    }
+
+    /** Lines pasted into a value of a test are a list, and the field says how many; a stored value with line breaks stays as it is until it is edited. */
+    @Test
+    void linesPastedIntoAValueAreAList() throws Exception {
+        Scenario each = calling("one", "One").withInputs(List.of(new Scenario.Input("amounts", "1", ""), new Scenario.Input("memo", "", "")))
+                .withRun(List.of(Scenario.Block.vary("n", "{{ amounts }}", List.of(Scenario.Block.call("act", Scenario.Who.OTHER, Map.of())))));
+        new ScenarioFolder(folder).save(null, each, false);
+        MemoryProject project = new MemoryProject();
+        project.functions.put("fn", new ProjectFunction("fn", "Act", "f", Map.of(), Map.of()));
+        project.put("one", readyToRun().withInputs(Map.of("memo", "a\nb")));
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "no answer"));
+        until(() -> panel.testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.open("one"));
+        java.util.function.Function<String, ValuesField> field = name -> (ValuesField) find(panel.testsPage, javax.swing.JLabel.class, label -> name.equals(label.getText()) && label.getLabelFor() instanceof ValuesField).getLabelFor();
+        SwingUtilities.invokeAndWait(() -> {
+            assertEquals("a\nb", field.apply("memo").getText());
+            assertNotNull(find(panel.testsPage, javax.swing.JLabel.class, label -> label.isVisible() && "sent as one text".equals(label.getText())));
+            field.apply("amounts").selectAll();
+            field.apply("amounts").replaceSelection("500\n1,000\n5000\n");
+            assertEquals("500, \"1,000\", 5000", field.apply("amounts").getText());
+            assertNotNull(find(panel.testsPage, javax.swing.JLabel.class, label -> label.isVisible() && "3 values".equals(label.getText())));
+            field.apply("amounts").postActionEvent();
+        });
+        until(() -> "500, \"1,000\", 5000".equals(project.setup("one").inputs().get("amounts")));
+        assertEquals("a\nb", project.setup("one").inputs().get("memo"), "nobody typed in it");
+        until(() -> panel.testsPage.rows().getFirst().detail().contains("3 cases"));
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
     private static void undo(ScenariosPanel panel) {
         javax.swing.JList<?> list = find(panel.testsPage.side, javax.swing.JList.class, any -> true);
         list.getActionMap().get(list.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("ctrl Z"))).actionPerformed(null);
@@ -595,13 +685,13 @@ class ScenariosPanelTest {
         until(() -> project.runs.containsKey("one") && !panel.testsPage.running());
         java.util.function.Function<String, javax.swing.AbstractButton> button = text -> find(panel.testsPage, javax.swing.AbstractButton.class, each -> each.getText() != null && each.getText().startsWith(text));
         JTextField limit = find(panel.testsPage, JTextField.class, field -> "500".equals(field.getText()));
-        until(() -> button.apply("▸ As captured") != null);
+        until(() -> button.apply("▸ Other person") != null);
         SwingUtilities.invokeAndWait(() -> {
-            assertEquals("▸ As captured, other person Bob · 1 function · stops after 500 requests · Change", button.apply("▸ As captured").getText());
-            assertEquals("act = Pay", button.apply("▸ As captured").getToolTipText());
+            assertEquals("▸ Other person Bob · 1 function · stops after 500 requests · Change", button.apply("▸ Other person").getText());
+            assertEquals("act = Pay", button.apply("▸ Other person").getToolTipText());
             find(panel.testsPage, dev.nquangit.corestra.ui.component.SegmentedControl.class, each -> each.values().size() == 3).setSelected(TestsPage.View.PLAN);
-            assertNotNull(button.apply("▸ As captured"), "on every page, once there is a result");
-            button.apply("▸ As captured").doClick();
+            assertNotNull(button.apply("▸ Other person"), "on every page, once there is a result");
+            button.apply("▸ Other person").doClick();
             assertNotNull(button.apply("▾ Settings"));
             assertFalse(limit.getParent().getParent().getParent().isVisible());
             button.apply("▸ More").doClick();
@@ -610,7 +700,7 @@ class ScenariosPanelTest {
             panel.testsPage.open("one");
             assertNotNull(button.apply("▾ Settings"), "opened by the user before");
             button.apply("▾ Settings").doClick();
-            assertNotNull(button.apply("▸ As captured"));
+            assertNotNull(button.apply("▸ Other person"));
         });
         project.functions.clear();
         project.put("one", project.setup("one").withFunctions(Map.of()));

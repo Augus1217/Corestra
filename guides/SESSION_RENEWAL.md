@@ -270,6 +270,9 @@ gỡ cookie/header/query của identity lúc capture (tên mà rule của provid
 `PHPSESSID`, `token`, `Authorization`, cùng cookie đăng nhập của các nền tảng phổ biến: `.ASPXAUTH`, `.AspNetCore.Cookies`
 và các mảnh `C1`, `C2`…, `.AspNet.ApplicationCookie`, `FedAuth`, `rtFa`, `LtpaToken`/`LtpaToken2`, `MYSAPSSO2`,
 `wordpress_logged_in_*`, `wordpress_sec_*`; cookie CSRF, load balancer, WAF và tuỳ chọn giao diện được giữ), nên request capture bằng Alice gửi với Bob không còn mang cookie của Alice.
+Công tắc này là thứ duy nhất gỡ bớt request live: thứ bạn gõ hay payload của Intruder luôn được gửi đúng như viết. Khi request
+ghi tên một user, công tắc đang tắt và trong request vẫn còn danh tính mà session của user đó không ghi đè (ví dụ `Authorization`
+trong khi provider chỉ đặt cookie), **Why this session** nêu tên field đó và Log có một WARN: server có thể nghe theo nó thay vì session.
 Rule của provider inject vào Body JSON, Body form hay Path (dữ liệu cũ) không có tác dụng ở đâu cả, kể cả Access Testing;
 Session Handler ghi một WARN cho mỗi rule như vậy và vẫn gửi bằng các rule còn lại (kể cả Manual Testing và session đã bind). Viết `{{auth.…}}` ngay trong request thay cho nó.
 

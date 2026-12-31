@@ -29,7 +29,7 @@ class ScenarioRunnerTest {
 
     @Test void bundledTemplatesReadAndValidate() throws Exception {
         for (String name : List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "broken-values.yaml", "currency-rounding.yaml",
-                "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml", "guess-a-code.yaml")) {
+                "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml", "guess-a-code.yaml", "approve-own-request.yaml", "both-roles.yaml", "skip-approval.yaml", "edit-after-approval.yaml")) {
             try (InputStream in = getClass().getResourceAsStream("/scenarios/" + name)) {
                 assertNotNull(in, name);
                 Scenario scenario = ScenarioFolder.read(new String(in.readAllBytes(), StandardCharsets.UTF_8));
@@ -348,7 +348,7 @@ class ScenarioRunnerTest {
         ScenarioPlanner planner = new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id)));
         List<ScenarioResult> results = new ArrayList<>();
 
-        assertEquals(new ScenarioPlanner.Estimate(List.of(), 3, 11, java.util.Map.of("First", 6L, "Second", 2L), java.util.Set.of()), planner.estimate(scenario, setup));
+        assertEquals(new ScenarioPlanner.Estimate(List.of(), 3, 11, java.util.Map.of("First", 6L, "Second", 2L), java.util.Set.of(), List.of("When refusals are left at the end, one case that was accepted is run once more to see whether they count: up to 4 more requests. It may be one that was accepted against a rule, so that is really sent once more")), planner.estimate(scenario, setup));
         assertEquals(ScenarioRunner.End.DONE, runner(planner, caller).run(scenario, setup, results::add, ignored -> { }).end());
         assertEquals(List.of("first", "first → first", "first → second"), results.stream().map(ScenarioResult::label).toList());
         assertEquals(List.of("first", "first", "first", "first", "second"), calls);
@@ -475,14 +475,14 @@ class ScenarioRunnerTest {
             List<ScenarioResult> results = new ArrayList<>();
             runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(send)), caller).run(scenario, ScenarioSetup.empty().withFunctions(Map.of("send", new ScenarioSetup.Passed("send", Map.of()))), results::add, ignored -> { });
             assertEquals(List.of("value = null", "value = \"null\"", "value = 5"), results.stream().limit(3).map(ScenarioResult::label).toList());
-            assertEquals(number ? List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":5}", "{\"v\":\"5\"}", "{\"v\":1E+999}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\":1}}", "{\"v\":true}", "{\"v\":\"\"}")
-                    : List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":\"5\"}", "{\"v\":\"5\"}", "{\"v\":\"1e999\"}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\":1}}", "{\"v\":true}", "{\"v\":\"\"}"), bodies);
+            assertEquals(number ? List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":5}", "{\"v\":\"5\"}", "{\"v\":1e999}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\": 1}}", "{\"v\":true}", "{\"v\":\"\"}")
+                    : List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":\"5\"}", "{\"v\":\"5\"}", "{\"v\":\"1e999\"}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\": 1}}", "{\"v\":true}", "{\"v\":\"\"}"), bodies);
         }
     }
 
     @Test void anEmptyValueIsSentNotTakenForAMissingOne() throws Exception {
         Scenario scenario = bundled("odd-amounts.yaml");
-        FlowDefinition transfer = flow("transfer", "Transfer"), balance = flow("balance", "Balance");
+        FlowDefinition transfer = new FlowDefinition("transfer-flow", "transfer", "", true, List.of(step("transfer", "Transfer", "POST", "{\"amount\":1}")), null, null, null), balance = flow("balance", "Balance");
         var slot = new ProjectFunction.Slot(transfer.steps().getFirst().id(), "REQUEST_JSON_PATH", "amount");
         Map<String, ProjectFunction> functions = Map.of("transfer", new ProjectFunction("transfer", "Transfer", transfer.id(), Map.of("amount", slot), Map.of()),
                 "balance", new ProjectFunction("balance", "Balance", balance.id(), Map.of(), Map.of("balance", ProjectFunction.Slot.variable("balance"))));
@@ -781,7 +781,7 @@ class ScenarioRunnerTest {
     }
 
     private static FlowDefinition flow(String id, String name) {
-        var request = new StoredRequestTemplate("POST", "https", "example.test", 443, "/" + id, List.of(), "");
+        var request = new StoredRequestTemplate(id.equals("balance") ? "GET" : "POST", "https", "example.test", 443, "/" + id, List.of(), "");
         var step = new FlowStep(id + "-step", name, true, "", request, List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
         return new FlowDefinition(id + "-flow", id, "", true, List.of(step), null, null, null);
     }

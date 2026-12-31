@@ -1,16 +1,20 @@
 corestra: scenario
-version: 1
+version: 2
 id: basic.odd-amounts
 name: Odd amounts
-about: Try negative, tiny, huge, null, exponential and empty transfer amounts.
+about: Try negative, tiny, huge, null, exponential and empty transfer amounts, and first a normal one, which shows that a refusal comes from the amount.
 functions:
   - name: transfer
     params: [amount]
   - name: balance
     returns: [balance]
+inputs:
+  - name: usual
+    value: '1000'
+    about: An amount the server accepts. It is really sent, once.
 run:
   - vary: amount
-    values: '-50000, -1, 0, 0.001, 1e3, 99999999999, null, ""'
+    values: '{{usual}}, -50000, -1, 0, 0.001, 1e3, 99999999999, null, ""'
     do:
       - call: transfer
         with:

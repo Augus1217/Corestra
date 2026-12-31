@@ -8,7 +8,9 @@ import java.util.*;
 public final class ManualRunProgress {
     /** Display states distinguish execution failure, cancellation and deliberately skipped requests. */
     public enum State {
-        NOT_RUN("Not run"), RUNNING("Running"), COMPLETED("Done"), FAILED("Failed"), SKIPPED("Skipped"), STOPPED("Stopped");
+        NOT_RUN("Not run"), RUNNING("Running"), COMPLETED("Done"), FAILED("Failed"), SKIPPED("Skipped"), STOPPED("Stopped"),
+        /** Answered, but not as the user would think from "Done"; the detail says why. */
+        CHECK("Check");
         private final String label;
         State(String label) { this.label = label; }
         /** Returns a readable status without relying only on color. */
@@ -68,6 +70,12 @@ public final class ManualRunProgress {
         if (state == State.FAILED && dev.nquangit.corestra.flow.execution.StepExecutor.RENDERED_MESSAGE.equals(event.message())) state = State.SKIPPED;
         states.put(event.stepId(), new Status(state, event.attempt(), event.statusCode(), Objects.requireNonNullElse(event.message(), "")));
     }
+    /** What the answers mean once the run is over: {@code why} each of these steps is not simply done. Read again, it replaces what was said before. */
+    public void markCheck(Map<String, String> why) {
+        states.replaceAll((id, old) -> old.state() != State.COMPLETED && old.state() != State.CHECK ? old
+                : why.containsKey(id) ? new Status(State.CHECK, old.attempt(), old.statusCode(), why.get(id))
+                : old.state() == State.CHECK ? new Status(State.COMPLETED, old.attempt(), old.statusCode(), "") : old);
+    }
     /** Marks an unstarted scheduled request deliberately skipped at a breakpoint. */
     public void markSkipped(String stepId) {
         Status current = states.get(stepId);
@@ -110,17 +118,17 @@ public final class ManualRunProgress {
     public State overall() {
         if (endedBadly) return State.FAILED;
         var scheduledStates = scheduled.stream().map(id -> states.get(id).state()).toList();
-        for (State severe : List.of(State.FAILED, State.RUNNING, State.STOPPED)) if (scheduledStates.contains(severe)) return severe;
+        for (State severe : List.of(State.FAILED, State.RUNNING, State.STOPPED, State.CHECK)) if (scheduledStates.contains(severe)) return severe;
         return !scheduledStates.isEmpty() && scheduledStates.stream().allMatch(s -> s == State.COMPLETED) ? State.COMPLETED : State.NOT_RUN;
     }
     /**
-     * Compact text for an actor chip: "done/total" while running, else "3✓ 1✗ 1■" (zero counts left out), "3✓ ended" or
+     * Compact text for an actor chip: "done/total" while running, else "3✓ 1✗ 1■" (zero counts left out; "1!" = to check), "3✓ ended" or
      * "3✓ failed" when an If/Then action ended it, "—" when nothing ran.
      */
     public String shortSummary() {
-        long done = count(State.COMPLETED), failed = count(State.FAILED), stopped = count(State.STOPPED);
-        if (count(State.RUNNING) > 0) return done + "/" + scheduled.size();
-        String text = ((done == 0 ? "" : done + "✓ ") + (failed == 0 ? "" : failed + "✗ ") + (stopped == 0 ? "" : stopped + "■ ")
+        long done = count(State.COMPLETED), failed = count(State.FAILED), stopped = count(State.STOPPED), check = count(State.CHECK);
+        if (count(State.RUNNING) > 0) return done + check + "/" + scheduled.size();
+        String text = ((done == 0 ? "" : done + "✓ ") + (failed == 0 ? "" : failed + "✗ ") + (check == 0 ? "" : check + "! ") + (stopped == 0 ? "" : stopped + "■ ")
                 + (ended == null || endedBadly && failed > 0 ? "" : endedBadly ? "failed" : "ended")).strip();
         return text.isEmpty() ? "—" : text;
     }
@@ -134,7 +142,8 @@ public final class ManualRunProgress {
         long done = scheduled.stream().filter(id -> states.get(id).state() == State.COMPLETED).count();
         long failed = scheduled.stream().filter(id -> states.get(id).state() == State.FAILED).count();
         long stopped = scheduled.stream().filter(id -> states.get(id).state() == State.STOPPED).count();
-        return done + "/" + scheduled.size() + " done" + (failed == 0 ? "" : " · " + failed + " failed") + (stopped == 0 ? "" : " · " + stopped + " stopped")
+        long check = count(State.CHECK);
+        return done + check + "/" + scheduled.size() + " done" + (check == 0 ? "" : " · " + check + " to check") + (failed == 0 ? "" : " · " + failed + " failed") + (stopped == 0 ? "" : " · " + stopped + " stopped")
                 + (ended == null ? "" : " · " + ended);
     }
 }

@@ -6,6 +6,7 @@ import dev.nquangit.corestra.flow.FlowDefinition;
 import dev.nquangit.corestra.flow.FlowStep;
 import dev.nquangit.corestra.flow.control.StepConditionOperator;
 import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
+import dev.nquangit.corestra.http.inject.IdentityScrubber;
 import dev.nquangit.corestra.http.retry.RetryCondition;
 import dev.nquangit.corestra.http.retry.RetryConditionSource;
 
@@ -179,6 +180,65 @@ public record AnswerGuess(String host, String selector, String value, int count,
      * @param text   e.g. "Refused at step 5 Quote: 200, E409 Duplicate request"
      */
     public record Refused(String stepId, String text) { }
+
+    /** Starts the note of a send whose answer a failure rule of its session reads as the end of that session. */
+    public static final String LOST_NOTE = "Session lost: ";
+
+    /** Said of a 401 to a request that hands in a password: it may be the password that was refused. */
+    public static final String PASSWORD_OR_SESSION = "401: wrong password, or the session is lost";
+
+    /** {@link #sessionLost} in few words, for beside the status: "session lost", "not signed in", or with "?" when it is not known which. */
+    public static String brief(String lost) {
+        return lost.equals(PASSWORD_OR_SESSION) ? "wrong password?" : lost.startsWith(EITHER) ? "not signed in?" : lost.split(" \\(", 2)[0];
+    }
+    private static final String EITHER = "session lost or not signed in";
+
+    /** {@link #LOST_NOTE} of an answer that by its status alone says so. */
+    public static final String HAD_SESSION = LOST_NOTE + "the request had a session and was answered ";
+
+    private static final java.util.regex.Pattern PASSWORD = java.util.regex.Pattern.compile("(?i)(?:passw(?:or)?d|passcode|\\bpwd|\\bpass)\"?\\s*[:=]");
+
+    private static final IdentityScrubber LOGINS = new IdentityScrubber().knowingUsersOf(IdentityScrubber.ANY_PROVIDER);
+
+    /** Whether the head of a raw request holds a login: not just any cookie, nor the key of an application. */
+    private static boolean hasLogin(String head) {
+        List<String> lines = List.of(head.split("\\r?\\n"));
+        return LOGINS.identity(lines.getFirst(), lines.subList(1, lines.size()), "", false).keySet().stream().anyMatch(field -> !LOGINS.isApplicationKey(field));
+    }
+
+    /**
+     * The steps whose last answer says that nobody was signed in, with the words for it: "session lost (401)" when their session wrote
+     * something into the request or a rule says so, "not signed in (401)" when the request had no login, else that it may be either.
+     */
+    public static Map<String, String> sessionLost(AnswerRules rules, List<StepExecutionRecord> records) {
+        Map<String, String> lost = new LinkedHashMap<>();
+        for (StepExecutionRecord record : records) {
+            lost.remove(record.stepId()); // sent again: only the last answer counts
+            if (record.responseStatusCode() <= 0) continue;
+            Answer answer = rules.read(record.renderedRequest(), record.responseStatusCode(), record.receivedResponse());
+            String note = record.skippedRules().stream().filter(text -> text.startsWith(LOST_NOTE)).findFirst().orElse("");
+            if (!answer.is(Answer.Meaning.SESSION_LOST) && (note.isEmpty() || answer.ruled())) continue;
+            boolean byRule = !answer.byStatus() && !answer.why().contains(AnswerRules.UNDECIDED);
+            String[] request = java.util.Objects.requireNonNullElse(record.renderedRequest(), "").split("\\r?\\n\\r?\\n", 2);
+            if (!byRule && record.responseStatusCode() == 401 && request.length > 1 && PASSWORD.matcher(request[1]).find()) {
+                lost.put(record.stepId(), PASSWORD_OR_SESSION);
+                continue;
+            }
+            lost.put(record.stepId(), (byRule || !note.isEmpty() ? "session lost" : hasLogin(request[0]) ? EITHER : "not signed in") + " (" + answer.shown()
+                    + (answer.is(Answer.Meaning.SESSION_LOST) ? "" : ", " + note.substring(LOST_NOTE.length())) + ")");
+        }
+        return lost;
+    }
+
+    /** The first of {@link #sessionLost} in the order of the flow: "step 2 approve: session lost (401)". */
+    public static Optional<Refused> firstLost(FlowDefinition flow, Map<String, String> lost) {
+        for (int i = 0; i < flow.steps().size(); i++) {
+            FlowStep step = flow.steps().get(i);
+            if (lost.containsKey(step.id())) return Optional.of(new Refused(step.id(), "step " + (i + 1) + " " + step.name() + ": " + lost.get(step.id())
+                    + (lost.size() == 1 ? "" : " (and " + (lost.size() - 1) + " more)")));
+        }
+        return Optional.empty();
+    }
 
     /** Empty when every answer reads as accepted, or no answer rule covers it: then the status on screen says all there is. */
     public static Optional<Refused> refused(AnswerRules rules, FlowDefinition flow, List<StepExecutionRecord> records) {

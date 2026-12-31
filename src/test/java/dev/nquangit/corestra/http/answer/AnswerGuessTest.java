@@ -111,6 +111,43 @@ class AnswerGuessTest {
         assertTrue(AnswerGuess.refused(AnswerRules.NONE, flow, List.of(record("b", "E409"))).isEmpty());
     }
 
+    @Test void aRunNamesTheStepsThatHadNoSession() {
+        FlowDefinition flow = new FlowDefinition("f", "F", "", true, List.of(step("a", "Login"), step("b", "Quote"), step("c", "Submit")), null, null, null);
+        String signedIn = REQUEST.replaceFirst("\r\n", "\r\nCookie: sid=1\r\n"), unauthorized = "HTTP/1.1 401 Unauthorized\r\n\r\n";
+        Map<String, String> lost = AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("a", signedIn, 200, "HTTP/1.1 200 OK\r\n\r\n"),
+                answered("b", signedIn, 401, unauthorized), answered("c", signedIn, 302, "HTTP/1.1 302 Found\r\nLocation: /login\r\n\r\n")));
+        assertEquals(Map.of("b", "session lost or not signed in (401)", "c", "session lost or not signed in (302, sent to /login)"), lost, "a login of its own: nobody knows whether it ever worked");
+        assertEquals(new AnswerGuess.Refused("b", "step 2 Quote: session lost or not signed in (401) (and 1 more)"), AnswerGuess.firstLost(flow, lost).orElseThrow());
+        assertEquals(Map.of("a", "not signed in (401)"), AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("a", REQUEST, 401, unauthorized))), "there was no session to lose");
+        assertEquals(Map.of(), AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("b", signedIn, 401, unauthorized), answered("b", signedIn, 200, "HTTP/1.1 200 OK\r\n\r\n"),
+                answered("c", signedIn, 403, "HTTP/1.1 403 Forbidden\r\n\r\n"))), "the last try counts, and a 403 is a refusal");
+        assertTrue(AnswerGuess.firstLost(flow, Map.of()).isEmpty());
+    }
+
+    @Test void aSessionIsLostOnlyWhenOneWasWritten() {
+        String unauthorized = "HTTP/1.1 401 Unauthorized\r\n\r\n";
+        for (String head : List.of("Cookie: _ga=1; lang=vi", "X-API-Key: app", "Accept: */*"))
+            assertEquals(Map.of("a", "not signed in (401)"), AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("a", "GET /a?api_key=app HTTP/1.1\r\nHost: h\r\n" + head + "\r\n\r\n", 401, unauthorized))), head);
+        for (String head : List.of("Cookie: _ga=1; JSESSIONID=1", "Authorization: Bearer t", "X-Auth-Token: t"))
+            assertEquals(Map.of("a", "session lost or not signed in (401)"), AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("a", "GET /a HTTP/1.1\r\nHost: h\r\n" + head + "\r\n\r\n", 401, unauthorized))), head);
+        var written = answered("a", REQUEST, 401, unauthorized).withSkippedRules(List.of(AnswerGuess.LOST_NOTE + "the request had a session and was answered 401"));
+        assertEquals(Map.of("a", "session lost (401)"), AnswerGuess.sessionLost(AnswerRules.NONE, List.of(written)));
+        assertEquals(List.of("session lost", "not signed in", "not signed in?", "wrong password?"), java.util.stream.Stream.of("session lost (401)", "not signed in (401)",
+                "session lost or not signed in (401)", AnswerGuess.PASSWORD_OR_SESSION).map(AnswerGuess::brief).toList());
+    }
+
+    @Test void aLoginThatFailedLostNoSession() {
+        String unauthorized = "HTTP/1.1 401 Unauthorized\r\n\r\n";
+        for (String head : List.of("Cookie: lang=vi", "Cookie: JSESSIONID=before-login", "Authorization: Basic Y2xpZW50OnNlY3JldA=="))
+            for (String body : List.of("{\"user\":\"a\",\"password\":\"wrong\"}", "user=a&passwd=wrong", "grant_type=password&username=a&pwd=wrong"))
+                assertEquals(Map.of("a", "401: wrong password, or the session is lost"), AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("a", "POST /login HTTP/1.1\r\nHost: h\r\n" + head + "\r\n\r\n" + body, 401, unauthorized))), head + " " + body);
+        String change = "POST /password HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer t\r\n\r\n{\"password\":\"new\"}";
+        assertEquals(Map.of("a", "401: wrong password, or the session is lost"), AnswerGuess.sessionLost(AnswerRules.NONE, List.of(answered("a", change, 401, unauthorized))));
+    }
+    private static StepExecutionRecord answered(String step, String request, int status, String response) {
+        return new StepExecutionRecord(step, request, response, status, true, "", 1, 1, Map.of(), ExecutionFailureType.NONE);
+    }
+
     private static FlowStep step(String id, String name) {
         return new FlowStep(id, name, true, "", new StoredRequestTemplate("POST", "http", "bank.test", 8898, "/" + id, List.of(), ""), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
     }

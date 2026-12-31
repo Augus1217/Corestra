@@ -1,12 +1,15 @@
 corestra: scenario
-version: 1
+version: 2
 id: basic.broken-values
 name: Broken values
-about: Send broken ids, numbers and JSON types in one field. The server must refuse every one of them. Shorten the list if the field may be empty or null.
+about: Send broken ids, numbers and JSON types in one field. The server must refuse every one of them. Before each of them a good value is sent, which must be accepted. Shorten the list if the field may be empty or null.
 functions:
   - name: send
     params: [value]
     about: The flow that sends the field you want to try.
+inputs:
+  - name: good
+    about: A value the server accepts every time, such as the one in the captured request
 run:
   - vary: value
     values: |-
@@ -15,6 +18,10 @@ run:
       00000000-0000-0000-0000-000000000000, 123e4567-e89b-12d3-a456-42661417400z, not-an-id
       long(5000)
     do:
+      - call: send
+        with:
+          value: '{{good}}'
+        must-accept: true
       - call: send
         with:
           value: '{{value}}'

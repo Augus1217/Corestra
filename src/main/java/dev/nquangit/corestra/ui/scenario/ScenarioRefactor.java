@@ -24,7 +24,7 @@ final class ScenarioRefactor {
                 text(input.value(), oldName, newName), text(input.about(), oldName, newName))).toList();
         Scenario renamed = new Scenario(scenario.corestra(), scenario.version(), scenario.id(), scenario.name(),
                 text(scenario.about(), oldName, newName), functions, inputs,
-                blocks(scenario.run(), oldName, newName), rules(scenario.rules(), oldName, newName));
+                blocks(scenario.run(), oldName, newName), rules(scenario.rules(), oldName, newName), scenario.people());
 
         Map<String, ScenarioSetup.Passed> bindings = new LinkedHashMap<>(setup.functions());
         ScenarioSetup.Passed passed = bindings.remove(oldName);
@@ -34,13 +34,24 @@ final class ScenarioRefactor {
         return new Renamed(renamed, setup.withFunctions(bindings).withInputs(setupInputs));
     }
 
+    /** Gives a person of the scenario another name; whoever sends, is read or must be refused under the old one follows. */
+    static Scenario person(Scenario scenario, String oldName, Scenario.Person person) {
+        java.util.function.UnaryOperator<Scenario.Who> who = one -> one == Scenario.Who.of(oldName) ? Scenario.Who.of(person.name()) : one;
+        return scenario.withPeople(scenario.people().stream().map(each -> each.name().equals(oldName) ? person : each).toList()).withRun(as(scenario.run(), who))
+                .withRules(scenario.rules().stream().map(rule -> new Scenario.Rule(rule.value().stream().map(term -> new Scenario.Term(term.call(), term.get(), term.times(), who.apply(term.of()))).toList(),
+                        who.apply(rule.of()), rule.with(), rule.measure(), rule.must(), rule.than(), rule.when(), who.apply(rule.refuse()), rule.fee())).toList());
+    }
+    private static List<Scenario.Block> as(List<Scenario.Block> blocks, java.util.function.UnaryOperator<Scenario.Who> who) {
+        return blocks.stream().map(block -> block.withAs(who.apply(block.as())).withBlocks(as(block.blocks(), who))).toList();
+    }
+
     private static List<Scenario.Block> blocks(List<Scenario.Block> blocks, String oldName, String newName) {
         return blocks.stream().map(block -> new Scenario.Block(
                 name(block.call(), oldName, newName), name(block.mutate(), oldName, newName),
                 text(block.repeat(), oldName, newName), block.vary(), text(block.values(), oldName, newName), block.as(),
                 texts(block.with(), oldName, newName), block.changes(), blocks(block.blocks(), oldName, newName),
                 block.together(), text(block.orders(), oldName, newName), text(block.allow(), oldName, newName), block.prepareOnce(), block.endRefused(),
-                block.name(), text(block.blockedAfter(), oldName, newName), text(block.blockedText(), oldName, newName))).toList();
+                block.name(), text(block.blockedAfter(), oldName, newName), text(block.blockedText(), oldName, newName), block.mustAccept())).toList();
     }
 
     private static List<Scenario.Rule> rules(List<Scenario.Rule> rules, String oldName, String newName) { return rules(rules, oldName, newName, true); }
@@ -108,7 +119,7 @@ final class ScenarioRefactor {
         private Scenario.Block texts(Scenario.Block block, boolean follows) {
             return !follows ? block : new Scenario.Block(block.call(), block.mutate(), text(block.repeat(), from, to), block.vary(), text(block.values(), from, to), block.as(),
                     ScenarioRefactor.texts(block.with(), from, to), block.changes(), block.blocks(), block.together(), text(block.orders(), from, to), text(block.allow(), from, to),
-                    block.prepareOnce(), block.endRefused(), block.name(), text(block.blockedAfter(), from, to), text(block.blockedText(), from, to));
+                    block.prepareOnce(), block.endRefused(), block.name(), text(block.blockedAfter(), from, to), text(block.blockedText(), from, to), block.mustAccept());
         }
     }
 }

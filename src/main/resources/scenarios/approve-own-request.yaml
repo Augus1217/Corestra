@@ -1,0 +1,56 @@
+corestra: scenario
+version: 2
+id: basic.approve-own-request
+name: Approve your own request
+about: The maker of a request tries to approve it, after the checker approved another one to show that approving works. If the maker lacks the checker role, this only tests the role; for an account that has both, run "One account with both roles".
+people:
+  - name: maker
+    about: Creates requests
+  - name: checker
+    about: Another account, which may approve them
+functions:
+  - name: create
+    returns: [id]
+    about: Makes a new request that waits for approval.
+  - name: approve
+    params: [id]
+    about: Approves the request with this id.
+  - name: status
+    params: [id]
+    returns: [status]
+    about: Reads the state of a request, to see what really happened. Without it only the answers are judged.
+    optional: true
+inputs:
+  - name: approved
+    value: APPROVED
+    about: What status says of a request that was approved, exactly as in the answer. With another word this check sees nothing, and only the answers are judged
+run:
+  - call: create
+    name: first
+    as: maker
+    must-accept: true
+  - call: approve
+    as: checker
+    with:
+      id: '{{first.id}}'
+    must-accept: true
+  - call: create
+    name: own
+    as: maker
+    must-accept: true
+  - call: approve
+    as: maker
+    with:
+      id: '{{own.id}}'
+    allow: '0'
+rules:
+  - value:
+      - call: status
+        get: status
+    of: maker
+    with:
+      id: '{{own.id}}'
+    measure: end
+    must: is-not
+    than: '{{approved}}'
+    when: always

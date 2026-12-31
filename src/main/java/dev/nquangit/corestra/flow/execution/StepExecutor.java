@@ -17,6 +17,7 @@ import dev.nquangit.corestra.http.extract.HttpMessageSnapshot;
 import dev.nquangit.corestra.http.WireText;
 import dev.nquangit.corestra.integration.HttpBodyBytes;
 import dev.nquangit.corestra.integration.HttpMessageSnapshots;
+import dev.nquangit.corestra.http.inject.IdentityScrubber;
 import dev.nquangit.corestra.http.inject.InjectionService;
 import dev.nquangit.corestra.interaction.InteractionAbortedException;
 import dev.nquangit.corestra.http.inject.InjectionService.MutableHttpRequest;
@@ -25,6 +26,8 @@ import dev.nquangit.corestra.http.transform.PkceValues;
 import dev.nquangit.corestra.http.transform.ProfileValues;
 import dev.nquangit.corestra.integration.HttpClient;
 import dev.nquangit.corestra.integration.HttpTransportException;
+import dev.nquangit.corestra.integration.NamedPerson;
+import dev.nquangit.corestra.integration.TransportOptions;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -225,7 +228,7 @@ public class StepExecutor {
         String receivedResponse;
         int statusCode;
         boolean sending = false;
-        Set<String> sessionNotes = new java.util.LinkedHashSet<>();
+        TransportOptions.About about = new TransportOptions.About(exact ? null : own(step, renderedRequestLine, renderedHeaders, problems));
 
         try {
             montoyaRequest = exact // a breakpoint edit is sent verbatim: no Host added, Content-Length kept as typed
@@ -234,14 +237,15 @@ public class StepExecutor {
                     : buildMontoyaRequest(template, renderedRequestLine, renderedHeaders, renderedBody);
             if (!exact) {
                 HttpRequest built = montoyaRequest;
-                var prepared = dev.nquangit.corestra.integration.TransportOptions.capturingSent(() -> httpClient.prepareForExecution(built, context));
-                montoyaRequest = prepared.value();
-                sessionNotes.addAll(prepared.notes());
+                montoyaRequest = TransportOptions.capturingSent(about, () -> httpClient.prepareForExecution(built, context)).value();
             }
             if (step.id().equals(context.metadata().get(RENDER_ONLY_STEP))) {
                 long completedAt = System.currentTimeMillis();
+                List<String> notes = new ArrayList<>(problems);
+                notes.addAll(about.notes());
+                notes.addAll(aboutNamed(step, context, about, false));
                 return new StepExecutionRecord(step.id(), montoyaRequest.toString(), "", 0, false, RENDERED_MESSAGE,
-                        startedAt, Math.max(completedAt, startedAt), Map.of(), ExecutionFailureType.RENDERED, target);
+                        startedAt, Math.max(completedAt, startedAt), Map.of(), ExecutionFailureType.RENDERED, target).withSkippedRules(notes);
             }
             // Record and extract from the prepared native message, including its updated framing.
             renderedRequest = montoyaRequest.toString();
@@ -254,11 +258,10 @@ public class StepExecutor {
             var mode = step.sendModeOverride();
             String sendSni = sni;
             FlowCookies.Answer answered = cookies == null ? null : cookies.answered(step);
-            var sent = answered != null ? new dev.nquangit.corestra.integration.TransportOptions.Sent<>(answered.response(), answered.request(), Set.of())
-                    : dev.nquangit.corestra.integration.TransportOptions.capturingSent(() ->
-                    dev.nquangit.corestra.integration.TransportOptions.withSni(sendSni, () -> httpClient.send(toSend, mode, sendContext)));
+            var sent = answered != null ? new TransportOptions.Sent<>(answered.response(), answered.request(), Set.of())
+                    : TransportOptions.capturingSent(about, () ->
+                    TransportOptions.withSni(sendSni, () -> httpClient.send(toSend, mode, sendContext)));
             response = sent.value();
-            sessionNotes.addAll(sent.notes());
             if (sent.request() != null && sent.request() != montoyaRequest) {
                 // Session injection on unbound runs and Burp's session rules change the request after rendering:
                 // the Flow Log and request-side extractors must show what was actually sent.
@@ -286,6 +289,9 @@ public class StepExecutor {
                     ? ExecutionFailureType.SESSION_BINDING
                     : sending ? HttpTransportException.classify(e) : ExecutionFailureType.REQUEST_PREPARATION;
             if (interrupted) Thread.currentThread().interrupt();
+            List<String> notes = new ArrayList<>(problems);
+            notes.addAll(about.notes());
+            if (sending) notes.addAll(aboutNamed(step, context, about, true));
             return new StepExecutionRecord(
                     step.id(),
                     renderedRequest,
@@ -295,7 +301,7 @@ public class StepExecutor {
                     "Request failed: [" + type + "] " + e.getMessage(),
                     startedAt,
                     Math.max(completedAt, startedAt),
-                    Map.of(), type, target);
+                    Map.of(), type, target).withSkippedRules(notes);
         }
 
         // 4. Build request snapshot for extraction
@@ -310,12 +316,14 @@ public class StepExecutor {
         // 6. Apply extract rules and collect extracted variables
         Map<String, String> extractedVariables = new LinkedHashMap<>();
         List<String> skipped = new java.util.ArrayList<>(problems);
-        skipped.addAll(sessionNotes);
+        skipped.addAll(about.notes());
+        skipped.addAll(aboutNamed(step, context, about, true));
         for (ExtractRule rule : step.extractRules()) {
             if (!rule.enabled()) continue;
             ExtractionResult result = extractionService.extract(rule, requestSnapshot, responseSnapshot);
             if (result.isSuccess()) {
                 extractedVariables.put(result.targetVariable(), result.value());
+                gotBy.put(got(result.targetVariable(), result.value()), about.named());
             } else {
                 skipped.add("Extractor '" + rule.name() + "' did not set {{" + result.targetVariable() + "}}: " + result.failureReason());
                 // Without this the next step silently uses an empty or stale variable.
@@ -337,6 +345,78 @@ public class StepExecutor {
                 startedAt,
                 Math.max(completedAt, startedAt),
                 extractedVariables, ExecutionFailureType.NONE, target).withSkippedRules(skipped);
+    }
+
+    /** The person whose step obtained a value, also in an earlier run (after a breakpoint, step by step); blank = a step that names nobody. */
+    private final Map<String, String> gotBy = java.util.Collections.synchronizedMap(new LinkedHashMap<>() {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, String> eldest) { return size() > 2_000; }
+    });
+    private static String got(String variable, String value) { return variable + " " + value.length() + " " + value.hashCode(); }
+
+    /** The values of {@link IdentityScrubber#fields} this step wrote itself: they differ from its template, or a rule wrote the value that was there. */
+    private static Map<String, Set<String>> own(FlowStep step, String line, List<String> headers, List<String> problems) {
+        StoredRequestTemplate captured = step.requestTemplate();
+        Map<String, List<String>> before = IdentityScrubber.fields(captured.method() + " " + captured.pathAndQuery() + " " + captured.httpVersion(), captured.headerLines());
+        Map<String, Set<String>> own = new java.util.TreeMap<>(IdentityScrubber.BY_NAME);
+        IdentityScrubber.fields(line, headers).forEach((field, values) -> {
+            Set<String> written = new java.util.HashSet<>(values);
+            if (step.injectRules().stream().noneMatch(rule -> rule.enabled() && NamedPerson.writes(rule, field)
+                    && problems.stream().noneMatch(problem -> problem.startsWith("Rule '" + rule.name() + "':")))) before.getOrDefault(field, List.of()).forEach(written::remove);
+            if (!written.isEmpty()) own.put(field, written);
+        });
+        return own;
+    }
+
+    /** What goes out beside the session of the person {@code step} names: the Log says what was taken out, the step what stays and what became of its own. */
+    private List<String> aboutNamed(FlowStep step, ExecutionContext context, TransportOptions.About about, boolean sent) {
+        if (about.named().isEmpty()) return List.of();
+        boolean manual = "true".equals(context.metadata().get(ManualRequestTemplate.ENABLED));
+        List<String> notes = new ArrayList<>();
+        if (!about.removed().isEmpty()) {
+            String removed = about.removed().stream().map(field -> about.kept().contains(field) ? "the other " + field : field).collect(java.util.stream.Collectors.joining(", "));
+            if (sent) dev.nquangit.corestra.diagnostics.CorestraLog.info(logArea, step.name(), Character.toUpperCase(removed.charAt(0)) + removed.substring(1)
+                    + " left out: captured with the request, and this step names " + about.named(), null);
+            // A request of Manual Testing can be typed by hand, so it may be a value the user wants to try.
+            if (manual) notes.add("Not sent: " + removed + ". It is written in this request, but this step names " + about.named() + ". To send it too, "
+                    + (about.strips() ? "turn off \"" + NamedPerson.STRIP + "\" in the provider, " : "") + "put it in a variable and write {{name}} there");
+        }
+        for (String field : about.stays()) notes.add(NamedPerson.staysNote(field, about.named(), false));
+        Map<String, List<String>> template = manual
+                ? IdentityScrubber.fields("GET " + step.requestTemplate().pathAndQuery() + " HTTP/1.1", step.requestTemplate().headerLines()) : Map.of();
+        List<String> written = new ArrayList<>(about.stripped());
+        written.addAll(about.kept());
+        for (String field : written) {
+            List<InjectRule> rules = step.injectRules().stream().filter(rule -> rule.enabled() && NamedPerson.aimsAt(rule, field)).toList();
+            List<String> typed = rules.isEmpty() ? variableKeys(String.join(" ", template.getOrDefault(field, List.of()))) : List.of();
+            if (rules.isEmpty() && typed.isEmpty())
+                rules = step.injectRules().stream().filter(rule -> rule.enabled() && rule.target() == InjectRule.Target.REQUEST_FULL_REGEX_REPLACEMENT).toList();
+            String own = "its own " + (typed.isEmpty() ? "rule" : "{{" + typed.getFirst() + "}}");
+            if (about.stripped().contains(field)) {
+                boolean signature = rules.stream().anyMatch(rule -> rule.target() == InjectRule.Target.REQUEST_AWS_SIGV4);
+                notes.add("Not sent: " + (signature ? "the AWS signature" : field) + ". This step names " + about.named() + ", but " + own + " writes it, and \"" + NamedPerson.STRIP
+                        + "\" in the provider takes it out. Turn that off to send it");
+                continue;
+            }
+            Set<String> keys = new java.util.LinkedHashSet<>(typed);
+            for (InjectRule rule : rules) {
+                keys.addAll(rule.referencedVariableKeys());
+                keys.addAll(rule.profileVariableKeys());
+                rule.transformChain().forEach(transform -> keys.addAll(variableKeys(transform)));
+            }
+            String theirs = "profile." + ProfileValues.slug(about.named()) + ".";
+            if (!keys.isEmpty() && keys.stream().allMatch(key -> {
+                String value = context.variables().get(key);
+                return key.startsWith(theirs) || value != null && about.named().equalsIgnoreCase(gotBy.get(got(key, value)));
+            })) continue;
+            notes.add("This step names " + about.named() + ", but " + own + " writes " + field
+                    + ". Check that it is " + about.named() + "'s: a server may go by it instead of the session");
+        }
+        return notes;
+    }
+
+    private static List<String> variableKeys(String text) {
+        try { return dev.nquangit.corestra.flow.rule.InjectValueTemplate.variableKeys(text); }
+        catch (IllegalArgumentException malformed) { return List.of(); }
     }
 
     private static String ruleLabel(TargetRule rule) {
@@ -425,6 +505,13 @@ public class StepExecutor {
         metadata.remove(REQUEST_OVERRIDE); metadata.put(SEND_EXACT, "true");
         return new ExecutionContext(context.runId(), context.flowId(), metadata, context.variables(), context.aggregationBuffer(),
                 context.stepHistory(), context.startedAtEpochMillis(), context.completedAtEpochMillis());
+    }
+
+    /** A step held back before anything was prepared; If/Then and the error strategy treat it as any failed step. */
+    static StepExecutionRecord notSent(FlowStep step, String reason, boolean requireInputs) {
+        long now = System.currentTimeMillis();
+        return new StepExecutionRecord(step.id(), "", "", 0, false, (requireInputs ? FlowInputValidator.FAILURE_PREFIX : "") + reason, now, now, Map.of(),
+                requireInputs ? ExecutionFailureType.INPUT_ERROR : ExecutionFailureType.REQUEST_PREPARATION);
     }
 
     private StepExecutionRecord injectionFailure(FlowStep step, long startedAt, String reason) {

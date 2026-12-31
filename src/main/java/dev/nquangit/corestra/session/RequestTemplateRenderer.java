@@ -45,8 +45,10 @@ public final class RequestTemplateRenderer {
      * @param text rendered text
      * @param unresolved unresolved placeholders in first-seen order
      * @param changed whether at least one placeholder was replaced
+     * @param failed the unresolved ones whose value is known but could not be written as asked (transform, TOTP secret), with the
+     *     reason and never the value
      */
-    public record Rendered(String text, List<String> unresolved, boolean changed) {
+    public record Rendered(String text, List<String> unresolved, boolean changed, List<String> failed) {
     }
 
     /** Renders owned placeholders using the supplied values and time. */
@@ -78,18 +80,19 @@ public final class RequestTemplateRenderer {
     private static Rendered renderEncoded(Pattern kind, String text, Map<String, String> values, long epochMillis,
                                           Predicate<String> allowed) {
         String source = text == null ? "" : text;
-        Set<String> unresolved = new LinkedHashSet<>();
+        Set<String> unresolved = new LinkedHashSet<>(), failed = new LinkedHashSet<>();
         boolean[] changed = {false};
         String output = ENCODED.matcher(source).replaceAll(match -> {
             String placeholder = URLDecoder.decode(match.group(), StandardCharsets.UTF_8);
             if (!kind.matcher(placeholder).matches()) return Matcher.quoteReplacement(match.group());
             Rendered rendered = render(kind, placeholder, values, epochMillis, allowed);
             unresolved.addAll(rendered.unresolved());
+            failed.addAll(rendered.failed());
             if (!rendered.changed()) return Matcher.quoteReplacement(match.group());
             changed[0] = true;
             return Matcher.quoteReplacement(URLEncoder.encode(dev.nquangit.corestra.http.WireText.readable(rendered.text()), StandardCharsets.UTF_8).replace("+", "%20"));
         });
-        return new Rendered(output, List.copyOf(unresolved), changed[0]);
+        return new Rendered(output, List.copyOf(unresolved), changed[0], List.copyOf(failed));
     }
 
     /** The first {@code {{profile.*}}} placeholder, plain or percent-encoded (shown decoded), or null. */
@@ -137,7 +140,7 @@ public final class RequestTemplateRenderer {
                                    Predicate<String> allowed) {
         String source = text == null ? "" : text;
         Map<String, String> variables = values == null ? Map.of() : values;
-        Set<String> unresolved = new LinkedHashSet<>();
+        Set<String> unresolved = new LinkedHashSet<>(), failed = new LinkedHashSet<>();
         Matcher matcher = placeholders.matcher(source);
         StringBuilder output = new StringBuilder();
         boolean changed = false;
@@ -146,11 +149,13 @@ public final class RequestTemplateRenderer {
             String key = matcher.group(2).strip();
             if (!allowed.test(key)) continue;
             String value = variables.get(key);
+            boolean known = value != null;
             if (value != null && matcher.group(1) != null) {
                 try {
                     value = Totp.code(value, TotpReplayGuard.sendTime(value, epochMillis));
                 } catch (IllegalArgumentException invalidSecret) {
                     value = null;
+                    failed.add("no TOTP code for '" + key + "': " + invalidSecret.getMessage());
                 }
             }
             List<String> transforms = List.of();
@@ -158,12 +163,14 @@ public final class RequestTemplateRenderer {
                 if (matcher.group(3) != null) transforms = PlaceholderPipe.parse("x" + matcher.group(3)).transforms();
             } catch (IllegalArgumentException blankTransform) {
                 value = null;
+                if (known) failed.add("Transform failed for '" + key + "': " + blankTransform.getMessage());
             }
             if (value != null && !transforms.isEmpty()) {
                 try { // {{key|transform|...}}: a failing chain leaves the placeholder unresolved
                     value = PlaceholderPipe.apply(key, value, transforms, TRANSFORMS);
                 } catch (IllegalArgumentException failedTransform) {
                     value = null;
+                    failed.add(failedTransform.getMessage());
                 }
             }
             if (value == null) {
@@ -181,7 +188,7 @@ public final class RequestTemplateRenderer {
             changed = true;
         }
         output.append(source, last, source.length());
-        return new Rendered(output.toString(), List.copyOf(unresolved), changed);
+        return new Rendered(output.toString(), List.copyOf(unresolved), changed, List.copyOf(failed));
     }
 
     /** Returns whether text contains an owned placeholder. */

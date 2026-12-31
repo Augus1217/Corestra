@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
@@ -37,7 +38,7 @@ import java.util.regex.Pattern;
 /** Reads and writes scenario files ({@code *.yaml}); the file on disk is the only copy. Blocking: call off the EDT. */
 public final class ScenarioFolder {
     private static final long MAX_BYTES = 256L * 1024;
-    private static final List<String> BUNDLED = List.of("break-the-flow.yaml", "swap-people.yaml", "odd-amounts.yaml", "broken-values.yaml", "currency-rounding.yaml",
+    private static final List<String> BUNDLED = List.of("break-the-flow.yaml", "swap-people.yaml", "approve-own-request.yaml", "both-roles.yaml", "skip-approval.yaml", "edit-after-approval.yaml", "odd-amounts.yaml", "broken-values.yaml", "currency-rounding.yaml",
             "same-time.yaml", "used-value-again.yaml", "profit-loop.yaml", "guess-a-code.yaml");
     private static final ObjectMapper YAML = new ObjectMapper(YAMLFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -219,16 +220,17 @@ public final class ScenarioFolder {
             if (scenario == null) throw new IOException("Empty scenario");
             if (!Scenario.KIND.equals(scenario.corestra())) throw new IOException("This is not a Corestra scenario");
             if (scenario.version() > Scenario.VERSION) throw new IOException("This scenario was made by a newer Corestra");
-            if (scenario.version() != Scenario.VERSION) throw new IOException("Unsupported scenario version");
+            if (scenario.version() < 1) throw new IOException("Unsupported scenario version");
             for (Scenario.Block block : ScenarioPlanner.flatten(scenario.run())) if (block.kind() == null)
                 throw new IOException("Every block needs exactly one of call, mutate, repeat or vary");
+            misplaced(yaml);
             return scenario;
         } catch (JsonProcessingException failed) { throw parseError(yaml, failed); }
         catch (IllegalArgumentException failed) { throw new IOException("" + oneLine(failed), failed); }
     }
 
     public static String write(Scenario scenario) throws IOException {
-        String yaml = YAML.writeValueAsString(Objects.requireNonNull(scenario));
+        String yaml = YAML.writeValueAsString(scenario.withVersion(scenario.fileVersion()));
         if (yaml.startsWith("---")) yaml = yaml.substring(yaml.indexOf('\n') + 1);
         return yaml.endsWith("\n") ? yaml : yaml + "\n";
     }
@@ -292,13 +294,58 @@ public final class ScenarioFolder {
         return 0;
     }
 
+    /** The kinds of block each option means something on; "together" = a repeat with together: true. */
+    private static final Map<String, List<String>> OPTIONS = new LinkedHashMap<>();
+    static {
+        for (String option : List.of("name", "must-accept", "blocked-after", "blocked-text", "ended-is-refused")) OPTIONS.put(option, List.of("call"));
+        OPTIONS.put("as", List.of("call", "mutate")); OPTIONS.put("with", List.of("call", "mutate")); OPTIONS.put("allow", List.of("call", "together"));
+        OPTIONS.put("changes", List.of("mutate")); OPTIONS.put("together", List.of("repeat")); OPTIONS.put("prepare-once", List.of("together"));
+        OPTIONS.put("values", List.of("vary")); OPTIONS.put("do", List.of("repeat", "vary", "orders"));
+    }
+
+    /** Refuses an option where it means nothing: it would be left out without a word. Only for files; a scenario stored in a project keeps loading. */
+    private static void misplaced(String yaml) throws IOException {
+        JsonNode root = YAML.readTree(yaml); Map<String, String> wrong = new HashMap<>();
+        misplaced(root.path("run"), "/run", wrong);
+        for (int i = 0; i < root.path("rules").size(); i++) if (root.path("rules").get(i).hasNonNull("refuse"))
+            for (String field : List.of("value", "of", "with", "measure", "must", "than", "fee", "when")) if (set(root.path("rules").get(i).path(field)))
+                wrong.put("/rules/" + i + "/" + field, "“" + field + "” does nothing beside “refuse”, which only says who must be refused. Delete it, or make it a rule of its own");
+        if (wrong.isEmpty()) return;
+        try (var parser = YAML.getFactory().createParser(yaml)) {
+            while (parser.nextToken() != null) if (parser.currentToken() == JsonToken.FIELD_NAME) {
+                String why = wrong.get(parser.getParsingContext().pathAsPointer().toString());
+                if (why != null) throw new IOException("Line " + parser.currentTokenLocation().getLineNr() + ": " + why);
+            }
+        }
+        throw new IOException(wrong.values().iterator().next());
+    }
+    private static void misplaced(JsonNode blocks, String at, Map<String, String> wrong) {
+        for (int i = 0; i < blocks.size(); i++) {
+            JsonNode block = blocks.get(i); String here = at + "/" + i;
+            String kind = java.util.stream.Stream.of("call", "mutate", "repeat", "vary", "orders").filter(block::hasNonNull).findFirst().orElse("");
+            boolean together = kind.equals("repeat") && block.path("together").asBoolean();
+            OPTIONS.forEach((option, kinds) -> {
+                if (set(block.path(option)) && !kinds.contains(kind) && !(together && kinds.contains("together")))
+                    wrong.put(here + "/" + option, "“" + option + "” does nothing on " + (kind.equals("orders") ? "an " : "a ") + kind + ". It belongs to "
+                            + kinds.stream().map(each -> each.equals("together") ? "a repeat with together: true" : each.equals("orders") ? "an orders" : "a " + each).collect(java.util.stream.Collectors.joining(" or ")) + "; move it there or delete it");
+            });
+            misplaced(block.path("do"), here + "/do", wrong);
+        }
+    }
+    /** Whether the file says something there: false, blank and empty are what is meant without it too. */
+    private static boolean set(JsonNode value) { return value.isContainerNode() ? !value.isEmpty() : value.isBoolean() ? value.booleanValue() : !value.isMissingNode() && !value.isNull() && !value.asText().isBlank(); }
+
     private static byte[] readLimited(InputStream in) throws IOException {
         byte[] bytes = in.readNBytes((int) MAX_BYTES + 1); if (bytes.length > MAX_BYTES) throw new IOException("Scenario files may not exceed 256 KB"); return bytes;
     }
     private static IOException parseError(String yaml, JsonProcessingException failed) {
         JsonLocation at = failed.getLocation(); int line = at == null || at.getLineNr() < 1 ? 1 : at.getLineNr();
+        Class<?> meant = failed instanceof com.fasterxml.jackson.databind.exc.MismatchedInputException wrong ? wrong.getTargetType()
+                : failed instanceof com.fasterxml.jackson.databind.exc.ValueInstantiationException refused && refused.getType() != null ? refused.getType().getRawClass() : null;
         String why = failed instanceof com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException unknown
                 ? "Unknown field “" + unknown.getPropertyName() + "”; it can be " + unknown.getKnownPropertyIds().stream().map(String::valueOf).sorted().collect(java.util.stream.Collectors.joining(", "))
+                : meant == Scenario.Person.class ? "write each person as “- name: maker”"
+                : meant == Scenario.Who.class ? "write a person here: me, other, or a name from people"
                 : oneLine(failed);
         if (failed instanceof com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException unknown) line = lineOf(yaml, unknown.getPropertyName(), line);
         return new IOException("Line " + line + ": " + why, failed);

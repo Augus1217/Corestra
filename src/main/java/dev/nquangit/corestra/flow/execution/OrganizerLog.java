@@ -74,6 +74,12 @@ public final class OrganizerLog {
         finally { if (previous == null) SCOPE.remove(); else SCOPE.set(previous); }
     }
 
+    /** The step this thread is running, for what a transport says about it; null outside a run. */
+    public static FlowStep currentStep() {
+        Scope scope = SCOPE.get();
+        return scope == null ? null : scope.step();
+    }
+
     /** Called by the step executor after a request was sent and answered. Never throws. */
     public static void sent(ExecutionContext context, HttpRequest request, HttpResponse response) {
         Sink target = sink;
