@@ -3,6 +3,7 @@ package dev.nquangit.corestra.scenario;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.nquangit.corestra.flow.*;
+import dev.nquangit.corestra.flow.control.StepActionType;
 import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
 import dev.nquangit.corestra.flow.rule.ExtractRule;
 import dev.nquangit.corestra.flow.rule.InjectRule;
@@ -482,7 +483,7 @@ public final class ScenarioRunner {
                 .filter(call -> call.decision.is(Answer.Meaning.REFUSED) && (!state.through() || run.workedBefore(state, call))).map(Call::key).collect(java.util.stream.Collectors.toSet());
         run.count(state);
         // A 500 to a value is a finding, but while nothing of the server has worked in this run it may as well be broken.
-        boolean blind = !state.through() && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && before.values.isEmpty() && judged.verdict() == ScenarioResult.Verdict.CHECK);
+        boolean blind = !state.through() && !state.endedByRule && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && before.values.isEmpty() && judged.verdict() == ScenarioResult.Verdict.CHECK);
         var sent = run.memory.keep(state.sent, judged.verdict() != ScenarioResult.Verdict.OK);
         ScenarioResult result = new ScenarioResult(run.cases + 1, label, variant.cell, judged.verdict(), judged.reasons(), judged.values(), sent, Math.max(0, state.focus), judged.findings(), judged.open());
         if (run.quiet.containsKey(label) && result.verdict() != ScenarioResult.Verdict.NO_ANSWER) run.quietRows.computeIfAbsent(label, any -> new ArrayList<>()).add(result);
@@ -495,13 +496,14 @@ public final class ScenarioRunner {
     /** Whether every step of every call was sent and accepted, so that nothing the flow needs was used up. */
     private static boolean whole(CaseState state) {
         return !state.calls.isEmpty() && state.calls.stream().allMatch(call -> call.decision.is(Answer.Meaning.ACCEPTED) && (call.mutation == null || call.mutation.change != Scenario.Change.OTHER_PERSON)
-                && (call.atOnce > 0 || call.steps.stream().allMatch(step -> call.sent.stream().anyMatch(each -> CaseJudge.base(each.record.stepId()).equals(step.id()) && fine(state.run, each)))));
+                && (call.atOnce > 0 || call.steps.stream().allMatch(step -> call.sent.stream().anyMatch(each -> each.id().equals(step.id()) && fine(state.run, each))))
+                && call.sent.stream().allMatch(each -> each.inner == null || fine(state.run, each)));
     }
 
     private static Map<String, NormalStep> normalSteps(CaseState state) {
         Map<String, NormalStep> steps = new HashMap<>();
         for (Call call : state.calls) for (StepSent sent : call.sent)
-            steps.put(sent.record.stepId(), new NormalStep(cut(sent.record.receivedResponse()), CaseJudge.effective(state.run, sent).meaning(), CaseJudge.location(sent)));
+            steps.put(sent.key(), new NormalStep(cut(sent.record.receivedResponse()), CaseJudge.effective(state.run, sent).meaning(), CaseJudge.location(sent)));
         return steps;
     }
 
@@ -624,7 +626,8 @@ public final class ScenarioRunner {
         StepSent source = null;
         for (StepSent each : sent) if (each.record.extractedVariables().containsKey(key)) source = each;
         boolean extracted = source != null || !slot.isVariable() || FlowStepEffective.materialize(planner.flow(project).orElseThrow()).steps().stream()
-                .filter(FlowStep::enabled).flatMap(step -> step.extractRules().stream()).anyMatch(rule -> rule.enabled() && rule.targetVariableName().equals(key));
+                .filter(FlowStep::enabled).flatMap(step -> step.extractRules().stream()).anyMatch(rule -> rule.enabled() && rule.targetVariableName().equals(key))
+                || sent.stream().anyMatch(each -> each.inner != null && each.inner.step().extractRules().stream().anyMatch(rule -> rule.enabled() && rule.targetVariableName().equals(key)));
         Answer answer = source == null ? state.lastAnswer : source.answer; int status = source == null ? state.lastStatus : source.record.responseStatusCode();
         if (!answer.is(Answer.Meaning.ACCEPTED) && !(answer.is(Answer.Meaning.UNCLEAR) && status < 400)) return ": the server answered " + answer.shown();
         return source == null && extracted ? ": the server answered " + answer.shown() + ", and this value was not in it" : "";
@@ -646,7 +649,7 @@ public final class ScenarioRunner {
                     catch (IllegalArgumentException missing) { state.problems.add(missing.getMessage()); state.stop = state.cut = true; return; }
                     if (count < 1 || count > 200) { state.problems.add("Repeat must be between 1 and 200"); state.stop = state.cut = true; return; }
                     if (block.together()) try { executeTogether(block, count, state); } finally { state.endRefused = false; }
-                    else for (int i = 0; i < count; i++) executeBlocks(block.blocks(), state);
+                    else { state.rounds++; try { for (int i = 0; i < count; i++) executeBlocks(block.blocks(), state); } finally { state.rounds--; } }
                 }
                 case ORDERS -> { for (int index : state.order) executeBlocks(List.of(block.blocks().get(index)), state); }
                 case VARY -> executeBlocks(block.blocks(), state);
@@ -665,9 +668,10 @@ public final class ScenarioRunner {
         Prepared prepared = prepare(planner.flow(project).orElseThrow(), fn, project, passed, args);
         int at = index(prepared.flow, state.mutation.stepId);
         FlowCaller.Called prefix = invoke(state, range(prepared.flow, 0, at), block.as() == null ? Scenario.Who.ME : block.as(), prepared.variables, true);
-        StepSent bad = latest(state.blockSent).stream().filter(sent -> !fine(state.run, sent)).findFirst().orElse(null);
+        StepSent bad = latest(state.run, state.blockSent).stream().filter(sent -> !fine(state.run, sent)).findFirst().orElse(null);
         if (bad != null) { state.problems.add("Not tested: there is no value to borrow, because " + bad.label + " answered " + bad.answer.shown()); state.stop = true; return; }
-        if (!prefix.problem().isBlank()) { state.problems.add(prefix.problem()); state.stop = true; return; }
+        if (!prefix.problem().isBlank()) { state.problem(prefix.problem()); state.stop = true; return; }
+        if (prefix.ended() != null && prefix.records().stream().noneMatch(record -> record.stepId().equals(state.mutation.stepId))) { state.problems.add("Not tested: there is no value to borrow, because " + endedBy(state, prepared.flow, prefix)); state.stop = true; return; }
         Set<String> names = prepared.flow.steps().get(at).extractRules().stream().filter(ExtractRule::enabled)
                 .map(ExtractRule::targetVariableName).collect(java.util.stream.Collectors.toSet());
         Map<String, String> borrowed = new LinkedHashMap<>(prepared.variables);
@@ -680,20 +684,48 @@ public final class ScenarioRunner {
         if (args == null) return;
         Scenario.Who who = block.as() == null ? Scenario.Who.ME : block.as();
         int from = state.blockSent.size();
-        CallResult called;
+        CallResult called; RequestLimit over = null;
+        state.newRound(block);
         state.endRefused = block.endRefused(); state.calling = block.function(); state.named = block.name(); state.blocking = blocking(block, state);
-        try { called = callFunction(state, block.function(), args, who, mutation, true); } finally { state.endRefused = false; state.blocking = null; }
+        try { called = callFunction(state, block.function(), args, who, mutation, true); }
+        catch (RequestLimit limit) { // what was sent before it still counts
+            if (state.blockSent.size() == from) throw limit;
+            over = limit; called = new CallResult(Map.of(), "", "");
+        } finally { state.endRefused = false; state.blocking = null; }
         FlowDefinition flow = planner.flow(planner.projectFunction(state.run.setup.functions().get(block.function()).functionId()).orElseThrow()).orElseThrow();
         List<FlowStep> steps = FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList();
-        Call call = decide(state.run, block.function() + block.with(), who, steps, target(steps, block.function(), state.run.setup), mutation, latest(state.blockSent.subList(from, state.blockSent.size())));
-        call = call.of(block, called.outputs);
+        Call call = decide(state.run, block.function() + block.with(), who, steps, target(steps, block.function(), state.run.setup), mutation, List.copyOf(state.blockSent.subList(from, state.blockSent.size())));
+        call = call.of(block, args, called.outputs);
         state.calls.add(call); state.run.afterBlock(state, List.of(call));
+        sentAgain(state, call);
+        if (over != null) throw over;
+        if (!called.ended.isEmpty() && !call.decided() && !call.skipped) {
+            state.endedByRule = true;
+            if (call.decision.is(Answer.Meaning.NOT_SENT)) state.problem(call.decides.label + " was not sent: " + called.ended + ". If that answer means refused, " + CaseJudge.ASK_RULE);
+        }
         // After a refusal the next step may have nothing to go on with: that is what a refusal does, not a problem of its own.
         boolean explained = call.blocker != null || call.decision.is(Answer.Meaning.REFUSED) || call.decision.is(Answer.Meaning.SESSION_LOST) || call.decision.is(Answer.Meaning.UNCLEAR);
-        if (!called.problem.isBlank() && !explained) state.problems.add(called.problem);
+        if (!called.problem.isBlank() && !explained) state.problem(called.problem);
+        else if (called.problem.startsWith("If/Then rule") && !state.problems.contains(called.problem)) state.notes.add(called.problem);
         if (!called.problem.isBlank() && !call.decision.is(Answer.Meaning.REFUSED) || call.decision.is(Answer.Meaning.SESSION_LOST)) state.stop = true;
         called.outputs.forEach((name, value) -> state.gave(block, args, who, name, value));
     }
+
+    /** Says that If/Then rules sent a request of this call more than once: the later answers do not undo the earlier ones. */
+    private static void sentAgain(CaseState state, Call call) {
+        Map<String, List<StepSent>> steps = new LinkedHashMap<>();
+        for (StepSent each : call.all) steps.computeIfAbsent(each.key(), any -> new ArrayList<>()).add(each);
+        for (List<StepSent> one : steps.values()) if (one.size() > 1)
+            state.notes.add(one.getFirst().label + " was sent " + one.size() + " times by an If/Then rule (" + String.join(", ", one.stream().map(each -> each.answer.shown()).toList()) + "); each of them counts");
+    }
+
+    /** Which If/Then rule of the flow ended it: “your If/Then rule “wrong code” on 1 check ended the flow there (it answered 200)”. */
+    private String endedBy(CaseState state, FlowDefinition flow, FlowCaller.Called called) {
+        FlowCaller.Acted rule = called.ended();
+        StepSent at = state.answered.reversed().stream().filter(each -> each.inner == null && each.record.stepId().equals(rule.stepId())).findFirst().orElse(null);
+        return "your If/Then rule" + quoted(rule.rule()) + " on " + label(flow, flow.steps().get(index(flow, rule.stepId()))) + " ended the flow there" + (at == null ? "" : " (it answered " + at.answer.shown() + ")");
+    }
+    private static String quoted(String name) { return name.isBlank() ? "" : " “" + name + "”"; }
 
     /** What counts as a block while this call runs, or null when it does not say when it must be blocked. */
     private Blocking blocking(Scenario.Block block, CaseState state) {
@@ -727,17 +759,29 @@ public final class ScenarioRunner {
     /**
      * What became of one call: the answer of its last step that changes something ({@code shortcut}: by method, so a POST that only
      * reads counts too; add a mark to steps when that misleads), or of the step another person took over.
+     *
+     * @param all every request of the call, also those an If/Then rule sent again
      */
-    static Call decide(RunState run, String name, Scenario.Who who, List<FlowStep> steps, Target decides, Mutation mutation, List<StepSent> sent) {
+    static Call decide(RunState run, String name, Scenario.Who who, List<FlowStep> steps, Target decides, Mutation mutation, List<StepSent> all) {
+        List<StepSent> sent = latest(run, all);
         boolean other = mutation != null && mutation.change == Scenario.Change.OTHER_PERSON;
         FlowStep target = steps.get(other ? index(steps, mutation.stepId) : decides.at);
         boolean skipped = mutation != null && (mutation.change == Scenario.Change.SKIP || mutation.change == Scenario.Change.BORROW) && target.id().equals(mutation.stepId);
-        StepSent at = null;
-        for (Answer.Meaning meaning : List.of(Answer.Meaning.ACCEPTED, Answer.Meaning.UNCLEAR, Answer.Meaning.NO_ANSWER, Answer.Meaning.SESSION_LOST, Answer.Meaning.REFUSED))
-            for (StepSent each : sent) if (at == null && CaseJudge.base(each.record.stepId()).equals(target.id()) && (!other || each.who == Scenario.Who.OTHER) && CaseJudge.effective(run, each).is(meaning)) at = each;
+        StepSent at = other || !innerDecides(steps, decides) ? null : best(run, sent.stream().filter(StepSent::innerChange).toList());
+        if (at == null) at = best(run, sent.stream().filter(each -> each.id().equals(target.id()) && (!other || each.who == Scenario.Who.OTHER)).toList());
         if (at == null && !skipped) at = sent.stream().filter(each -> !fine(run, each)).findFirst().orElse(null);
-        StepSent copy = sent.stream().filter(each -> each.record.stepId().contains(COPY)).findFirst().orElse(null);
-        return new Call(name, who, steps, sent, mutation, at, at == null ? Answer.NOT_SENT : CaseJudge.effective(run, at), mutation == null ? null : blocker(run, steps, mutation, sent), copy, skipped, 0, null, Map.of(), decides);
+        StepSent copy = sent.stream().filter(each -> each.inner == null && each.record.stepId().contains(COPY)).findFirst().orElse(null);
+        return new Call(name, who, steps, sent, all, mutation, at, at == null ? Answer.NOT_SENT : CaseJudge.effective(run, at), mutation == null ? null : blocker(run, steps, mutation, sent), copy, skipped, 0, null, Map.of(), Map.of(), decides);
+    }
+
+    /** Whether a request of a triggered flow is what counts: nothing of the function itself changes anything, and the user chose no step. */
+    private static boolean innerDecides(List<FlowStep> steps, Target decides) { return !decides.chosen && steps.stream().noneMatch(ScenarioPlanner::changesState); }
+
+    /** The one that counts of several: a request that went through is not undone by one that did not. */
+    private static StepSent best(RunState run, List<StepSent> sent) {
+        for (Answer.Meaning meaning : List.of(Answer.Meaning.ACCEPTED, Answer.Meaning.UNCLEAR, Answer.Meaning.NO_ANSWER, Answer.Meaning.SESSION_LOST, Answer.Meaning.REFUSED))
+            for (StepSent each : sent) if (CaseJudge.effective(run, each).is(meaning)) return each;
+        return sent.isEmpty() ? null : sent.getFirst();
     }
 
     /** Position of the step that decides among those sent, whether the user chose it, and its name. */
@@ -758,6 +802,7 @@ public final class ScenarioRunner {
     private static StepSent blocker(RunState run, List<FlowStep> steps, Mutation mutation, List<StepSent> sent) {
         int at = index(steps, mutation.stepId);
         for (StepSent each : sent) {
+            if (each.inner != null) continue;
             String id = each.record.stepId(), base = CaseJudge.base(id);
             boolean reached = switch (mutation.change) {
                 case REPEAT, AGAIN_LATER -> id.contains(COPY);
@@ -773,14 +818,20 @@ public final class ScenarioRunner {
 
     /** Accepted, or as unexplained as it was in the normal run. */
     private static boolean fine(RunState run, StepSent sent) {
-        Answer answer = CaseJudge.effective(run, sent); NormalStep mine = run.normalSteps.get(CaseJudge.base(sent.record.stepId()));
+        Answer answer = CaseJudge.effective(run, sent); NormalStep mine = run.normalSteps.get(sent.id());
         return answer.is(Answer.Meaning.ACCEPTED) || answer.is(Answer.Meaning.UNCLEAR) && !answer.byStatus() && (mine == null || mine.meaning == Answer.Meaning.UNCLEAR);
     }
 
-    /** One entry per step: a step that was sent again (retry, new session) counts with its last answer. */
-    private static List<StepSent> latest(List<StepSent> sent) {
+    /**
+     * One entry per step. A step that an If/Then rule sent again counts with the answer that was accepted, else with its last one; a
+     * refusal does not tell what became of an earlier try without a clear answer.
+     */
+    private static List<StepSent> latest(RunState run, List<StepSent> sent) {
         Map<String, StepSent> last = new LinkedHashMap<>();
-        for (StepSent each : sent) { last.remove(each.record.stepId()); last.put(each.record.stepId(), each); }
+        for (StepSent each : sent) {
+            StepSent before = last.remove(each.key());
+            last.put(each.key(), before != null && (CaseJudge.effective(run, before).is(Answer.Meaning.ACCEPTED) && !CaseJudge.effective(run, each).is(Answer.Meaning.ACCEPTED) || each.answer.is(Answer.Meaning.REFUSED) && before.open()) ? before : each);
+        }
         return List.copyOf(last.values());
     }
 
@@ -803,7 +854,8 @@ public final class ScenarioRunner {
         }
         catch (IllegalArgumentException missing) {
             boolean refused = state.calls.stream().anyMatch(call -> call.decision.is(Answer.Meaning.REFUSED));
-            if (refused) state.notes.add("The calls after it were not sent: " + missing.getMessage()); else state.problems.add(missing.getMessage());
+            String why = missing.getMessage() + state.dropped.stream().filter(key -> missing.getMessage().contains("{{" + key + "}}")).findFirst().map(key -> ": " + key.substring(0, key.indexOf('.')) + " gave none in this round").orElse("");
+            if (refused) state.notes.add("The calls after it were not sent: " + why); else state.problems.add(why);
             state.stop = state.cut = true;
             return null;
         }
@@ -811,7 +863,7 @@ public final class ScenarioRunner {
     }
 
     /** One function of a burst, ready to be sent {@code count} times. */
-    private record Lane(Scenario.Block block, Scenario.Fn fn, ScenarioSetup.Passed passed, ProjectFunction project, Prepared prepared, Scenario.Who who, Target decides) {
+    private record Lane(Scenario.Block block, Map<String, String> args, Scenario.Fn fn, ScenarioSetup.Passed passed, ProjectFunction project, Prepared prepared, Scenario.Who who, Target decides) {
         List<FlowStep> steps() { return prepared.flow.steps(); }
         FlowDefinition decide() { return range(prepared.flow, decides.at, decides.at); }
         String name() { return block.call() + block.with(); }
@@ -834,12 +886,13 @@ public final class ScenarioRunner {
             Scenario.Fn fn = state.run.scenario.function(each.call()); ScenarioSetup.Passed passed = state.run.setup.functions().get(each.call());
             ProjectFunction project = planner.projectFunction(passed.functionId()).orElseThrow();
             Prepared prepared = prepare(planner.flow(project).orElseThrow(), fn, project, passed, args);
-            Lane lane = new Lane(each, fn, passed, project, prepared, each.as() == null ? Scenario.Who.ME : each.as(), target(prepared.flow.steps(), each.call(), state.run.setup));
+            Lane lane = new Lane(each, args, fn, passed, project, prepared, each.as() == null ? Scenario.Who.ME : each.as(), target(prepared.flow.steps(), each.call(), state.run.setup));
             lanes.add(lane);
             needs += (once ? 1L : count) * lane.decides.at + (long) count * (lane.steps().size() - lane.decides.at);
         }
         if (state.run.requests + needs > state.run.setup.maxRequests()) throw new RequestLimit(); // never half a burst
         state.run.allowDeciding(lanes.stream().flatMap(lane -> lane.steps().stream()).toList(), count);
+        lanes.forEach(lane -> state.newRound(lane.block));
 
         List<Unit> units = new ArrayList<>(); String problem = "", unprepared = "";
         boolean first = state.focus < 0;
@@ -850,16 +903,17 @@ public final class ScenarioRunner {
                 Map<String, String> own = lane.prepared.variables; int from = state.blockSent.size();
                 if (lane.decides.at > 0) {
                     var before = invoke(state, range(lane.prepared.flow, 0, lane.decides.at - 1), lane.who, own, true, once ? "" : " · " + i + "/" + count);
-                    if (!before.problem().isBlank()) { if (unprepared.isEmpty()) unprepared = before.problem(); if (once) break; continue; }
+                    String stopped = !before.problem().isBlank() ? before.problem() : before.ended() != null ? endedBy(state, lane.prepared.flow, before) : "";
+                    if (!stopped.isEmpty()) { if (unprepared.isEmpty()) unprepared = stopped; if (once) break; continue; }
                     own = before.variables();
                 }
-                units.add(new Unit(lane, i, own, latest(state.blockSent.subList(from, state.blockSent.size()))));
+                units.add(new Unit(lane, i, own, latest(state.run, state.blockSent.subList(from, state.blockSent.size()))));
             }
         }
         checkStopped();
         if (state.run.requests + units.size() > state.run.setup.maxRequests()) throw new RequestLimit(); // a sign-in on the way took some
-        AtOnce burst = new AtOnce(units.size());
-        List<FlowCaller.Called> answers = sendAtOnce(burst, units, state); boolean cancelled = false;
+        AtOnce burst = new AtOnce(units.size()); Gate gate = new Gate(state.run);
+        List<FlowCaller.Called> answers = sendAtOnce(burst, units, state, gate); boolean cancelled = false;
         List<FlowStep> again = units.stream().flatMap(unit -> unit.lane.decide().steps().stream()).toList();
         boolean lost = sessionLost(state, units, answers), room = state.run.requests + 2L * answers.size() <= state.run.setup.maxRequests() && state.run.mayDecide(again, 2);
         if (lost && !room) state.notes.add("The calls at once were not sent again after a sign-in, because your limits leave no room for that");
@@ -871,9 +925,9 @@ public final class ScenarioRunner {
             people.forEach(state::renewed);
             for (int k = 0; k < answers.size(); k++) record(state, units.get(k), answers.get(k), k, planned);
             state.notes.add("Signed in again as " + named(people) + " and sent the calls at once again, because the first ones answered " + answers.stream().flatMap(called -> called.records().stream()).map(record -> String.valueOf(record.responseStatusCode())).distinct().collect(java.util.stream.Collectors.joining(", ")));
-            burst = new AtOnce(units.size());
-            int replaced = answers.size();
-            answers = sendAtOnce(burst, units, state);
+            burst = new AtOnce(units.size()); gate = new Gate(state.run);
+            int replaced = answers.stream().mapToInt(called -> called.records().size()).sum();
+            answers = sendAtOnce(burst, units, state, gate);
             for (int k = 0; k < replaced; k++) state.blockSent.removeLast(); // the answers below replace them
             if (sessionLost(state, units, answers)) people.forEach(who -> state.run.renewalFailed.put(who, STAYED));
         }
@@ -883,24 +937,26 @@ public final class ScenarioRunner {
         int answered = 0; Map<Lane, Map<String, String>> last = new LinkedHashMap<>(); Set<Lane> accepted = new HashSet<>();
         List<Unit> goOn = new ArrayList<>(), wentThrough = new ArrayList<>(); List<Call> made = new ArrayList<>();
         for (int k = 0; k < answers.size(); k++) {
-            Unit unit = units.get(k); Lane lane = unit.lane;
+            Unit unit = units.get(k); Lane lane = unit.lane; int from = state.blockSent.size();
             var called = record(state, unit, answers.get(k), k, planned);
             cancelled |= cancelled(called);
-            StepSent at = called.records().isEmpty() ? null : state.blockSent.getLast();
+            List<StepSent> now = latest(state.run, state.blockSent.subList(from, state.blockSent.size())), all = new ArrayList<>(unit.before); all.addAll(state.blockSent.subList(from, state.blockSent.size()));
+            StepSent inside = innerDecides(lane.steps(), lane.decides) ? best(state.run, now.stream().filter(StepSent::innerChange).toList()) : null, at = inside != null ? inside : now.stream().filter(each -> each.inner == null).findFirst().orElse(null);
             Answer answer = at == null ? Answer.NOT_SENT : CaseJudge.effective(state.run, at);
-            List<StepSent> all = new ArrayList<>(unit.before); if (at != null) all.add(at);
-            made.add(new Call(lane.name(), lane.who, lane.steps(), List.copyOf(all), null, at, answer, null, null, false, planned, lane.block, outputs(lane.fn, lane.project, lane.passed, called.variables()), lane.decides));
+            made.add(new Call(lane.name(), lane.who, lane.steps(), latest(state.run, all), List.copyOf(all), null, at, answer, null, null, false, planned, lane.block, lane.args, outputs(lane.fn, lane.project, lane.passed, called.variables()), lane.decides));
+            sentAgain(state, made.getLast());
             boolean ok = answer.is(Answer.Meaning.ACCEPTED), came = at != null && at.record.responseStatusCode() > 0;
             if (came) answered++; else if (problem.isEmpty()) problem = called.problem();
             if (ok || !accepted.contains(lane) && came) last.put(lane, called.variables());
             if (ok) accepted.add(lane);
             Unit next = new Unit(lane, unit.round, called.variables(), unit.before);
-            if (called.problem().isBlank()) goOn.add(next);
+            if (called.problem().isBlank() && called.ended() == null) goOn.add(next); // “Stop flow” means that nothing more of it is sent
             if (ok) wentThrough.add(next);
         }
         state.calls.addAll(made); state.run.afterBlock(state, made);
         if (!made.isEmpty()) state.bursts.add(new Burst(block, List.copyOf(made)));
         if (cancelled) { state.open = (int) answers.stream().filter(called -> called.records().isEmpty()).count(); throw new Stopped(); }
+        if (gate.hit != null) throw gate.hit;
         if (!everybody && !signedIn.isEmpty()) {
             signedIn.forEach(state::renewed);
             Scenario.Who failed = people.stream().filter(state.run.renewalFailed::containsKey).findFirst().orElseThrow();
@@ -917,7 +973,7 @@ public final class ScenarioRunner {
             state.endRefused = lane.block.endRefused(); state.calling = lane.block.call(); state.named = lane.block.name();
             var after = invoke(state, range(lane.prepared.flow, lane.decides.at + 1, lane.steps().size() - 1), lane.who, unit.variables, true, " · " + unit.round + "/" + count);
             if (after.problem().isBlank()) last.put(lane, after.variables());
-            else if (wentThrough.contains(unit)) state.problems.add(after.problem()); // after a refusal there may be nothing to go on with
+            else if (wentThrough.contains(unit)) state.problem(after.problem()); // after a refusal there may be nothing to go on with
         }
         if (units.size() < planned) (units.size() > 1 ? state.notes : state.problems).add("Only " + units.size() + " of " + planned + " calls could be made at once: " + unprepared);
         if (lanes.stream().anyMatch(lane -> units.stream().noneMatch(unit -> unit.lane == lane)) && units.size() > 1) state.problems.add("One of the calls at once could not be prepared, so nothing shows what they do together: " + unprepared);
@@ -968,7 +1024,7 @@ public final class ScenarioRunner {
      * One thread per round; {@link AtOnce} holds the finished requests until all are ready. An interrupt of this thread stops
      * them and waits at most 5 seconds.
      */
-    private List<FlowCaller.Called> sendAtOnce(AtOnce burst, List<Unit> units, CaseState state) {
+    private List<FlowCaller.Called> sendAtOnce(AtOnce burst, List<Unit> units, CaseState state, Gate limit) {
         int count = units.size();
         FlowCaller.Called[] answers = new FlowCaller.Called[count];
         CountDownLatch ready = new CountDownLatch(count), gate = new CountDownLatch(1);
@@ -977,7 +1033,7 @@ public final class ScenarioRunner {
             for (int i = 0; i < count; i++) {
                 Unit unit = units.get(i); int at = i; FlowDefinition flow = unit.lane.decide(); String profile = person(state, unit.lane.who);
                 Thread thread = new Thread(() -> {
-                    try { ready.countDown(); gate.await(); answers[at] = burst.join(() -> caller.call(flow, profile, unit.variables)); }
+                    try { ready.countDown(); gate.await(); answers[at] = burst.join(() -> caller.call(flow, profile, unit.variables, limit)); }
                     catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
                     catch (RuntimeException | Error failed) { answers[at] = new FlowCaller.Called(List.of(), unit.variables, shortMessage(failed)); }
                 }, "corestra-scenario-together-" + (i + 1));
@@ -1034,7 +1090,8 @@ public final class ScenarioRunner {
      */
     private String tryProblem(CaseState state, FlowDefinition flow, ProjectFunction function, String problem) {
         Map<String, StepSent> last = new LinkedHashMap<>(); // a step sent again after a sign-in counts as it ended
-        state.answered.forEach(sent -> last.put(CaseJudge.base(sent.record.stepId()), sent));
+        latest(state.run, state.answered).forEach(sent -> last.put(sent.id(), sent));
+        List<StepSent> inside = last.values().stream().filter(StepSent::innerChange).toList();
         List<FlowStep> steps = flow.steps().stream().filter(FlowStep::enabled).toList();
         FlowStep decides = steps.stream().filter(step -> step.id().equals(function.decides())).findFirst().orElse(null);
         List<FlowStep> count = decides != null ? List.of(decides) : steps.stream().filter(ScenarioPlanner::changesState).toList();
@@ -1046,8 +1103,10 @@ public final class ScenarioRunner {
         for (FlowStep step : problem.isBlank() ? count : steps) {
             StepSent sent = last.get(step.id());
             String said = sent == null || !problem.isBlank() && sent.record.responseStatusCode() <= 0 ? "" : notAccepted(state.run, sent);
-            if (!said.isEmpty()) return problem.isBlank() ? said : problem + ". Before that, " + said;
+            if (!said.isEmpty()) return (problem.isBlank() ? said : problem + ". Before that, " + said)
+                    + inside.stream().filter(each -> each.answer.is(Answer.Meaning.ACCEPTED)).findFirst().map(each -> ", but " + each.label + " inside it was accepted (" + each.answer.shown() + ")").orElse("");
         }
+        if (problem.isBlank() && decides == null) for (StepSent each : inside) { String said = notAccepted(state.run, each); if (!said.isEmpty()) return said; }
         // An unclear answer (a redirect) is no success when something went wrong before it, such as a lost session.
         boolean accepted = count.stream().map(step -> last.get(step.id())).filter(java.util.Objects::nonNull).allMatch(sent -> sent.answer.is(Answer.Meaning.ACCEPTED));
         return problem.isBlank() && !accepted && !state.problems.isEmpty() ? state.problems.getFirst() : problem;
@@ -1072,7 +1131,7 @@ public final class ScenarioRunner {
     private CallResult callFunction(CaseState state, Scenario.Fn fn, ProjectFunction project, ScenarioSetup.Passed passed, Map<String, String> args,
                                     Scenario.Who who, Mutation mutation, boolean blocks) {
         FlowDefinition source = planner.flow(project).orElseThrow();
-        Prepared prepared = prepare(source, fn, project, passed, args); String problem = ""; Map<String, String> finalVariables;
+        Prepared prepared = prepare(source, fn, project, passed, args); String problem = "", ended = ""; Map<String, String> finalVariables;
         if (mutation != null && mutation.change == Scenario.Change.OTHER_PERSON) {
             int target = index(prepared.flow, mutation.stepId); Map<String, String> variables = prepared.variables; finalVariables = variables;
             for (int part = 0; part < 3; part++) {
@@ -1080,16 +1139,18 @@ public final class ScenarioRunner {
                 if (from > to) continue;
                 var called = invoke(state, range(prepared.flow, from, to), part == 1 ? Scenario.Who.OTHER : who, variables, blocks);
                 variables = called.variables(); finalVariables = variables;
-                if (!called.problem().isBlank()) { problem = called.problem(); break; }
+                if (called.ended() != null) ended = endedBy(state, prepared.flow, called);
+                if (!called.problem().isBlank() || !ended.isEmpty()) { problem = called.problem(); break; }
             }
         } else if (mutation != null && mutation.change == Scenario.Change.BORROW) {
             Map<String, String> variables = state.borrowed == null ? prepared.variables : state.borrowed;
-            var second = invoke(state, mutate(prepared.flow, mutation), who, variables, blocks); finalVariables = second.variables(); problem = second.problem();
+            var second = invoke(state, mutate(prepared.flow, mutation), who, variables, blocks); finalVariables = second.variables(); problem = second.problem(); if (second.ended() != null) ended = endedBy(state, prepared.flow, second);
         } else {
-            var called = invoke(state, mutation == null ? prepared.flow : mutate(prepared.flow, mutation), who, prepared.variables, blocks);
-            finalVariables = called.variables(); problem = called.problem();
+            FlowDefinition flow = mutation == null ? prepared.flow : mutate(prepared.flow, mutation);
+            var called = invoke(state, flow, who, prepared.variables, blocks);
+            finalVariables = called.variables(); problem = called.problem(); if (called.ended() != null) ended = endedBy(state, flow, called);
         }
-        return new CallResult(outputs(fn, project, passed, finalVariables), problem);
+        return new CallResult(outputs(fn, project, passed, finalVariables), problem, ended);
     }
 
     private static Map<String, String> outputs(Scenario.Fn fn, ProjectFunction project, ScenarioSetup.Passed passed, Map<String, String> variables) {
@@ -1115,14 +1176,15 @@ public final class ScenarioRunner {
             for (FlowStep step : flow.steps()) if (step.enabled())
                 state.blockExpected.add(new ExpectedStep(step.id(), label(flow, step)));
         }
-        int from = state.answered.size();
-        var called = record(state, flow, who, caller.call(flow, person(state, who), variables), blocks, suffix);
+        int from = state.answered.size(); Gate gate = new Gate(state.run);
+        var called = record(state, flow, who, caller.call(flow, person(state, who), variables, gate), blocks, suffix);
         if (cancelled(called)) throw new Stopped();
+        if (gate.hit != null) throw gate.hit;
         List<StepSent> sent = state.answered.subList(from, state.answered.size());
         int lost = lostFrom(sent, flow);
         if (lost < 0 || state.endRefused) return called;
         if (!mayHaveChanged(sent.subList(lost + 1, sent.size()), flow)) return signInAndGoOn(state, flow, who, called, lost, blocks, suffix);
-        StepSent gone = sent.get(lost); String cell = state.mutation == null ? "" : state.mutation.cell, step = who + CaseJudge.base(gone.record.stepId()) + cell;
+        StepSent gone = sent.get(lost); String cell = state.mutation == null ? "" : state.mutation.cell, step = who + gone.id() + cell;
         boolean before = state.run.renewedFor.contains(step); // of a changed flow the change itself may be why, so that is tried once in a run
         if (before && cell.isEmpty()) state.run.renewalFailed.putIfAbsent(who, STAYED);
         boolean again = !before && signIn(state.run, who, person(state, who));
@@ -1137,6 +1199,7 @@ public final class ScenarioRunner {
     private static int lostFrom(List<StepSent> sent, FlowDefinition flow) {
         for (int i = 0; i < sent.size(); i++) {
             StepSent each = sent.get(i);
+            if (each.inner != null) continue; // nothing can be sent again from the middle of a triggered flow
             if (!each.answer.is(Answer.Meaning.SESSION_LOST) && each.record.failureType() != dev.nquangit.corestra.flow.execution.ExecutionFailureType.SESSION_BINDING) continue;
             return flow.steps().stream().noneMatch(step -> step.id().equals(each.record.stepId())) ? -1 : i;
         }
@@ -1146,7 +1209,7 @@ public final class ScenarioRunner {
     /** Whether one of these requests may have changed something, so that it must not be sent twice. */
     private static boolean mayHaveChanged(List<StepSent> sent, FlowDefinition flow) {
         return sent.stream().anyMatch(later -> !later.answer.is(Answer.Meaning.REFUSED) && !later.answer.is(Answer.Meaning.SESSION_LOST) && !later.answer.is(Answer.Meaning.NOT_SENT)
-                && flow.steps().stream().anyMatch(step -> step.id().equals(later.record.stepId()) && ScenarioPlanner.changesState(step)));
+                && (later.innerChange() || later.inner == null && flow.steps().stream().anyMatch(step -> step.id().equals(later.record.stepId()) && ScenarioPlanner.changesState(step))));
     }
 
     /**
@@ -1163,13 +1226,15 @@ public final class ScenarioRunner {
         if (run.requests + rest.steps().stream().filter(FlowStep::enabled).count() > run.setup.maxRequests()) throw new RequestLimit();
         run.allowDeciding(rest.steps(), 1);
         if (blocks) for (int i = lost; i < called.records().size(); i++) state.blockSent.removeLast(); // the answers below replace them
-        int from = state.answered.size();
-        var again = record(state, rest, who, caller.call(rest, profile, called.variables()), blocks, suffix);
+        int from = state.answered.size(); Gate gate = new Gate(run);
+        var again = record(state, rest, who, caller.call(rest, profile, called.variables(), gate), blocks, suffix);
         if (cancelled(again)) throw new Stopped();
+        if (gate.hit != null) throw gate.hit;
         if (lostFrom(state.answered.subList(from, state.answered.size()), rest) >= 0) run.renewalFailed.put(who, STAYED);
         state.notes.add("Signed in again as " + who.shown() + " before " + gone.label + " (it answered " + gone.answer.shown() + "); " + (called.records().size() - lost > 1 ? "the flow was sent again from there" : "that request was sent once more"));
         List<StepExecutionRecord> records = new ArrayList<>(called.records().subList(0, lost)); records.addAll(again.records());
-        return new FlowCaller.Called(List.copyOf(records), again.variables(), again.problem());
+        Map<StepExecutionRecord, FlowCaller.Inner> inner = new IdentityHashMap<>(called.inner()); inner.putAll(again.inner());
+        return new FlowCaller.Called(List.copyOf(records), again.variables(), again.problem(), inner, again.acted());
     }
 
     /** Signs a person in, unless that did not help before in this run; false = it did not work, and why is kept. */
@@ -1188,9 +1253,12 @@ public final class ScenarioRunner {
         if (Thread.currentThread().isInterrupted()) return false;
         boolean lost = false;
         for (var called : answers) {
-            Answer answer = called.records().isEmpty() ? Answer.NOT_SENT : read(state, who, called.records().getLast());
-            if (!answer.is(Answer.Meaning.SESSION_LOST) && !answer.is(Answer.Meaning.REFUSED)) return false;
-            lost |= answer.is(Answer.Meaning.SESSION_LOST);
+            if (called.records().isEmpty()) return false;
+            for (StepExecutionRecord record : called.records()) {
+                Answer answer = read(state, who, record);
+                if (!answer.is(Answer.Meaning.SESSION_LOST) && !answer.is(Answer.Meaning.REFUSED)) return false;
+                lost |= answer.is(Answer.Meaning.SESSION_LOST) && !called.inner().containsKey(record);
+            }
         }
         return lost;
     }
@@ -1211,8 +1279,8 @@ public final class ScenarioRunner {
     }
 
     /** Why a refusal may have nothing to do with the person's rights, or blank. Not asked of a step that went through for me as it is. */
-    private static String unproven(RunState run, Scenario.Who who, StepExecutionRecord record) {
-        NormalStep mine = run.normalSteps.get(CaseJudge.base(record.stepId()));
+    private static String unproven(RunState run, Scenario.Who who, StepSent sent) {
+        NormalStep mine = run.normalSteps.get(sent.id()); StepExecutionRecord record = sent.record;
         if (who == Scenario.Who.ME && mine != null && mine.meaning == Answer.Meaning.ACCEPTED) return "";
         String session = record.skippedRules().stream().filter(note -> note.contains(RequestMutationResult.NO_COOKIE)).findFirst().orElse("");
         if (!session.isEmpty()) return "it was sent without a session, " + session.substring(session.indexOf(RequestMutationResult.NO_COOKIE));
@@ -1232,12 +1300,13 @@ public final class ScenarioRunner {
             StepExecutionRecord record = called.records().get(i); Answer answer = read(state, who, record);
             // A change accepted right after it shows that the session worked.
             if (answer.is(Answer.Meaning.SESSION_LOST) && called.records().subList(i + 1, called.records().size()).stream().anyMatch(later -> read(state, who, later).is(Answer.Meaning.ACCEPTED)
-                    && flow.steps().stream().anyMatch(step -> step.id().equals(later.stepId()) && ScenarioPlanner.changesState(step)))) answer = answer.resolved(false);
+                    && step(flow, called, later) instanceof FlowStep change && ScenarioPlanner.changesState(change))) answer = answer.resolved(false);
             state.lastAnswer = answer; state.lastStatus = record.responseStatusCode();
             boolean refused = answer.is(Answer.Meaning.REFUSED) && !answer.why().equals(BLOCKED);
-            String doubt = blocks && refused ? unproven(state.run, who, record) : "", key = who + CaseJudge.base(record.stepId());
+            FlowCaller.Inner inner = called.inner().get(record); StepSent bare = new StepSent(record, who, "", answer, inner);
+            String doubt = blocks && refused ? unproven(state.run, who, bare) : "", key = who + bare.id();
             boolean alone = !suffix.contains(AT_ONCE); // the calls of a burst carry one token together: usedTokens() judges them
-            FlowStep step = flow.steps().stream().filter(s -> s.id().equals(record.stepId())).findFirst().orElse(null);
+            FlowStep step = step(flow, called, record);
             String tokens = tokens(record, step);
             if (answer.is(Answer.Meaning.ACCEPTED)) {
                 state.run.renewedFor.remove(key);
@@ -1245,29 +1314,55 @@ public final class ScenarioRunner {
             }
             else if (alone && blocks && doubt.isEmpty() && refused && usedToken(record) && !state.run.reusedToken.contains(tokens))
                 doubt = "its CSRF token had already been sent once, and some servers take a token only once. A flow that opens the page again before this request sends a new one";
-            if (CaseJudge.effective(state.run, new StepSent(record, who, "", answer)).is(Answer.Meaning.ACCEPTED)) { state.run.alive.add(who); state.run.ended.remove(who); }
+            if (CaseJudge.effective(state.run, bare).is(Answer.Meaning.ACCEPTED)) { state.run.alive.add(who); state.run.ended.remove(who); }
             else if (answer.is(Answer.Meaning.SESSION_LOST)) state.run.alive.remove(who);
             else if (answer.why().equals(ENDED)) {
                 state.run.ended.add(who);
                 if (!state.run.alive.contains(who)) state.problems.add("The session of " + who.shown() + " had ended (" + answer.shown() + "), but it was not seen working before, so nothing shows that this case ended it. Add a call as " + (who == Scenario.Who.OTHER ? "other" : "me") + " that is accepted first");
             }
             if (who == Scenario.Who.OTHER) { state.run.otherAsked = true; state.run.otherAccepted |= answer.is(Answer.Meaning.ACCEPTED); }
-            String label = step == null ? "request" : label(flow, step) + (blocks && state.named != null ? " (" + state.named + ")" : "") + suffix;
-            state.sent.add(new ScenarioResult.Sent(label, who.name(), record.responseStatusCode(), cut(record.renderedRequest()), cut(record.receivedResponse()), record.errorMessage(), false, origin(record, step), record.responseStatusCode() > 0 ? answer.why().equals(BLOCKED) ? answer.words().replaceFirst("^refused", "blocked") : answer.words() : "", record.startedAtEpochMillis(), Math.max(0, record.completedAtEpochMillis() - record.startedAtEpochMillis()), state.run.name(person(state, who)), CaseJudge.base(record.stepId())));
-            StepSent known = new StepSent(record, who, label, answer);
+            String label = step == null ? "request" : (inner == null ? label(flow, step) : inside(flow, inner)) + (blocks && state.named != null ? " (" + state.named + ")" : "") + suffix;
+            state.sent.add(new ScenarioResult.Sent(label, who.name(), record.responseStatusCode(), cut(record.renderedRequest()), cut(record.receivedResponse()), record.errorMessage(), false, origin(record, step), record.responseStatusCode() > 0 ? answer.why().equals(BLOCKED) ? answer.words().replaceFirst("^refused", "blocked") : answer.words() : "", record.startedAtEpochMillis(), Math.max(0, record.completedAtEpochMillis() - record.startedAtEpochMillis()), state.run.name(person(state, who)), bare.id()));
+            StepSent known = new StepSent(record, who, label, answer, inner);
+            if (blocks && inner != null && answer.is(Answer.Meaning.SESSION_LOST)) state.problem("The session of " + who.shown() + " was lost at " + label + " (it answered " + answer.shown() + "). That request belongs to a flow that an If/Then rule runs, so nothing was sent again. Run this case again once the session works");
             if (blocks && state.newSession.contains(who)) state.afterSignIn.add(known);
             if (!doubt.isEmpty()) (state.run.inNormal ? state.notes : state.problems).add(label + " was refused with " + answer.shown() + ", but that proves nothing: " + doubt);
             state.answered.add(known);
-            if (blocks && (state.focus < 0 || !state.focusExact && state.mutation != null && record.stepId().equals(state.mutation.stepId))) {
-                state.focusExact = state.mutation != null && record.stepId().equals(state.mutation.stepId); state.focus = state.sent.size() - 1;
+            if (blocks && (state.focus < 0 || !state.focusExact && state.mutation != null && inner == null && record.stepId().equals(state.mutation.stepId))) {
+                state.focusExact = state.mutation != null && inner == null && record.stepId().equals(state.mutation.stepId); state.focus = state.sent.size() - 1;
             }
             if (blocks) state.blockSent.add(known);
             if (!answer.is(Answer.Meaning.NOT_SENT)) state.run.deciding.merge(CaseJudge.base(record.stepId()), 1, Integer::sum);
         }
         state.run.progress.accept(new Progress(state.run.cases, state.run.requests, state.label));
-        // "[SESSION_BINDING] " and the like are codes for the log, not for people.
-        return new FlowCaller.Called(called.records(), called.variables(), called.problem().replaceAll("\\[[A-Z_]+]\\s*", "").replace("failed: Request failed: ", "failed: ").replace("No response received from Montoya HTTP send", "the server did not answer")
-                .replaceAll("Step '(.*?)' failed: Required injection failed: (?:missing variables|Missing manual variable): ([^;]*)(;.*)?", "Step '$1' could not be sent: it needs $2, which no step before it gave"));
+        String problem = forPeople(called.problem());
+        for (FlowCaller.Acted acted : called.acted()) if (!acted.failed().isBlank()) {
+            FlowStep step = flow.steps().stream().filter(each -> each.id().equals(acted.stepId())).findFirst().orElse(null);
+            String said = "If/Then rule" + quoted(acted.rule()) + (step == null ? "" : " on " + label(flow, step)) + " did not work: " + forPeople(acted.failed());
+            problem = said + (acted.failed().contains("not found") ? ". Choose another flow in that rule, or turn it off" : "");
+            boolean retried = acted.type() == StepActionType.RETRY_CURRENT_STEP || acted.type() == StepActionType.RETRY_FLOW_FROM_START; // it was sent as often as it may be: the last answer still counts
+            if (blocks && !retried) state.problem(problem);
+        }
+        return new FlowCaller.Called(called.records(), called.variables(), problem, called.inner(), called.acted());
+    }
+
+    /** The step a record belongs to, of the flow itself or of one it triggered; null = unknown. */
+    private static FlowStep step(FlowDefinition flow, FlowCaller.Called called, StepExecutionRecord record) {
+        FlowCaller.Inner inner = called.inner().get(record);
+        return inner != null ? inner.step() : flow.steps().stream().filter(each -> each.id().equals(record.stepId())).findFirst().orElse(null);
+    }
+
+    /** “2 approve → payOld”. */
+    private String inside(FlowDefinition flow, FlowCaller.Inner inner) {
+        FlowStep first = inner.via().getFirst();
+        return java.util.stream.Stream.concat(java.util.stream.Stream.of(flow.steps().stream().filter(each -> each.id().equals(first.id())).findFirst().map(each -> label(flow, each)).orElse(first.name())),
+                java.util.stream.Stream.concat(inner.via().stream().skip(1), java.util.stream.Stream.of(inner.step())).map(FlowStep::name)).collect(java.util.stream.Collectors.joining(" → "));
+    }
+
+    /** "[SESSION_BINDING] " and the like are codes for the log, not for people. */
+    private static String forPeople(String problem) {
+        return problem.replaceAll("\\[[A-Z_]+]\\s*", "").replace("failed: Request failed: ", "failed: ").replace("No response received from Montoya HTTP send", "the server did not answer")
+                .replaceAll("Step '(.*?)' failed: Required injection failed: (?:missing variables|Missing manual variable): ([^;]*)(;.*)?", "Step '$1' could not be sent: it needs $2, which no step before it gave");
     }
 
     private static String origin(StepExecutionRecord record, FlowStep step) {
@@ -1515,14 +1610,24 @@ public final class ScenarioRunner {
     /** How one case differs from the others: a changed step, an order of blocks, or neither. */
     private record Variant(String label, String cell, Mutation mutation, List<Integer> order) { }
     private record Prepared(FlowDefinition flow, Map<String, String> variables) { }
-    private record CallResult(Map<String, String> outputs, String problem) { }
+    /** @param ended which If/Then rule ended the flow, or blank */
+    private record CallResult(Map<String, String> outputs, String problem, String ended) { }
     private record ValueCall(String function, Map<String, String> args, Scenario.Who who) { }
     record ValueKey(String function, Map<String, String> args, Scenario.Who who, String result) {
         /** Whether a term reads this value, whatever it is asked with. */
         boolean reads(Scenario.Rule rule, Scenario.Term term) { return term.call().equals(function) && term.get().equals(result) && rule.person(term) == who; }
     }
     record Readings(Map<ValueKey, String> values, int atRequests, boolean success) { }
-    record StepSent(StepExecutionRecord record, Scenario.Who who, String label, Answer answer) { }
+    /** @param inner set when the request belongs to a flow that an If/Then rule of the function runs, else null */
+    record StepSent(StepExecutionRecord record, Scenario.Who who, String label, Answer answer, FlowCaller.Inner inner) {
+        /** The step within its function; {@code key} tells a repeated copy from the original. */
+        String id() { return path(true) + CaseJudge.base(record.stepId()); }
+        String key() { return path(false) + record.stepId(); }
+        private String path(boolean base) { return inner == null ? "" : inner.via().stream().map(FlowStep::id).map(id -> base ? CaseJudge.base(id) : id).collect(java.util.stream.Collectors.joining(" → ")) + " → "; }
+        boolean innerChange() { return inner != null && ScenarioPlanner.changesState(inner.step()); }
+        /** Whether nobody can say what became of it; a limit says that it was turned away. */
+        private boolean open() { int status = record.responseStatusCode(); return answer.is(Answer.Meaning.NO_ANSWER) || answer.is(Answer.Meaning.UNCLEAR) && status != 429 && status != 423; }
+    }
     /** What the normal run got for a step. */
     record NormalStep(String response, Answer.Meaning meaning, String redirect) { }
     /**
@@ -1530,29 +1635,34 @@ public final class ScenarioRunner {
      *
      * @param name     function and arguments as written in the scenario, so that approving two orders is the same call
      * @param steps    the enabled steps of its unchanged flow
-     * @param sent     the last answer of each step that was sent
+     * @param sent     the answer that counts of each step that was sent, those of triggered flows included; {@code all} has every request
      * @param at       the request that decided; null = none was sent
      * @param blocker  the step before the changed place that did not work, so the change was not tested; else null
      * @param copy     the repeated request; null when nothing was repeated
      * @param skipped  the change leaves out the very step that decides
-     * @param block    where it stands in the scenario; {@code outputs} is what it gave
+     * @param block    where it stands in the scenario; {@code args} is what it was asked with, {@code outputs} what it gave
      * @param decides  the step whose answer counts
      * @param atOnce   how many calls were made at the same time with this one; 0 = it was made alone
      */
-    record Call(String name, Scenario.Who who, List<FlowStep> steps, List<StepSent> sent, Mutation mutation, StepSent at, Answer decision, StepSent blocker, StepSent copy, boolean skipped, int atOnce, Scenario.Block block, Map<String, String> outputs, Target decides) {
+    record Call(String name, Scenario.Who who, List<FlowStep> steps, List<StepSent> sent, List<StepSent> all, Mutation mutation, StepSent at, Answer decision, StepSent blocker, StepSent copy, boolean skipped, int atOnce, Scenario.Block block, Map<String, String> args, Map<String, String> outputs, Target decides) {
         /** The answer that turned this call away because of the tries before it, or null. */
         Answer blocked() { return decided() ? turnedAway() : null; }
         /** The same for the step the call ended at, which may come before the one that decides. */
         Answer turnedAway() { return at != null && at.answer.why().equals(BLOCKED) ? at.answer : null; }
         /** Whether the step that decides was answered. Else {@code at} is an earlier step that did not work, and nobody judged this call. */
-        boolean decided() { return at != null && CaseJudge.base(at.record.stepId()).equals(steps.get(decides.at).id()); }
+        boolean decided() { return at != null && (at.inner == null ? at.id().equals(steps.get(decides.at).id()) : at.innerChange() && innerDecides(steps, decides)); }
+        /** Each time the step that decides was sent, as a call of its own: once, unless an If/Then rule sent it again. */
+        List<Call> tries(RunState run) {
+            List<StepSent> each = !decided() ? List.of() : all.stream().filter(one -> one.id().equals(at.id())).toList();
+            return each.size() < 2 ? List.of(this) : each.stream().map(one -> new Call(name, who, steps, sent, all, mutation, one, CaseJudge.effective(run, one), blocker, copy, skipped, atOnce, block, args, outputs, decides)).toList();
+        }
         /** A step that was turned away in the same words while the one that decides still answered: a limit of its own, not this block. */
         StepSent otherBlock() { return turnedAway() != null ? null : sent.stream().filter(each -> each != at && each.answer.why().equals(BLOCKED)).findFirst().orElse(null); }
         /** 429 or 423 where no answer rule says what that means. */
         boolean limited() { return decision.is(Answer.Meaning.UNCLEAR) && !decision.ruled() && at != null && (at.record.responseStatusCode() == 429 || at.record.responseStatusCode() == 423); }
         /** The person and the function. */
         String key() { return who + " " + function(); }
-        Call of(Scenario.Block block, Map<String, String> outputs) { return new Call(name, who, steps, sent, mutation, at, decision, blocker, copy, skipped, atOnce, block, outputs, decides); }
+        Call of(Scenario.Block block, Map<String, String> args, Map<String, String> outputs) { return new Call(name, who, steps, sent, all, mutation, at, decision, blocker, copy, skipped, atOnce, block, args, outputs, decides); }
         String function() { return block == null ? name : block.function(); }
         boolean repeats() { return mutation != null && (mutation.change == Scenario.Change.REPEAT || mutation.change == Scenario.Change.AGAIN_LATER); }
         String label() { return at != null ? at.label : decides.label; }
@@ -1568,6 +1678,20 @@ public final class ScenarioRunner {
         final String what;
         RequestLimit() { this("The request limit", "Request limit reached"); }
         RequestLimit(String what, String note) { super(note); this.what = what; }
+    }
+    /** Asked before every request of calls that run now, so that no If/Then rule goes past a limit. The calls of a burst share one, on their own threads. */
+    private static final class Gate implements java.util.function.Function<FlowStep, String> {
+        private final RunState run; private final Map<String, Integer> sent = new HashMap<>(); private int all;
+        /** The limit that stopped a request, or null. */
+        RequestLimit hit;
+        Gate(RunState run) { this.run = run; }
+        @Override public synchronized String apply(FlowStep step) {
+            String id = CaseJudge.base(step.id());
+            RequestLimit limit = run.requests + all >= run.setup.maxRequests() ? new RequestLimit() : run.overDeciding(id, sent.getOrDefault(id, 0) + 1);
+            if (limit != null) { hit = limit; return limit.getMessage(); }
+            all++; sent.merge(id, 1, Integer::sum);
+            return "";
+        }
     }
     private static final class Stopped extends RuntimeException { }
     static final class CaseState {
@@ -1591,6 +1715,17 @@ public final class ScenarioRunner {
             if (blockSent.stream().anyMatch(each -> each.who == who && CaseJudge.effective(run, each).is(Answer.Meaning.ACCEPTED))) newSession.add(who);
         }
         void problem(String why) { if (!problems.contains(why)) problems.add(why); }
+        /** How many Repeats are around the call that runs, and what its earlier rounds gave that is gone now. */
+        int rounds; final Set<String> dropped = new LinkedHashSet<>();
+        /** An If/Then rule of the user ended a flow before the step that decides. */
+        boolean endedByRule;
+        /** In a Repeat a call starts afresh: without an id of its own, the calls after it must not work on the one of the round before. */
+        void newRound(Scenario.Block block) {
+            if (rounds == 0) return;
+            List<String> gone = context.keySet().stream().filter(key -> key.startsWith(block.result() + ".")).toList();
+            gone.forEach(key -> { context.remove(key); context.remove(Calculation.DOTS + key); });
+            dropped.addAll(gone);
+        }
         /** What was calculated in this case and how: "amount = 101, calculated as …". */
         final Set<String> how = new LinkedHashSet<>();
         /** Notes how {@code text} became a number, when Corestra calculated it or an input in it. */
@@ -1705,8 +1840,13 @@ public final class ScenarioRunner {
         void allowDeciding(List<FlowStep> steps, int times) {
             String step = setup.maxDeciding() == 0 ? null : over(steps, times);
             if (step == null) return;
-            int sent = deciding.getOrDefault(step, 0), most = setup.maxDeciding(); String name = deciders.get(step);
-            throw new RequestLimit("The limit for " + name, name + (sent >= most ? " was sent " + sent : " would be sent more than " + most) + (most == 1 ? " time" : " times") + ", the most you allow");
+            throw limit(step, 0);
+        }
+        /** The limit that {@code more} requests of a step go past, or null. */
+        RequestLimit overDeciding(String step, int more) { return setup.maxDeciding() > 0 && deciders.containsKey(step) && deciding.getOrDefault(step, 0) + more > setup.maxDeciding() ? limit(step, more - 1) : null; }
+        private RequestLimit limit(String step, int now) {
+            int sent = deciding.getOrDefault(step, 0) + now, most = setup.maxDeciding(); String name = deciders.get(step);
+            return new RequestLimit("The limit for " + name, name + (sent >= most ? " was sent " + sent : " would be sent more than " + most) + (most == 1 ? " time" : " times") + ", the most you allow");
         }
         private String over(List<FlowStep> steps, int times) {
             for (String step : deciders.keySet()) {

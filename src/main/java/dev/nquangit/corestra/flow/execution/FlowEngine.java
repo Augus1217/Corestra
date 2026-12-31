@@ -152,11 +152,20 @@ public final class FlowEngine {
 
     /** Executes with an observer local to this run, including child flows and retries. Observer failures are isolated. */
     public ExecutionResult execute(FlowDefinition flow, ExecutionContext context, Consumer<StepExecutionProgress> progress) {
+        return execute(flow, context, new ControlState(Objects.requireNonNull(progress, "progress"), null));
+    }
+
+    /** Executes with a watch that sees every request of the run, those of triggered flows included, and may stop it before the next one. */
+    public ExecutionResult execute(FlowDefinition flow, ExecutionContext context, RunWatch watch) {
+        return execute(flow, context, new ControlState(NO_PROGRESS, Objects.requireNonNull(watch, "watch")));
+    }
+
+    private ExecutionResult execute(FlowDefinition flow, ExecutionContext context, ControlState state) {
         Objects.requireNonNull(flow, "flow");
         Objects.requireNonNull(context, "context");
         // Manual Testing, Access and Auth callers open their own trace first and keep it.
         try (LogTrace.Scope trace = LogTrace.openIfAbsent(LogTrace.FLOWISE)) {
-            ExecutionResult result = executeInternal(flow, context, new ControlState(Objects.requireNonNull(progress, "progress")));
+            ExecutionResult result = executeInternal(flow, context, state);
             for (Consumer<ExecutionResult> listener : executionListeners) {
                 try {
                     listener.accept(result);
@@ -239,6 +248,8 @@ public final class FlowEngine {
                     StepExecutionProgress.Phase.STARTED, attempt, 0, ""));
             StepExecutionRecord record;
             FlowStep effective = FlowStepEffective.of(flow, step);
+            String stop = controlState.watch == null ? "" : controlState.watch.stop(effective);
+            if (!stop.isBlank()) return ExecutionResult.failure(flow.id(), flow.name(), List.copyOf(allRecords), List.copyOf(actionRecords), stop, complete(currentContext));
             ExecutionContext stepContext = currentContext;
             try { record = OrganizerLog.during(flow, step, () -> stepExecutor.execute(effective, stepContext, httpClient)); }
             catch (RuntimeException failure) {
@@ -250,6 +261,7 @@ public final class FlowEngine {
                     record.success() ? StepExecutionProgress.Phase.COMPLETED : StepExecutionProgress.Phase.FAILED,
                     attempt, record.responseStatusCode(), record.errorMessage()));
             allRecords.add(record);
+            if (controlState.watch != null) controlState.watch.sent(List.copyOf(controlState.via), effective, record);
             logStep(flow, step, record);
 
             if (!record.success() && (record.failureType() == ExecutionFailureType.CANCELLED
@@ -550,7 +562,9 @@ public final class FlowEngine {
 
         ExecutionContext triggerContext = contextForTriggeredFlow(currentContext, resolved.get());
         long startedAt = System.currentTimeMillis();
-        ExecutionResult triggered = executeInternal(resolved.get(), triggerContext, controlState);
+        controlState.via.addLast(step);
+        ExecutionResult triggered;
+        try { triggered = executeInternal(resolved.get(), triggerContext, controlState); } finally { controlState.via.removeLast(); }
         // The parent result keeps only action records, so the child gets its own Flow Log entry.
         for (Consumer<ExecutionResult> listener : executionListeners) {
             try { listener.accept(triggered); } catch (RuntimeException ignored) { }
@@ -696,7 +710,9 @@ public final class FlowEngine {
     private static final class ControlState {
         private final Consumer<StepExecutionProgress> progress;
         private final Map<StepKey, Integer> attempts = new HashMap<>();
-        private ControlState(Consumer<StepExecutionProgress> progress) { this.progress = progress; }
+        private final RunWatch watch;
+        private final java.util.ArrayDeque<FlowStep> via = new java.util.ArrayDeque<>();
+        private ControlState(Consumer<StepExecutionProgress> progress, RunWatch watch) { this.progress = progress; this.watch = watch; }
         private final java.util.ArrayDeque<String> flowStack = new java.util.ArrayDeque<>();
         private final Map<String, Integer> stepRetryCounts = new HashMap<>();
         private final Map<String, Integer> flowRetryCounts = new HashMap<>();

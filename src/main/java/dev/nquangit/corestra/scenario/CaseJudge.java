@@ -30,7 +30,7 @@ import static dev.nquangit.corestra.scenario.ScenarioRunner.*;
  * with the reason.
  */
 final class CaseJudge {
-    private static final String ASK_RULE = "right-click that request and choose “What does this answer mean?”", TEXT_BUT_ACCEPTED = "the text that means blocked is in it, but the status says accepted. To say which it is, " + ASK_RULE;
+    static final String ASK_RULE = "right-click that request and choose “What does this answer mean?”", TEXT_BUT_ACCEPTED = "the text that means blocked is in it, but the status says accepted. To say which it is, " + ASK_RULE;
     private final RunState run;
     private final CaseState state;
     private final Readings before, after;
@@ -127,7 +127,7 @@ final class CaseJudge {
                     : answer.is(NO_ANSWER) ? " got no answer" + (state.problems.isEmpty() ? "" : ": " + state.problems.getFirst())
                     : " answered " + answer.shown() + (answer.is(SESSION_LOST) ? ". " + sessionGone(sent.who()) : answer.is(UNCLEAR) ? ", and that says neither accepted nor refused; " + ASK_RULE : ""));
         }
-        var missing = state.blockExpected.stream().filter(expected -> state.blockSent.stream().noneMatch(sent -> sent.record().stepId().equals(expected.id())))
+        var missing = state.blockExpected.stream().filter(expected -> state.blockSent.stream().noneMatch(sent -> sent.key().equals(expected.id())))
                 .filter(expected -> state.calls.stream().noneMatch(call -> refusedAsItMust(call) && call.steps().stream().anyMatch(step -> step.id().equals(expected.id())))).findFirst();
         if (missing.isPresent()) return broken + missing.get().label() + " was not sent" + (state.problems.isEmpty() ? "" : ": " + state.problems.getFirst());
         if (!state.problems.isEmpty()) return "The normal run cannot be judged: " + state.problems.getFirst();
@@ -149,6 +149,7 @@ final class CaseJudge {
             allRefused &= call.decision().is(REFUSED);
             unclear |= !call.decision().is(ACCEPTED) && !call.decision().is(REFUSED);
             if (call.mutation() == null) said(call); else changed(call);
+            inside(call);
             if (call.decision().is(REFUSED) && state.afterSignIn.contains(call.at()) && !countsTries(call)) unknown.add(call.label() + " was refused with " + call.decision().shown() + " after a sign-in in the middle of this case; the new session has not done what the old one did before, and that may be why. Run this case again on its own");
         }
         for (int i = 0; i < run.scenario.rules().size(); i++) {
@@ -184,8 +185,8 @@ final class CaseJudge {
     private static StepSent refusedBefore(CaseState state, Call call) {
         for (StepSent each : call.sent()) {
             if (each == call.at()) break;
-            FlowStep step = call.steps().stream().filter(one -> one.id().equals(base(each.record().stepId()))).findFirst().orElse(null);
-            if (step != null && ScenarioPlanner.changesState(step) && !base(call.at().record().stepId()).equals(step.id()) && effective(state.run, each).is(REFUSED)) return each;
+            FlowStep step = call.steps().stream().filter(one -> one.id().equals(each.id())).findFirst().orElse(null);
+            if (step != null && ScenarioPlanner.changesState(step) && !call.at().id().equals(step.id()) && effective(state.run, each).is(REFUSED)) return each;
         }
         return null;
     }
@@ -197,6 +198,24 @@ final class CaseJudge {
         if (call.atOnce() > 1 || countsTries(call) && (call.decision().is(REFUSED) || call.block().allow() == null)) return;
         if (call.decision().is(REFUSED)) held.add("It was refused with " + call.decision().shown() + " on " + call.label());
         else if (!call.decision().is(ACCEPTED)) unclear(call);
+    }
+
+    /** What flows that an If/Then rule ran inside a call did, where that is not what became of the call itself. */
+    private void inside(Call call) {
+        for (StepSent each : call.sent()) {
+            if (each.inner() == null || each == call.at()) continue;
+            Answer answer = effective(run, each); String what = each.label() + " inside it ";
+            if (call.decision().is(ACCEPTED)) {
+                if (!answer.is(ACCEPTED) && !answer.is(SESSION_LOST)) state.notes.add(call.label() + " was accepted, but " + what + became(answer));
+            } else if (each.innerChange() && answer.is(ACCEPTED)) checks.add(call.label() + " " + became(call.decision()) + ", but " + what + "was accepted (" + answer.shown() + "): look what that one did");
+            else if (each.innerChange() && (answer.is(UNCLEAR) || answer.is(NO_ANSWER))) unknown.add(call.label() + " " + became(call.decision()) + ", but " + what + became(answer) + ", so nothing shows whether that one was carried out");
+            else if (answer.is(REFUSED)) state.notes.add(each.label() + " was refused with " + answer.shown());
+        }
+    }
+
+    /** “was refused with 403”. */
+    private static String became(Answer answer) {
+        return switch (answer.meaning()) { case NOT_SENT -> "was not sent"; case NO_ANSWER -> "got no answer"; case REFUSED -> "was refused with " + answer.shown(); case ACCEPTED -> "was accepted (" + answer.shown() + ")"; default -> "answered " + answer.shown(); };
     }
 
     private void unclear(Call call) {
@@ -228,7 +247,7 @@ final class CaseJudge {
     private void changed(Call call) {
         if (call.blocker() != null) {
             Answer answer = effective(run, call.blocker());
-            String what = call.blocker().label() + (answer.is(NOT_SENT) ? " was not sent" : answer.is(NO_ANSWER) ? " got no answer" : answer.is(REFUSED) ? " was refused with " + answer.shown() : " answered " + answer.shown());
+            String what = call.blocker().label() + " " + became(answer);
             boolean through = call.decision().is(ACCEPTED) && !firstNotAccepted(call);
             if (through) state.notes.add("Before the change, " + what);
             else unknown.add("Not tested: " + what + " before the change" + (answer.is(SESSION_LOST) ? ". " + sessionGone(call.blocker().who()) : "; use “Before each case” if the last case left something behind"));
@@ -240,13 +259,13 @@ final class CaseJudge {
         else if (call.copy() != null && !effective(run, call.copy()).is(ACCEPTED)) {
             Answer copy = effective(run, call.copy());
             if (copy.is(REFUSED)) held.add("The second " + call.copy().label().replaceFirst("^\\d+ ", "") + " was refused with " + copy.shown());
-            else unclear(new Call(call.name(), call.who(), call.steps(), call.sent(), call.mutation(), call.copy(), copy, null, null, false, 0, null, Map.of(), call.decides()));
+            else unclear(new Call(call.name(), call.who(), call.steps(), call.sent(), call.all(), call.mutation(), call.copy(), copy, null, null, false, 0, null, Map.of(), Map.of(), call.decides()));
         } else if (call.copy() == null && call.repeats() && state.problems.isEmpty()) unknown.add("The second request was not sent");
     }
 
     /** A repeat shows nothing when the request it repeats did not work: the second one is then the first that counts. */
     private boolean firstNotAccepted(Call call) {
-        return call.repeats() && call.sent().stream().noneMatch(sent -> sent.record().stepId().equals(call.mutation().stepId()) && effective(run, sent).is(ACCEPTED));
+        return call.repeats() && call.sent().stream().noneMatch(sent -> sent.key().equals(call.mutation().stepId()) && effective(run, sent).is(ACCEPTED));
     }
 
     /** A rule on a text: only what the case itself brought about breaks it. */
@@ -386,24 +405,27 @@ final class CaseJudge {
         for (Scenario.Block block : ScenarioPlanner.flatten(state.planned())) if (block.blockedAfter() != null) {
             int most;
             try { most = ScenarioPlanner.whole(ScenarioPlanner.render(block.blockedAfter(), state.context)); state.calculated("The number of refused tries", block.blockedAfter()); } catch (IllegalArgumentException missing) { unknown.add(missing.getMessage()); continue; }
-            List<Integer> tries = java.util.stream.IntStream.range(0, state.calls.size()).filter(i -> state.calls.get(i).block() == block).boxed().toList();
+            List<Try> tries = java.util.stream.IntStream.range(0, state.calls.size()).filter(i -> state.calls.get(i).block() == block).boxed().flatMap(i -> state.calls.get(i).tries(run).stream().map(one -> new Try(one, i))).toList();
             if (most < 1) unknown.add("After how many refused tries " + block.shown() + " must be blocked is not a whole number, 1 or more");
             else if (!tries.isEmpty()) blockedAfter(block, most, tries);
             else if (block.allow() == null) unknown.add(block.shown() + " was not called, so nothing shows whether it would be blocked");
         }
     }
 
+    /** One request that counts as a try; {@code at} is the position of its call in the case. */
+    private record Try(Call call, int at) { }
+
     /**
      * Whether the server blocked after {@code most} refused tries. An accepted try and a new session both start the count again, so what
      * counts is the longest row of refused tries; an answer nobody can read may have been one of them, or the block itself. A server that
      * counts for the account goes on after a new session, so that one never makes a block come in time.
      *
-     * @param tries positions of the calls in the case
+     * @param tries every request that counts, also those an If/Then rule sent again
      */
-    private void blockedAfter(Scenario.Block block, int most, List<Integer> tries) {
+    private void blockedAfter(Scenario.Block block, int most, List<Try> tries) {
         int row = 0, open = 0, longest = 0, longestOpen = 0, blockedAt = -1, again = -1, acceptedAt = -1, unclearAt = -1, murky = -1, total = 0; boolean renewed = false; StepSent other = null;
         for (int k = 0; k < tries.size(); k++) {
-            Call call = state.calls.get(tries.get(k)); int from = k == 0 ? tries.get(0) : tries.get(k - 1), to = tries.get(k);
+            Call call = tries.get(k).call; int from = tries.get(Math.max(0, k - 1)).at, to = tries.get(k).at;
             boolean accepted = call.decision().is(ACCEPTED), refused = call.decision().is(REFUSED) && call.decided();
             if (accepted && acceptedAt < 0) acceptedAt = k;
             if (blockedAt >= 0) { if (call.turnedAway() == null) { if (accepted || refused) { if (again < 0) again = k; } else if (murky < 0) murky = k; } continue; }
@@ -415,21 +437,21 @@ final class CaseJudge {
             longest = Math.max(longest, row); longestOpen = Math.max(longestOpen, open);
         }
         String name = block.shown(), all = " of " + tries.size(), refused = longest == 0 ? "with no refused try before it" : "after " + longest + (longest == 1 ? " refused try" : " refused tries") + (acceptedAt >= 0 || renewed ? " in a row" : "");
-        if (other != null) state.notes.add(other.label() + " answered " + other.answer().shown() + ", but " + state.calls.get(tries.getFirst()).label() + " still answered as before: that limit is not the block of these tries");
-        if (acceptedAt >= 0 && block.allow() == null) state.notes.add("Try " + (acceptedAt + 1) + all + " was accepted (" + state.calls.get(tries.get(acceptedAt)).decision().shown() + "). Whether it may be is judged by “Accepted” at that call, which says “Not judged”");
+        if (other != null) state.notes.add(other.label() + " answered " + other.answer().shown() + ", but " + tries.getFirst().call.label() + " still answered as before: that limit is not the block of these tries");
+        if (acceptedAt >= 0 && block.allow() == null) state.notes.add("Try " + (acceptedAt + 1) + all + " was accepted (" + tries.get(acceptedAt).call.decision().shown() + "). Whether it may be is judged by “Accepted” at that call, which says “Not judged”");
         if (blockedAt >= 0) {
-            String shown = state.calls.get(tries.get(blockedAt)).blocked().shown(), at = name + " was blocked at try " + (blockedAt + 1) + all + " (" + shown + ")";
+            String shown = tries.get(blockedAt).call.blocked().shown(), at = name + " was blocked at try " + (blockedAt + 1) + all + " (" + shown + ")";
             String lateText = name + " was blocked only at try " + (blockedAt + 1) + all + " (" + shown + "), " + refused + "; it must be blocked after " + most;
             boolean judged = longest > 0 || acceptedAt >= 0 && acceptedAt < blockedAt; // else that block may be older than this case
-            if (!judged) unknown.add(at + (blockedAt == 0 ? "" : ", but no try before it was accepted or refused by " + state.calls.get(tries.get(blockedAt)).decides().label()) + ", so this case does not show how many tries that takes: a run before it may have left the block" + (shown.contains(", ") ? ", or every answer contains that text" : "") + ". Run it again once the block is over");
-            else if (again >= 0) { boolean late = longest > most; String usual = (late ? "; it must be blocked after " + most + ". And try " : ", but try ") + (again + 1) + " was answered as usual again (" + state.calls.get(tries.get(again)).decision().shown() + "), so the block did not hold"; about(name + (late ? " was blocked only after " + longest + " refused tries, not after " + most : " was blocked after at most " + most + " refused tries") + ", and the block did not hold", () -> checks.add(at + ", " + refused + usual)); }
-            else if (longest <= most && murky >= 0) unknown.add(at + ", but try " + (murky + 1) + " " + (state.calls.get(tries.get(murky)).decided() || state.calls.get(tries.get(murky)).at() == null ? "has no clear answer" : "ended at " + state.calls.get(tries.get(murky)).at().label()) + " (" + state.calls.get(tries.get(murky)).decision().shown() + "), so nothing shows whether the block held");
+            if (!judged) unknown.add(at + (blockedAt == 0 ? "" : ", but no try before it was accepted or refused by " + tries.get(blockedAt).call.decides().label()) + ", so this case does not show how many tries that takes: a run before it may have left the block" + (shown.contains(", ") ? ", or every answer contains that text" : "") + ". Run it again once the block is over");
+            else if (again >= 0) { boolean late = longest > most; String usual = (late ? "; it must be blocked after " + most + ". And try " : ", but try ") + (again + 1) + " was answered as usual again (" + tries.get(again).call.decision().shown() + "), so the block did not hold"; about(name + (late ? " was blocked only after " + longest + " refused tries, not after " + most : " was blocked after at most " + most + " refused tries") + ", and the block did not hold", () -> checks.add(at + ", " + refused + usual)); }
+            else if (longest <= most && murky >= 0) unknown.add(at + ", but try " + (murky + 1) + " " + (tries.get(murky).call.decided() || tries.get(murky).call.at() == null ? "has no clear answer" : "ended at " + tries.get(murky).call.at().label()) + " (" + tries.get(murky).call.decision().shown() + "), so nothing shows whether the block held");
             else if (blockedAt <= most || longest > 0 && longestOpen <= most && total <= most) { inTime = at + ", " + refused + "; at most " + most + " may come before the block"; held.add(inTime); }
             else if (longest == 0 || longest > most) about(name + " was blocked only after " + (longest == 0 ? blockedAt : longest) + " tries, not after " + most, () -> checks.add(lateText));
             else if (longestOpen <= most) unknown.add(at + ", " + refused + ", but " + total + " were refused with those before the sign-in in between. The server may count these too, and then the block came after more than " + most);
             else unknown.add(at + ", but not every try before it has a clear answer, so nothing shows whether more than " + most + " were refused");
         } else if (unclearAt >= 0) {
-            Call call = state.calls.get(tries.get(unclearAt)); Answer answer = call.decision();
+            Call call = tries.get(unclearAt).call; Answer answer = call.decision();
             unknown.add(name + " was not seen blocked, but try " + (unclearAt + 1) + all + (answer.is(NO_ANSWER) ? " got no answer" : answer.is(NOT_SENT) ? " was not sent" : call.decided() ? " answered " + answer.shown() : " ended at " + call.at().label() + " (" + answer.shown() + "), so " + call.decides().label() + " was not sent and nobody judged that try. If " + call.at().label() + " is what judges a try, choose it as “Step that decides”. To try only " + call.decides().label() + ", let the function start there: Steps from … to …")
                     + (!call.decided() ? "" : answer.why().equals(MAYBE_BLOCKED) ? ": " + TEXT_BUT_ACCEPTED : answer.is(NO_ANSWER) ? ", and that may be the block" : answer.is(UNCLEAR) ? ", and that may be the block. If it is, write a part of that answer under “Or it contains”" : ""));
             if (block.allow() == null) unclear(call);
@@ -447,7 +469,11 @@ final class CaseJudge {
             }
             String count = accepted.size() + " of " + calls.size() + (calls.size() == 1 ? " call " : " calls ") + what + (accepted.size() == 1 ? " was" : " were") + " accepted, at most " + most + " may be";
             if (accepted.isEmpty() && calls.size() > 1) { if (calls.stream().allMatch(call -> call.decision().is(REFUSED))) unknown.add("All " + calls.size() + " calls were refused, so nothing shows whether more than " + most + " could be. Check that the flow still works on its own, e.g. that nothing in it is used up"); }
-            else if (accepted.size() <= most) held.add(count); else {
+            else if (accepted.size() <= most) {
+                long sent = calls.stream().flatMap(call -> call.tries(run).stream()).filter(call -> call.decision().is(ACCEPTED)).count(); // also those an If/Then rule sent again
+                if (sent <= most) held.add(count);
+                else about("more than " + most + " requests " + what + " accepted (" + callers(accepted) + ")", () -> checks.add(sent + " requests of " + calls.size() + (calls.size() == 1 ? " call " : " calls ") + what + " were accepted, because an If/Then rule sent them again; at most " + most + " may be"));
+            } else {
                 String ids = ids(accepted);
                 about("more than " + most + " of the calls " + what + " accepted (" + callers(accepted) + ")" + (ids.isEmpty() ? "" : ids.startsWith("; all") ? ", all with one id" : ", each with its own id"), () ->
                         checks.add(count + (accepted.stream().map(Call::name).distinct().count() > 1 ? ": " + String.join(", ", accepted.stream().map(call -> call.label().replaceFirst(" · at once .*", "")).toList()) : ids)));
@@ -558,7 +584,7 @@ final class CaseJudge {
     }
 
     private void otherAccepted(Call call) {
-        var mine = run.normalSteps.get(base(call.at().record().stepId()));
+        var mine = run.normalSteps.get(call.at().id());
         String response = call.at().record().receivedResponse(), got = "other got " + call.decision().shown() + " on " + call.label() + "; ";
         String text = got + comparedWithMine(mine == null ? null : mine.response(), response, run.ignore);
         about(got + likeMine(mine == null ? null : mine.response(), response), () -> { if (mustBeRefused()) proved(call, text + ". You said this must be refused"); else checks.add(text); });
@@ -741,7 +767,7 @@ final class CaseJudge {
     /** The answer, where a redirect like the one of the normal run counts as accepted: a form that worked sends people on. */
     static Answer effective(RunState run, StepSent sent) {
         if (!redirected(sent)) return sent.answer();
-        var mine = run.normalSteps.get(base(sent.record().stepId()));
+        var mine = run.normalSteps.get(sent.id());
         return run.inNormal || mine != null && samePlace(mine.redirect(), location(sent)) ? new Answer(ACCEPTED, sent.answer().shown(), "as in the normal run", true) : sent.answer();
     }
 

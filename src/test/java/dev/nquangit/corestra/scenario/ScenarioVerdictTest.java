@@ -1127,14 +1127,14 @@ class ScenarioVerdictTest {
         assertEquals(Set.of(), planner().estimate(repeated, setup(repeated)).again());
     }
 
-    @Test void aFlowThatRepeatsItselfCannotKeepALimit() {
+    @Test void aFlowThatRepeatsItselfKeepsItsLimitAndTheEstimateSaysOrMore() {
         var retry = new dev.nquangit.corestra.flow.control.StepConditionActionRule("r", "r", true, dev.nquangit.corestra.flow.control.ConditionMatchPolicy.ALL, List.of(),
                 List.of(new dev.nquangit.corestra.flow.control.StepAction("a", "a", true, dev.nquangit.corestra.flow.control.StepActionType.RETRY_CURRENT_STEP, Map.of())));
         flow("pay", step("Order", "POST"), step("Submit", "POST").withConditionActionRules(List.of(retry)));
         Scenario scenario = scenario(call("pay"), money(Scenario.Compare.AT_LEAST, "-10"));
         assertEquals(Set.of("Submit"), planner().estimate(scenario, setup(scenario)).again());
         assertEquals(List.of(), planner().estimate(scenario, setup(scenario)).problems());
-        assertEquals(List.of("If/Then on Submit can send Submit again, so its limit cannot be kept. Turn that rule off, or clear the limit"), planner().estimate(scenario, setup(scenario).withMaxDeciding(1)).problems());
+        assertEquals(List.of(), planner().estimate(scenario, setup(scenario).withMaxDeciding(1)).problems());
         flow("pay", step("Order", "POST").withConditionActionRules(List.of(retry)), step("Submit", "POST"));
         assertEquals(List.of(), planner().estimate(scenario, setup(scenario).withMaxDeciding(1)).problems());
     }

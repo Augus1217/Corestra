@@ -261,9 +261,7 @@ public final class ScenarioPlanner {
                 times += saturatingMultiply(runs, valueReads(scenario, name -> steps(name, setup).stream().filter(step -> step.id().equals(decider.id())).count()));
             }
             deciding.merge(decider.name(), times, Long::sum);
-            String repeats = sendsAgain(own, decider);
-            if (repeats != null) again.add(decider.name());
-            if (repeats != null && setup.maxDeciding() > 0) out.add("If/Then on " + repeats + " can send " + decider.name() + " again, so its limit cannot be kept. Turn that rule off, or clear the limit");
+            if (sendsAgain(own, decider)) again.add(decider.name());
             if (flatten(scenario.run()).stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.REPEAT && fromAnswer(block.repeat(), scenario, inputs))) again.add(decider.name());
         }
         if (cases > MAX_CASES) out.add("Scenario makes more than 5000 cases");
@@ -383,12 +381,12 @@ public final class ScenarioPlanner {
     }
     public static FlowStep decider(List<FlowStep> steps) { return steps.stream().filter(ScenarioPlanner::changesState).reduce((first, second) -> second).orElse(null); }
 
-    /** The step whose If/Then rule may send {@code decider} once more; null = none. */
-    private static String sendsAgain(List<FlowStep> steps, FlowStep decider) {
+    /** Whether an If/Then rule may send {@code decider} once more. */
+    private static boolean sendsAgain(List<FlowStep> steps, FlowStep decider) {
         for (FlowStep step : steps.subList(steps.indexOf(decider), steps.size())) for (var rule : step.conditionActionRules()) if (rule.enabled()) for (var action : rule.actions())
             if (action.enabled() && (action.type() == dev.nquangit.corestra.flow.control.StepActionType.RETRY_FLOW_FROM_START
-                    || step == decider && action.type() == dev.nquangit.corestra.flow.control.StepActionType.RETRY_CURRENT_STEP)) return step.name();
-        return null;
+                    || step == decider && action.type() == dev.nquangit.corestra.flow.control.StepActionType.RETRY_CURRENT_STEP)) return true;
+        return false;
     }
 
     private static boolean fromAnswer(String repeat, Scenario scenario, Map<String, String> inputs) {
