@@ -482,7 +482,7 @@ class ScenarioRunnerTest {
 
     @Test void anEmptyValueIsSentNotTakenForAMissingOne() throws Exception {
         Scenario scenario = bundled("odd-amounts.yaml");
-        FlowDefinition transfer = flow("transfer", "Transfer"), balance = flow("balance", "Balance");
+        FlowDefinition transfer = new FlowDefinition("transfer-flow", "transfer", "", true, List.of(step("transfer", "Transfer", "POST", "{\"amount\":1}")), null, null, null), balance = flow("balance", "Balance");
         var slot = new ProjectFunction.Slot(transfer.steps().getFirst().id(), "REQUEST_JSON_PATH", "amount");
         Map<String, ProjectFunction> functions = Map.of("transfer", new ProjectFunction("transfer", "Transfer", transfer.id(), Map.of("amount", slot), Map.of()),
                 "balance", new ProjectFunction("balance", "Balance", balance.id(), Map.of(), Map.of("balance", ProjectFunction.Slot.variable("balance"))));

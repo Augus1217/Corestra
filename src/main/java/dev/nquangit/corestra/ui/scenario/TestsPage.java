@@ -148,6 +148,8 @@ final class TestsPage extends JPanel {
     private final InlineMessage gone = new InlineMessage(UiPalette.Tone.BAD, "The scenario of this test is not in the library, and the test has no copy of it. Import its file, or choose the scenario folder it is in.", "Open Library", () -> shell().showLibrary(null));
     private final InlineMessage changedSettings = new InlineMessage(UiPalette.Tone.INFO, "These results are from before the settings changed: other people, values, flows or places. Test again to judge what is set now.", null, null);
     private final InlineMessage changedSince = new InlineMessage(UiPalette.Tone.INFO, "The scenario changed since this run. Test again to judge with it as it is now.", null, null);
+    /** What the planner says about a test that can start, such as a step that decides which it only guessed. */
+    private final InlineMessage remarks = new InlineMessage(UiPalette.Tone.INFO, "", null, null);
     private final InlineMessage notSaved = new InlineMessage(UiPalette.Tone.BAD, "", "Retry", this::saveAgain);
     /** The text fields of the setup, and what takes over the text typed in each. */
     private final Map<JTextField, Runnable> setupFields = new LinkedHashMap<>();
@@ -249,7 +251,7 @@ final class TestsPage extends JPanel {
         view.setSelected(View.PLAN);
         JPanel notes = new JPanel();
         notes.setLayout(new javax.swing.BoxLayout(notes, javax.swing.BoxLayout.Y_AXIS));
-        for (JComponent note : List.of(answerQuestion, onlyCopy, gone, changedSince, changedSettings, notSaved)) { note.setAlignmentX(LEFT_ALIGNMENT); notes.add(note); }
+        for (JComponent note : List.of(answerQuestion, onlyCopy, gone, changedSince, changedSettings, remarks, notSaved)) { note.setAlignmentX(LEFT_ALIGNMENT); notes.add(note); }
         JPanel top = new JPanel(new BorderLayout());
         top.add(head(), BorderLayout.NORTH);
         top.add(notes, BorderLayout.CENTER);
@@ -1448,7 +1450,7 @@ final class TestsPage extends JPanel {
         if (gone.isEmpty()) return value;
         List<String> problems = new ArrayList<>(value.problems());
         problems.add("The session chosen " + (gone.getFirst().named() ? "for " + gone.getFirst() : "under Run as") + " was deleted; choose another");
-        return new ScenarioPlanner.Estimate(problems, value.cases(), value.requests(), value.deciding(), value.again());
+        return new ScenarioPlanner.Estimate(problems, value.cases(), value.requests(), value.deciding(), value.again(), value.notes());
     }
 
     /** What the open test would do now, or why it cannot run. */
@@ -1543,6 +1545,8 @@ final class TestsPage extends JPanel {
         notSaved.setMessage("Not saved: " + setupProblem);
         notSaved.setVisible(!setupProblem.isBlank());
         boolean ready = estimate.problems().isEmpty();
+        remarks.setMessage(String.join("\n", estimate.notes()));
+        remarks.setVisible(!running && ready && test != null && !estimate.notes().isEmpty());
         status.setIcon(new ScenariosPanel.ToneDot(running ? UiPalette.Tone.INFO : ready ? UiPalette.Tone.OK : UiPalette.Tone.WARN));
         if (running) text = (batch == null ? "" : "Test " + batch.started + " of " + batch.total + " · ") + (progress == null ? "Running…" : "Running · " + progress.cases() + " cases · "
                 + progress.requests() + " requests · " + progress.running());

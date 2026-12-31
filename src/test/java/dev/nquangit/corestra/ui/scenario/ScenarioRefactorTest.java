@@ -50,6 +50,13 @@ class ScenarioRefactorTest {
         assertEquals(author, renamed.rules().getFirst().refuse());
         assertEquals(List.of(author, checker), renamed.rules().getLast().value().stream().map(Scenario.Term::of).toList());
         assertEquals(author, renamed.rules().getLast().of());
+        Scenario made = ScenarioRefactor.function(scenario.withFunctions(List.of(new Scenario.Fn("create", List.of(), List.of("id"), ""))), dev.nquangit.corestra.scenario.ScenarioSetup.empty(), "create", "make").scenario();
+        assertEquals("make", made.run().getFirst().call());
+        assertEquals(true, made.run().getFirst().mustAccept(), "another name of the function drops nothing");
+        assertEquals(scenario.people(), made.people());
+        Scenario called = ScenarioRefactor.call(made, List.of(0), "first");
+        assertEquals(List.of(true, "first"), List.of(called.run().getFirst().mustAccept(), called.run().getFirst().name()));
+        assertEquals(scenario.people(), called.people());
         assertEquals(scenario, ScenarioRefactor.person(renamed, "author", scenario.people().getFirst()), "nothing else changed");
     }
 

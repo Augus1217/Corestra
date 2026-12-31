@@ -498,6 +498,34 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
     }
 
+    /** A step that decides which was only guessed does not hold the test back, but the user reads it before pressing Test. */
+    @Test
+    void whatThePlannerOnlyGuessedIsShownAboveThePlan() throws Exception {
+        new ScenarioFolder(folder).save(null, calling("one", "One"), false);
+        java.util.function.Function<String, dev.nquangit.corestra.flow.FlowStep> step = name -> new dev.nquangit.corestra.flow.FlowStep(name, name, true, "", new dev.nquangit.corestra.flow.StoredRequestTemplate("POST", "https", "example.test", 443, "/", List.of(), ""),
+                List.of(), List.of(), List.of(), dev.nquangit.corestra.flow.FlowStep.StepErrorStrategy.FAIL_FLOW);
+        var flow = new dev.nquangit.corestra.flow.FlowDefinition("f", "Act", "", true, List.of(step.apply("Pay"), step.apply("Track")), null, null, null);
+        MemoryProject project = new MemoryProject();
+        project.functions.put("fn", new ProjectFunction("fn", "Act", "f", Map.of(), Map.of()));
+        project.put("one", readyToRun());
+        ScenarioPlanner planner = new ScenarioPlanner(project::function, id -> Optional.of(flow));
+        AtomicReference<ScenariosPanel> ref = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> ref.set(new ScenariosPanel(project, planner, new ScenarioRunner(planner, (sent, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "no answer")),
+                new ScenarioFlows(() -> List.of(flow), List::of, List::of), () -> List.of(new ScenariosPanel.Person("bob", "Bob")), () -> folder, ignored -> { }, null)));
+        until(() -> ref.get().testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> ref.get().testsPage.open("one"));
+        java.util.function.Supplier<dev.nquangit.corestra.ui.component.InlineMessage> note = () -> find(ref.get().testsPage, dev.nquangit.corestra.ui.component.InlineMessage.class, each -> each.isVisible() && each.message().contains("nobody said which one counts"));
+        until(() -> note.get() != null && note.get().message().contains("2 Track"));
+        assertTrue(find(ref.get(), javax.swing.AbstractButton.class, button -> "▶ Test".equals(button.getText())).isEnabled());
+
+        SwingUtilities.invokeAndWait(() -> {
+            project.functions.put("fn", new ProjectFunction("fn", "Act", "f", Map.of(), Map.of(), "Pay"));
+            ref.get().testsPage.open("one");
+        });
+        until(() -> note.get() == null);
+        SwingUtilities.invokeAndWait(ref.get()::close);
+    }
+
     /** Lines pasted into a value of a test are a list, and the field says how many; a stored value with line breaks stays as it is until it is edited. */
     @Test
     void linesPastedIntoAValueAreAList() throws Exception {
