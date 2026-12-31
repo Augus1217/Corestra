@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
@@ -222,6 +223,7 @@ public final class ScenarioFolder {
             if (scenario.version() < 1) throw new IOException("Unsupported scenario version");
             for (Scenario.Block block : ScenarioPlanner.flatten(scenario.run())) if (block.kind() == null)
                 throw new IOException("Every block needs exactly one of call, mutate, repeat or vary");
+            misplaced(yaml);
             return scenario;
         } catch (JsonProcessingException failed) { throw parseError(yaml, failed); }
         catch (IllegalArgumentException failed) { throw new IOException("" + oneLine(failed), failed); }
@@ -291,6 +293,47 @@ public final class ScenarioFolder {
         } catch (IOException invalid) { /* see above */ }
         return 0;
     }
+
+    /** The kinds of block each option means something on; "together" = a repeat with together: true. */
+    private static final Map<String, List<String>> OPTIONS = new LinkedHashMap<>();
+    static {
+        for (String option : List.of("name", "must-accept", "blocked-after", "blocked-text", "ended-is-refused")) OPTIONS.put(option, List.of("call"));
+        OPTIONS.put("as", List.of("call", "mutate")); OPTIONS.put("with", List.of("call", "mutate")); OPTIONS.put("allow", List.of("call", "together"));
+        OPTIONS.put("changes", List.of("mutate")); OPTIONS.put("together", List.of("repeat")); OPTIONS.put("prepare-once", List.of("together"));
+        OPTIONS.put("values", List.of("vary")); OPTIONS.put("do", List.of("repeat", "vary", "orders"));
+    }
+
+    /** Refuses an option where it means nothing: it would be left out without a word. Only for files; a scenario stored in a project keeps loading. */
+    private static void misplaced(String yaml) throws IOException {
+        JsonNode root = YAML.readTree(yaml); Map<String, String> wrong = new HashMap<>();
+        misplaced(root.path("run"), "/run", wrong);
+        for (int i = 0; i < root.path("rules").size(); i++) if (root.path("rules").get(i).hasNonNull("refuse"))
+            for (String field : List.of("value", "of", "with", "measure", "must", "than", "fee", "when")) if (set(root.path("rules").get(i).path(field)))
+                wrong.put("/rules/" + i + "/" + field, "“" + field + "” does nothing beside “refuse”, which only says who must be refused. Delete it, or make it a rule of its own");
+        if (wrong.isEmpty()) return;
+        try (var parser = YAML.getFactory().createParser(yaml)) {
+            while (parser.nextToken() != null) if (parser.currentToken() == JsonToken.FIELD_NAME) {
+                String why = wrong.get(parser.getParsingContext().pathAsPointer().toString());
+                if (why != null) throw new IOException("Line " + parser.currentTokenLocation().getLineNr() + ": " + why);
+            }
+        }
+        throw new IOException(wrong.values().iterator().next());
+    }
+    private static void misplaced(JsonNode blocks, String at, Map<String, String> wrong) {
+        for (int i = 0; i < blocks.size(); i++) {
+            JsonNode block = blocks.get(i); String here = at + "/" + i;
+            String kind = java.util.stream.Stream.of("call", "mutate", "repeat", "vary", "orders").filter(block::hasNonNull).findFirst().orElse("");
+            boolean together = kind.equals("repeat") && block.path("together").asBoolean();
+            OPTIONS.forEach((option, kinds) -> {
+                if (set(block.path(option)) && !kinds.contains(kind) && !(together && kinds.contains("together")))
+                    wrong.put(here + "/" + option, "“" + option + "” does nothing on " + (kind.equals("orders") ? "an " : "a ") + kind + ". It belongs to "
+                            + kinds.stream().map(each -> each.equals("together") ? "a repeat with together: true" : each.equals("orders") ? "an orders" : "a " + each).collect(java.util.stream.Collectors.joining(" or ")) + "; move it there or delete it");
+            });
+            misplaced(block.path("do"), here + "/do", wrong);
+        }
+    }
+    /** Whether the file says something there: false, blank and empty are what is meant without it too. */
+    private static boolean set(JsonNode value) { return value.isContainerNode() ? !value.isEmpty() : value.isBoolean() ? value.booleanValue() : !value.isMissingNode() && !value.isNull() && !value.asText().isBlank(); }
 
     private static byte[] readLimited(InputStream in) throws IOException {
         byte[] bytes = in.readNBytes((int) MAX_BYTES + 1); if (bytes.length > MAX_BYTES) throw new IOException("Scenario files may not exceed 256 KB"); return bytes;

@@ -122,6 +122,12 @@ public final class ScenarioPlanner {
         blocks(scenario.run(), 1, false, "", Map.of(), out);
         List<Scenario.Block> all = flatten(scenario.run());
         long orders = all.stream().filter(block -> block.kind() == Scenario.Block.Kind.ORDERS).count();
+        for (Scenario.Block block : all) if (block.mustAccept()) {
+            String must = block.shown() + ": it must be accepted, so ";
+            if (block.allow() != null) out.add(must + "it cannot also say how many calls may be accepted. Keep one of the two");
+            if (block.blockedAfter() != null) out.add(must + "it cannot also have to be blocked after refused tries. Keep one of the two");
+            if (block.endRefused()) out.add(must + "an ended session cannot count as its refusal. Keep one of the two");
+        }
         if (orders > 1) out.add("Use Every order at most once");
         if (mutations[0] > 0 && all.stream().anyMatch(block -> block.blockedAfter() != null)) out.add("“Must be blocked after” cannot be used with Change the flow: the changed cases would meet the block of the normal run");
         if (orders > 0 && mutations[0] > 0) out.add("Every order cannot be used with Change the flow");

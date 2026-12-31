@@ -282,6 +282,35 @@ class ScenarioCoreTest {
         assertTrue(assertThrows(java.io.IOException.class, () -> ScenarioFolder.read("corestra: scenario\nversion: 1\nrun:\n  - call: pay\n    wiht: {amount: 1}\n")).getMessage().startsWith("Line 5: "));
     }
 
+    @Test void anOptionInTheWrongPlaceIsRefusedOnItsLine() throws Exception {
+        String head = "corestra: scenario\nversion: 2\nid: a\nname: A\nrun:\n";
+        Map<String, String> wrong = new java.util.LinkedHashMap<>();
+        wrong.put("  - repeat: 2\n    prepare-once: true\n    do:\n      - call: pay\n", "Line 7: “prepare-once” does nothing on a repeat. It belongs to a repeat with together: true; move it there or delete it");
+        wrong.put("  - repeat: 2\n    do:\n      - call: pay\n        together: true\n", "Line 9: “together” does nothing on a call. It belongs to a repeat; move it there or delete it");
+        wrong.put("  - repeat: 2\n    allow: 1\n    do:\n      - call: pay\n", "Line 7: “allow” does nothing on a repeat. It belongs to a call or a repeat with together: true; move it there or delete it");
+        wrong.put("  - mutate: pay\n    changes: [skip]\n    must-accept: true\n", "Line 8: “must-accept” does nothing on a mutate. It belongs to a call; move it there or delete it");
+        wrong.put("  - vary: x\n    values: 1, 2\n    as: other\n    do:\n      - call: pay\n", "Line 8: “as” does nothing on a vary. It belongs to a call or a mutate; move it there or delete it");
+        wrong.put("  - call: pay\n    values: 1, 2\n", "Line 7: “values” does nothing on a call. It belongs to a vary; move it there or delete it");
+        wrong.put("  - call: pay\nrules:\n  - refuse: other\n    than: 0\n", "Line 9: “than” does nothing beside “refuse”, which only says who must be refused. Delete it, or make it a rule of its own");
+        for (String field : List.of("ended-is-refused: true", "blocked-after: 3", "blocked-text: locked", "with: {a: 1}", "name: x", "changes: [skip]"))
+            wrong.put("  - orders: 2\n    do:\n      - call: pay\n    " + field + "\n", "Line 9: “" + field.split(":")[0] + "” does nothing on an orders. ");
+        for (var each : wrong.entrySet()) {
+            String said = assertThrows(java.io.IOException.class, () -> ScenarioFolder.read(head + each.getKey()), each.getKey()).getMessage();
+            assertTrue(said.startsWith(each.getValue()), said);
+        }
+        for (String fine : List.of("  - repeat: 2\n    together: true\n    prepare-once: true\n    allow: 1\n    do:\n      - call: pay\n", "  - repeat: 2\n    together: false\n    prepare-once: false\n    do:\n      - call: pay\n        with: {a: 1}\n",
+                "  - mutate: pay\n    as: other\n    with: {a: 1}\n    changes: [skip]\n", "  - call: pay\n    must-accept: true\n    values: ''\nrules:\n  - refuse: other\n"))
+            assertNotNull(ScenarioFolder.read(head + fine), fine);
+    }
+
+    @Test void whatMustBeAcceptedCannotAlsoBeToBeRefused() {
+        var call = Scenario.Block.call("action", null, Map.of()).withMustAccept(true);
+        assertTrue(ScenarioPlanner.problems(validScenario().withRun(List.of(call))).stream().noneMatch(line -> line.contains("must be accepted")));
+        assertTrue(ScenarioPlanner.problems(validScenario().withRun(List.of(call.withAllow("0")))).contains("action: it must be accepted, so it cannot also say how many calls may be accepted. Keep one of the two"));
+        assertTrue(ScenarioPlanner.problems(validScenario().withRun(List.of(Scenario.Block.repeat("3", List.of(call.withBlocked("2", null)))))).contains("action: it must be accepted, so it cannot also have to be blocked after refused tries. Keep one of the two"));
+        assertTrue(ScenarioPlanner.problems(validScenario().withRun(List.of(call.withEndRefused(true)))).contains("action: it must be accepted, so an ended session cannot count as its refusal. Keep one of the two"));
+    }
+
     @Test void theLastRunIsStoredWithTheRequestsOfFindingsOnly() {
         Map<String, String> data = new HashMap<>(); Persistence persistence = persistence(data);
         var ok = new ScenarioResult(1, "a", "", ScenarioResult.Verdict.OK, List.of("fine"), List.of(), List.of(new ScenarioResult.Sent("1 x", "me", 200, "REQ", "RES", "", false, "https://t")), 0);
