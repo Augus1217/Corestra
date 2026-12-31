@@ -14,25 +14,33 @@ import java.util.List;
  * @param focus   index in {@code sent} of the request to read first: the changed step, else the first one that is not a value read
  * @param values  values read, e.g. "balance.balance of me: 100 → 90"
  * @param findings what was found, in words that stay the same from run to run ({@link Allowed}); empty = nothing, or not known (cut short, or an older run)
+ * @param tried  name → value of the lists this case took its values from ({@link Scenario.Block#varied()}), as they were filled in
  * @param open    why there would be no verdict without the findings; blank = nothing is open
  */
 public record ScenarioResult(int number, String label, String cell, Verdict verdict, List<String> reasons, List<Value> values, List<Sent> sent, int focus,
-                             @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> findings, @JsonInclude(JsonInclude.Include.NON_EMPTY) String open) {
+                             @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> findings, @JsonInclude(JsonInclude.Include.NON_EMPTY) String open,
+                             @JsonInclude(JsonInclude.Include.NON_EMPTY) java.util.Map<String, String> tried) {
     public ScenarioResult {
         reasons = List.copyOf(reasons); values = List.copyOf(values); sent = List.copyOf(sent);
         findings = findings == null ? List.of() : List.copyOf(findings); open = open == null ? "" : open;
+        tried = tried == null ? java.util.Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(tried));
     }
     public ScenarioResult(int number, String label, String cell, Verdict verdict, List<String> reasons, List<Value> values, List<Sent> sent, int focus) {
-        this(number, label, cell, verdict, reasons, values, sent, focus, List.of(), "");
+        this(number, label, cell, verdict, reasons, values, sent, focus, List.of(), "", java.util.Map.of());
     }
-    public ScenarioResult named(int number, String label) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open); }
-    ScenarioResult judged(Verdict verdict, List<String> reasons) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open); }
-    ScenarioResult withSent(List<Sent> sent) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, sent.isEmpty() ? 0 : focus, findings, open); }
-    ScenarioResult withOpen(String open) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open); }
+    public ScenarioResult(int number, String label, String cell, Verdict verdict, List<String> reasons, List<Value> values, List<Sent> sent, int focus, List<String> findings, String open) {
+        this(number, label, cell, verdict, reasons, values, sent, focus, findings, open, java.util.Map.of());
+    }
+    public ScenarioResult named(int number, String label) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open, tried); }
+    ScenarioResult judged(Verdict verdict, List<String> reasons) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open, tried); }
+    ScenarioResult withSent(List<Sent> sent) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, sent.isEmpty() ? 0 : focus, findings, open, tried); }
+    ScenarioResult withOpen(String open) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open, tried); }
 
-    /** PROVEN = a rule was broken; CHECK = accepted where a person has to say whether that is right; NO_ANSWER = could not run, read or tell. */
+    ScenarioResult withTried(java.util.Map<String, String> tried) { return new ScenarioResult(number, label, cell, verdict, reasons, values, sent, focus, findings, open, tried); }
+
+    /** PROVEN = a rule was broken; CHECK = accepted where a person has to say whether that is right; NO_ANSWER = could not run, read or tell; OBSERVED = nothing says what must hold, so it is only shown. */
     public enum Verdict {
-        PROVEN("Rule broken"), CHECK("Check"), NO_ANSWER("No verdict"), OK("OK");
+        PROVEN("Rule broken"), CHECK("Check"), NO_ANSWER("No verdict"), OK("OK"), OBSERVED("Observed");
         public final String words;
         Verdict(String words) { this.words = words; }
     }

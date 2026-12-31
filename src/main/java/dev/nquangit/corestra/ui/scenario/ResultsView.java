@@ -577,7 +577,7 @@ final class ResultsView extends JPanel {
     }
 
     static UiPalette.Tone tone(ScenarioResult.Verdict verdict) {
-        return switch (verdict) { case PROVEN -> UiPalette.Tone.BAD; case CHECK, NO_ANSWER -> UiPalette.Tone.WARN; case OK -> UiPalette.Tone.OK; };
+        return switch (verdict) { case PROVEN -> UiPalette.Tone.BAD; case CHECK, NO_ANSWER -> UiPalette.Tone.WARN; case OK -> UiPalette.Tone.OK; case OBSERVED -> UiPalette.Tone.MUTED; };
     }
 
     private final class ResultModel extends AbstractTableModel {

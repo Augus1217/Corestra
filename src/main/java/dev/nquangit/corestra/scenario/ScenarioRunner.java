@@ -516,7 +516,7 @@ public final class ScenarioRunner {
         // A 500 to a value is a finding, but while nothing of the server has worked in this run it may as well be broken.
         boolean blind = !state.through() && !state.endedByRule && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && before.values.isEmpty() && judged.verdict() == ScenarioResult.Verdict.CHECK);
         var sent = run.memory.keep(state.sent, judged.verdict() != ScenarioResult.Verdict.OK);
-        ScenarioResult result = new ScenarioResult(run.cases + 1, label, variant.cell, judged.verdict(), withReads(state, judged.reasons()), judged.values(), sent, Math.max(0, state.focus), judged.findings(), judged.open());
+        ScenarioResult result = new ScenarioResult(run.cases + 1, label, variant.cell, judged.verdict(), withReads(state, judged.reasons()), judged.values(), sent, Math.max(0, state.focus), judged.findings(), judged.open(), Map.of());
         if (!normal && result.verdict() == ScenarioResult.Verdict.OK) run.rests(state, result, judged.context());
         if (run.quiet.containsKey(label) && result.verdict() != ScenarioResult.Verdict.NO_ANSWER) run.quietRows.computeIfAbsent(label, any -> new ArrayList<>()).add(result);
         return new CaseOutcome(result,
@@ -2066,7 +2066,7 @@ public final class ScenarioRunner {
                 if (reasons.size() == each.row.reasons().size()) continue;
                 ScenarioResult row = each.row; boolean nothing = open.stream().anyMatch(claim -> !claim.token.isEmpty());
                 List<String> findings = open.isEmpty() || nothing ? List.of() : java.util.stream.Stream.concat(open.stream().map(Claim::why).distinct(), each.context.stream()).toList();
-                results.accept(new ScenarioResult(row.number(), row.label(), row.cell(), open.isEmpty() ? row.verdict() : nothing ? ScenarioResult.Verdict.NO_ANSWER : ScenarioResult.Verdict.CHECK, reasons, row.values(), row.sent(), row.focus(), findings, row.open()));
+                results.accept(new ScenarioResult(row.number(), row.label(), row.cell(), open.isEmpty() ? row.verdict() : nothing ? ScenarioResult.Verdict.NO_ANSWER : ScenarioResult.Verdict.CHECK, reasons, row.values(), row.sent(), row.focus(), findings, row.open(), row.tried()));
             }
             resting.clear();
         }

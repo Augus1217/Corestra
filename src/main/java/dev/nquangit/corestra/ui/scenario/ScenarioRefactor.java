@@ -51,7 +51,7 @@ final class ScenarioRefactor {
                 text(block.repeat(), oldName, newName), block.vary(), text(block.values(), oldName, newName), block.as(),
                 texts(block.with(), oldName, newName), block.changes(), blocks(block.blocks(), oldName, newName),
                 block.together(), text(block.orders(), oldName, newName), text(block.allow(), oldName, newName), block.prepareOnce(), block.endRefused(),
-                block.name(), text(block.blockedAfter(), oldName, newName), text(block.blockedText(), oldName, newName), block.mustAccept())).toList();
+                block.name(), text(block.blockedAfter(), oldName, newName), text(block.blockedText(), oldName, newName), block.mustAccept(), block.oneCase())).toList();
     }
 
     private static List<Scenario.Rule> rules(List<Scenario.Rule> rules, String oldName, String newName) { return rules(rules, oldName, newName, true); }
@@ -119,7 +119,7 @@ final class ScenarioRefactor {
         private Scenario.Block texts(Scenario.Block block, boolean follows) {
             return !follows ? block : new Scenario.Block(block.call(), block.mutate(), text(block.repeat(), from, to), block.vary(), text(block.values(), from, to), block.as(),
                     ScenarioRefactor.texts(block.with(), from, to), block.changes(), block.blocks(), block.together(), text(block.orders(), from, to), text(block.allow(), from, to),
-                    block.prepareOnce(), block.endRefused(), block.name(), text(block.blockedAfter(), from, to), text(block.blockedText(), from, to), block.mustAccept());
+                    block.prepareOnce(), block.endRefused(), block.name(), text(block.blockedAfter(), from, to), text(block.blockedText(), from, to), block.mustAccept(), block.oneCase());
         }
     }
 }

@@ -23,7 +23,7 @@ public record Scenario(String corestra, int version, String id, String name, Str
                        List<Input> inputs, List<Block> run, List<Rule> rules, List<Person> people) {
     public static final String KIND = "scenario";
     /** The newest file version this Corestra reads. A file gets the oldest one that knows everything in it ({@link #fileVersion}). */
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     public Scenario {
         corestra = corestra == null ? "" : corestra; id = text(id); name = text(name); about = text(about);
@@ -34,8 +34,13 @@ public record Scenario(String corestra, int version, String id, String name, Str
         this(corestra, version, id, name, about, functions, inputs, run, rules, List.of());
     }
 
-    /** 2 when it uses something an older Corestra does not know, which then says so instead of leaving it out. */
-    int fileVersion() { return people.isEmpty() && ScenarioPlanner.flatten(run).stream().noneMatch(Block::mustAccept) ? 1 : 2; }
+    /** Above 1 when it uses something an older Corestra does not know, which then says so instead of leaving it out. */
+    int fileVersion() {
+        List<Block> all = ScenarioPlanner.flatten(run);
+        if (inputs.stream().anyMatch(input -> LiveList.in(input.value()))
+                || all.stream().anyMatch(block -> block.oneCase() || block.vary() != null && (block.varied().size() > 1 || LiveList.in(block.values())))) return 3;
+        return people.isEmpty() && all.stream().noneMatch(Block::mustAccept) ? 1 : 2;
+    }
 
     public static Scenario create(String id, String name) {
         return new Scenario(KIND, 1, id, name, "", List.of(), List.of(), List.of(), List.of());
@@ -113,7 +118,8 @@ public record Scenario(String corestra, int version, String id, String name, Str
      * CALL and MUTATE use {@code as} (null = me) and {@code with}; REPEAT and VARY are followed/filled by {@code blocks}:
      * REPEAT runs its blocks {@code repeat} times, one after the other or, with {@code together}, all at the same moment;
      * with {@code prepareOnce} the steps before the deciding request run once and all calls send what they gave.
-     * VARY gives {@code {{vary}}} one value per case for its blocks; ORDERS makes one case per sequence of 1 to
+     * VARY gives {@code {{vary}}} one value per case for its blocks; "user, password" takes the values two by two ({@link #varied()}),
+     * and with {@code oneCase} one case runs its blocks for every value, one after the other. ORDERS makes one case per sequence of 1 to
      * {@code orders} of its blocks, each usable more than once (looks for loops that leave a gain).
      * {@code endRefused} of a CALL: an ended session is the refusal that is tested (a logout), so nobody signs in again.
      * {@code together} sends every call inside at the same moment; {@code allow} on it counts all of them.
@@ -124,7 +130,7 @@ public record Scenario(String corestra, int version, String id, String name, Str
      * with {@code blockedText}); null = not judged.
      */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
-    @JsonPropertyOrder({"call", "name", "mutate", "repeat", "together", "prepare-once", "vary", "values", "orders", "as", "with", "allow", "must-accept", "blocked-after", "blocked-text", "ended-is-refused", "changes", "do"})
+    @JsonPropertyOrder({"call", "name", "mutate", "repeat", "together", "prepare-once", "vary", "values", "in-one-case", "orders", "as", "with", "allow", "must-accept", "blocked-after", "blocked-text", "ended-is-refused", "changes", "do"})
     public record Block(@JsonInclude(JsonInclude.Include.NON_NULL) String call, @JsonInclude(JsonInclude.Include.NON_NULL) String mutate,
                         @JsonInclude(JsonInclude.Include.NON_NULL) String repeat, @JsonInclude(JsonInclude.Include.NON_NULL) String vary,
                         String values, Who as, Map<String, String> with,
@@ -136,17 +142,18 @@ public record Scenario(String corestra, int version, String id, String name, Str
                         @JsonInclude(JsonInclude.Include.NON_NULL) String name,
                         @JsonProperty("blocked-after") @JsonInclude(JsonInclude.Include.NON_NULL) String blockedAfter,
                         @JsonProperty("blocked-text") @JsonInclude(JsonInclude.Include.NON_NULL) String blockedText,
-                        @JsonProperty("must-accept") @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean mustAccept) {
+                        @JsonProperty("must-accept") @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean mustAccept,
+                        @JsonProperty("in-one-case") @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean oneCase) {
         public enum Kind { CALL, MUTATE, REPEAT, VARY, ORDERS }
 
-        public Block { values = vary == null ? values : text(values); with = map(with); changes = list(changes); blocks = list(blocks); together &= repeat != null; prepareOnce &= together; endRefused &= call != null; mustAccept &= call != null; name = blank(name); blockedAfter = blank(blockedAfter); blockedText = blank(blockedText); }
+        public Block { values = vary == null ? values : text(values); with = map(with); changes = list(changes); blocks = list(blocks); together &= repeat != null; prepareOnce &= together; endRefused &= call != null; mustAccept &= call != null; oneCase &= vary != null; name = blank(name); blockedAfter = blank(blockedAfter); blockedText = blank(blockedText); }
         private static String blank(String text) { return text == null || text.isBlank() ? null : text.strip(); }
 
-        public static Block call(String fn, Who as, Map<String, String> with) { return new Block(fn, null, null, null, null, as, with, null, null, false, null, null, false, false, null, null, null, false); }
-        public static Block mutate(String fn, List<Change> changes) { return new Block(null, fn, null, null, null, Who.ME, null, changes, null, false, null, null, false, false, null, null, null, false); }
-        public static Block repeat(String times, List<Block> blocks) { return new Block(null, null, times, null, null, null, null, null, blocks, false, null, null, false, false, null, null, null, false); }
-        public static Block vary(String name, String values, List<Block> blocks) { return new Block(null, null, null, name, values, null, null, null, blocks, false, null, null, false, false, null, null, null, false); }
-        public static Block orders(String longest, List<Block> blocks) { return new Block(null, null, null, null, null, null, null, null, blocks, false, longest, null, false, false, null, null, null, false); }
+        public static Block call(String fn, Who as, Map<String, String> with) { return new Block(fn, null, null, null, null, as, with, null, null, false, null, null, false, false, null, null, null, false, false); }
+        public static Block mutate(String fn, List<Change> changes) { return new Block(null, fn, null, null, null, Who.ME, null, changes, null, false, null, null, false, false, null, null, null, false, false); }
+        public static Block repeat(String times, List<Block> blocks) { return new Block(null, null, times, null, null, null, null, null, blocks, false, null, null, false, false, null, null, null, false, false); }
+        public static Block vary(String name, String values, List<Block> blocks) { return new Block(null, null, null, name, values, null, null, null, blocks, false, null, null, false, false, null, null, null, false, false); }
+        public static Block orders(String longest, List<Block> blocks) { return new Block(null, null, null, null, null, null, null, null, blocks, false, longest, null, false, false, null, null, null, false, false); }
 
         /** The kind, or null when the block names none or more than one. */
         @JsonIgnore public Kind kind() {
@@ -161,19 +168,23 @@ public record Scenario(String corestra, int version, String id, String name, Str
         @JsonIgnore public String result() { return name != null ? name : function(); }
         /** "create_order (a)", or only the function when the call has no name. */
         @JsonIgnore public String shown() { return name != null ? function() + " (" + name + ")" : function(); }
+        /** The names a VARY gives: one, or several for a list whose values belong together ("user, password"). */
+        @JsonIgnore public List<String> varied() { return vary == null ? List.of() : java.util.Arrays.stream(vary.split(",", -1)).map(String::strip).toList(); }
         @JsonIgnore public boolean container() { return repeat != null || vary != null || orders != null; }
-        public Block withBlocks(List<Block> blocks) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept); }
-        public Block withRepeat(String times) { return new Block(call, mutate, times, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept); }
-        public Block withTogether(boolean together) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, together ? allow : null, together && prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept); }
-        public Block withPrepareOnce(boolean once) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, once, endRefused, name, blockedAfter, blockedText, mustAccept); }
-        public Block withAs(Who as) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept); }
-        public Block withArgs(Map<String, String> with) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept); }
-        public Block withAllow(String allow) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept); }
-        public Block withEndRefused(boolean refused) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, refused, name, blockedAfter, blockedText, mustAccept); }
-        public Block withChanges(List<Change> changes) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept); }
-        public Block withName(String name) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept); }
-        public Block withMustAccept(boolean must) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, must); }
-        public Block withBlocked(String after, String text) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, after, text, mustAccept); }
+        public Block withBlocks(List<Block> blocks) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
+        public Block withRepeat(String times) { return new Block(call, mutate, times, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
+        public Block withTogether(boolean together) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, together ? allow : null, together && prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
+        public Block withPrepareOnce(boolean once) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, once, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
+        public Block withAs(Who as) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
+        public Block withArgs(Map<String, String> with) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
+        public Block withAllow(String allow) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
+        public Block withEndRefused(boolean refused) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, refused, name, blockedAfter, blockedText, mustAccept, oneCase); }
+        public Block withChanges(List<Change> changes) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
+        public Block withName(String name) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
+        public Block withMustAccept(boolean must) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, must, oneCase); }
+        public Block withBlocked(String after, String text) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, after, text, mustAccept, oneCase); }
+        public Block withValues(String values) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, oneCase); }
+        public Block withOneCase(boolean one) { return new Block(call, mutate, repeat, vary, values, as, with, changes, blocks, together, orders, allow, prepareOnce, endRefused, name, blockedAfter, blockedText, mustAccept, one); }
     }
 
     /** One summand of a checked value: result {@code get} of {@code call}, multiplied by {@code times} (blank = 1), read as {@code of} (null = as the rule says). */

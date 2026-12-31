@@ -24,7 +24,11 @@ import java.util.regex.Pattern;
 
 /** Checks a scenario with its setup and turns it into cases, one at a time (nothing is generated ahead). */
 public final class ScenarioPlanner {
-    static final int MAX_CASES = 5_000;
+    static final int MAX_CASES = 10_000;
+    /** Values one list may hold. */
+    static final int MAX_VALUES = 10_000;
+    /** Cases from lists above which a run checks now and then that the call still works, and tries a broken rule once more. */
+    static final int LONG_LIST = 50;
     static final int MAX_TOGETHER = 30;
     private static final int MAX_ORDER = 6;
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_-]*");
@@ -96,7 +100,7 @@ public final class ScenarioPlanner {
         List<String> out = new ArrayList<>();
         if (scenario == null) return List.of("Choose a scenario");
         if (!Scenario.KIND.equals(scenario.corestra())) out.add("This is not a Corestra scenario");
-        if (scenario.version() < 1 || scenario.version() > Scenario.VERSION) out.add("Scenario version must be 1 or " + Scenario.VERSION);
+        if (scenario.version() < 1 || scenario.version() > Scenario.VERSION) out.add("Scenario version must be from 1 to " + Scenario.VERSION);
         if (!ID.matcher(scenario.id()).matches()) out.add("Scenario id has invalid characters");
         names(scenario.functions().stream().map(Scenario.Fn::name).toList(), "function", out);
         names(scenario.inputs().stream().map(Scenario.Input::name).toList(), "input", out);
@@ -678,7 +682,7 @@ public final class ScenarioPlanner {
         for (String part : parts) if (Calculation.is(part)) result.add(Item.calculated(part.strip(), context));
             else if (nearly(part, context)) written(part, context).forEach(item -> result.add(new Item(item.value(), item.text(), Map.of(Calculation.NEAR, ""))));
             else if (!part.isBlank()) result.addAll(written(part, context));
-        if (result.size() > 1_000) throw new IllegalArgumentException("For each value may contain at most 1000 values");
+        if (result.size() > MAX_VALUES) throw new IllegalArgumentException("For each value may contain at most " + MAX_VALUES + " values");
         return List.copyOf(result);
     }
 
@@ -726,17 +730,17 @@ public final class ScenarioPlanner {
                 String from = range.group(1).strip(), to = range.group(2).strip();
                 boolean code = from.matches("\\d+") && to.matches("\\d+") && (from.matches("0\\d+") || to.matches("0\\d+")) && step.stripTrailingZeros().scale() <= 0; // 0000..9999 are codes, not numbers
                 BigDecimal current = start;
-                for (int count = 0; count < 1_000 && (step.signum() > 0 ? current.compareTo(end) <= 0 : current.compareTo(end) >= 0); count++) {
+                for (int count = 0; count < MAX_VALUES && (step.signum() > 0 ? current.compareTo(end) <= 0 : current.compareTo(end) >= 0); count++) {
                     Item number = Item.number(current); result.add(code ? new Item("0".repeat(Math.max(0, from.length() - number.value().length())) + number.value(), false, number.marks()) : number); current = current.add(step);
                 }
                 if (step.signum() > 0 ? current.compareTo(end) <= 0 : current.compareTo(end) >= 0)
-                    throw new IllegalArgumentException("A value range may contain at most 1000 values");
+                    throw new IllegalArgumentException("A value range may contain at most " + MAX_VALUES + " values");
                 continue;
             }
             if (!item.isEmpty()) result.add(new Item(item));
         }
         if (result.isEmpty()) throw new IllegalArgumentException("For each value needs at least one value");
-        if (result.size() > 1_000) throw new IllegalArgumentException("For each value may contain at most 1000 values");
+        if (result.size() > MAX_VALUES) throw new IllegalArgumentException("For each value may contain at most " + MAX_VALUES + " values");
         return List.copyOf(result);
     }
 
@@ -1090,7 +1094,7 @@ public final class ScenarioPlanner {
         return result;
     }
 
-    private static List<String> splitValues(String source) {
+    static List<String> splitValues(String source) {
         List<String> parts = new ArrayList<>(); StringBuilder part = new StringBuilder(); int parens = 0; char quote = 0; boolean blank = true;
         for (int i = 0; i < source.length(); i++) { char c = source.charAt(i);
             if (quote != 0) { part.append(c); if (c == quote) quote = 0; continue; }
