@@ -157,8 +157,7 @@ public final class FlowSender {
     List<String> addAsGroup(String name, List<HttpRequestResponse> pairs) {
         List<FlowDefinition> flows = new ArrayList<>();
         for (HttpRequestResponse pair : pairs) {
-            flows.add(new FlowDefinition(UUID.randomUUID().toString(), CaptureRequestIntoFlowAction.defaultName(pair.request()), "", true,
-                    List.of(CaptureRequestIntoFlowAction.step(pair)), null, null, null));
+            flows.add(asFlow(pair));
         }
         List<String> ids = flows.stream().map(FlowDefinition::id).toList();
         List<FlowGroup> groups = manualGroups.get();
@@ -176,6 +175,34 @@ public final class FlowSender {
         }
         manual.setActiveFlow(flows.getFirst());
         return ids;
+    }
+
+    /** A request as a manual flow with one step, not stored. */
+    public static FlowDefinition asFlow(HttpRequestResponse pair) {
+        return new FlowDefinition(UUID.randomUUID().toString(), CaptureRequestIntoFlowAction.defaultName(pair.request()), "", true,
+                List.of(CaptureRequestIntoFlowAction.step(pair)), null, null, null);
+    }
+
+    /** Stores {@code flow} in the manual group {@code name}, made when there is none; the open flow stays. Returns what takes it back. */
+    public Runnable keep(FlowDefinition flow, HttpRequestResponse pair, String name) {
+        manualGuard.run();
+        List<FlowGroup> groups = manualGroups.get();
+        FlowGroup group = groups.stream().filter(each -> each.name().equals(name)).findFirst().orElse(null);
+        saveManualGroups.accept(group == null ? FlowGroups.add(groups, new FlowGroup(UUID.randomUUID().toString(), name, groups.size() % FlowGroup.COLORS, false, List.of(flow.id())))
+                : FlowGroups.assign(groups, flow.id(), group.id()));
+        try {
+            manual.addFlow(flow);
+        } catch (RuntimeException refused) {
+            saveManualGroups.accept(groups);
+            throw refused;
+        }
+        manual.setCapturedResponse(flow.steps().getFirst().id(), pair.response());
+        return () -> {
+            manualGuard.run();
+            if (!manual.flows().contains(flow)) return; // changed or deleted since
+            manual.removeFlow(flow);
+            saveManualGroups.accept(FlowGroups.unassign(manualGroups.get(), flow.id()));
+        };
     }
 
     static String describe(HttpRequestResponse pair) {

@@ -138,7 +138,7 @@ public record ManyValues(ProjectFunction main, String param, Map<String, String>
     }
 
     /** A name as a scenario may write it: letters, digits, _ and -. */
-    static String word(String name) {
+    public static String word(String name) {
         String word = java.text.Normalizer.normalize(name.strip().replace('đ', 'd').replace('Đ', 'D'), java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "").replaceAll("[^A-Za-z0-9_-]+", "_").replaceAll("^_+|_+$", "");
         return word.isEmpty() ? "value" : Character.isLetter(word.charAt(0)) ? word : "v" + word;
     }

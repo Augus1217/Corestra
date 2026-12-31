@@ -146,7 +146,9 @@ final class TestsPage extends JPanel {
     private final MutationMatrix matrix = new MutationMatrix(this::toggleCell, this::openResult);
     private final ScenarioCanvas plan;
     final FunctionsView functionsView;
+    private final ManyValuesDialog manyValues;
     private final InlineMessage onlyCopy = new InlineMessage(UiPalette.Tone.WARN, "This scenario is not in the library. The test uses the copy it kept when it was last prepared, run or changed.", "Add to Library", () -> shell().add(scenario()));
+    private final InlineMessage fromRepeater = new InlineMessage(UiPalette.Tone.INFO, "Made with “Run with many values…”. It belongs to this project only and is not in the library.", "Change what it runs…", () -> onSelected(this::changeMade));
     private final InlineMessage gone = new InlineMessage(UiPalette.Tone.BAD, "The scenario of this test is not in the library, and the test has no copy of it. Import its file, or choose the scenario folder it is in.", "Open Library", () -> shell().showLibrary(null));
     private final InlineMessage changedSettings = new InlineMessage(UiPalette.Tone.INFO, "These results are from before the settings changed: other people, values, flows or places. Test again to judge what is set now.", null, null);
     private final InlineMessage changedSince = new InlineMessage(UiPalette.Tone.INFO, "The scenario changed since this run. Test again to judge with it as it is now.", null, null);
@@ -214,6 +216,7 @@ final class TestsPage extends JPanel {
             @Override public void openInManual(ScenarioResult row) { TestsPage.this.openInManual(row); }
         });
         plan = new ScenarioCanvas(() -> scenario, selected -> { if (selected != null) readOnly(); }, null);
+        manyValues = new ManyValuesDialog(project, flows, people, lists(), this::made);
         functionsView = new FunctionsView(project, runner, flows, people, this::usedBy, () -> running, this::changeFunctions, api);
         functionRows.setLayout(new javax.swing.BoxLayout(functionRows, javax.swing.BoxLayout.Y_AXIS));
         actions = RowActions.on(list.list)
@@ -253,7 +256,7 @@ final class TestsPage extends JPanel {
         view.setSelected(View.PLAN);
         JPanel notes = new JPanel();
         notes.setLayout(new javax.swing.BoxLayout(notes, javax.swing.BoxLayout.Y_AXIS));
-        for (JComponent note : List.of(answerQuestion, onlyCopy, gone, changedSince, changedSettings, remarks, notSaved)) { note.setAlignmentX(LEFT_ALIGNMENT); notes.add(note); }
+        for (JComponent note : List.of(answerQuestion, onlyCopy, fromRepeater, gone, changedSince, changedSettings, remarks, notSaved)) { note.setAlignmentX(LEFT_ALIGNMENT); notes.add(note); }
         JPanel top = new JPanel(new BorderLayout());
         top.add(head(), BorderLayout.NORTH);
         top.add(notes, BorderLayout.CENTER);
@@ -537,7 +540,9 @@ final class TestsPage extends JPanel {
     }
 
     /** Undo of {@link #prepare}: the tests go, and the functions made for them. What was changed or run since stays. */
-    private void takeBack(List<ScenarioTest> made, List<ProjectFunction> functions) {
+    private void takeBack(List<ScenarioTest> made, List<ProjectFunction> functions) { takeBack(made, functions, () -> { }); }
+    /** @param also runs when all of them went */
+    private void takeBack(List<ScenarioTest> made, List<ProjectFunction> functions, Runnable also) {
         if (running) { Toast.warn(this, "Not undone: a test is running. Stop it or wait, then delete the tests"); return; }
         flushThen(() -> { made.forEach(each -> deleting.add(each.id())); Set<String> judged = Set.copyOf(kept.keySet()); writeProject(() -> {
             try {
@@ -552,11 +557,38 @@ final class TestsPage extends JPanel {
                 SwingUtilities.invokeLater(() -> {
                     made.forEach(each -> deleting.remove(each.id()));
                     projectChanged();
+                    if (stay == 0) {
+                        try { also.run(); } catch (RuntimeException refused) { Toast.warn(this, "The flow in Manual Testing stays: " + ScenariosPanel.message(refused)); }
+                    }
                     if (stay > 0) Toast.info(this, (stay == 1 ? "1 test stays, because it was" : stay + " tests stay, because they were") + " changed or run since. Delete " + (stay == 1 ? "it" : "them") + " from the list if you want");
                 });
             } catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { made.forEach(each -> deleting.remove(each.id())); ioError("Could not undo", failure); projectChanged(); }); }
         }); });
     }
+
+    /** "Run with many values…": stores what the dialog made, opens the test, and starts it when asked. */
+    private void made(ManyValuesDialog.Made made, java.awt.Component anchor) {
+        Runnable takeFlow;
+        try { takeFlow = made.flow() == null ? () -> { } : keepFlow.apply(made); }
+        catch (RuntimeException refused) { MessageDialogs.showMessageDialog(anchor, "Nothing was made: " + ScenariosPanel.message(refused), ManyValuesDialog.MENU, javax.swing.JOptionPane.WARNING_MESSAGE); return; }
+        shell.showTests();
+        flushThen(() -> writeProject(() -> {
+            try {
+                project.save(made.flow() == null ? List.of() : List.of(made.main()), List.of(made.test()));
+                SwingUtilities.invokeLater(() -> {
+                    if (closed) return;
+                    projectChanged();
+                    if (made.flow() != null) removed.offer(this, "Made a test, a function and a flow in Manual Testing", () -> takeBack(List.of(made.test()), List.of(made.main()), takeFlow));
+                    if (running) { Toast.warn(this, "Another test is running. “" + made.test().scenario().name() + "” is in the list; start it when that one has ended"); return; }
+                    list.begun();
+                    if (open(made.test().id()) && made.run()) testNow(null);
+                });
+            } catch (RuntimeException failure) { SwingUtilities.invokeLater(() -> { takeFlow.run(); ioError("Could not store the test", failure); }); }
+        }));
+    }
+    private java.util.function.Function<ManyValuesDialog.Made, Runnable> keepFlow = made -> { throw new IllegalStateException("Manual Testing is not ready yet"); };
+    /** @param keep stores the flow of a test made from one request, and returns what takes it back */
+    ManyValuesDialog manyValues(java.util.function.Function<ManyValuesDialog.Made, Runnable> keep) { keepFlow = keep; return manyValues; }
 
     private static boolean uses(ScenarioTest each, String functionId) {
         return each.setup().before().equals(functionId) || each.setup().functions().values().stream().anyMatch(passed -> functionId.equals(passed.functionId()));
@@ -1022,6 +1054,8 @@ final class TestsPage extends JPanel {
         setupControls.forEach(component -> component.setEnabled(!running));
         offerAnswerQuestion();
     }
+
+    private void changeMade() { manyValues.change(this, test.withSetup(setup)); }
 
     /** What a list of a test can be read from: every function of the project, called as somebody of this test. */
     private ListBox.Source lists() {
@@ -1544,7 +1578,9 @@ final class TestsPage extends JPanel {
         create.setToolTipText(running ? "A test is running. Stop it or wait" : null);
         boolean known = scenario != NOTHING;
         openScenario.setEnabled(known && shell.scenario(scenario.id()) != null);
-        onlyCopy.setVisible(test != null && known && shell.libraryLoaded() && shell.scenario(scenario.id()) == null);
+        boolean alone = test != null && known && shell.libraryLoaded() && shell.scenario(scenario.id()) == null, made = alone && ManyValuesDialog.madeHere(test, project::function);
+        onlyCopy.setVisible(alone && !made);
+        fromRepeater.setVisible(made && !running);
         gone.setVisible(test != null && !known && shell.libraryLoaded());
         changedSince.setVisible(!running && test != null && changedSinceRun(test));
         changedSettings.setVisible(!running && test != null && settingsChangedSinceRun(test));

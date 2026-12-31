@@ -66,6 +66,13 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
         functionCalls = dialog;
     }
 
+    private volatile java.util.function.BiConsumer<Component, burp.api.montoya.ui.contextmenu.MessageEditorHttpRequestResponse> manyValues;
+
+    /** Enables "Run with many values…" beside the function calls. */
+    public void setManyValues(java.util.function.BiConsumer<Component, burp.api.montoya.ui.contextmenu.MessageEditorHttpRequestResponse> open) {
+        manyValues = open;
+    }
+
     private volatile dev.nquangit.corestra.ui.session.TakeSessionDialog takeSession;
 
     /** Enables "Take session for ▸ user" on one HTTP request. */
@@ -261,6 +268,11 @@ public final class CorestraContextMenuProvider implements ContextMenuItemsProvid
                 for (boolean before : new boolean[]{true, false}) {
                     JMenuItem item = new JMenuItem(before ? dev.nquangit.corestra.ui.scenario.CallDialog.BEFORE : dev.nquangit.corestra.ui.scenario.CallDialog.AFTER);
                     item.addActionListener(e -> calls.open(anchor, editor, before));
+                    root.add(item);
+                }
+                if (manyValues != null) {
+                    JMenuItem item = new JMenuItem(dev.nquangit.corestra.ui.scenario.ManyValuesDialog.MENU);
+                    item.addActionListener(e -> manyValues.accept(anchor, editor));
                     root.add(item);
                 }
             });

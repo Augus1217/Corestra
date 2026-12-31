@@ -873,6 +873,13 @@ public final class CorestraBootstrap {
                 profile -> sessionManager.boundTarget(profile.id()).orElse(profile).linkedAuthProfileId(),
                 sessionHttpHandler::personOf, sessionHttpHandler::whyNotFilled, callDialog,
                 dev.nquangit.corestra.actions.CredentialCopyAction::toClipboard, System::currentTimeMillis));
+        contextMenu.setManyValues(scenariosPanel.manyValues(request -> {
+            var person = sessionHttpHandler.personOf(request, burp.api.montoya.core.ToolType.REPEATER.name());
+            return new dev.nquangit.corestra.ui.scenario.ManyValuesDialog.Sender(person.profileId(), person.problem());
+        }, dev.nquangit.corestra.actions.FlowSender::asFlow, flowSender::keep, () -> {
+            dev.nquangit.corestra.ui.access.ActorTestShortcut.bringToFront(rootPanel);
+            rootPanel.showTab("Scenarios");
+        })::open);
         api.http().registerHttpHandler(functionCalls.before());
         api.http().registerHttpHandler(sessionHttpHandler);
 

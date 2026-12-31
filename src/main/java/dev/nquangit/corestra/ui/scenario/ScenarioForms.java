@@ -835,7 +835,7 @@ final class ScenarioForms {
         @Override public void changedUpdate(javax.swing.event.DocumentEvent event) { changed.run(); }
     }
 
-    private static final class Form {
+    static final class Form {
         final JPanel panel = new JPanel(new dev.nquangit.corestra.ui.component.ShrinkingGridBagLayout()) {
             // The page is a BoxLayout: without a limit it stretches the form over the free height.
             @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }

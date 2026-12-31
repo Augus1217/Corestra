@@ -1,0 +1,115 @@
+package dev.nquangit.corestra.ui.scenario;
+
+import burp.api.montoya.http.message.HttpRequestResponse;
+import burp.api.montoya.http.message.requests.HttpRequest;
+import burp.api.montoya.internal.MontoyaObjectFactory;
+import burp.api.montoya.internal.ObjectFactoryLocator;
+import dev.nquangit.corestra.actions.FlowSender;
+import dev.nquangit.corestra.integration.ManualTestMessages;
+import dev.nquangit.corestra.scenario.LiveList;
+import dev.nquangit.corestra.scenario.ManyValues;
+import dev.nquangit.corestra.scenario.ProjectFunction;
+import dev.nquangit.corestra.scenario.Scenario;
+import dev.nquangit.corestra.scenario.ScenarioFlows;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
+import javax.swing.SwingUtilities;
+import java.lang.reflect.Proxy;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** "Run with many values…": what the request in Repeater becomes. */
+@ResourceLock("MontoyaObjectFactory")
+class ManyValuesDialogTest {
+    private static final ProjectFunction ORDER = new ProjectFunction("o", "create_order", "f", Map.of("amount", ProjectFunction.Slot.variable("amount")), Map.of("id", ProjectFunction.Slot.variable("id")));
+    private static final String CALLS = "X-Corestra-Before: k7f2 order = create_order {\"amount\": 5}\r\nX-Corestra-After: k7f2 gone = no_such\r\n";
+    private MontoyaObjectFactory old;
+
+    @BeforeEach void setUp() {
+        old = ObjectFactoryLocator.FACTORY;
+        MontoyaObjectFactory messages = ManualTestMessages.factory();
+        ObjectFactoryLocator.FACTORY = (MontoyaObjectFactory) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{MontoyaObjectFactory.class}, (proxy, method, args) ->
+                method.getName().equals("httpRequestResponse") ? pair((HttpRequest) args[0]) : method.invoke(messages, args));
+    }
+    @AfterEach void restore() { ObjectFactoryLocator.FACTORY = old; }
+
+    @Test void theMarkedValueIsThePlaceAndTheCallsAreTakenOver() throws Exception {
+        String raw = "POST /orders/{{order.id}}/pay HTTP/1.1\r\nHost: shop.test\r\nContent-Type: application/json\r\n" + CALLS + "\r\n{\"code\": \"SALE10\", \"n\": 1}";
+        ManyValuesDialog.Source source = source(raw, "SALE10");
+        ManyValuesDialog.Place chosen = source.places().get(source.chosen());
+        assertEquals("REQUEST_JSON_PATH", chosen.choice().slot().kind(), chosen.toString());
+        assertEquals("code", chosen.choice().slot().selector());
+        assertEquals(List.of("create_order"), source.before().stream().map(step -> step.function().name()).toList());
+        assertEquals(Map.of("order.id", "{{order.id}}"), source.filled());
+        assertEquals(1, source.remarks().size(), "the unknown function is named: " + source.remarks());
+        assertTrue(source.flow().steps().getFirst().requestTemplate().headerLines().stream().noneMatch(line -> line.contains("X-Corestra")));
+
+        ManyValuesDialog.Made made = make(source, form -> { form.values.setText("A\nB"); form.must.setSelected(ManyValuesDialog.Must.OBSERVE); });
+        assertEquals(source.flow(), made.flow());
+        assertEquals("pay", made.main().name());
+        ManyValues many = ManyValues.of(made.test(), id -> List.of(made.main(), ORDER).stream().filter(function -> function.id().equals(id)).findFirst());
+        assertEquals("code", many.param());
+        assertEquals(List.of(new ManyValues.Step(ORDER, "order", Map.of("amount", "5"))), many.before());
+        assertNull(many.check());
+    }
+
+    @Test void aMarkedPartOfAValueBecomesAVariableOfTheFlow() throws Exception {
+        ManyValuesDialog.Source source = source("GET /v1/files/report-2024.pdf?lang=vi HTTP/1.1\r\nHost: shop.test\r\n\r\n", "2024");
+        assertTrue(source.places().get(source.chosen()).marked());
+        ManyValuesDialog.Made made = make(source, form -> { form.param.setText("year"); form.values.setText("2020-2024"); });
+        assertEquals("/v1/files/report-{{value}}.pdf?lang=vi", made.flow().steps().getFirst().requestTemplate().pathAndQuery());
+        assertEquals(Map.of("year", ProjectFunction.Slot.variable("value")), made.main().params());
+        assertEquals("files", made.main().name(), "a file name with a number is no name");
+        assertEquals(Scenario.VERSION, 3);
+    }
+
+    @Test void nothingMarkedOffersThePlacesAndNoPlaceSaysWhatToDo() throws Exception {
+        ManyValuesDialog.Source source = source("GET /items?id=7 HTTP/1.1\r\nHost: shop.test\r\n\r\n", null);
+        assertTrue(source.places().stream().noneMatch(ManyValuesDialog.Place::marked));
+        assertEquals("7", source.places().stream().filter(place -> place.choice().slot().selector().equals("id")).findFirst().orElseThrow().now());
+    }
+
+    @Test void aValueWithSpacesOrAnotherAlphabetIsStillFound() throws Exception {
+        String raw = "POST /pay HTTP/1.1\r\nHost: shop.test\r\nContent-Type: application/json\r\n\r\n{\"note\": \"" + dev.nquangit.corestra.http.WireText.of("đơn ế") + "\"}";
+        ManyValuesDialog.Source source = source(raw, dev.nquangit.corestra.http.WireText.of("đơn ế"));
+        assertEquals("note", source.places().get(source.chosen()).choice().slot().selector());
+    }
+
+    private static ManyValuesDialog.Source source(String raw, String marked) {
+        HttpRequest request = ManualTestMessages.parse(ManualTestMessages.service("shop.test", 443, true), raw);
+        String text = request.toString();
+        int at = marked == null ? 0 : text.indexOf(marked);
+        return ManyValuesDialog.read(pair(request), marked == null ? null : new int[]{at, at + marked.length()}, FlowSender::asFlow, List.of(ORDER));
+    }
+    private static HttpRequestResponse pair(HttpRequest request) {
+        return (HttpRequestResponse) Proxy.newProxyInstance(ManyValuesDialogTest.class.getClassLoader(), new Class<?>[]{HttpRequestResponse.class}, (proxy, method, args) -> switch (method.getName()) {
+            case "request" -> request; case "response" -> null; case "timingData" -> Optional.empty(); case "hashCode" -> 1; case "equals" -> proxy == args[0];
+            default -> throw new UnsupportedOperationException(method.getName());
+        });
+    }
+
+    private static ManyValuesDialog.Made make(ManyValuesDialog.Source source, java.util.function.Consumer<ManyValuesDialog.Form> fill) throws Exception {
+        var project = new ScenariosPanelTest.MemoryProject();
+        project.save(List.of(ORDER), List.of());
+        ListBox.Source lists = new ListBox.Source() {
+            @Override public List<String> results() { return List.of("create_order.id"); }
+            @Override public List<Scenario.Who> people() { return List.of(Scenario.Who.ME); }
+            @Override public ListBox.Read read(LiveList list) { throw new UnsupportedOperationException(); }
+        };
+        ManyValuesDialog dialog = new ManyValuesDialog(project, new ScenarioFlows(List::of, List::of, List::of), List::of, lists, (made, anchor) -> { });
+        ManyValuesDialog.Made[] made = new ManyValuesDialog.Made[1];
+        SwingUtilities.invokeAndWait(() -> {
+            ManyValuesDialog.Form form = dialog.new Form(source, null, null, new ManyValuesDialog.Sender("", ""));
+            fill.accept(form);
+            form.stop();
+            made[0] = form.made(false);
+        });
+        return made[0];
+    }
+}

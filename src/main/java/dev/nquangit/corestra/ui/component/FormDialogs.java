@@ -113,6 +113,15 @@ public final class FormDialogs {
         JDialog dialog = pane.createDialog(parent, title);
         java.beans.PropertyChangeListener okState = event -> showOkState(ok, content);
         content.addPropertyChangeListener(OK_BLOCKED, okState);
+        content.addPropertyChangeListener(OK_TEXT, okState);
+        if (content.getClientProperty(ALSO) instanceof String also) {
+            StyledButton second = StyledButton.neutral(also);
+            content.putClientProperty(ALSO_PRESSED, null);
+            second.addActionListener(event -> { content.putClientProperty(ALSO_PRESSED, true); pane.setValue(JOptionPane.OK_OPTION); });
+            content.addPropertyChangeListener(OK_BLOCKED, event -> second.setEnabled(content.getClientProperty(OK_BLOCKED) == null));
+            second.setEnabled(content.getClientProperty(OK_BLOCKED) == null);
+            pane.setOptions(new Object[]{ok, second, pane.getOptions()[1]});
+        }
         showOkState(ok, content);
         dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE); // setValue above decides
         dialog.setResizable(true);
@@ -124,6 +133,7 @@ public final class FormDialogs {
         dialog.setVisible(true);
         dialog.dispose();
         content.removePropertyChangeListener(OK_BLOCKED, okState);
+        content.removePropertyChangeListener(OK_TEXT, okState);
         Object value = pane.getValue();
         commitEdits(content);
         return value instanceof Integer option && option == JOptionPane.OK_OPTION;
@@ -166,7 +176,17 @@ public final class FormDialogs {
         content.putClientProperty(OK_BLOCKED, reason);
     }
 
+    private static final String OK_TEXT = "corestra.form.okText", ALSO = "corestra.form.also", ALSO_PRESSED = "corestra.form.alsoPressed";
+
+    /** Changes what the OK button of the dialog showing {@code content} says, for example with a number that follows the form. */
+    public static void okText(JComponent content, String text) { content.putClientProperty(OK_TEXT, text); }
+
+    /** A second way to accept the form, beside OK; {@link #also} tells which one was pressed. */
+    public static void offerAlso(JComponent content, String text) { content.putClientProperty(ALSO, text); }
+    public static boolean also(JComponent content) { return content.getClientProperty(ALSO_PRESSED) != null; }
+
     private static void showOkState(JButton ok, JComponent content) {
+        if (content.getClientProperty(OK_TEXT) instanceof String text) ok.setText(text);
         String reason = (String) content.getClientProperty(OK_BLOCKED);
         ok.setEnabled(reason == null);
         ok.setToolTipText(Tooltips.text(reason));
