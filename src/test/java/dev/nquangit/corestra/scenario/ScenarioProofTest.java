@@ -93,7 +93,8 @@ class ScenarioProofTest {
 
     @Test void aFailedControlNeverHidesAnAcceptedRequest() {
         run(CREATE + "  - call: approve\n    as: other\n    with: {id: '1'}\n" + REFUSED + "  - call: approve\n    with: {id: '2'}\n" + MUST, "", (step, who, values) -> who.equals("alice") && step.equals("approve") ? 403 : 200);
-        is(PROVEN, 1, "approve as other was accepted (200), and it must be refused", "approve had to be accepted, but it was refused with 403");
+        is(PROVEN, 1, "approve as other was accepted (200), and it must be refused", "approve had to be accepted, but it was refused with 403. What is said above stands all the same");
+        assertFalse(rows.get(1).reasons().toString().contains("nothing after it shows anything"), rows.toString());
     }
 
     @Test void aControlCannotAlsoHaveToBeRefused() {
@@ -149,6 +150,20 @@ class ScenarioProofTest {
         is(OK, 1, "The CSRF token was sent as captured (csrf_token). It was accepted from the other person");
         run(mine, "", bank((step, who, values) -> 404));
         is(CHECK, 1); assertFalse(rows.get(1).reasons().toString().contains("CSRF"), "404 is no answer to a bad token");
+    }
+
+    /** One case that was accepted does not vouch for the whole list: a firewall may have closed everything since. */
+    @Test void refusalsAtTheEndOfAListNeedOneMoreAcceptedCase() {
+        String list = "  - vary: n\n    values: '0..6'\n    do:\n      - call: approve\n        with: {id: '{{n}}'}\n        allow: '0'\n"; int[] n = {0};
+        run(list, "", (step, who, values) -> ++n[0] <= 3 && values.get("id").equals("0") ? 200 : 403);
+        is(PROVEN, 1, "approve was accepted (200), and it must be refused");
+        for (int row = 2; row <= 7; row++) is(CHECK, row, "Its refusal proves nothing: “n = 0” was refused as well when it was run again at the end (403 on 1 approve)", "a firewall or a limit");
+        is(NO_ANSWER, 8, "refused with 403"); assertEquals(8, sent.size());
+        run(list, "", (step, who, values) -> values.get("id").equals("0") ? 200 : 403);
+        for (int row = 2; row <= 7; row++) is(OK, row, "It was refused with 403");
+        is(PROVEN, 8, "Run once more to see whether “n = 0” still works: it does, so the refusals before it count");
+        Scenario scenario = scenario(list, "");
+        assertEquals(List.of("When refusals are left at the end, one case that was accepted is run once more to see whether they count: up to 1 more request"), planner().estimate(scenario, setup(scenario)).notes());
     }
 
     // --- a rule is broken only on proof

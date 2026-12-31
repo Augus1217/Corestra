@@ -75,7 +75,7 @@ final class CaseJudge {
         if (normal) unchanged = judge.normalRun(); else judge.changedCase();
         judge.unknown.addAll(state.problems);
         if (unchanged != null) judge.unknown.add(unchanged);
-        if (judge.control != null) judge.unknown.addFirst(judge.control);
+        if (judge.control != null) { judge.control += judge.proofs.isEmpty() ? ", so nothing after it shows anything" : ". What is said above stands all the same"; judge.unknown.addFirst(judge.control); }
         if (judge.control != null && judge.proofs.isEmpty()) judge.findings.clear();
         ScenarioResult.Verdict verdict = !judge.proofs.isEmpty() ? ScenarioResult.Verdict.PROVEN : judge.control != null ? ScenarioResult.Verdict.NO_ANSWER : !judge.checks.isEmpty() ? ScenarioResult.Verdict.CHECK
                 : !judge.unknown.isEmpty() ? ScenarioResult.Verdict.NO_ANSWER : ScenarioResult.Verdict.OK;
@@ -188,7 +188,7 @@ final class CaseJudge {
             List<Call> calls = state.calls.stream().filter(call -> call.block() == block).toList();
             Call failed = calls.stream().filter(call -> !call.decision().is(ACCEPTED) && calls.stream().noneMatch(other -> other.decision().is(ACCEPTED) && sameBurst(call, other))).findFirst().orElse(null); // of calls at once one is enough
             if (failed == null && !calls.isEmpty()) continue;
-            return block.shown() + (block.as() == null ? "" : block.as().as()) + " had to be accepted, but it " + (failed == null ? "was not called" : became(failed.decision())) + ", so nothing after it shows anything";
+            return block.shown() + (block.as() == null ? "" : block.as().as()) + " had to be accepted, but it " + (failed == null ? "was not called" : became(failed.decision()));
         }
         return null;
     }
