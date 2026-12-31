@@ -932,8 +932,8 @@ final class TestsPage extends JPanel {
 
     private static final String FILLED = "corestra.filled";
     private static void fill(JTextField field, String text) {
-        field.putClientProperty(FILLED, text);
         if (!text.equals(field.getText())) field.setText(text);
+        field.putClientProperty(FILLED, field.getText()); // not the text: a field shows lines in its own way
     }
     /** Typed since the field was filled, and not taken over yet. */
     private static boolean typed(JTextField field) { return !field.getText().equals(field.getClientProperty(FILLED)); }
@@ -985,7 +985,7 @@ final class TestsPage extends JPanel {
         setupFields.keySet().retainAll(limitFields());
         for (Scenario.Input input : scenario.inputs()) {
             String value = setup.inputs().getOrDefault(input.name(), input.value());
-            JTextField field = new JTextField(Math.clamp(value.length() + 1, 6, 24));
+            ValuesField field = new ValuesField("", Math.clamp(value.length() + 1, 6, 24));
             fill(field, value);
             field.setToolTipText(Tooltips.text(input.about() + (input.value().isBlank() ? "" : "\nThe scenario says: " + input.value())));
             takesOver(field, () -> inputChanged(input, field.getText()));
@@ -993,6 +993,7 @@ final class TestsPage extends JPanel {
             name.setLabelFor(field);
             inputFields.add(name);
             inputFields.add(field);
+            inputFields.add(howMany(input.name(), field));
             setupControls.add(field);
         }
         inputFields.revalidate();
@@ -1003,6 +1004,36 @@ final class TestsPage extends JPanel {
         fillBefore(projectFunctions);
         setupControls.forEach(component -> component.setEnabled(!running));
         offerAnswerQuestion();
+    }
+
+    /** Behind an input that reads as several values: how many cases they make, or that they are sent as one text. */
+    private JLabel howMany(String input, ValuesField field) {
+        JLabel note = new JLabel();
+        note.setForeground(UiPalette.muted());
+        boolean list = isList(scenario, input);
+        Runnable show = () -> {
+            String says = field.says();
+            note.setText(!says.matches("\\d+ values") ? "" : list ? says : "sent as one text");
+            note.setToolTipText(note.getText().isEmpty() || list ? null : Tooltips.text("No “For each value” of this scenario uses " + input + ", so it is not a list here"));
+            note.setVisible(!note.getText().isEmpty());
+            inputFields.revalidate();
+        };
+        field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent event) { show.run(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent event) { show.run(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent event) { show.run(); }
+        });
+        show.run();
+        return note;
+    }
+
+    /** Whether the scenario reads this input as a list: the values of a “For each value”, or the texts a value may end as. */
+    private static boolean isList(Scenario scenario, String input) {
+        java.util.regex.Pattern used = java.util.regex.Pattern.compile("\\{\\{\\s*" + java.util.regex.Pattern.quote(input) + "\\s*}}");
+        return scenario.rules().stream().anyMatch(rule -> rule.refuse() == null && rule.must().text() && used.matcher(rule.than()).find()) || isList(scenario.run(), used);
+    }
+    private static boolean isList(List<Scenario.Block> blocks, java.util.regex.Pattern used) {
+        return blocks.stream().anyMatch(block -> block.vary() != null && used.matcher(block.values()).find() || isList(block.blocks(), used));
     }
 
     /** Which flow is this function here, and where its values go; while nothing is chosen, what other tests chose. */

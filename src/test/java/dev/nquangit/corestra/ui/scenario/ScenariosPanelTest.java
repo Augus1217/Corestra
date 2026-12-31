@@ -498,6 +498,34 @@ class ScenariosPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
     }
 
+    /** Lines pasted into a value of a test are a list, and the field says how many; a stored value with line breaks stays as it is until it is edited. */
+    @Test
+    void linesPastedIntoAValueAreAList() throws Exception {
+        Scenario each = calling("one", "One").withInputs(List.of(new Scenario.Input("amounts", "1", ""), new Scenario.Input("memo", "", "")))
+                .withRun(List.of(Scenario.Block.vary("n", "{{ amounts }}", List.of(Scenario.Block.call("act", Scenario.Who.OTHER, Map.of())))));
+        new ScenarioFolder(folder).save(null, each, false);
+        MemoryProject project = new MemoryProject();
+        project.functions.put("fn", new ProjectFunction("fn", "Act", "f", Map.of(), Map.of()));
+        project.put("one", readyToRun().withInputs(Map.of("memo", "a\nb")));
+        ScenariosPanel panel = panel(project, (sent, profile, variables) -> new FlowCaller.Called(List.of(), Map.of(), "no answer"));
+        until(() -> panel.testsPage.rows().size() == 1);
+        SwingUtilities.invokeAndWait(() -> panel.testsPage.open("one"));
+        java.util.function.Function<String, ValuesField> field = name -> (ValuesField) find(panel.testsPage, javax.swing.JLabel.class, label -> name.equals(label.getText()) && label.getLabelFor() instanceof ValuesField).getLabelFor();
+        SwingUtilities.invokeAndWait(() -> {
+            assertEquals("a, b", field.apply("memo").getText());
+            assertNotNull(find(panel.testsPage, javax.swing.JLabel.class, label -> label.isVisible() && "sent as one text".equals(label.getText())));
+            field.apply("amounts").selectAll();
+            field.apply("amounts").replaceSelection("500\n1,000\n5000\n");
+            assertEquals("500, \"1,000\", 5000", field.apply("amounts").getText());
+            assertNotNull(find(panel.testsPage, javax.swing.JLabel.class, label -> label.isVisible() && "3 values".equals(label.getText())));
+            field.apply("amounts").postActionEvent();
+        });
+        until(() -> "500, \"1,000\", 5000".equals(project.setup("one").inputs().get("amounts")));
+        assertEquals("a\nb", project.setup("one").inputs().get("memo"), "nobody typed in it");
+        until(() -> panel.testsPage.rows().getFirst().detail().contains("3 cases"));
+        SwingUtilities.invokeAndWait(panel::close);
+    }
+
     private static void undo(ScenariosPanel panel) {
         javax.swing.JList<?> list = find(panel.testsPage.side, javax.swing.JList.class, any -> true);
         list.getActionMap().get(list.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("ctrl Z"))).actionPerformed(null);

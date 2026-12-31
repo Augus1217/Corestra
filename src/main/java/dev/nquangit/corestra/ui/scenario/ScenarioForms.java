@@ -662,11 +662,20 @@ final class ScenarioForms {
 
     private void editInput(Scenario.Input current, int index) {
         JTextField name = new JTextField(current == null ? "" : current.name(), 24);
-        JTextField value = new JTextField(current == null ? "" : current.value(), 24);
+        ValuesField value = new ValuesField(current == null ? "" : current.value(), 24);
+        WrappedText many = new WrappedText("", 300);
+        Runnable count = () -> {
+            String says = value.says();
+            many.setText(says.isEmpty() ? "One value, or a list for “For each value”: separate with commas, or paste one per line" : says);
+            many.setForeground(says.isEmpty() || says.matches("\\d+ values") ? UiPalette.muted() : UiPalette.Tone.WARN.foreground());
+        };
+        value.getDocument().addDocumentListener(new Documents(count));
+        count.run();
         JTextField about = new JTextField(current == null ? "" : current.about(), 24);
         Form form = new Form();
         form.add("Name", name);
         form.add("Default", value);
+        form.add("", many);
         form.add("About", about);
         focusWhenShown(name);
         while (FormDialogs.showForm(parent, form.panel, current == null ? "Add input" : "Edit input", "scenario.input")) {
