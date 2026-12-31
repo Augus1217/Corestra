@@ -240,7 +240,9 @@ public final class FlowEngine {
             StepExecutionRecord record;
             FlowStep effective = FlowStepEffective.of(flow, step);
             ExecutionContext stepContext = currentContext;
-            try { record = OrganizerLog.during(flow, step, () -> stepExecutor.execute(effective, stepContext, httpClient)); }
+            String notGiven = FlowInputValidator.notGiven(flow, effective, currentContext, allRecords);
+            if (notGiven != null) CorestraLog.warn(logArea, flow.name(), notGiven, null);
+            try { record = notGiven != null ? StepExecutor.notSent(step, notGiven) : OrganizerLog.during(flow, step, () -> stepExecutor.execute(effective, stepContext, httpClient)); }
             catch (RuntimeException failure) {
                 if (observing) report(controlState, new StepExecutionProgress(context.runId(), flow.id(), flow.name(), step.id(), step.name(),
                         StepExecutionProgress.Phase.FAILED, attempt, 0, Objects.requireNonNullElse(failure.getMessage(), "Step failed")));

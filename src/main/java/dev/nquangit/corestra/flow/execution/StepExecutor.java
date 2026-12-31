@@ -427,6 +427,12 @@ public class StepExecutor {
                 context.stepHistory(), context.startedAtEpochMillis(), context.completedAtEpochMillis());
     }
 
+    /** A step held back before anything was prepared; If/Then and the error strategy treat it as any failed step. */
+    static StepExecutionRecord notSent(FlowStep step, String reason) {
+        long now = System.currentTimeMillis();
+        return new StepExecutionRecord(step.id(), "", "", 0, false, reason, now, now, Map.of(), ExecutionFailureType.REQUEST_PREPARATION);
+    }
+
     private StepExecutionRecord injectionFailure(FlowStep step, long startedAt, String reason) {
         return new StepExecutionRecord(step.id(), "", "", 0, false,
                 FlowInputValidator.FAILURE_PREFIX + reason, startedAt,
