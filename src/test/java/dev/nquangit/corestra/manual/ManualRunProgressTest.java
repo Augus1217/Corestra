@@ -32,6 +32,19 @@ class ManualRunProgressTest {
         var stopped = new ManualRunProgress(flow(), 0, 2, false);
         stopped.accept(event("parent", "one", Phase.STARTED, 1, 0)); stopped.finish(true); assertEquals(STOPPED, stopped.overall());
     }
+    @Test void aStepToCheckIsNeitherDoneNorFailedAndCanBeReadAgain() {
+        var progress = new ManualRunProgress(flow(), 0, 2, false);
+        for (String step : List.of("one", "two")) { progress.accept(event("parent", step, Phase.STARTED, 1, 0)); progress.accept(event("parent", step, Phase.COMPLETED, 1, step.equals("one") ? 200 : 401)); }
+        progress.finish(false);
+        progress.markCheck(java.util.Map.of("two", "session lost (401)", "off", "never sent"));
+        assertEquals(CHECK, progress.overall());
+        assertEquals("1✓ 1!", progress.shortSummary());
+        assertEquals("2/2 done · 1 to check", progress.summary());
+        assertEquals(new ManualRunProgress.Status(CHECK, 1, 401, "session lost (401)"), progress.snapshot().get("two"));
+        assertEquals(SKIPPED, progress.snapshot().get("off").state());
+        progress.markCheck(java.util.Map.of());
+        assertEquals(COMPLETED, progress.overall());
+    }
     @Test void progressResetsForEachRunAndCountsRetriesAsOneRequest() {
         var progress = new ManualRunProgress(flow(), 0, 2, false);
         assertEquals(NOT_RUN, progress.snapshot().get("one").state()); assertEquals(SKIPPED, progress.snapshot().get("off").state());

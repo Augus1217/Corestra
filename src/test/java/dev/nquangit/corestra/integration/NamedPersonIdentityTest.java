@@ -174,6 +174,19 @@ class NamedPersonIdentityTest {
         assertEquals(List.of(), rig.manual(flow(named("approve", "checker")), options(SCOPED, "")).stepRecords().getFirst().skippedRules());
     }
 
+    @Test void anAnswerAFailureRuleReadsAsTheEndOfTheSessionIsSaidOnTheStep() {
+        var bank = rig.access.authProvider("bank").orElseThrow();
+        rig.access.saveAuthProvider(new dev.nquangit.corestra.auth.AuthProvider("bank", "Bank", "", true, "login", "", "", bank.injectionRules(), List.of(),
+                List.of(new dev.nquangit.corestra.auth.AuthFailureRule("gone", "Session gone", true, dev.nquangit.corestra.auth.AuthRuleType.BODY_CONTAINS, "", "please sign in")), null, null));
+        rig.server = request -> ManualTestMessages.response("please sign in");
+        for (ExecutionResult result : List.of(rig.flowise(flow(step("approve", "POST", "/approve", List.of(), List.of(), as("checker")))),
+                rig.manual(flow(step("approve", "POST", "/approve", List.of(), List.of())), options(FIXED, rig.session("checker"))))) {
+            assertTrue(result.success(), "only what is said about the run changes");
+            String lost = dev.nquangit.corestra.http.answer.AnswerGuess.sessionLost(dev.nquangit.corestra.http.answer.AnswerRules.NONE, result.stepRecords()).get("approve");
+            assertTrue(lost != null && lost.startsWith("session lost (200, failure rule “"), lost + " " + result.stepRecords().getFirst().skippedRules());
+        }
+    }
+
     // --- two profiles that match the name ---
 
     private void loosen(String who, String pattern) {

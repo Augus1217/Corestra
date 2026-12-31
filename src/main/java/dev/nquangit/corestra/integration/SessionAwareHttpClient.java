@@ -134,12 +134,15 @@ public final class SessionAwareHttpClient implements HttpClient {
             var others = SessionManager.actorHeader(context).flatMap(named -> manager.othersIdentity(selection.profile().orElseThrow()));
             HttpRequest clean = others.isEmpty() ? request : HttpRequestMutationAdapter.scrub(request, others.get(), ownValues);
             if (rules.isEmpty()) {
-                return delegate.send(clean, sendModeOverride);
+                HttpResponse answer = delegate.send(clean, sendModeOverride);
+                TransportOptions.noteLost(manager, plan.profileId(), answer);
+                return answer;
             }
             HttpRequest modified = applyRules(clean, rules);
             long login = manager.csrf().epoch(plan.profileId());
             HttpResponse response = delegate.send(modified, sendModeOverride);
             manager.receivedCookies(plan.profileId(), plan.authenticationGeneration(), login, modified, response);
+            TransportOptions.noteLost(manager, plan.profileId(), response);
             return response;
         } finally {
             SessionGuard.exit();

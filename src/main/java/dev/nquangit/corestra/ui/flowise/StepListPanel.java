@@ -595,7 +595,7 @@ public final class StepListPanel extends JPanel {
             JLabel state = new JLabel(progress.state().label() + (progress.attempt() > 1 ? " #" + progress.attempt() : ""));
             // On the selection the word alone tells the state: status colours are not readable there.
             state.setForeground(selected ? (dark ? new Color(0xC2D9F5) : new Color(0x35557A)) : switch (progress.state()) {
-                case RUNNING -> UiPalette.Tone.WARN.foreground();
+                case RUNNING, CHECK -> UiPalette.Tone.WARN.foreground();
                 case COMPLETED -> UiPalette.Tone.OK.foreground();
                 case FAILED -> UiPalette.Tone.BAD.foreground();
                 default -> UiPalette.muted();
@@ -742,8 +742,10 @@ public final class StepListPanel extends JPanel {
         if (step.triggerRule().enabled()) addBadge(badges, smallBadge("⚡", "Auto trigger enabled", UiPalette.Tone.MUTED, base));
         if (record != null && !record.skippedRules().isEmpty()) {
             int skipped = record.skippedRules().size();
-            JLabel notApplied = smallBadge(skipped + " not applied", skipped + (skipped == 1 ? " rule" : " rules")
-                    + " did not apply in the last run:\n" + String.join("\n", record.skippedRules()), UiPalette.Tone.WARN, base);
+            boolean rulesOnly = record.skippedRules().stream().noneMatch(note -> dev.nquangit.corestra.integration.TransportOptions.aboutPerson(note)
+                    || note.startsWith(dev.nquangit.corestra.http.answer.AnswerGuess.LOST_NOTE));
+            JLabel notApplied = smallBadge(skipped + (rulesOnly ? " not applied" : " to check"), (rulesOnly ? skipped + (skipped == 1 ? " rule" : " rules")
+                    + " did not apply in the last run:\n" : "To check in the last run:\n") + String.join("\n", record.skippedRules()), UiPalette.Tone.WARN, base);
             notApplied.setName("stepSkippedRulesBadge");
             addBadge(badges, notApplied);
         }
@@ -788,7 +790,10 @@ public final class StepListPanel extends JPanel {
         boolean live = progress != null && progress.state() != ManualRunProgress.State.NOT_RUN
                 && progress.state() != ManualRunProgress.State.SKIPPED;
         ManualRunProgress.Status shown;
+        String lost = live || record == null || !record.success() ? null : dev.nquangit.corestra.http.answer.AnswerGuess.sessionLost(
+                dev.nquangit.corestra.http.answer.AnswerRules.NONE, List.of(record)).get(step.id());
         if (live) shown = progress;
+        else if (lost != null) shown = new ManualRunProgress.Status(ManualRunProgress.State.CHECK, 0, record.responseStatusCode(), lost);
         else if (record != null) shown = new ManualRunProgress.Status(record.success() ? ManualRunProgress.State.COMPLETED
                 : ManualRunProgress.State.FAILED, 0, record.responseStatusCode(), record.errorMessage());
         else {
@@ -797,7 +802,8 @@ public final class StepListPanel extends JPanel {
             shown = new ManualRunProgress.Status(ManualRunProgress.State.COMPLETED, 0, code, "");
         }
         boolean timed = record != null && shown.state() != ManualRunProgress.State.RUNNING;
-        String text = (shown.statusCode() > 0 && shown.state() != ManualRunProgress.State.RUNNING ? pillText(shown) : shown.state().label()) + (timed ? " · " + duration(record) : "");
+        String text = (shown.statusCode() > 0 && shown.state() != ManualRunProgress.State.RUNNING ? shown.state() == ManualRunProgress.State.CHECK
+                ? shown.statusCode() + " " + shown.detail().split(" \\(", 2)[0] : pillText(shown) : shown.state().label()) + (timed ? " · " + duration(record) : "");
         JLabel label = buildHttpStatusBadge(shown, dark, base);
         label.setText(text);
         if (shown.state() == ManualRunProgress.State.FAILED && shown.statusCode() == 0) {
@@ -948,6 +954,7 @@ public final class StepListPanel extends JPanel {
             switch (progress.state()) {
                 case RUNNING -> { return UiPalette.Tone.WARN; }
                 case COMPLETED -> { return statusTone(progress.statusCode()); }
+                case CHECK -> { return checkTone(progress.statusCode()); }
                 case FAILED -> { return UiPalette.Tone.BAD; }
                 case STOPPED -> { return UiPalette.Tone.MUTED; }
                 default -> { }
@@ -1240,7 +1247,7 @@ public final class StepListPanel extends JPanel {
     }
 
     static String pillText(ManualRunProgress.Status status) {
-        if (status.statusCode() > 0 && status.state() != ManualRunProgress.State.RUNNING) return Integer.toString(status.statusCode());
+        if (status.statusCode() > 0 && status.state() != ManualRunProgress.State.RUNNING) return status.statusCode() + (status.state() == ManualRunProgress.State.CHECK ? " !" : "");
         return switch (status.state()) {
             case FAILED -> "✗";
             case RUNNING -> "…";
@@ -1253,6 +1260,7 @@ public final class StepListPanel extends JPanel {
         int group = status.statusCode() / 100;
         if (status.state() == ManualRunProgress.State.FAILED) return UiPalette.Tone.BAD.foreground();
         if (status.state() == ManualRunProgress.State.RUNNING) return UiPalette.Tone.WARN.foreground();
+        if (status.state() == ManualRunProgress.State.CHECK) return checkTone(status.statusCode()).foreground();
         if (status.state() != ManualRunProgress.State.COMPLETED) return UiPalette.Tone.MUTED.foreground();
         return group >= 2 ? statusTone(status.statusCode()).foreground() : (dark ? new Color(0xE1E8F0) : new Color(0x34435B));
     }
@@ -1265,7 +1273,7 @@ public final class StepListPanel extends JPanel {
 
     private static JLabel buildHttpStatusBadge(ManualRunProgress.Status status, boolean dark, Font base) {
         boolean finished = status.state() == ManualRunProgress.State.COMPLETED
-                || status.state() == ManualRunProgress.State.FAILED || status.state() == ManualRunProgress.State.STOPPED;
+                || status.state() == ManualRunProgress.State.CHECK || status.state() == ManualRunProgress.State.FAILED || status.state() == ManualRunProgress.State.STOPPED;
         String text = status.statusCode() > 0 ? Integer.toString(status.statusCode()) : finished ? "—" : "";
         JLabel badge = new JLabel(text, JLabel.CENTER) {
             @Override protected void paintComponent(Graphics g) {
@@ -1281,8 +1289,9 @@ public final class StepListPanel extends JPanel {
         };
         badge.setName("requestHttpStatus");
         badge.setOpaque(false);
-        badge.setForeground(statusTone(status.statusCode()).foreground());
-        badge.setBackground(statusTone(status.statusCode()).background());
+        UiPalette.Tone tone = status.state() == ManualRunProgress.State.CHECK ? checkTone(status.statusCode()) : statusTone(status.statusCode());
+        badge.setForeground(tone.foreground());
+        badge.setBackground(tone.background());
         if (base != null) badge.setFont(base.deriveFont(Font.BOLD, base.getSize2D() - 1f));
         badge.setBorder(BorderFactory.createEmptyBorder(0, 5, 0, 5));
         // Reserve the same width before/after execution; response changes must not resize the sidebar.
@@ -2029,6 +2038,11 @@ public final class StepListPanel extends JPanel {
             case "DELETE" -> UiPalette.Tone.BAD.foreground();
             default -> UiPalette.text();
         };
+    }
+
+    /** An answer that needs a look is never green, whatever its status. */
+    private static UiPalette.Tone checkTone(int code) {
+        return code >= 400 ? UiPalette.Tone.BAD : UiPalette.Tone.WARN;
     }
 
     private static UiPalette.Tone statusTone(int code) {

@@ -1150,10 +1150,10 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
                             status("Running ‘" + (multi ? names.get(event.laneId()) + ": " : "") + e.flowName() + " / " + e.stepName() + "’"
                                     + (e.attempt() > 1 ? " — attempt " + e.attempt() : "") + "…");
                     }), progress);
-                var refused = refusals(flow, outcomes);
+                var answers = readAnswers(flow, outcomes);
                 SwingUtilities.invokeLater(() -> {
                     if (closed) return;
-                    finishRun(flow, outcomes, progress, names, multi, refused);
+                    finishRun(flow, outcomes, progress, names, multi, answers);
                     Runnable after = afterRun; afterRun = null;
                     if (after != null) after.run();
                     if (renderStep != null && rendered(outcomes) && !"Rendered".equals(leftView.getSelectedItem()) && !"Rendered".equals(rightView.getSelectedItem()))
@@ -1261,16 +1261,33 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         answerQuestion.setStore(rules, () -> readAgain.run());
     }
 
-    /** What the server refused in 200 answers, by run id; read on the run's thread. */
-    private Map<String, String> refusals(FlowDefinition flow, List<ManualLaneRunner.LaneOutcome> outcomes) {
-        Map<String, String> refused = new HashMap<>();
+    /** What the answers of a run mean, by run id: the first refusal in a 200, the first lost session, and why each step needs a look. */
+    private record Answers(Map<String, String> refused, Map<String, String> lost, Map<String, Map<String, String>> check) { }
+
+    /** Read on the run's thread. */
+    private Answers readAnswers(FlowDefinition flow, List<ManualLaneRunner.LaneOutcome> outcomes) {
+        Map<String, String> refused = new HashMap<>(), lost = new HashMap<>();
+        Map<String, Map<String, String>> check = new HashMap<>();
+        var rules = answerRules == null ? dev.nquangit.corestra.http.answer.AnswerRules.NONE : answerRules.rules();
+        for (var o : outcomes) if (o.outcome() != null) {
+            var records = o.outcome().result().stepRecords();
+            var steps = dev.nquangit.corestra.http.answer.AnswerGuess.sessionLost(rules, records);
+            dev.nquangit.corestra.http.answer.AnswerGuess.firstLost(flow, steps).ifPresent(first -> lost.put(o.runId(), first.text()));
+            for (var record : records) record.skippedRules().stream().filter(dev.nquangit.corestra.integration.TransportOptions::aboutPerson)
+                    .forEach(note -> steps.merge(record.stepId(), note, (one, two) -> one.contains(two) ? one : one + " · " + two));
+            check.put(o.runId(), steps);
+        }
         if (answerRules != null) for (var o : outcomes) if (o.outcome() != null)
             dev.nquangit.corestra.http.answer.AnswerGuess.refused(answerRules.rules(), flow, o.outcome().result().stepRecords()).ifPresent(no -> refused.put(o.runId(), no.text()));
-        return refused;
+        return new Answers(refused, lost, check);
+    }
+
+    private static void markCheck(List<ManualLaneRunner.LaneOutcome> outcomes, Map<String, ManualRunProgress> progress, Answers answers) {
+        for (var o : outcomes) if (progress.get(o.laneId()) != null) progress.get(o.laneId()).markCheck(answers.check().getOrDefault(o.runId(), Map.of()));
     }
 
     private void finishRun(FlowDefinition flow, List<ManualLaneRunner.LaneOutcome> outcomes, Map<String, ManualRunProgress> progress,
-                           Map<String, String> names, boolean multi, Map<String, String> refused) {
+                           Map<String, String> names, boolean multi, Answers answers) {
         answerQuestion.offer(() -> outcomes.stream().filter(o -> o.outcome() != null).flatMap(o -> dev.nquangit.corestra.http.answer.AnswerGuess.samples(o.outcome().result().stepRecords()).stream()).toList());
         boolean stopped = cancelled.get();
         for (var o : outcomes) {
@@ -1285,14 +1302,15 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
             }
         }
         progress.values().forEach(p -> p.finish(stopped));
+        markCheck(outcomes, progress, answers);
         showProgress(); showResponse(); refreshLanes();
-        showOutcome(flow, outcomes, progress, names, multi, refused, stopped);
+        showOutcome(flow, outcomes, progress, names, multi, answers, stopped);
         readAgain = () -> {
             if (running || !flow.id().equals(resultFlow)) return;
-            new SwingWorker<Map<String, String>, Void>() {
-                @Override protected Map<String, String> doInBackground() { return refusals(flow, outcomes); }
+            new SwingWorker<Answers, Void>() {
+                @Override protected Answers doInBackground() { return readAnswers(flow, outcomes); }
                 @Override protected void done() {
-                    try { Map<String, String> now = get(); if (!running && flow.id().equals(resultFlow)) showOutcome(flow, outcomes, progress, names, multi, now, stopped); }
+                    try { Answers now = get(); if (!running && flow.id().equals(resultFlow)) { markCheck(outcomes, progress, now); showProgress(); showOutcome(flow, outcomes, progress, names, multi, now, stopped); } }
                     catch (Exception failed) { dev.nquangit.corestra.diagnostics.CorestraLog.report(dev.nquangit.corestra.diagnostics.CorestraLog.Area.MANUAL_TESTING, "Answer rules", "Answers could not be read: " + failed.getMessage()); }
                 }
             }.execute();
@@ -1302,11 +1320,13 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
     private Runnable readAgain = () -> { };
 
     private void showOutcome(FlowDefinition flow, List<ManualLaneRunner.LaneOutcome> outcomes, Map<String, ManualRunProgress> progress,
-                             Map<String, String> names, boolean multi, Map<String, String> refused, boolean stopped) {
+                             Map<String, String> names, boolean multi, Answers answers, boolean stopped) {
+        Map<String, String> refused = answers.refused();
         Map<String, List<String>> texts = new LinkedHashMap<>(); // what happened → the actors it happened to
         for (var o : outcomes) {
             var p = progress.get(o.laneId());
-            String text, ended = howEnded(flow, o, p, stopped), no = refused.containsKey(o.runId()) ? " · " + refused.get(o.runId()) : "";
+            String text, ended = howEnded(flow, o, p, stopped), lost = answers.lost().get(o.runId()),
+                    no = (lost == null ? "" : " · " + lost) + (refused.containsKey(o.runId()) ? " · " + refused.get(o.runId()) : "");
             if (o.outcome() == null) text = ended == null ? null : "FAILED" + ended.substring("ended".length());
             else {
                 var records = o.outcome().result().stepRecords();
@@ -1316,7 +1336,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
                 boolean bad = failed(o);
                 text = ended != null ? (bad ? "FAILED" : "Ended") + ended.substring("ended".length()) + no + (bad ? "" : ", after " + requests(records.size())) : stoppedBefore != null ? "Stopped at breakpoint before ‘" + stoppedBefore + "’ after " + requests(records.size())
                         : rendered ? "Rendered, not sent" + (records.size() > 1 ? " (after " + requests(records.size() - 1) + ")" : "") + "; see Rendered view"
-                        : o.outcome().result().success() ? DONE + (failedSteps ? " with failed steps" : "") + (refused.containsKey(o.runId()) ? ". " + refused.get(o.runId()) : "") + ", " + requests(records.size())
+                        : o.outcome().result().success() ? (lost == null ? DONE : "Finished · " + lost) + (failedSteps ? " with failed steps" : "") + (refused.containsKey(o.runId()) ? ". " + refused.get(o.runId()) : "") + ", " + requests(records.size())
                         : "FAILED: " + o.outcome().result().failureMessage() + no;
             }
             // After Stop only what ended by itself before is worth a word.
@@ -1331,7 +1351,7 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         texts.forEach((text, who) -> parts.add(multi ? String.join(", ", who) + ": " + text : text));
         parts.sort(Comparator.comparing(part -> part.contains("FAILED") ? 0 : part.contains(DONE + ", ") ? 2 : 1)); // what needs a look comes first
         if (stopped) parts.addFirst("Stopped. Review the log; a request already sent cannot be recalled.");
-        status(String.join(" · ", parts), outcomes.stream().anyMatch(o -> progress.get(o.laneId()).overall() == ManualRunProgress.State.FAILED) || !refused.isEmpty());
+        status(String.join(" · ", parts), outcomes.stream().anyMatch(o -> progress.get(o.laneId()).overall() == ManualRunProgress.State.FAILED) || !refused.isEmpty() || !answers.lost().isEmpty());
         resultFlow = flow.id();
     }
     private static boolean failed(ManualLaneRunner.LaneOutcome o) { return o.failure() != null || !o.outcome().result().success(); }

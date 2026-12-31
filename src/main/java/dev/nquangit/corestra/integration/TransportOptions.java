@@ -1,8 +1,13 @@
 package dev.nquangit.corestra.integration;
 
 import burp.api.montoya.http.message.requests.HttpRequest;
+import burp.api.montoya.http.message.responses.HttpResponse;
 
+import dev.nquangit.corestra.http.answer.Answer;
+import dev.nquangit.corestra.http.answer.AnswerGuess;
+import dev.nquangit.corestra.http.answer.AnswerRules;
 import dev.nquangit.corestra.http.inject.RequestMutationResult;
+import dev.nquangit.corestra.session.SessionManager;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -75,6 +80,22 @@ public final class TransportOptions {
     public static void note(String text) {
         Capture slot = SENT.get();
         if (slot != null) slot.notes.add(text);
+    }
+
+    /** Whether {@code note} says that the step names a person: it was sent as somebody else, or gave up a login of its own. */
+    public static boolean aboutPerson(String note) {
+        return note.contains("his step names ");
+    }
+
+    /** Called by a session decorator with the answer to a request of session {@code profileId}: a failure rule may tell more than its status. */
+    public static void noteLost(SessionManager manager, String profileId, HttpResponse response) {
+        if (SENT.get() == null || response == null) return;
+        try {
+            String raw = response.toString();
+            var lost = Answer.Meaning.SESSION_LOST;
+            Answer read = manager.answer(profileId, AnswerRules.NONE, "", response.statusCode(), raw);
+            if (read.is(lost) && !AnswerRules.NONE.read("", response.statusCode(), raw).is(lost)) note(AnswerGuess.LOST_NOTE + read.why());
+        } catch (RuntimeException ignored) { /* The answer is there: what is said about it must not lose it. */ }
     }
 
     /** Called by a session decorator with its problems: that the session has no cookie for this host is shown on the step. */

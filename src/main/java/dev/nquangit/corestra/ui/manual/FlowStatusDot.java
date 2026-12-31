@@ -38,10 +38,10 @@ final class FlowStatusDot implements Icon {
                 : states.getFirst() == null ? "Not run" : "Last run: " + labels.getFirst();
     }
 
-    /** Failed, then running, then completed; null when nothing ran. */
+    /** Failed, then running, then to check, then completed; null when nothing ran. */
     static ManualRunProgress.State mostSevere(List<ManualRunProgress.State> states) {
         if (states == null) return null;
-        for (var state : List.of(ManualRunProgress.State.FAILED, ManualRunProgress.State.RUNNING, ManualRunProgress.State.COMPLETED))
+        for (var state : List.of(ManualRunProgress.State.FAILED, ManualRunProgress.State.RUNNING, ManualRunProgress.State.CHECK, ManualRunProgress.State.COMPLETED))
             if (states.contains(state)) return state;
         return null;
     }
@@ -50,7 +50,7 @@ final class FlowStatusDot implements Icon {
         Color color = state == null ? null : switch (state) {
             case COMPLETED -> UiPalette.Tone.OK.foreground();
             case FAILED -> UiPalette.Tone.BAD.foreground();
-            case RUNNING -> UiPalette.Tone.WARN.foreground();
+            case RUNNING, CHECK -> UiPalette.Tone.WARN.foreground();
             default -> null;
         };
         return color != null ? color : UiPalette.disabled();

@@ -217,6 +217,26 @@ class FlowToolbarBarTest {
         assertTrue(text[0].contains("Missing variable orderId · Refused at step 2"), text[0]);
     }
 
+    @Test void aRunThatLostItsSessionIsNotOkAndNamesTheStep() throws Exception {
+        List<Map<String, dev.nquangit.corestra.manual.ManualRunProgress.Status>> shown = new ArrayList<>();
+        SwingUtilities.invokeAndWait(() -> {
+            bar = new FlowToolbar(controller, null, null, null, (flow, states) -> shown.add(states));
+            var progress = new dev.nquangit.corestra.manual.ManualRunProgress(controller.activeFlow(), 0, 4, false);
+            progress.accept(new dev.nquangit.corestra.flow.execution.StepExecutionProgress("r", "A", "A", "s2", "s2", dev.nquangit.corestra.flow.execution.StepExecutionProgress.Phase.COMPLETED, 1, 401, ""));
+            bar.execute(events -> ExecutionResult.success("A", "A", List.of(new StepExecutionRecord("s2", "POST /a HTTP/1.1\r\nCookie: sid=1\r\n\r\n",
+                    "HTTP/1.1 401 Unauthorized\r\n\r\n", 401, true, "", 0L, 1L, Map.of()))), progress, "Running…");
+        });
+        boolean[] done = {false};
+        for (int i = 0; i < 150 && !done[0]; i++) {
+            Thread.sleep(20);
+            SwingUtilities.invokeAndWait(() -> done[0] = !shown.isEmpty() && shown.getLast().get("s2").state() == dev.nquangit.corestra.manual.ManualRunProgress.State.CHECK);
+        }
+        assertTrue(done[0], "the step row says it too: " + shown);
+        String name = controller.activeFlow().steps().get(1).name();
+        assertTrue(bar.status.getText().matches("Finished · step 2 " + java.util.regex.Pattern.quote(name) + ": session lost \\(401\\) · \\d\\d:\\d\\d · 1 step"), bar.status.getText());
+        assertEquals("session lost (401)", shown.getLast().get("s2").detail());
+    }
+
     private static void layout(java.awt.Container root) {
         root.doLayout();
         for (Component c : root.getComponents()) if (c instanceof java.awt.Container k) layout(k);

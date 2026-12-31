@@ -326,6 +326,7 @@ public final class ManualSessionHttpClient implements HttpClient {
             HttpResponse response = hook == null ? delegate.send(request, mode)
                     : hook.around(context.runId(), request, () -> delegate.send(request, mode));
             noteOtherPerson(run, request);
+            if (carried != null) TransportOptions.noteLost(manager, carried.profileId(), response);
             SessionInjectionPlan plan = sentPlan;
             if (exact) learnCsrf(carried, epoch, request, response);
             if (exact && carried != null) manager.receivedCookies(carried.profileId(), carried.authenticationGeneration(), epoch, request, response);
