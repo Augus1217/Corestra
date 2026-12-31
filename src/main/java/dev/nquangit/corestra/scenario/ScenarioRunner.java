@@ -428,13 +428,15 @@ public final class ScenarioRunner {
      * @param values  each once, none of them blank
      * @param leftOut how many were blank or there already
      * @param over    how many more there were than the list may have
+     * @param one     it was no JSON list, so all of it is one value
      * @param sent    the requests that read it
      * @param problem why it cannot be used, or blank
      */
-    public record ListRead(List<String> values, int leftOut, int over, List<ScenarioResult.Sent> sent, String problem) {
+    public record ListRead(List<String> values, int leftOut, int over, boolean one, List<ScenarioResult.Sent> sent, String problem) {
+        private ListRead(int leftOut, List<ScenarioResult.Sent> sent, String problem) { this(List.of(), leftOut, 0, false, sent, problem); }
         /** What of the answer is not used, or blank. */
         public String left() {
-            return (leftOut == 0 ? "" : leftOut + " blank or double value" + (leftOut == 1 ? " was" : "s were") + " left out") + (leftOut > 0 && over > 0 ? ", " : "") + (over == 0 ? "" : "only the first " + values.size() + " of " + (values.size() + over) + " are used");
+            return one ? "what it gave is no JSON list, so all of it is one value" : (leftOut == 0 ? "" : leftOut + " blank or double value" + (leftOut == 1 ? " was" : "s were") + " left out") + (leftOut > 0 && over > 0 ? ", " : "") + (over == 0 ? "" : "only the first " + values.size() + " of " + (values.size() + over) + " are used");
         }
     }
 
@@ -446,34 +448,36 @@ public final class ScenarioRunner {
         catch (Stopped stopped) { Thread.currentThread().interrupt(); problem = "Stopped"; }
         catch (RequestLimit limit) { problem = "Request limit reached"; }
         catch (RuntimeException failed) { problem = shortMessage(failed); }
-        return new ListRead(List.of(), 0, 0, List.copyOf(state.sent), problem);
+        return new ListRead(0, List.copyOf(state.sent), problem);
     }
 
     private ListRead read(CaseState state, LiveList list) {
         ScenarioPlanner.ListSource source = planner.source(list, state.run.scenario, state.run.setup); int from = state.sent.size(), answered = state.answered.size();
-        if (!source.problem().isEmpty()) return new ListRead(List.of(), 0, 0, List.of(), source.problem());
+        if (!source.problem().isEmpty()) return new ListRead(0, List.of(), source.problem());
         CallResult called = callFunction(state, new Scenario.Fn(list.function(), List.of(), List.of(list.result()), ""), source.function(), source.passed(), Map.of(), list.as(), null, true);
         String gave = list.function() + " gave no " + list.result(), text = called.outputs.get(list.result());
         String problem = tryProblem(state, planner.flow(source.function()).orElseThrow(), source.function(), called.problem);
         if (problem.isEmpty() && text != null && !text.isBlank()) problem = unread(state, source.function(), source.passed(), list.result(), state.answered.subList(answered, state.answered.size())).replaceFirst("^: ", "");
         List<ScenarioResult.Sent> sent = List.copyOf(state.sent.subList(from, state.sent.size()));
-        if (!problem.isEmpty()) return new ListRead(List.of(), 0, 0, sent, gave + ": " + problem);
-        List<String> all = text == null ? List.of() : listed(text), values = all.stream().filter(value -> !value.isBlank()).distinct().toList();
-        if (values.isEmpty()) return new ListRead(List.of(), all.size(), 0, sent, gave + " (" + state.lastAnswer.shown() + ")");
+        if (!problem.isEmpty()) return new ListRead(0, sent, gave + ": " + problem);
+        List<String> items = text == null ? List.of() : listed(text), all = items == null ? List.of(text) : items;
+        if (items == null && text.stripLeading().startsWith("[")) return new ListRead(0, sent, gave + ": it starts like a JSON list, but cannot be read as one: " + (text.length() <= 60 ? text : text.substring(0, 60) + "…"));
+        List<String> values = all.stream().filter(value -> !value.isBlank()).distinct().toList();
+        if (values.isEmpty()) return new ListRead(all.size(), sent, gave + " (" + state.lastAnswer.shown() + ")");
         int most = list.limit() > 0 ? Math.min(list.limit(), values.size()) : values.size();
-        return new ListRead(values.subList(0, most), all.size() - values.size(), values.size() - most, sent, most <= ScenarioPlanner.MAX_VALUES ? "" : list.shown() + " gave " + most + " values, and a list may have at most " + ScenarioPlanner.MAX_VALUES + ". Use only the first of them: each(" + list.shown() + " up to " + ScenarioPlanner.MAX_VALUES + ")");
+        return new ListRead(values.subList(0, most), all.size() - values.size(), values.size() - most, items == null, sent, most <= ScenarioPlanner.MAX_VALUES ? "" : list.shown() + " gave " + most + " values, and a list may have at most " + ScenarioPlanner.MAX_VALUES + ". Use only the first of them: each(" + list.shown() + " up to " + ScenarioPlanner.MAX_VALUES + ")");
     }
 
-    /** The items of a JSON array, or the text as one value. */
+    /** The items of a JSON array; null = it is none. */
     static List<String> listed(String text) {
         JsonNode all;
-        try { all = LIST.readTree(text); } catch (com.fasterxml.jackson.core.JsonProcessingException plain) { return List.of(text); }
-        if (all == null || !all.isArray()) return List.of(text);
+        try { all = LIST.readTree(text); } catch (com.fasterxml.jackson.core.JsonProcessingException plain) { return null; }
+        if (all == null || !all.isArray()) return null;
         List<String> values = new ArrayList<>(all.size());
-        for (JsonNode each : all) values.add(each.isNull() ? "" : each.isBigDecimal() ? each.decimalValue().toPlainString() : each.isValueNode() ? each.asText() : each.toString());
+        for (JsonNode each : all) values.add(each.isNull() ? "" : each.isBigDecimal() ? Math.abs((long) each.decimalValue().scale()) > 100 ? each.decimalValue().toString() : each.decimalValue().toPlainString() : each.isValueNode() ? each.asText() : each.toString());
         return values;
     }
-    /** Numbers as they were written, and nothing after the array. */
+    /** Numbers as they were written, and nothing after the array. 1e500000000 is no text of 500 million digits. */
     private static final com.fasterxml.jackson.databind.ObjectReader LIST = new ObjectMapper().setNodeFactory(com.fasterxml.jackson.databind.node.JsonNodeFactory.withExactBigDecimals(true)).reader()
             .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS, com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 

@@ -209,7 +209,10 @@ class ScenarioListsTest {
     }
 
     @Test void whatIsNoListOfJsonIsOneValueAndNoValueIsReadAsMoreThanItself() {
-        assertEquals(List.of("a, b"), ScenarioRunner.listed("a, b")); assertEquals(List.of("[1] x"), ScenarioRunner.listed("[1] x")); assertEquals(List.of("12345678901234567890", "true"), ScenarioRunner.listed("[12345678901234567890, true]"));
+        Scenario orders = everyOrder("each(list_orders.ids)");
+        for (String one : List.of("a, b", "{\"a\": [1]}")) { lists.clear(); var summary = read(orders, setup(orders), orders(one)); assertEquals("pay/alice{id=" + one + "}", sent.getLast()); assertEquals("list_orders.ids: what it gave is no JSON list, so all of it is one value", summary.note()); }
+        for (String half : List.of("[1] x", " [1, 2")) { lists.clear(); assertEquals(ScenarioRunner.End.FAILED, read(orders, setup(orders), orders(half)).end()); is(NO_ANSWER, ScenarioRunner.NOTHING, "it starts like a JSON list, but cannot be read as one: " + half); assertEquals(1, sent.size()); }
+        assertEquals(List.of("1E+500000000", "0.10", "100000"), ScenarioRunner.listed("[1e500000000, 0.10, 1e5]")); assertEquals(List.of("12345678901234567890", "true"), ScenarioRunner.listed("[12345678901234567890, true]"));
         List<String> odd = List.of("each(a.b)", "1..5", "5 * 3", "a, b", "x\ny", "'", "\"q\"", "(", " pad "); Scenario scenario = everyOrder("each(list_orders.ids)");
         var filled = ScenarioPlanner.filled(scenario, setup(scenario), Map.of("each(list_orders.ids)", odd));
         assertEquals(odd, ScenarioPlanner.values(filled.scenario().run().getFirst().values(), Map.of()));
