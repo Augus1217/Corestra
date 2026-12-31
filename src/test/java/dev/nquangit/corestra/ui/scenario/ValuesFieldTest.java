@@ -22,7 +22,8 @@ class ValuesFieldTest {
     @Test
     void everyPastedLineIsSentAsItIs() {
         List<String> lines = List.of("\"><script>alert('1')</script>", "'; DROP TABLE x; -- \"", "\"abc\"", "'abc'", "long(5)", "rounding(1, 2, 3)", "1..5", "a, b", "((", "\"", "''", "O'Neil",
-                "{\"a\": \"(\"}", " x ", "1,000", "007", "1e3", "null", "7*7", "{{7*7}}", "'\"><img src=x onerror=alert(\"1\")>");
+                "{\"a\": \"(\"}", " x ", "1,000", "007", "1e3", "null", "7*7", "{{7*7}}", "'\"><img src=x onerror=alert(\"1\")>",
+                "1) OR (1=1", "1)) OR ((1=1", "admin", "' OR ''='", "\" OR \"\"=\"", "'||''||'", "\"it's\"", "\"\"\"'", "'''\"", "]{", "{{a}} (", "it's \"\"\"x\"\"\"");
         assertEquals(lines, sent(ValuesField.list(String.join("\n", lines))));
         List<String> many = java.util.stream.IntStream.range(0, 1000).mapToObj(i -> "{" + i + "\"'").toList();
         assertEquals(many, sent(ValuesField.list(String.join("\n", many))));
@@ -34,8 +35,44 @@ class ValuesFieldTest {
         assertEquals(List.of(json), sent(ValuesField.list(json)));
         assertEquals(List.of(json, "[1,\n2]", "7"), sent(ValuesField.list(json + ",\r\n[1,\r\n2]\r\n7\r\n")));
         assertEquals(List.of(xml), sent(ValuesField.list(xml)));
+        String xxe = "<?xml version=\"1.0\"?>\n<!DOCTYPE a [\n<!ENTITY x SYSTEM \"file:///etc/passwd\">\n]>\n<a>\n<a>&x;</a>\n</a>", open = "{\"id\": {{id}},\n\"n\": \"{{n}}\"}";
+        assertEquals(List.of(xxe), sent(ValuesField.list(xxe)));
+        assertEquals(1, dev.nquangit.corestra.scenario.ScenarioPlannerValues.of(ValuesField.list(open), java.util.Map.of("id", "5", "n", "x")).size(), "filled in it is JSON");
+        List<String> tags = List.of("<script>alert(1)</script>", "<img src=x>", "<ScRiPt>alert(1)</script>");
+        assertEquals(tags, sent(ValuesField.list(String.join("\n", tags))));
         assertEquals(List.of("<b>1</b>", "<b>2</b>"), sent(ValuesField.list("<b>1</b>\n<b>2</b>")));
         assertEquals(List.of("{", "[x"), sent(ValuesField.list("{\n[x")));
+    }
+
+    /** A list written before three quotes meant anything is read as it was then. */
+    @Test
+    void oldListsMeanWhatTheyMeant() {
+        for (String line : List.of("' OR ''='", "\" OR \"\"=\"", "'||''||'", "'''", "''''''''", "''' OR 1=1", "\"\"\"a\"\"\" b")) assertEquals(List.of(line), sent(line));
+        assertEquals(List.of("say \"hi\", it's", "7"), sent("\"\"\"say \"hi\", it's\"\"\", 7"));
+        assertEquals(List.of("it's \"x\""), sent("\"\"\"it's \"x\"\"\"\""));
+    }
+
+    /** The field says how many values there are at every key press. */
+    @Test
+    void aLargeValueIsReadAtOnce() {
+        String json = "[" + "{\"name\": \"a, b\"}, ".repeat(50_000) + "1]";
+        org.junit.jupiter.api.Assertions.assertTimeout(java.time.Duration.ofSeconds(2), () -> assertEquals("1 value", dev.nquangit.corestra.scenario.ScenarioPlanner.valuesHint(json)));
+    }
+
+    /** Copied out of the field a line break is one again, and what was copied can be put back. */
+    @Test
+    void copyingGivesLineBreaks() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            ValuesField field = new ValuesField("\"a\nb\", c", 10, true);
+            field.selectAll(); field.copy();
+            try { assertEquals("\"a\nb\", c", field.getToolkit().getSystemClipboard().getData(java.awt.datatransfer.DataFlavor.stringFlavor)); }
+            catch (Exception failed) { throw new AssertionError(failed); }
+            field.paste();
+            assertEquals("\"a\nb\", c", field.getText());
+            field.selectAll(); field.cut();
+            assertEquals("", field.getText());
+        });
     }
 
     private static List<String> sent(String list) { return dev.nquangit.corestra.scenario.ScenarioPlannerValues.of(list); }

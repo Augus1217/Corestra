@@ -684,9 +684,9 @@ public final class ScenarioPlanner {
 
     /** The values of a list without calculations. */
     private static List<Item> written(String source, Map<String, String> context) {
-        String rendered = splitValues(source).stream().map(part -> quoted(part.strip()) ? quote(fill(unquote(part.strip()), context, true), part.strip().charAt(0)) : fill(part, context)).collect(java.util.stream.Collectors.joining(","));
         List<Item> result = new ArrayList<>();
-        for (String raw : splitValues(rendered)) {
+        for (String part : splitValues(source)) if (quoted(part.strip())) result.add(new Item(fill(unquote(part.strip()), context, true), true));
+        else for (String raw : splitValues(fill(part, context))) {
             String item = raw.strip();
             if (quoted(item)) { result.add(new Item(unquote(item), true)); continue; }
             if (item.startsWith("\"") || item.startsWith("'")) { String line = item.lines().findFirst().orElse(item).strip(); // one that closes on a later line has taken the values between for its own
@@ -1091,38 +1091,47 @@ public final class ScenarioPlanner {
     }
 
     private static List<String> splitValues(String source) {
-        List<String> parts = new ArrayList<>(); StringBuilder part = new StringBuilder(); int parens = 0; char quote = 0;
+        List<String> parts = new ArrayList<>(); StringBuilder part = new StringBuilder(); int parens = 0; char quote = 0; boolean blank = true;
         for (int i = 0; i < source.length(); i++) { char c = source.charAt(i);
-            if (quote != 0) {
-                part.append(c);
-                if (c == quote) { if (i + 1 < source.length() && source.charAt(i + 1) == quote) part.append(source.charAt(++i)); else quote = 0; }
-                continue;
+            if (quote != 0) { part.append(c); if (c == quote) quote = 0; continue; }
+            boolean first = blank; blank &= Character.isWhitespace(c);
+            if ((c == '\'' || c == '"') && first) { // inside a word it is an apostrophe
+                int end = endOfThree(source, i);
+                if (end > 0) { part.append(source, i, end); i = end - 1; } else { quote = c; part.append(c); }
             }
-            if ((c == '\'' || c == '"') && part.toString().isBlank()) { quote = c; part.append(c); } // inside a word it is an apostrophe
             else if (c == '(' || c == '[' || c == '{') { parens++; part.append(c); }
             else if ((c == ')' || c == ']' || c == '}') && parens > 0) { parens--; part.append(c); }
-            else if ((c == ',' || c == '\n') && parens == 0) { parts.add(part.toString()); part.setLength(0); }
+            else if ((c == ',' || c == '\n') && parens == 0) { parts.add(part.toString()); part.setLength(0); blank = true; }
             else part.append(c);
         }
         parts.add(part.toString()); return parts;
     }
 
-    /** Whether an item of a list stands in quotes; the same quote inside is written twice. */
-    private static boolean quoted(String item) {
-        if (item.length() < 2 || item.charAt(0) != '"' && item.charAt(0) != '\'') return false;
-        for (int i = 1; i < item.length(); i++) if (item.charAt(i) == item.charAt(0)) {
-            if (i == item.length() - 1) return true;
-            if (item.charAt(++i) != item.charAt(0)) return false;
-        }
-        return false;
+    /** Where an item that stands in three quotes on each side ends, or -1: then its quotes are ordinary ones, or a payload such as {@code ' OR ''='}. */
+    private static int endOfThree(String source, int from) {
+        char quote = source.charAt(from); String three = String.valueOf(quote).repeat(3);
+        int close = source.startsWith(three, from) ? source.indexOf(three, from + 3) : -1; if (close < 0) return -1;
+        while (close + 3 < source.length() && source.charAt(close + 3) == quote) close++; // the text may end with that quote
+        if (source.substring(from + 3, close).chars().allMatch(c -> c == quote)) return -1;
+        int next = close + 3; while (next < source.length() && source.charAt(next) != '\n' && Character.isWhitespace(source.charAt(next))) next++;
+        return next == source.length() || source.charAt(next) == ',' || source.charAt(next) == '\n' ? close + 3 : -1;
     }
-    private static String unquote(String item) { String quote = item.substring(0, 1); return item.substring(1, item.length() - 1).replace(quote + quote, quote); }
-    private static String quote(String text, char quote) { return quote + text.replace("" + quote, "" + quote + quote) + quote; }
+
+    private static final Pattern QUOTED = Pattern.compile("(?s)\"[^\"]*\"|'[^']*'");
+    private static boolean threeQuotes(String item) { return !item.isEmpty() && "\"'".indexOf(item.charAt(0)) >= 0 && endOfThree(item, 0) == item.length(); }
+    /** Whether an item of a list stands in quotes: one on each side, or three when the text has both kinds in it. */
+    private static boolean quoted(String item) { return QUOTED.matcher(item).matches() || threeQuotes(item); }
+    private static String unquote(String item) { int quotes = threeQuotes(item) ? 3 : 1; return item.substring(quotes, item.length() - quotes); }
+    private static String quote(String text) {
+        String quotes = !text.contains("\"") ? "\"" : !text.contains("'") ? "'" : !text.contains("\"\"\"") ? "\"\"\"" : "'''"; // shortcut: a text with """ and ''' in it cannot be written; add another form should one turn up
+        return quotes + text + quotes;
+    }
 
     /** {@code text} written so that a list reads it as exactly this one value: as it is where that works, else in quotes. */
     public static String asItem(String text) {
-        if (hasTemplate(text) ? splitValues(text).size() == 1 && !text.contains("..") && text.equals(text.strip()) && !text.startsWith("\"") && !text.startsWith("'") : readsAs(text, text)) return text;
-        return quote(text, text.contains("\"") && !text.contains("'") ? '\'' : '"');
+        List<String> alone = splitValues(text + ","); // an open bracket would take the values after it too
+        if (alone.size() == 2 && alone.getFirst().equals(text) && (hasTemplate(text) ? !text.contains("..") && text.equals(text.strip()) && !text.startsWith("\"") && !text.startsWith("'") : readsAs(text, text))) return text;
+        return quote(text);
     }
     private static boolean readsAs(String list, String value) {
         try { List<Item> items = items(list, Map.of()); return items.size() == 1 && items.getFirst().value().equals(value); }

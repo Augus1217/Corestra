@@ -203,7 +203,7 @@ Danh sách nằm ngay trong file scenario, nên đi theo scenario khi bạn chia
 | `NaN`, `Infinity` | Chữ: JSON không có hai số này |
 | `""` | Chữ rỗng |
 | `"1,000"`, `'nói "hi"'` | Một giá trị có dấu phẩy hoặc ngoặc kép |
-| `"nói ""hi"", it's"` | Có cả hai loại ngoặc: bên trong, viết ngoặc ngoài cùng hai lần |
+| `"""nói "hi", it's"""` | Có cả hai loại ngoặc: đặt trong ba dấu ngoặc mỗi bên |
 | `long(5000)` | Chữ dài 5.000 ký tự |
 
 Server trả `500` cho một giá trị đang thử thì case là **Check** (server không xử lý được giá trị đó), không phải **No verdict**. `502`, `503`, `504` vẫn là không rõ. Tối đa 1.000 giá trị một danh sách; dò số lượng lớn hơn từ file là việc của Intruder.

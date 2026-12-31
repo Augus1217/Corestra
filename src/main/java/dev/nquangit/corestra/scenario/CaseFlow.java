@@ -213,7 +213,7 @@ public record CaseFlow(FlowDefinition flow, List<String> people, List<String> le
         for (ScenarioRunner.StepSent each : kept) maker.add(recorder.steps.get(each.record()), people.size() < 2 ? "" : person.apply(id(setup, each.who())));
         List<String> left = new ArrayList<>(notes);
         if (sent.size() > MAX_STEPS) left.add("Only the first " + MAX_STEPS + " of " + sent.size() + " requests are here");
-        if (people.size() > 1) left.add("Two people take part. Each step names its person: choose that actor before you run the step");
+        if (people.size() > 1) left.add((people.size() == 2 ? "Two" : String.valueOf(people.size())) + " people take part. Each step names its person: choose that actor before you run the step");
         long targets = kept.stream().map(each -> recorder.steps.get(each.record()).step()).filter(step -> step.targetRule() != null && step.targetRule().enabled()).count();
         if (targets > 0) left.add("Manual Testing has no target rules, so " + (targets == 1 ? "1 step goes" : targets + " steps go") + " to the address in the captured request");
         left.addAll(maker.left);

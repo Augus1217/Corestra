@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.nquangit.corestra.scenario.ScenarioPlanner;
 
 import javax.swing.JTextField;
+import java.awt.datatransfer.StringSelection;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -18,19 +19,33 @@ final class ValuesField extends JTextField {
     private static final char BREAK = '⏎'; // shortcut: a value that holds this very character gets a line break; use a text area should that ever matter
     private static final ObjectMapper JSON = new ObjectMapper();
     /** One XML or HTML element over several lines. */
-    private static final Pattern ELEMENT = Pattern.compile("(?s)\\s*(?:<\\?xml[^>]*>\\s*)?<([\\w:.-]+)(?:\\s[^>]*)?>.*</\\1\\s*>\\s*");
+    private static final Pattern ELEMENT = Pattern.compile("(?s)\\s*(?:<\\?xml[^>]*>\\s*)?(?:<!DOCTYPE\\s[^\\[>]*(?:\\[[^\\]]*]\\s*)?>\\s*)?<([\\w:.-]+)(?:\\s[^>]*)?>.*</\\1\\s*>\\s*");
+    /** What was last copied out of such a field: put into a list again it is that list, not lines. */
+    private static String copied = "";
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{[^{}\\n]*}}");
     private final boolean list;
 
     ValuesField(String text, int columns, boolean list) { super(columns); this.list = list; setText(text); }
 
     /** Typing and pasting go through here, {@link #setText} does not. */
-    @Override public void replaceSelection(String text) { super.replaceSelection(text == null ? null : shown(list ? list(text) : text.replaceAll("\\R+\\z", ""))); }
+    @Override public void replaceSelection(String text) { super.replaceSelection(text == null ? null : shown(!list ? text.replaceAll("[\\r\\n]+\\z", "") : text.replace("\r\n", "\n").equals(copied) ? text : list(text))); }
 
     @Override public void setText(String text) { super.setText(text == null ? null : shown(list ? ScenarioPlanner.onOneLine(text) : text)); }
 
     @Override public String getText() { return super.getText().replace(BREAK, '\n'); }
 
-    private static String shown(String text) { return text.replaceAll("\\R", String.valueOf(BREAK)); }
+    /** With line breaks, not with the character that stands for them. */
+    @Override public void copy() {
+        String text = getSelectedText(); if (text == null) return;
+        copied = copyOf(text);
+        getToolkit().getSystemClipboard().setContents(new StringSelection(copied), null);
+    }
+
+    @Override public void cut() { if (getSelectedText() != null) { copy(); super.replaceSelection(""); } }
+
+    static String copyOf(String text) { return text.replace(BREAK, '\n'); }
+
+    private static String shown(String text) { return text.replaceAll("\r?\n", String.valueOf(BREAK)); }
 
     /** "3 values", or what is wrong with the list; blank for one value. */
     String says() {
@@ -47,10 +62,11 @@ final class ValuesField extends JTextField {
 
     private static List<String> values(String text) {
         var element = ELEMENT.matcher(text);
-        if (element.matches() && Pattern.compile("<" + Pattern.quote(element.group(1)) + "[\\s>]").matcher(text).results().count() == 1) return List.of(text.strip());
+        if (element.matches() && isOne(text, element.group(1))) return List.of(text.strip());
+        String filled = PLACEHOLDER.matcher(text).replaceAll(found -> "1".repeat(found.group().length())); // {"id": {{id}}} is JSON once it is filled in
         List<String> values = new ArrayList<>();
         for (int at = 0; at < text.length(); ) {
-            int end = endOfLine(text, at), json = jsonEnd(text, at, end);
+            int end = endOfLine(text, at), json = jsonEnd(filled, at, end);
             if (json > end && text.substring(json, endOfLine(text, json)).strip().matches(",?")) {
                 values.add(text.substring(at, json).strip());
                 at = endOfLine(text, json) + 1;
@@ -60,6 +76,13 @@ final class ValuesField extends JTextField {
             at = end + 1;
         }
         return values;
+    }
+
+    /** Whether the first element of that name is closed by the last tag of the text, so that it is not several elements in a row. */
+    private static boolean isOne(String text, String name) {
+        var tags = Pattern.compile("<(/?)" + Pattern.quote(name) + "[\\s>]").matcher(text); int depth = 0;
+        while (tags.find()) if ((depth += tags.group(1).isEmpty() ? 1 : -1) == 0) return text.substring(tags.end()).isBlank();
+        return false;
     }
 
     private static int endOfLine(String text, int from) { int end = text.indexOf('\n', from); return end < 0 ? text.length() : end; }
