@@ -2,17 +2,17 @@ package dev.nquangit.corestra.http.inject;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.nquangit.corestra.http.json.JsonPathSelector;
+import dev.nquangit.corestra.http.transform.JsonCast;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import com.fasterxml.jackson.databind.util.RawValue;
 import dev.nquangit.corestra.flow.rule.InjectRule.WriteStrategy;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -166,7 +166,7 @@ public final class JsonBodyInjector {
         JsonNode replacement;
         try {
             replacement = cast == null ? typedValue(existing, value) : castValue(cast, value);
-        } catch (JsonProcessingException | NumberFormatException e) {
+        } catch (IllegalArgumentException e) {
             return InjectionOutcome.failure("Value is not valid for cast '" + cast + "'");
         }
         if (leaf.isIndex()) {
@@ -206,7 +206,7 @@ public final class JsonBodyInjector {
             JsonNode replacement;
             try {
                 replacement = cast == null ? typedValue(existing, value) : castValue(cast, value);
-            } catch (JsonProcessingException | NumberFormatException e) {
+            } catch (IllegalArgumentException e) {
                 return InjectionOutcome.failure("Value is not valid for cast '" + cast + "'");
             }
             if (location.field() == null) ((ArrayNode) location.parent()).set(location.index(), replacement);
@@ -479,35 +479,20 @@ public final class JsonBodyInjector {
      * fields and every other case are written as strings, as before.
      */
     private static JsonNode typedValue(JsonNode existing, String value) {
-        if (existing != null && existing.isNumber() && plainNumber(value.strip())) {
-            try {
-                BigDecimal number = new BigDecimal(value.strip());
-                if (existing.isIntegralNumber() && number.scale() <= 0) {
-                    return EXACT_NODES.numberNode(number.toBigIntegerExact());
-                }
-                return EXACT_NODES.numberNode(number);
-            } catch (NumberFormatException | ArithmeticException ignored) {
-                return TextNode.valueOf(value);
-            }
-        }
-        if (existing != null && existing.isBoolean()) {
-            String normalized = value.strip();
-            if ("true".equals(normalized) || "false".equals(normalized)) {
-                return BooleanNode.valueOf(Boolean.parseBoolean(normalized));
-            }
-        }
-        return TextNode.valueOf(value);
+        String text = value.strip();
+        return existing != null && (existing.isNumber() && plainNumber(text) || existing.isBoolean() && JsonCast.valid("bool", text))
+                ? asTyped(text) : TextNode.valueOf(value);
     }
 
-    /** A node of the cast's type; the value was already validated by the {@code number}/{@code bool}/{@code json} transform. */
-    private JsonNode castValue(String cast, String value) throws JsonProcessingException {
-        String text = value.strip();
-        return switch (cast) {
-            case "number" -> text.matches("-?[0-9]+") ? EXACT_NODES.numberNode(new java.math.BigInteger(text))
-                    : EXACT_NODES.numberNode(new BigDecimal(text));
-            case "bool" -> BooleanNode.valueOf(Boolean.parseBoolean(text));
-            default -> mapper.readTree(text);
-        };
+    /** A value of the cast's type, or an exception when it is none. */
+    private static JsonNode castValue(String cast, String value) {
+        if (!JsonCast.valid(cast, value)) throw new IllegalArgumentException("not valid for the cast");
+        return asTyped(value.strip());
+    }
+
+    /** JSON that is written character by character: parsing it would merge fields of the same name and write numbers and escapes another way. */
+    private static JsonNode asTyped(String json) {
+        return EXACT_NODES.rawValueNode(new RawValue(json));
     }
 
     /**

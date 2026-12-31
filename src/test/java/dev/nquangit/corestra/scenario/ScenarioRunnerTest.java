@@ -475,8 +475,8 @@ class ScenarioRunnerTest {
             List<ScenarioResult> results = new ArrayList<>();
             runner(new ScenarioPlanner(id -> Optional.of(function), id -> Optional.of(send)), caller).run(scenario, ScenarioSetup.empty().withFunctions(Map.of("send", new ScenarioSetup.Passed("send", Map.of()))), results::add, ignored -> { });
             assertEquals(List.of("value = null", "value = \"null\"", "value = 5"), results.stream().limit(3).map(ScenarioResult::label).toList());
-            assertEquals(number ? List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":5}", "{\"v\":\"5\"}", "{\"v\":1E+999}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\":1}}", "{\"v\":true}", "{\"v\":\"\"}")
-                    : List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":\"5\"}", "{\"v\":\"5\"}", "{\"v\":\"1e999\"}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\":1}}", "{\"v\":true}", "{\"v\":\"\"}"), bodies);
+            assertEquals(number ? List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":5}", "{\"v\":\"5\"}", "{\"v\":1e999}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\": 1}}", "{\"v\":true}", "{\"v\":\"\"}")
+                    : List.of("{\"v\":null}", "{\"v\":\"null\"}", "{\"v\":\"5\"}", "{\"v\":\"5\"}", "{\"v\":\"1e999\"}", "{\"v\":\"NaN\"}", "{\"v\":[1]}", "{\"v\":{\"a\": 1}}", "{\"v\":true}", "{\"v\":\"\"}"), bodies);
         }
     }
 
