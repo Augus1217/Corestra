@@ -152,6 +152,7 @@ public final class ManyValuesDialog {
             if (!CallHeaders.has(pair.request()) || !inCall(raw, marked[0])) markedFlow = capture.apply(HttpRequestResponse.httpRequestResponse(changed, pair.response()));
         }
         String chosenText = text;
+        places.removeIf(place -> place.choice().word() && !place.now().equals(chosenText)); // a word of the path is no value, unless it is the one marked
         int chosen = -1;
         if (!text.isEmpty()) for (int i = 0; i < places.size() && chosen < 0; i++) if (places.get(i).now().equals(chosenText)) chosen = i;
         if (markedFlow != null) { // a part of a value, or a place no list names

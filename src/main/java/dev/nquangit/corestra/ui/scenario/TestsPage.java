@@ -1240,7 +1240,7 @@ final class TestsPage extends JPanel {
         // Requests in Repeater may call a stored function as it is, so one more parameter makes a new function.
         boolean own = project.function(latest.id()).filter(stored -> !stored.params().keySet().containsAll(asked.params())).isPresent();
         String note = own ? "“" + latest.name() + "” stays as it is, because requests in Repeater may call it without " + String.join(", ", asked.params().stream().filter(name -> !latest.params().containsKey(name)).toList()) + ". This is a new function for this test." : "";
-        FunctionDialog.show(this, own ? latest.copy(project.functions()) : latest, asked, flows, project.functions(), failed, null, note).ifPresent(function -> {
+        FunctionDialog.show(this, own ? latest.copy(project.functions()) : latest, asked, flows, project.functions(), failed, null, note, functionsView.trial()).ifPresent(function -> {
             ProjectFunction before = project.function(function.id()).orElse(null);
             if (before == null) { storeAndBind(required, function); return; }
             List<String> others = tests().stream().filter(each -> !each.id().equals(test.id()) && uses(each, function.id())).map(this::nameOf).toList();
