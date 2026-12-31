@@ -758,7 +758,7 @@ public final class ScenarioRunner {
 
     /**
      * What became of one call: the answer of its last step that changes something ({@code shortcut}: by method, so a POST that only
-     * reads counts too; add a mark to steps when that misleads), or of the step another person took over.
+     * reads counts too unless it is a GraphQL query; the user can choose the step), or of the step another person took over.
      *
      * @param all every request of the call, also those an If/Then rule sent again
      */
@@ -1072,6 +1072,7 @@ public final class ScenarioRunner {
             FlowDefinition flow = planner.flow(function).orElse(null);
             if (flow == null) return new Tried(Map.of(), List.of(), "The flow is missing");
             String part = planner.partProblem(function, planner.flow(function.flowId()).orElse(flow), function.params().values());
+            for (var place : function.params().entrySet()) if (part.isEmpty()) part = ScenarioPlanner.placeProblem(flow, place.getKey(), place.getValue());
             if (!part.isEmpty()) return new Tried(Map.of(), List.of(), function.name() + ": " + part);
             if (flow.steps().stream().noneMatch(FlowStep::enabled)) return new Tried(Map.of(), List.of(), "The flow has no enabled steps");
             Map<String, String> filled = new LinkedHashMap<>();

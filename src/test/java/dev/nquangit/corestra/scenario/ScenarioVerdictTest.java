@@ -118,6 +118,34 @@ class ScenarioVerdictTest {
         is(OK, "Skip 3 Submit", "The step that decides was left out");
     }
 
+    private static FlowStep graphQl(String name, String body) {
+        return step(name, "POST").withRequestTemplate(new StoredRequestTemplate("POST", "https", "bank.test", 443, "/graphql", List.of("Content-Type: application/json"), body));
+    }
+
+    @Test void aGraphQlQueryNeverDecides() {
+        FlowStep pay = graphQl("Submit", "{\"query\":\"mutation Pay { pay(id: 1) { ok } }\"}"), look = graphQl("Look", "{\"query\":\"query Orders { orders { id } }\"}");
+        flow("pay", pay, look);
+        Scenario scenario = scenario(List.of(pay().withAllow("0")));
+        run(scenario, setup(scenario), (step, who, values) -> step.equals("Submit") ? 403 : 200);
+        is(OK, "Whole scenario", "refused with 403 on 1 Submit");
+        assertEquals("Submit", ScenarioPlanner.decider(List.of(pay, look)).name());
+        assertNull(ScenarioPlanner.decider(List.of(look)));
+        for (String unknown : List.of("{\"operationName\":\"Orders\"}", "not json", "{\"operationName\":\"B\",\"query\":\"query A { a } mutation B { b }\"}"))
+            assertTrue(ScenarioPlanner.changesState(graphQl("Odd", unknown)), "only what surely reads: " + unknown);
+        assertTrue(planner().cells("pay", setup(scenario)).stream().noneMatch(cell -> cell.change() == Scenario.Change.REPEAT && cell.stepLabel().equals("2 Look")), "repeating a read shows nothing");
+    }
+
+    @Test void aGuessedStepThatDecidesIsNamedBeforeTheRun() {
+        bank();
+        Scenario scenario = scenario(List.of(pay().withAllow("0")));
+        assertEquals(List.of("pay: 3 steps change something, and nobody said which one counts. Corestra goes by the answer of the last one, 3 Submit. If another one counts, choose it as “Step that decides” in the function"), planner().estimate(scenario, setup(scenario)).notes());
+        assertEquals(List.of(), planner().estimate(scenario, setup(scenario)).problems());
+        functions.put("pay", functions.get("pay").withDecides("Submit"));
+        assertEquals(List.of(), planner().estimate(scenario, setup(scenario)).notes(), "it was chosen");
+        flow("pay", step("Cart", "GET"), step("Submit", "POST"));
+        assertEquals(List.of(), planner().estimate(scenario, setup(scenario)).notes(), "there is only one");
+    }
+
     @Test void aSkippedStepThatChangesSomethingIsForAPersonToJudgeUntilTheySay() {
         bank();
         Scenario scenario = scenario(change(Scenario.Change.SKIP), money(Scenario.Compare.AT_MOST, "normal"));
@@ -1994,6 +2022,16 @@ class ScenarioVerdictTest {
         assertThrows(IllegalArgumentException.class, () -> ScenarioPlanner.fill("{{amuont}}", Map.of("amount", "1")));
         flow("pay", step("Submit", "POST"));
         assertEquals(List.of(), problems(scenario(List.of(Scenario.Block.vary("n", "\"{{7*7}}\", 'a'", List.of(pay().withAllow("0")))))));
+    }
+
+    @Test void aPayloadInBracesFromAnInputDoesNotEndTheRun() {
+        List<String> got = new ArrayList<>();
+        Scenario scenario = eachValue("{{list}}", mustNot(pay("{{n}}"))).withInputs(List.of(new Scenario.Input("list", "\"{{config}}\", 5", "")));
+        assertEquals(List.of(), planner().estimate(scenario, setup(scenario)).problems());
+        var summary = run(scenario, setup(scenario), (step, who, values) -> { got.add(values.get("value")); return 403; });
+        assertEquals(ScenarioRunner.End.DONE, summary.end(), summary.toString());
+        assertEquals(List.of("{{config}}", "5"), got);
+        is(OK, "n = {{config}}", "refused");
     }
 
     @Test void aListOfValuesCannotUseAnAnswer() {
