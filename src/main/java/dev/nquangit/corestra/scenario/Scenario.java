@@ -14,7 +14,7 @@ import java.util.Map;
  * {@code balance() -> balance}) and never a host, flow, account or token. A project binds the names to its own flows
  * ({@link ProjectFunction}, {@link ScenarioSetup}), so one file runs on every project.
  *
- * <p>Texts of arguments, counts and limits may hold {@code {{name}}}: an input, the current value of a Try values block,
+ * <p>Texts of arguments, counts and limits may hold {@code {{name}}}: an input, the current value of a For each value block,
  * or the result of an earlier call ({@code {{order.orderId}}}).</p>
  */
 @JsonInclude(JsonInclude.Include.NON_EMPTY)

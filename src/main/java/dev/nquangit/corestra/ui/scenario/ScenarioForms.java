@@ -244,9 +244,8 @@ final class ScenarioForms {
             case VARY -> {
                 form.add("Name", text(block.vary(), value -> replace(path, Scenario.Block.vary(value, block(path).values(),
                         block(path).blocks()), "vary.name", true), "Value name"));
-                JTextArea values = area(block.values(), value -> replace(path, Scenario.Block.vary(block(path).vary(), value,
+                JTextArea values = area(new ValuesField.Area(block.values()), value -> replace(path, Scenario.Block.vary(block(path).vary(), value,
                         block(path).blocks()), "vary.values", true));
-                values.setRows(3);
                 JPanel line = new JPanel(new BorderLayout(4, 0));
                 line.setOpaque(false);
                 line.add(new JScrollPane(values), BorderLayout.CENTER);
@@ -275,7 +274,7 @@ final class ScenarioForms {
                 values.getDocument().addDocumentListener(new Documents(counted));
                 counted.run();
                 form.add("", count);
-                WrappedText help = new WrappedText("One case per value. Separate with commas or new lines. null, true, [] and {} go into a JSON body as that type; in quotes they are a text. 1000..1400 step 25 is a range, long(5000) a text of that length, rounding(min, rate, unit) amounts just past a rounding edge, {{price}} * 2 + 1 a calculation (a space on both sides of + - * /). Use {{" + block.vary() + "}} in the steps inside.", 300);
+                WrappedText help = new WrappedText("One case per value. Separate with commas or new lines; of several lines pasted, each is one value. null, true, [] and {} go into a JSON body as that type; in quotes they are a text. 1000..1400 step 25 is a range, long(5000) a text of that length, rounding(min, rate, unit) amounts just past a rounding edge, {{price}} * 2 + 1 a calculation (a space on both sides of + - * /). Use {{" + block.vary() + "}} in the steps inside.", 300);
                 help.setForeground(UiPalette.muted());
                 form.add("", help);
             }
@@ -728,7 +727,10 @@ final class ScenarioForms {
     }
 
     private JTextArea area(String value, Consumer<String> save) {
-        JTextArea area = new JTextArea(value == null ? "" : value, 2, 20);
+        return area(new JTextArea(value == null ? "" : value, 2, 20), save);
+    }
+
+    private JTextArea area(JTextArea area, Consumer<String> save) {
         area.setLineWrap(true);
         area.setWrapStyleWord(true);
         pending(area, save);

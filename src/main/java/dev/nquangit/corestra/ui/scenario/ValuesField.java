@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.nquangit.corestra.scenario.ScenarioPlanner;
 
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import java.awt.datatransfer.StringSelection;
 import java.util.ArrayList;
@@ -54,10 +55,26 @@ final class ValuesField extends JTextField {
     }
 
     /** Several lines as a list with commas: each line one value, and so is JSON or an XML element over several lines. One line stays as it is. */
-    static String list(String pasted) {
+    static String list(String pasted) { return list(pasted, ", "); }
+
+    private static String list(String pasted, String between) {
         if (pasted == null || !pasted.contains("\n")) return pasted;
         List<String> values = values(pasted.replace("\r\n", "\n"));
-        return values.size() == 1 && !values.getFirst().contains("\n") ? values.getFirst() : values.stream().map(ScenarioPlanner::asItem).collect(Collectors.joining(", "));
+        return values.size() == 1 && !values.getFirst().contains("\n") ? values.getFirst() : values.stream().map(ScenarioPlanner::asItem).collect(Collectors.joining(between));
+    }
+
+    /** The list of a scenario itself: several lines, and lines pasted into it are read the same way, each one value. */
+    static final class Area extends JTextArea {
+        Area(String text) { super(text, 3, 20); }
+
+        @Override public void replaceSelection(String text) {
+            String lines = text == null ? "" : text.replace("\r\n", "\n");
+            super.replaceSelection(lines.isBlank() || !lines.contains("\n") || lines.equals(copied) ? text : ValuesField.list(lines, "\n") + (lines.endsWith("\n") ? "\n" : ""));
+        }
+
+        @Override public void copy() { if (getSelectedText() != null) copied = getSelectedText(); super.copy(); }
+
+        @Override public void cut() { if (getSelectedText() != null) copied = getSelectedText(); super.cut(); }
     }
 
     private static List<String> values(String text) {

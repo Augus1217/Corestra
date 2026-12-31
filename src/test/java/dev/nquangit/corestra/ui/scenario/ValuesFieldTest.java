@@ -62,6 +62,16 @@ class ValuesFieldTest {
         org.junit.jupiter.api.Assertions.assertTimeout(java.time.Duration.ofSeconds(2), () -> assertEquals("1 value", dev.nquangit.corestra.scenario.ScenarioPlanner.valuesHint(json)));
     }
 
+    @Test
+    void linesPastedIntoTheListOfAScenarioAreOneValueEach() {
+        ValuesField.Area area = new ValuesField.Area("1, 2");
+        area.selectAll();
+        area.replaceSelection("' OR ''='\r\na, b\r\n{\"x\": [1, 2]}\r\n");
+        assertEquals(List.of("' OR ''='", "a, b", "{\"x\": [1, 2]}"), sent(area.getText()));
+        for (String next : List.of("7", "\n", "8, 9")) { area.setCaretPosition(area.getText().length()); area.replaceSelection(next); }
+        assertEquals(List.of("' OR ''='", "a, b", "{\"x\": [1, 2]}", "7", "8", "9"), sent(area.getText()), "Enter and one pasted line stay as they are");
+    }
+
     /** Copied out of the field a line break is one again, and what was copied can be put back. */
     @Test
     void copyingGivesLineBreaks() throws Exception {

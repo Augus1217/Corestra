@@ -101,7 +101,7 @@ public final class ScenarioPlanner {
         names(scenario.functions().stream().map(Scenario.Fn::name).toList(), "function", out);
         names(scenario.inputs().stream().map(Scenario.Input::name).toList(), "input", out);
         names(flatten(scenario.run()).stream().filter(block -> block.kind() == Scenario.Block.Kind.VARY)
-                .map(Scenario.Block::vary).toList(), "Try values", out);
+                .map(Scenario.Block::vary).toList(), "For each value", out);
         List<Scenario.Block> named = flatten(scenario.run()).stream().filter(block -> block.name() != null).toList();
         if (named.stream().anyMatch(block -> block.kind() != Scenario.Block.Kind.CALL)) out.add("Only a call can have a name");
         named.forEach(block -> { String problem = nameProblem(scenario, block, block.name()); if (!problem.isEmpty()) out.add(problem); });
@@ -678,7 +678,7 @@ public final class ScenarioPlanner {
         for (String part : parts) if (Calculation.is(part)) result.add(Item.calculated(part.strip(), context));
             else if (nearly(part, context)) written(part, context).forEach(item -> result.add(new Item(item.value(), item.text(), Map.of(Calculation.NEAR, ""))));
             else if (!part.isBlank()) result.addAll(written(part, context));
-        if (result.size() > 1_000) throw new IllegalArgumentException("Try values may contain at most 1000 values");
+        if (result.size() > 1_000) throw new IllegalArgumentException("For each value may contain at most 1000 values");
         return List.copyOf(result);
     }
 
@@ -735,8 +735,8 @@ public final class ScenarioPlanner {
             }
             if (!item.isEmpty()) result.add(new Item(item));
         }
-        if (result.isEmpty()) throw new IllegalArgumentException("Try values needs at least one value");
-        if (result.size() > 1_000) throw new IllegalArgumentException("Try values may contain at most 1000 values");
+        if (result.isEmpty()) throw new IllegalArgumentException("For each value needs at least one value");
+        if (result.size() > 1_000) throw new IllegalArgumentException("For each value may contain at most 1000 values");
         return List.copyOf(result);
     }
 
@@ -807,7 +807,7 @@ public final class ScenarioPlanner {
                 mutations[0]++;
                 if (block.changes().isEmpty()) out.add("Choose at least one change of the flow");
             } else if (kind == Scenario.Block.Kind.REPEAT) {
-                if (block.blocks().isEmpty()) out.add("Repeat needs blocks to run");
+                if (block.blocks().isEmpty()) out.add("Repeat has no steps inside yet");
                 templates(block.repeat(), supplied, out);
                 numeric(block.repeat(), out);
                 if (!hasTemplate(block.repeat())) {
@@ -832,8 +832,8 @@ public final class ScenarioPlanner {
                 if (!hasTemplate(block.orders()) && longest(block, Map.of()) < 1) out.add("Every order: longest must be between 1 and 6");
                 validateBlocks(scenario, block.blocks(), depth + 1, new LinkedHashSet<>(supplied), mutations, out);
             } else if (kind == Scenario.Block.Kind.VARY) {
-                if (!NAME.matcher(block.vary() == null ? "" : block.vary()).matches()) out.add("Try values name has invalid characters");
-                if (block.blocks().isEmpty()) out.add("Try values needs blocks to run");
+                if (!NAME.matcher(block.vary() == null ? "" : block.vary()).matches()) out.add("For each value name has invalid characters");
+                if (block.blocks().isEmpty()) out.add("For each value has no steps inside yet");
                 templates(unquoted(block.values()), supplied, out);
                 Set<String> early = scenario.inputs().stream().map(Scenario.Input::name).collect(java.util.stream.Collectors.toSet());
                 varies(scenario).forEach(early::add);
