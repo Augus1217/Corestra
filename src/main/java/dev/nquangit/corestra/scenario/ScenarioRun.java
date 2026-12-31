@@ -116,7 +116,7 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
         for (ScenarioResult.Verdict verdict : ScenarioResult.Verdict.values()) for (int i = 0; i < out.length; i++) {
             ScenarioResult row = rows.get(i);
             if (row.verdict() != verdict) continue;
-            boolean ok = verdict == ScenarioResult.Verdict.OK;
+            boolean ok = verdict == ScenarioResult.Verdict.OK || verdict == ScenarioResult.Verdict.OBSERVED;
             if (ok && (listed += row.sent().size()) > STORED_OK_REQUESTS) {
                 List<String> reasons = new ArrayList<>(row.reasons());
                 reasons.add("Its requests were not stored with the project, to save space");

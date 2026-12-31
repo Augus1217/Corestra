@@ -1,0 +1,183 @@
+package dev.nquangit.corestra.scenario;
+
+import dev.nquangit.corestra.flow.*;
+import dev.nquangit.corestra.flow.execution.ExecutionFailureType;
+import dev.nquangit.corestra.flow.execution.StepExecutionRecord;
+import org.junit.jupiter.api.Test;
+
+import java.util.*;
+
+import static dev.nquangit.corestra.scenario.ScenarioResult.Verdict.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Lists of values, tests that only observe, and long runs, on a small server. */
+class ScenarioListsTest {
+    /** Answers one request with a status (0 = no answer); may put values. */
+    private interface Server { int answer(String function, String who, Map<String, String> values); }
+
+    private final Map<String, FlowDefinition> flows = new HashMap<>();
+    private final Map<String, ProjectFunction> functions = new LinkedHashMap<>();
+    private final List<String> sent = new ArrayList<>();
+    private final Map<Integer, ScenarioResult> rows = new LinkedHashMap<>();
+    private final Map<String, List<String>> lists = new LinkedHashMap<>();
+    private Set<String> only;
+    private long late;
+
+    /** A function of one request; what it takes and gives are variables of the same name. */
+    private void function(String name, String method, List<String> params, String... returns) {
+        flows.put(name, new FlowDefinition(name, name, "", true, List.of(new FlowStep(name, name, true, "", new StoredRequestTemplate(method, "https", "shop.test", 443, "/" + name, List.of(), ""), List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW)), null, null, null));
+        Map<String, ProjectFunction.Slot> in = new LinkedHashMap<>(), out = new LinkedHashMap<>();
+        params.forEach(each -> in.put(each, ProjectFunction.Slot.variable(each))); for (String each : returns) out.put(each, ProjectFunction.Slot.variable(each));
+        functions.put(name, new ProjectFunction(name, name, name, in, out));
+    }
+    private ScenarioPlanner planner() { return new ScenarioPlanner(id -> Optional.ofNullable(functions.get(id)), id -> Optional.ofNullable(flows.get(id))); }
+    private ScenarioRunner runner(Server server) {
+        FlowCaller caller = new FlowCaller() {
+            @Override public Called call(FlowDefinition flow, String who, Map<String, String> variables) {
+                Map<String, String> values = new HashMap<>(variables); String name = flow.steps().getFirst().name();
+                sent.add(name + "/" + who + (variables.isEmpty() ? "" : new TreeMap<>(variables)));
+                int status = server.answer(name, who, values);
+                return new Called(List.of(new StepExecutionRecord(name, "GET /" + name, "HTTP/1.1 " + status + " X\r\n\r\n", status, status > 0, "", 1, 1, Map.of(), status > 0 ? ExecutionFailureType.NONE : ExecutionFailureType.NO_RESPONSE)), values, status == 0 ? "no answer" : "");
+            }
+            @Override public String renew(String who) { return "no login"; }
+        };
+        ScenarioRunner runner = new ScenarioRunner(planner(), caller); runner.settleMillis = 0; runner.lateMillis = late;
+        return runner;
+    }
+    private ScenarioRunner.Summary run(Scenario scenario, ScenarioSetup setup, Server server) {
+        rows.clear(); sent.clear();
+        return runner(server).run(scenario, setup, only, row -> rows.put(row.number(), row), ignored -> { });
+    }
+    private static ScenarioSetup setup(Scenario scenario) {
+        Map<String, ScenarioSetup.Passed> passed = new HashMap<>();
+        scenario.functions().forEach(fn -> passed.put(fn.name(), new ScenarioSetup.Passed(fn.name(), Map.of())));
+        return ScenarioSetup.empty().withFunctions(passed).withPeople("alice", "bob");
+    }
+    private static final Scenario.Fn PAY = new Scenario.Fn("pay", List.of("id"), List.of(), ""), BALANCE = new Scenario.Fn("balance", List.of(), List.of("money"), "");
+    private static Scenario scenario(List<Scenario.Fn> functions, List<Scenario.Block> run, Scenario.Rule... rules) { return new Scenario("scenario", 1, "s", "S", "", functions, List.of(), run, List.of(rules)); }
+    private static Scenario.Block pay(String id) { return Scenario.Block.call("pay", null, Map.of("id", id)); }
+    private static Scenario.Block balance() { return Scenario.Block.call("balance", null, Map.of()); }
+    private static Scenario.Block each(String name, String values, Scenario.Block... inside) { return Scenario.Block.vary(name, values, List.of(inside)); }
+    private void shop() { function("pay", "POST", List.of("id")); function("balance", "GET", List.of(), "money"); function("list_orders", "GET", List.of(), "ids"); }
+    private ScenarioResult row(String label) { return rows.values().stream().filter(row -> row.label().equals(label)).findFirst().orElseThrow(() -> new AssertionError(label + " in " + rows.values())); }
+    private void is(ScenarioResult.Verdict verdict, String label, String reason) {
+        ScenarioResult row = row(label);
+        assertEquals(verdict, row.verdict(), row.toString());
+        assertTrue(String.join(" | ", row.reasons()).contains(reason), row.reasons().toString());
+    }
+    private List<String> problems(Scenario scenario, ScenarioSetup setup) { return planner().estimate(scenario, setup).problems(); }
+    private void problem(Scenario scenario, String part) { List<String> all = problems(scenario, setup(scenario)); assertTrue(all.stream().anyMatch(line -> line.contains(part)), all.toString()); }
+    private void fine(Scenario scenario) { assertEquals(List.of(), problems(scenario, setup(scenario))); }
+
+    // --- observed
+
+    @Test void withoutARuleEveryCaseIsShownAndNeverJudged() {
+        shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("id", "1, 2, 3, 4, 5", pay("{{id}}"))));
+        fine(scenario); assertTrue(planner().estimate(scenario, setup(scenario)).notes().contains("No rule: every case is shown as Observed"));
+        run(scenario, setup(scenario), (name, who, values) -> switch (values.get("id")) { case "1" -> 200; case "2" -> 403; case "3" -> 500; case "4" -> 0; default -> 302; });
+        is(OBSERVED, "id = 1", "Accepted (200)"); is(OBSERVED, "id = 2", "Refused (403)"); is(OBSERVED, "id = 3", "Server error 500 on this value");
+        is(NO_ANSWER, "id = 4", "no answer"); is(OBSERVED, "id = 5", "Answered 302");
+        assertTrue(rows.values().stream().noneMatch(row -> row.verdict() == OK || row.verdict() == PROVEN || row.verdict() == CHECK), rows.values().toString());
+    }
+
+    @Test void anObservedCaseTellsWhatAValueDid() {
+        shop(); Scenario scenario = scenario(List.of(PAY, BALANCE), List.of(balance(), pay("7"), balance())); int[] money = {100};
+        run(scenario, setup(scenario), (name, who, values) -> { if (name.equals("pay")) money[0] -= 10; else values.put("money", "" + money[0]); return 200; });
+        is(OBSERVED, "Whole scenario", "balance: accepted (200) × 2; pay: accepted (200)"); is(OBSERVED, "Whole scenario", "balance.money: 100 → 90");
+        assertEquals(List.of(new ScenarioResult.Value("balance.money", "100", "90")), row("Whole scenario").values());
+    }
+
+    @Test void withARuleOrSomethingThatIsJudgedWithoutOneNothingIsObserved() {
+        shop();
+        for (Scenario scenario : List.of(scenario(List.of(PAY), List.of(pay("1")), Scenario.Rule.refused(Scenario.Who.ME)), scenario(List.of(PAY), List.of(pay("1").withAllow("0"))), scenario(List.of(PAY), List.of(Scenario.Block.mutate("pay", List.of(Scenario.Change.REPEAT)).withArgs(Map.of("id", "1")))))) {
+            assertFalse(ScenarioPlanner.observes(scenario));
+            run(scenario, setup(scenario), (name, who, values) -> 200);
+            assertFalse(rows.isEmpty()); assertTrue(rows.values().stream().noneMatch(row -> row.verdict() == OBSERVED), rows.values().toString());
+        }
+    }
+
+    @Test void aRefusalSeenBeforeTheServerRefusedEverythingIsNoObservation() {
+        shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("id", "1, 2, 3", pay("{{id}}")))); int[] count = {0};
+        run(scenario, setup(scenario), (name, who, values) -> ++count[0] == 1 ? 200 : 403);
+        is(NO_ANSWER, "id = 2", "Its refusal proves nothing"); is(OBSERVED, "id = 1", "Accepted");
+    }
+
+    @Test void aReportSaysThatNobodyJudgedAndHowManyRequestsItLeavesOut() {
+        shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("id", "1..60", pay("{{id}}"))));
+        var summary = run(scenario, setup(scenario), (name, who, values) -> 200);
+        String report = ScenarioReport.run("S", "", summary, List.copyOf(rows.values()));
+        assertTrue(report.contains("not whether it is right"), report); assertTrue(report.contains("The requests of 10 more observed cases are not in this report"), report);
+    }
+
+    // --- values that belong together, in one case, in a check, without a default
+
+    private static final Scenario.Fn LOGIN = new Scenario.Fn("login", List.of("user", "password"), List.of(), "");
+    private Scenario login(String names, String values) { function("login", "POST", List.of("user", "password")); return scenario(List.of(LOGIN), List.of(each(names, values, Scenario.Block.call("login", null, Map.of("user", "{{user}}", "password", "{{password}}"))))); }
+
+    @Test void valuesThatBelongTogetherAreTakenTwoByTwo() {
+        Scenario scenario = login("user, password", "ann, 1\nbob, \"2, 3\"\n\nroot, toor"); fine(scenario);
+        assertEquals(3, planner().estimate(scenario, setup(scenario)).cases());
+        run(scenario, setup(scenario), (name, who, values) -> 200);
+        assertEquals(List.of("login/alice{password=1, user=ann}", "login/alice{password=2, 3, user=bob}", "login/alice{password=toor, user=root}"), sent);
+        assertEquals(List.of("user = ann, password = 1", "user = bob, password = 2, 3", "user = root, password = toor"), rows.values().stream().map(ScenarioResult::label).toList());
+    }
+
+    @Test void aLineThatDoesNotComeOutEvenIsNamed() {
+        problem(login("user, password", "ann, 1\nbob\nroot, toor, x"), "The line “bob” has 1 value, and each case needs 2: user, password");
+        problem(login("user, password", "ann, 1, bob"), "The line “ann, 1, bob” has 3 values");
+        problem(login("user, user", "ann, 1"), "Duplicate"); problem(login("user, ", "ann, 1"), "Invalid For each value name");
+        Scenario typed = login("user, password", "{{list}}").withInputs(List.of(new Scenario.Input("list", "", "")));
+        assertEquals(List.of(), ScenarioPlanner.problems(typed));
+        assertTrue(problems(typed, setup(typed).withInputs(Map.of("list", "ann, 1\nbob"))).toString().contains("The line “bob” has 1 value"));
+        assertEquals(List.of(), problems(typed, setup(typed).withInputs(Map.of("list", "ann, 1\nbob, 2"))));
+    }
+
+    @Test void inOneCaseEveryValueIsTriedOneAfterTheOtherAndNamed() {
+        shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("v", "10, \"\", 30", pay("{{v}}").withAllow("1")).withOneCase(true))); fine(scenario);
+        var plan = planner().estimate(scenario, setup(scenario)); assertEquals(1, plan.cases()); assertEquals(3, plan.requests());
+        run(scenario, setup(scenario), (name, who, values) -> 200);
+        assertEquals(List.of("1 pay · #1 v = 10", "1 pay · #2 v = \"\"", "1 pay · #3 v = 30"), row("Whole scenario").sent().stream().map(ScenarioResult.Sent::step).toList());
+        is(CHECK, "Whole scenario", "3 of 3 calls"); // counted like a Repeat
+    }
+
+    @Test void inOneCaseABlockAfterRefusedTriesIsSeen() {
+        shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("v", "1..6", pay("{{v}}").withBlocked("3", null)).withOneCase(true))); fine(scenario); int[] tries = {0};
+        run(scenario, setup(scenario), (name, who, values) -> ++tries[0] > 3 ? 429 : 401 + 2);
+        assertEquals(OK, row("Whole scenario").verdict(), row("Whole scenario").toString());
+        tries[0] = -100; run(scenario, setup(scenario), (name, who, values) -> 403);
+        is(CHECK, "Whole scenario", "never blocked");
+        problem(scenario.withRun(List.of(scenario.run().getFirst().withOneCase(false))), "put the call into a Repeat");
+    }
+
+    @Test void inOneCaseAServerErrorNamesItsValueAndOtherListsStillMakeCases() {
+        shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("id", "a, b", each("v", "1, null", pay("{{id}}{{v}}")).withOneCase(true)))); fine(scenario);
+        run(scenario, setup(scenario), (name, who, values) -> values.get("id").endsWith("null") ? 500 : 200);
+        assertEquals(2, rows.size()); is(OBSERVED, "id = b", "pay: accepted (200); pay: server error 500 with id = b, v = null");
+    }
+
+    @Test void inOneCaseHasItsLimits() {
+        shop(); problem(scenario(List.of(PAY), List.of(each("v", "1..201", pay("{{v}}")).withOneCase(true))), "at most 200 values");
+        problem(scenario(List.of(PAY, BALANCE), List.of(each("v", "1..3", pay("{{v}}")).withOneCase(true)), Scenario.Rule.change("balance", "money", Scenario.Compare.AT_LEAST, "{{v}}", Scenario.When.ALWAYS)), "{{v}} has no value in a check: it only exists inside its “All in one case”");
+    }
+
+    @Test void aCheckCalculatesWithTheTriedValue() {
+        shop(); Scenario scenario = scenario(List.of(PAY, BALANCE), List.of(each("n", "10, 20, 30", pay("{{n}}"))), Scenario.Rule.change("balance", "money", Scenario.Compare.EXACTLY, "0 - {{n}}", Scenario.When.ALWAYS)); fine(scenario); int[] money = {1000};
+        run(scenario, setup(scenario), (name, who, values) -> { if (name.equals("pay")) money[0] -= values.get("id").equals("20") ? 1 : Integer.parseInt(values.get("id")); else values.put("money", "" + money[0]); return 200; });
+        assertEquals(List.of(OK, PROVEN, OK), List.of(row("n = 10").verdict(), row("n = 20").verdict(), row("n = 30").verdict()), rows.values().toString());
+        Scenario.Rule asks = new Scenario.Rule(List.of(new Scenario.Term("pay", "x", "", null)), null, Map.of("id", "{{n}}"), null, Scenario.Compare.AT_MOST, "0", null, null);
+        problem(scenario.withFunctions(List.of(new Scenario.Fn("pay", List.of("id"), List.of("x"), ""))).withRules(List.of(asks)), "cannot say which object a check reads");
+    }
+
+    @Test void aListWithoutADefaultIsAskedOfTheTest() {
+        shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("id", "{{ids}}", pay("{{id}}")))).withInputs(List.of(new Scenario.Input("ids", "", "")));
+        assertEquals(List.of(), ScenarioPlanner.problems(scenario)); assertEquals(List.of("Enter the values of “ids”"), problems(scenario, setup(scenario)));
+        assertEquals(List.of(), problems(scenario, setup(scenario).withInputs(Map.of("ids", "1, 2"))));
+        assertTrue(problems(scenario, setup(scenario).withInputs(Map.of("ids", "5..1 step 1"))).toString().contains("wrong way"));
+    }
+
+    @Test void aFileKeepsWhatIsTriedInOneCase() throws Exception {
+        shop(); Scenario scenario = scenario(List.of(PAY), List.of(each("v", "1, 2", pay("{{v}}")).withOneCase(true))); String yaml = ScenarioFolder.write(scenario);
+        assertTrue(yaml.contains("version: 3") && yaml.contains("in-one-case: true"), yaml); assertTrue(ScenarioFolder.read(yaml).run().getFirst().oneCase());
+        assertThrows(java.io.IOException.class, () -> ScenarioFolder.read(yaml.replace("in-one-case: true\n", "").replace("- call: pay", "- in-one-case: true\n    call: pay").replace("- call: \"pay\"", "- in-one-case: true\n    call: \"pay\"")));
+    }
+}

@@ -1733,8 +1733,8 @@ final class TestsPage extends JPanel {
     }
 
     private static String counts(List<ScenarioResult> judged) {
-        long unanswered = count(judged, ScenarioResult.Verdict.NO_ANSWER), allowed = judged.stream().filter(Allowed::is).count();
-        return count(judged, ScenarioResult.Verdict.PROVEN) + " broken, " + count(judged, ScenarioResult.Verdict.CHECK) + " to check" + (unanswered > 0 ? ", " + unanswered + " without a verdict" : "") + (allowed > 0 ? ", " + allowed + " allowed" : "");
+        long unanswered = count(judged, ScenarioResult.Verdict.NO_ANSWER), allowed = judged.stream().filter(Allowed::is).count(), observed = count(judged, ScenarioResult.Verdict.OBSERVED);
+        return count(judged, ScenarioResult.Verdict.PROVEN) + " broken, " + count(judged, ScenarioResult.Verdict.CHECK) + " to check" + (unanswered > 0 ? ", " + unanswered + " without a verdict" : "") + (observed > 0 ? ", " + observed + " observed" : "") + (allowed > 0 ? ", " + allowed + " allowed" : "");
     }
 
     private static long count(List<ScenarioResult> rows, ScenarioResult.Verdict verdict) { return rows.stream().filter(row -> row.verdict() == verdict).count(); }
@@ -1750,7 +1750,7 @@ final class TestsPage extends JPanel {
                 : count(judged, ScenarioResult.Verdict.NO_ANSWER) > 0 ? new GroupedList.Outcome("No verdict", UiPalette.Tone.WARN)
                 : run.summary().doubtful() ? new GroupedList.Outcome("In doubt", UiPalette.Tone.WARN)
                 : run.summary().end() != ScenarioRunner.End.DONE ? new GroupedList.Outcome("Stopped", UiPalette.Tone.MUTED)
-                : run.summary().partly() ? PARTLY : new GroupedList.Outcome(judged.stream().anyMatch(Allowed::is) ? "OK, " + judged.stream().filter(Allowed::is).count() + " allowed" : "OK", UiPalette.Tone.OK);
+                : run.summary().partly() ? PARTLY : count(judged, ScenarioResult.Verdict.OBSERVED) > 0 ? new GroupedList.Outcome(count(judged, ScenarioResult.Verdict.OBSERVED) + " observed", UiPalette.Tone.MUTED) : new GroupedList.Outcome(judged.stream().anyMatch(Allowed::is) ? "OK, " + judged.stream().filter(Allowed::is).count() + " allowed" : "OK", UiPalette.Tone.OK);
     }
 
     private void keep(String id, ScenarioRun run) { kept.put(id, run); trimKept(id); }

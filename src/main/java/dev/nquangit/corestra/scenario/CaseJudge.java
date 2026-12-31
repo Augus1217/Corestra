@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +71,7 @@ final class CaseJudge {
 
     static Judged judge(CaseState state, Readings before, Readings after, boolean normal) {
         CaseJudge judge = new CaseJudge(state, before, after);
+        if (ScenarioPlanner.observes(state.run.scenario) && !judge.mustBeRefused()) return judge.observed();
         String unchanged = null;
         state.run.moved |= differ(state.run, before, after); // the values themselves: a sum such as sent + received may rightly stay the same
         if (normal) unchanged = judge.normalRun(); else judge.changedCase();
@@ -89,6 +91,37 @@ final class CaseJudge {
         if (!judge.findings.isEmpty()) judge.findings.addAll(context);
         return new Judged(verdict, List.copyOf(reasons), List.copyOf(new LinkedHashSet<>(judge.shown)), judge.measures, unchanged, List.copyOf(judge.findings), judge.unknown.isEmpty() ? "" : judge.unknown.getFirst(), context);
     }
+
+    /** Nothing says what must hold, so nothing is judged: what happened is told, and only what nobody can tell has no verdict. */
+    private Judged observed() {
+        control = control(); if (control != null) unknown.add(control + ", so nothing after it shows anything");
+        Map<String, Integer> said = new LinkedHashMap<>(); Map<ValueKey, ScenarioResult.Value> read = new LinkedHashMap<>(); List<String> told = new ArrayList<>();
+        for (Call call : state.calls) {
+            Answer answer = call.decision();
+            if (answer.is(SESSION_LOST) || answer.is(NO_ANSWER) || answer.is(NOT_SENT)) { unclear(call); continue; }
+            if (answer.is(REFUSED) && state.afterSignIn.contains(call.at())) unknown.add(refusedAfterSignIn(call));
+            inside(call);
+            StepSent earlier = answer.is(ACCEPTED) && !call.decides().chosen() ? refusedBefore(call) : null;
+            if (earlier != null) state.notes.add("Before it, " + earlier.label() + " was refused with " + effective(run, earlier).shown());
+            String what = answer.is(ACCEPTED) ? "accepted (" + answer.shown() + ")" : answer.is(REFUSED) ? "refused (" + answer.shown() + ")"
+                    : !tried(call).isEmpty() ? "server error 500 " + (state.calls.size() == 1 ? "on this value" : "with " + tried(call)) : (call.at().record().responseStatusCode() == 500 && !answer.ruled() ? "server error " : "answered ") + answer.shown();
+            said.merge((state.calls.size() == 1 ? "" : call.block().shown() + call.who().as() + (call.atOnce() > 1 ? ", at once: " : ": ")) + what + (call.decided() ? "" : " on " + call.label()), 1, Integer::sum);
+            if (call.outputs() != null) call.outputs().forEach((name, value) -> read.merge(new ValueKey(call.block().function(), call.args(), call.who(), name), new ScenarioResult.Value(call.block().function() + "." + name + call.who().as(), "", value == null ? "" : value),
+                    (old, now) -> new ScenarioResult.Value(old.label(), old.before().isEmpty() ? old.after() : old.before(), now.after())));
+        }
+        String all = String.join("; ", said.entrySet().stream().map(each -> each.getKey() + (each.getValue() > 1 ? " × " + each.getValue() : "")).toList());
+        if (!all.isEmpty()) told.add(state.calls.size() == 1 ? Character.toUpperCase(all.charAt(0)) + all.substring(1) : all);
+        read.values().stream().filter(value -> !value.before().isEmpty() && !value.before().equals(value.after())).forEach(value -> told.add(value.label() + ": " + few(value.before()) + " → " + few(value.after())));
+        unknown.addAll(state.problems);
+        if (state.calls.isEmpty() && unknown.isEmpty()) unknown.add("Nothing was called");
+        LinkedHashSet<String> reasons = new LinkedHashSet<>(unknown); reasons.addAll(told); reasons.addAll(checks); reasons.addAll(state.notes); reasons.addAll(state.how());
+        return new Judged(unknown.isEmpty() ? ScenarioResult.Verdict.OBSERVED : ScenarioResult.Verdict.NO_ANSWER, List.copyOf(reasons),
+                read.values().stream().map(value -> new ScenarioResult.Value(value.label(), few(value.before()), few(value.after()))).toList(), measures, null, List.of(), "", List.of());
+    }
+    /** Enough of a value to know it by; the answer that gave it is kept as a whole. */
+    private static String few(String value) { return value.length() <= 300 ? value : value.substring(0, 300) + "… (" + value.length() + " characters)"; }
+
+    private static String refusedAfterSignIn(Call call) { return call.label() + " was refused with " + call.decision().shown() + " after a sign-in in the middle of this case; the new session has not done what the old one did before, and that may be why. Run this case again on its own"; }
 
     private List<String> context() {
         List<String> context = new ArrayList<>();
@@ -167,7 +200,7 @@ final class CaseJudge {
             unclear |= !call.decision().is(ACCEPTED) && !call.decision().is(REFUSED);
             if (call.mutation() == null) said(call); else changed(call);
             inside(call);
-            if (call.decision().is(REFUSED) && state.afterSignIn.contains(call.at()) && !countsTries(call)) unknown.add(call.label() + " was refused with " + call.decision().shown() + " after a sign-in in the middle of this case; the new session has not done what the old one did before, and that may be why. Run this case again on its own");
+            if (call.decision().is(REFUSED) && state.afterSignIn.contains(call.at()) && !countsTries(call)) unknown.add(refusedAfterSignIn(call));
         }
         for (int i = 0; i < run.scenario.rules().size(); i++) {
             Scenario.Rule rule = run.scenario.rules().get(i);
@@ -320,8 +353,9 @@ final class CaseJudge {
     /** "amount = null" when the server failed on a request that carried a value this scenario tries; else blank. */
     private String tried(Call call) {
         if (!call.decision().is(UNCLEAR) || call.at() == null || call.at().record().responseStatusCode() != 500 || call.decision().ruled() || call.block() == null) return "";
-        return ScenarioRunner.varies(state.planned()).stream().map(ScenarioRunner.Vary::name).distinct().filter(name -> call.block().with().values().stream().anyMatch(text -> ScenarioPlanner.holds(text, name)))
-                .map(name -> name + " = " + ScenarioRunner.shown(state.context, name)).collect(java.util.stream.Collectors.joining(", "));
+        Map<String, String> inside = state.triedWith.getOrDefault(call.at(), Map.of());
+        return java.util.stream.Stream.concat(ScenarioRunner.varies(state.planned()).stream().flatMap(vary -> vary.names().stream()), inside.keySet().stream().sorted()).distinct().filter(name -> call.block().with().values().stream().anyMatch(text -> ScenarioPlanner.holds(text, name)))
+                .map(name -> name + " = " + (inside.containsKey(name) ? inside.get(name) : ScenarioRunner.shown(state.context, name))).collect(java.util.stream.Collectors.joining(", "));
     }
 
     private String notHandled(Call call) { return call.label() + " answered " + call.decision().shown() + " with " + tried(call) + ": the server did not handle this value. Read its answer; when every value gets it, the request itself is broken"; }
