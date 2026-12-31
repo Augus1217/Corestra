@@ -372,7 +372,10 @@ public final class ScenarioPlanner {
         if (other && setup.other().isBlank()) out.add("Choose who the other person is");
         if (other && people(asked).contains(Scenario.Who.ME) && !setup.me().isBlank() && setup.me().equals(setup.other())) out.add("Me and the other person must be different");
         people(asked, setup, out);
-        if (mutationCases == 0 && cases > 1) { long once = Math.ceilDiv(requests, cases); notes.add("When refusals are left at the end, one case that was accepted is run once more to see whether they count: up to " + once + " more request" + (once == 1 ? "" : "s") + ". It may be one that was accepted against a rule, so that is really sent once more"); }
+        long one = Math.ceilDiv(requests, Math.max(1, cases)); boolean many = longLists(scenario, inputs);
+        if (rechecks(scenario, setup) && !observes(scenario)) notes.add("A case that breaks a rule is run once more: up to " + saturatingMultiply(Math.min(ScenarioRunner.MAX_AGAIN, cases), one) + " more requests if rules break");
+        if (mutationCases == 0 && many) notes.add("After every " + LONG_LIST + " cases, when something was refused, one case that was accepted is run once more: up to " + saturatingMultiply((cases - 1) / LONG_LIST, one) + " more requests. When it is refused by then, the run stops");
+        if (mutationCases == 0 && cases > 1) { long once = one; notes.add("When refusals are left at the end, one case that was accepted is run once more to see whether they count: up to " + once + " more request" + (once == 1 ? "" : "s") + ". It may be one that was accepted against a rule, so that is really sent once more"); }
         return new Estimate(distinct(out), Math.min(cases, Long.MAX_VALUE), Math.min(requests, Long.MAX_VALUE), java.util.Collections.unmodifiableMap(deciding), again, List.copyOf(notes));
     }
 
@@ -1145,6 +1148,11 @@ public final class ScenarioPlanner {
                 || b.changes().contains(Scenario.Change.OTHER_PERSON))) return true;
         return scenario.rules().stream().anyMatch(r -> r.value().stream().anyMatch(term -> r.person(term) == Scenario.Who.OTHER) || r.refuse() == Scenario.Who.OTHER);
     }
+
+    /** Whether the lists of the run make so many cases that it checks on its way whether the server still answers as before. */
+    static boolean longLists(Scenario scenario, Map<String, String> inputs) { return countVary(scenario.run(), inputs, new ArrayList<>()) > LONG_LIST; }
+    /** Whether a case that broke a rule is run once more: as the test says, else with long lists. */
+    static boolean rechecks(Scenario scenario, ScenarioSetup setup) { return setup.recheck() != null ? setup.recheck() : longLists(scenario, inputValues(scenario, setup)); }
 
     private static long countVary(List<Scenario.Block> blocks, Map<String, String> inputs, List<String> problems) {
         List<String> open = flatten(blocks).stream().filter(block -> block.kind() == Scenario.Block.Kind.VARY).flatMap(block -> unfilled(block, inputs).stream()).distinct().toList();
