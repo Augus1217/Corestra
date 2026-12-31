@@ -404,6 +404,21 @@ class NamedPersonIdentityTest {
                 options(FIXED, rig.session("checker")))));
     }
 
+    @Test void whereNothingWasWrittenOnlyAFailureRuleCanSayThatTheSessionIsLost() {
+        var bank = rig.access.authProvider("bank").orElseThrow();
+        HttpRequest request = ManualTestMessages.parse(ManualTestMessages.service("bank.test", 443, true), "GET /a HTTP/1.1\r\nHost: bank.test\r\n\r\n");
+        for (boolean rule : List.of(false, true)) {
+            if (rule) rig.access.saveAuthProvider(new dev.nquangit.corestra.auth.AuthProvider("bank", "Bank", "", true, "login", "", "", bank.injectionRules(), List.of(),
+                    List.of(new dev.nquangit.corestra.auth.AuthFailureRule("401", "Unauthorized", true, dev.nquangit.corestra.auth.AuthRuleType.STATUS_CODE, "", "401")), null, null));
+            var about = new TransportOptions.About(null);
+            TransportOptions.capturingSent(about, () -> {
+                TransportOptions.noteLost(rig.manager, rig.session("checker"), List.of(), request, ManualTestMessages.response("HTTP/1.1 401 No\r\n\r\n"));
+                return null;
+            });
+            assertEquals(rule ? List.of("Session lost: failure rule “Unauthorized”") : List.of(), List.copyOf(about.notes()));
+        }
+    }
+
     @Test void anAnswerAFailureRuleReadsAsTheEndOfTheSessionIsSaidOnTheStep() {
         var bank = rig.access.authProvider("bank").orElseThrow();
         rig.access.saveAuthProvider(new dev.nquangit.corestra.auth.AuthProvider("bank", "Bank", "", true, "login", "", "", bank.injectionRules(), List.of(),

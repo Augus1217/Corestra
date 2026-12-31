@@ -127,13 +127,14 @@ public final class TransportOptions {
             var lost = Answer.Meaning.SESSION_LOST;
             Answer read = manager.answer(profileId, AnswerRules.NONE, "", response.statusCode(), raw);
             if (!read.is(lost)) return;
-            if (!AnswerRules.NONE.read("", response.statusCode(), raw).is(lost)) note(AnswerGuess.LOST_NOTE + read.why());
-            // Without a failure rule that says so, only a session that was written can be lost: the jar may have had no cookie for this host, and these others only take something out.
-            else if (!read.byStatus() || rules.stream().anyMatch(rule -> switch (rule.target()) {
+            // Only a session that was written can be lost, unless a failure rule says so: the jar may have had no cookie for this host, and these others only take something out.
+            boolean written = rules.stream().anyMatch(rule -> switch (rule.target()) {
                 case REQUEST_STRIP_IDENTITY, REQUEST_REMOVE_HEADER -> false;
                 case REQUEST_COOKIE_JAR -> slot.notes.stream().noneMatch(note -> note.contains(RequestMutationResult.NO_COOKIE));
                 default -> true;
-            })) note(AnswerGuess.HAD_SESSION + response.statusCode());
+            });
+            if (written && AnswerRules.NONE.read("", response.statusCode(), raw).is(lost)) note(AnswerGuess.HAD_SESSION + response.statusCode());
+            else if (!read.byStatus()) note(AnswerGuess.LOST_NOTE + read.why());
         } catch (RuntimeException ignored) { /* The answer is there: what is said about it must not lose it. */ }
     }
 
