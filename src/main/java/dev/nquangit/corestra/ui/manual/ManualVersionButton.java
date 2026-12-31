@@ -19,6 +19,7 @@ import dev.nquangit.corestra.ui.flowise.FlowWorkspaceController;
 
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
 import javax.swing.JPopupMenu;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -62,7 +63,7 @@ final class ManualVersionButton {
         this.panel = panel;
         this.controller = controller;
         this.store = store;
-        askName = now -> MessageDialogs.showInputDialog(panel, "Name of this version (empty = no name)", now);
+        askName = now -> (String) MessageDialogs.showInputDialog(panel, "Name (empty = no name)", "Rename version", JOptionPane.PLAIN_MESSAGE, null, null, now);
         button.setName("manualVersions");
         button.setVisible(false);
         button.addActionListener(e -> menu().show(button, 0, button.getHeight()));
@@ -131,7 +132,7 @@ final class ManualVersionButton {
         menu.add(all);
         menu.addSeparator();
         JMenuItem compare = panel.menuItem("Compare this request in Comparer", () -> compare(number));
-        if (!holds) disable(compare, "not in v" + number);
+        if (!holds) disable(compare, "not in v" + number); else if (!differs(version, step, now.apply(step))) disable(compare, "same as now");
         menu.add(compare);
         menu.add(panel.menuItem("Rename…", () -> rename(number)));
         if (!first) {

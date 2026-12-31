@@ -198,6 +198,9 @@ everything and registers tabs, context menus, the session-handling action and HT
   single workspace (empty state card when no flow); run lock = host `canSelect`/`canEdit` (tab snaps back + status line). "+" tab:
   New flow… / Copy from Flowise… / Copy Flowise group… (`copyGroupFrom` → `ManualFlowImporter.copyAll`, one id map, shared
   children copied once, after the members). Burp menu "One flow per request, in a new group…" = `FlowSender.sendAsGroup`.
+  Request versions (`ManualVersionStore`, key `corestra.manual.versions`, `BackgroundSave`, not exported; UI `ui.manual.ManualVersionButton`): v1 is kept in `commitDisplayed` before the first hand edit (a second writer of a manual request's
+  text by hand must call `keepFirst` too), a request added later joins v1 at its own first edit (`Version.later`: "Restore all" leaves it alone); "edited" = differs from its base version (`ManualRequestCodec.same`: same bytes to the same place).
+  Undo = a stack per flow, asks before it replaces newer text. Only deleting the flow or a clean drops versions, never a missing flow (undo of an import brings it back).
   Promote: `ManualPromotionPlanner` →
   `ManualPromoteDialog`; promoted targets set `AccessFlowTarget.inlineTemplates` (Access runner renders manual
   `{{var}}` itself). No automatic verdict anywhere in Manual Testing. UI shows raw values (no masking);
