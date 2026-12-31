@@ -223,6 +223,7 @@ public final class ScenarioRunner {
         if (run.again > MAX_AGAIN) { List<String> reasons = new ArrayList<>(first.reasons()); reasons.add("Not run once more: that was done for " + MAX_AGAIN + " cases before it"); run.replace(with(first, first.verdict(), reasons)); return true; }
         run.again++;
         List<String> reasons = new ArrayList<>(first.reasons()); CaseOutcome second;
+        run.mayBeLate = first.values().stream().anyMatch(value -> !value.before().equals(value.after()));
         try { second = executeCase(run, values, variant, label, false); }
         catch (RuntimeException ended) {
             boolean stopped = ended instanceof Stopped || Thread.currentThread().isInterrupted(); CaseState state = run.current; run.current = null;
@@ -231,7 +232,7 @@ public final class ScenarioRunner {
             if (stopped) throw ended instanceof Stopped ? ended : new Stopped();
             if (ended instanceof RequestLimit) throw ended;
             return true;
-        }
+        } finally { run.mayBeLate = false; }
         ScenarioResult row = second.result, merged; run.current = null; run.resting.remove(row.number());
         if (row.verdict() == ScenarioResult.Verdict.PROVEN) {
             boolean same = Allowed.again(first, row); reasons.add(BROKEN_AGAIN);
@@ -653,7 +654,7 @@ public final class ScenarioRunner {
         run.regrouped = false;
         int problems = state.problems.size(), notes = state.notes.size();
         CaseJudge.Judged judged = CaseJudge.judge(state, before, after, normal);
-        boolean look = judged.verdict() == ScenarioResult.Verdict.PROVEN && state.standing || state.still && !run.stillWatched; run.stillWatched |= state.still; // once in a run: the end of it waits for what comes later than that
+        boolean look = judged.verdict() == ScenarioResult.Verdict.PROVEN && state.standing || run.mayBeLate && !differ(run, before, after) || state.still && !run.stillWatched; run.stillWatched |= state.still; // once in a run: the end of it waits for what comes later than that
         if (look && lateMillis > 0 && !state.watched && state.through() && before.success && after.success) { // "did not change" is no proof after one look
             state.problems.subList(problems, state.problems.size()).clear(); state.notes.subList(notes, state.notes.size()).clear();
             run.after = after = watch(state, before, after, Math.max(run.setup.waitMillis(), run.lateBy)); notes = state.notes.size(); problems = state.problems.size();
@@ -2131,6 +2132,8 @@ public final class ScenarioRunner {
             return "“" + String.join("” or “", last) + "”" + (all.size() > 3 ? " or one of " + (all.size() - 3) + " before them" : "");
         }
         boolean quietWatched, stillWatched;
+        /** The case runs once more after its values moved: that they do not now is no difference after one look. */
+        boolean mayBeLate;
         /** What the normal run read, to measure it again once it shows how its numbers are written ({@code regrouped}). */
         Readings normalBefore, normalAfter; Map<String, String> normalContext; boolean regrouped;
         /** Person, step and change for which a sign-in was made without sending the step again; an unchanged one until it is accepted. */

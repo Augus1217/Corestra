@@ -311,6 +311,27 @@ class ScenarioListsTest {
         is(OK, "id = 4", ""); is(OK, "At the end: id = 2", "Accepted again");
     }
 
+    @Test void aSecondRunWhoseValueMovesLateIsStillTheSameFinding() {
+        shop(); late = 1_000; Scenario scenario = scenario(List.of(PAY, BALANCE), List.of(each("id", "1, 2, 3", pay("{{id}}"))), Scenario.Rule.change("balance", "money", Scenario.Compare.AT_LEAST, "0", Scenario.When.ALWAYS));
+        Map<String, Integer> times = new HashMap<>(); int[] money = {1000}; long[] due = {0};
+        run(scenario, setup(scenario).withRecheck(true), (name, who, values) -> {
+            if (due[0] != 0 && System.nanoTime() > due[0]) { money[0] -= 10; due[0] = 0; }
+            if (name.equals("balance")) values.put("money", "" + money[0]);
+            else if (!values.get("id").equals("3")) { if (times.merge(values.get("id"), 1, Integer::sum) == 1) money[0] -= 10; else due[0] = System.nanoTime() + 300_000_000; }
+            return 200;
+        });
+        is(PROVEN, "id = 1", "Broken again when run once more"); is(PROVEN, "id = 2", "Broken again when run once more"); is(OK, "id = 3", "");
+        // the one look at a quiet case is used up by id = 3, and only the last finding is late the second time
+        Scenario more = scenario.withRun(List.of(each("id", "1, 3, 2, 4", pay("{{id}}")))); times.clear(); money[0] = 1000; due[0] = 0;
+        run(more, setup(scenario).withRecheck(true), (name, who, values) -> {
+            if (due[0] != 0 && System.nanoTime() > due[0]) { money[0] -= 10; due[0] = 0; }
+            if (name.equals("balance")) values.put("money", "" + money[0]);
+            else if (Integer.parseInt(values.get("id")) < 3) { if (times.merge(values.get("id"), 1, Integer::sum) == 2 && values.get("id").equals("2")) due[0] = System.nanoTime() + 300_000_000; else money[0] -= 10; }
+            return 200;
+        });
+        is(PROVEN, "id = 2", "Broken again when run once more"); is(OK, "id = 3", ""); is(OK, "id = 4", "");
+    }
+
     @Test void aSecondRunThatShowsNothingLeavesTheFinding() {
         shop(); Scenario.Fn role = new Scenario.Fn("balance", List.of(), List.of("role"), ""); function("balance", "GET", List.of(), "role"); String[] now = {"user"};
         Scenario scenario = scenario(List.of(PAY, role), List.of(each("id", "admin", pay("{{id}}"))), new Scenario.Rule(List.of(new Scenario.Term("balance", "role", "")), null, null, Scenario.Measure.END, Scenario.Compare.IS, "user", null, null));
