@@ -34,14 +34,14 @@ Phần điền nằm trên kế hoạch của bài test:
 | --- | --- |
 | Tên function, ví dụ `transfer` | Flow đứng sau tên đó và chỗ của từng giá trị. Nếu bài test khác đã chọn cho cùng tên, nút **Use …** đưa lại lựa chọn đó. Nếu flow đã chọn mà thiếu một giá trị, nút **Choose where … is…** mở đúng chỗ cần chỉ. Nếu bước khác cũng gửi một giá trị cùng tên, dòng này nêu tên bước đó. Đổi chỗ giá trị của function mà bài test khác đang dùng thì Corestra hỏi: chỉ bài này hay tất cả |
 | **Not used** | Function không bắt buộc. Bỏ qua thì các điều phải đúng cần tới nó không được kiểm tra, và kết quả ghi rõ điều đó |
-| **Run as** | Session của bạn, và của người kia nếu kịch bản cần. **As captured** = gửi như lúc capture, không áp session |
-| **Values** | Giá trị kịch bản hỏi, ví dụ tỉ giá. Chỉ đổi cho bài test này |
+| **Run as** | Session của mỗi người mà kịch bản dùng: bạn, người kia, và những [người có tên](#những-người-có-tên) như `maker`, `checker`. Mỗi người phải là một session khác nhau. **As captured** (chỉ cho bạn) = gửi như lúc capture, không áp session |
+| **Values** | Giá trị kịch bản hỏi, ví dụ tỉ giá. Chỉ đổi cho bài test này. Dán nhiều dòng thì mỗi dòng là một giá trị (`500, 1000, 5000`), và ghi chú cạnh ô nói có mấy giá trị. *sent as one text* nghĩa là kịch bản không có **For each value** cho ô này, nên cả danh sách được gửi như một chuỗi |
 | **Reset** | Function chạy trước mỗi case để đưa mọi thứ về chỗ cũ, ví dụ làm trống giỏ hàng. Chỉ nhận function không có tham số; chạy dưới tên người thứ nhất |
 | **Limits** | Dừng sau bao nhiêu request (mặc định 500, tối đa 20.000), hoặc khi bước quyết định đã gửi đủ số lần bạn cho phép; chờ bao nhiêu ms trước khi đọc lại giá trị |
 
 **Reset** và **Limits** nằm sau **▸ More**; dòng đó luôn ghi giá trị đang dùng. Khi xem **Results**, cả phần điền gập thành một dòng **▸ Settings**, bấm để mở.
 
-**Bước quyết định** là request mà câu trả lời cho biết việc đó được nhận hay bị từ chối, và là request được gửi cùng lúc. Corestra lấy request cuối cùng làm thay đổi dữ liệu (method khác GET/HEAD/OPTIONS). Nếu sau bước thanh toán còn bước xác nhận hay ghi log bằng POST, hãy chọn đúng bước thanh toán ở **Step that decides** trong hộp thoại function. Khi chưa chọn mà một bước trước bị từ chối còn bước sau được nhận, kết quả chỉ là **Check** và nêu tên cả hai bước.
+**Bước quyết định** là request mà câu trả lời cho biết việc đó được nhận hay bị từ chối, và là request được gửi cùng lúc. Corestra lấy request cuối cùng làm thay đổi dữ liệu (method khác GET/HEAD/OPTIONS). Nếu sau bước thanh toán còn bước xác nhận hay ghi log bằng POST, hãy chọn đúng bước thanh toán ở **Step that decides** trong hộp thoại function. Khi có nhiều bước thay đổi dữ liệu mà bạn chưa chọn, một dòng ghi chú trên kế hoạch nêu bước Corestra đang lấy. Khi chưa chọn mà một bước trước bị từ chối còn bước sau được nhận, kết quả chỉ là **Check** và nêu tên cả hai bước.
 
 Dòng trạng thái cho biết sẽ có bao nhiêu case, khoảng bao nhiêu request, hoặc **Not ready** kèm lý do.
 
@@ -69,13 +69,26 @@ Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **
 | --- | --- |
 | **Break the flow** | Bước mà server tin quá mức: mỗi case đổi một request |
 | **Swap people** | Gửi từng request có chứa id, hoặc giá trị của bước trước, dưới tên người kia. Cần có user thứ hai trong Authentication |
+| **Approve your own request** | Người tạo yêu cầu tự duyệt được yêu cầu của mình |
+| **One account with both roles** | Một tài khoản có cả hai quyền tạo và duyệt mà duyệt được yêu cầu của chính nó |
+| **Skip the approval** | Yêu cầu chưa duyệt mà vẫn được thực hiện (chi tiền, phát hành…) |
 | **Used value again** | Mã, token hoặc id chỉ được dùng một lần mà dùng lại được, hoặc giá trị của lần chạy này đi cùng giá trị của lần khác |
 | **Same request at once** | Giới hạn được kiểm tra quá muộn: gửi request thay đổi dữ liệu cuối cùng nhiều lần cùng lúc (mặc định 10, tối đa 30) |
-| **Broken values** | Gửi id hỏng, số lạ và sai kiểu JSON vào một field; server phải từ chối tất cả. Field được phép rỗng hoặc `null` thì bỏ giá trị đó khỏi danh sách |
-| **Odd amounts** | Số tiền âm, rất nhỏ, rất lớn, `null`, dạng mũ, rỗng |
-| **Currency rounding** | Làm tròn khi đổi tiền: lặp lại nhiều lần có sinh ra tiền không |
+| **Broken values** | Gửi id hỏng, số lạ và sai kiểu JSON vào một field; server phải từ chối tất cả. Trước mỗi giá trị hỏng, một giá trị đúng (**good**, bạn điền) được gửi và phải được nhận. Field được phép rỗng hoặc `null` thì bỏ giá trị đó khỏi danh sách |
+| **Odd amounts** | Số tiền âm, rất nhỏ, rất lớn, `null`, dạng mũ, rỗng. Case đầu gửi thật một số tiền bình thường (**usual**) |
+| **Currency rounding** | Làm tròn khi đổi tiền: lặp lại nhiều lần có sinh ra tiền không. Mọi lần chuyển phải được nhận, nếu không thì case không có kết luận |
 | **Find a loop that pays** | Thứ tự thao tác làm số dư tăng lên |
-| **Guess a code** | Gửi một mã sai (OTP, coupon, mật khẩu) nhiều lần: sau vài lần bị từ chối, server có chặn không. Tài khoản đang thử có thể bị khoá một lúc |
+| **Guess a code** | Gửi một mã sai (OTP, coupon, mật khẩu) nhiều lần: sau vài lần bị từ chối, server có chặn không. Điền mã đúng vào **right**: nó được gửi một lần trước các mã sai; không có mã đúng thì kết quả tốt nhất là **Check**. Tài khoản đang thử có thể bị khoá một lúc |
+
+### Người tạo và người duyệt
+
+Ba mẫu **Approve your own request**, **One account with both roles** và **Skip the approval** hỏi ba câu khác nhau, nên là ba bài test riêng: thiếu tài khoản cho mẫu này thì vẫn chạy được mẫu kia.
+
+- Cần các function `create` (trả về `id`), `approve(id)`, và `release(id)` cho mẫu thứ ba. `status(id)` không bắt buộc, nhưng nên có: nó đọc trạng thái thật của yêu cầu, và phần **Values** hỏi trạng thái đó được viết thế nào khi đã duyệt (`APPROVED`).
+- Mỗi mẫu làm cách bình thường trước, trên một yêu cầu riêng, để chứng tỏ việc duyệt chạy được. Sau đó mới thử điều bị cấm trên một yêu cầu mới.
+- Tài khoản tạo mà không có quyền duyệt thì server từ chối vì thiếu quyền; điều đó chưa nói gì về việc tự duyệt. Muốn thử đúng chỗ đó, dùng **One account with both roles** với một tài khoản có cả hai quyền.
+
+**Xem nhanh trước khi viết bài test:** thêm header `X-Corestra-User: <tên Auth Profile>` vào request của từng bước trong Manual Testing, hoặc bằng một inject rule trong Flowise: mỗi bước gửi dưới tên một người, ví dụ tạo bằng `maker01` rồi duyệt bằng `checker01`. Session profile của người đó phải đang bật. Header này không tới server. Cách này chỉ cho bạn xem câu trả lời, không có kết luận nào.
 
 ## 4. Chạy
 
@@ -108,12 +121,34 @@ Session mới không chắc giống session cũ: nó chưa đi qua các bước 
 
 | Bước | Tạo case |
 | --- | --- |
-| **Call a function** | Gọi dưới tên bạn hoặc người kia; có thể đặt **Must be refused** hoặc **At most…** lần được chấp nhận, một [tên riêng](#đặt-tên-cho-một-lệnh-gọi), và trong **Repeat** là [phải bị chặn sau mấy lần](#phải-bị-chặn-sau-mấy-lần-thử) |
+| **Call a function** | Gọi dưới tên bạn, người kia hoặc một [người có tên](#những-người-có-tên); có thể đặt [**Must be accepted**](#phải-được-chấp-nhận), **Must be refused** hoặc **At most…** lần được chấp nhận, một [tên riêng](#đặt-tên-cho-một-lệnh-gọi), và trong **Repeat** là [phải bị chặn sau mấy lần](#phải-bị-chặn-sau-mấy-lần-thử) |
 | **Repeat** / **Repeat at the same time** | Gọi lần lượt (tối đa 200) hoặc cùng lúc (tối đa 30) |
 | **Different calls at the same time** | Nhiều lệnh *khác nhau* đi cùng lúc, ví dụ rút tiền và chuyển tiền trên cùng một số dư; mỗi lệnh có người gửi và giá trị riêng. Ghi **At most…** bao nhiêu lệnh được chấp nhận, hoặc thêm một điều phải đúng về giá trị: hai request khác nhau cùng được nhận chưa chắc đã sai |
 | **For each value** | Mỗi giá trị một case: danh sách, khoảng `1000..1400 step 25`, `rounding(1000, 25200, 0.01)`, hoặc bộ có sẵn. Xem [Bộ giá trị](#bộ-giá-trị) |
 | **Every order** | Mỗi thứ tự của các bước bên trong một case, dài tối đa 6 |
 | **Change the flow of …** | Mỗi thay đổi một case: **Skip**, **Repeat**, **Again later**, **Swap**, **Borrow** (dùng giá trị của lần chạy khác), **Other person** |
+
+### Những người có tên
+
+Bạn (**Me**) và người kia (**Other**) luôn có sẵn. Khi việc cần thử có nhiều vai, bấm **+ Person** ở dòng **People** và đặt tên theo vai, ví dụ `maker`, `checker`. Từ đó, chỗ nào chọn được **Me | Other** thì cũng chọn được người đó: lệnh gọi, giá trị cần đọc, và điều phải đúng "*maker* must be refused" (lần gọi cuối dưới tên người đó phải bị từ chối).
+
+- Kịch bản chỉ giữ tên và mô tả. Ai là `maker` thì mỗi bài test chọn ở **Run as**.
+- Đổi tên thì mọi chỗ dùng tên đó, kể cả lựa chọn trong các bài test của project này, đổi theo. Xoá một người đang được dùng thì Corestra hỏi trước; chỗ đang dùng hiện `tên (removed)` cho tới khi bạn chọn người khác.
+- **Test this flow…** lấy lại người đã chọn cho cùng tên trong bài test khác của cùng flow. Nếu các bài test đó chọn khác nhau thì để trống cho bạn chọn.
+
+### Phải được chấp nhận
+
+Đặt **Must be accepted** cho lệnh gọi chuẩn bị (tạo yêu cầu) và cho lệnh gọi chứng tỏ request chạy được. Nếu lệnh đó không được nhận, case là **No verdict** và nêu tên nó, thay vì để các lần bị từ chối phía sau trông như đã được bảo vệ. Nếu trong case đó vẫn có một điều phải đúng bị phá thì case vẫn là **Rule broken**.
+
+Không dùng cùng lúc với **Must be refused**, **At most…**, **Must be blocked after refused tries** và **An ended session counts as refused**.
+
+### Khi nào "bị từ chối" là bằng chứng
+
+Server có thể từ chối vì lý do khác: chức năng đang đóng với mọi người, sai session, request hỏng. Vì vậy một case chỉ **OK** nhờ bị từ chối khi trong cùng lần chạy đã có một lần gọi function đó được nhận, của bất kỳ ai. Không có thì case là **Check** và nói cần thêm lệnh gọi nào.
+
+- Với 404 và 410, lần được nhận phải có cùng giá trị: một đối tượng khác không chứng tỏ gì, vì đối tượng này có thể không còn.
+- **Change the flow** không cần thêm gì: **Normal run** đã là lần được nhận.
+- Dùng một đối tượng *riêng* cho lần được nhận, để lần thử không làm hỏng nó.
 
 ### Đặt tên cho một lệnh gọi
 
@@ -173,7 +208,7 @@ Server trả `500` cho một giá trị đang thử thì case là **Check** (ser
 
 **Skip** một bước cho ra giá trị thì có thêm case: các request sau được gửi không có field đó, và gửi với field rỗng.
 
-**Điều phải đúng** (**Must always hold**): giá trị không được tăng, không được giảm, không được thành một chữ nào đó, người này được bao nhiêu thì người kia mất bấy nhiêu, giống lần chạy bình thường, hoặc người kia phải bị từ chối. Có thể chỉ xét khi server chấp nhận, hoặc chỉ khi server từ chối.
+**Điều phải đúng** (**Must always hold**): giá trị không được tăng, không được giảm, không được thành một chữ nào đó, người này được bao nhiêu thì người kia mất bấy nhiêu, giống lần chạy bình thường, hoặc người kia (hay một người có tên) phải bị từ chối. Có thể chỉ xét khi server chấp nhận, hoặc chỉ khi server từ chối.
 
 ## 6. Đọc kết quả
 
@@ -182,11 +217,12 @@ Server trả `500` cho một giá trị đang thử thì case là **Check** (ser
 | **Rule broken** | Một điều phải đúng đã sai. Có lý do và giá trị trước/sau |
 | **Check** | Server chấp nhận một việc mà chỉ bạn biết có được phép hay không. Bấm **This must be refused** thì từ lần sau, chấp nhận việc đó là **Rule broken** trong bài test này. Nếu app được phép làm vậy thì bấm **Allowed here…** |
 | **No verdict** | Không đủ bằng chứng. Lý do nói thiếu gì. Không bao giờ được tính là OK |
-| **OK** | Server từ chối, hoặc các giá trị cho thấy không có gì sai |
+| **OK** | Server từ chối một request mà nó nhận ở chỗ khác trong lần chạy này ([vì sao](#khi-nào-bị-từ-chối-là-bằng-chứng)), hoặc các giá trị cho thấy không có gì sai |
 
 **No verdict** xuất hiện khi, ví dụ:
 
 - không đọc được câu trả lời hoặc giá trị;
+- một lệnh gọi **Must be accepted** không được nhận;
 - request bị từ chối nhưng đi ra mà không có cookie session, hoặc mang token CSRF mà người này chưa từng nhận;
 - gửi cùng lúc, chỉ một request được nhận, còn lại bị từ chối vì token CSRF dùng một lần đã được dùng: server chặn token, chưa chắc đã chặn việc làm hai lần (409 vẫn được coi là từ chối thật);
 - một request riêng lẻ bị từ chối khi nó mang lại token CSRF đã gửi một lần: có thể server chỉ nhận token đúng một lần. Điều này không áp dụng khi trang vẫn hiện lại token đó, hoặc khi server đã nhận lại nó ở một request thay đổi dữ liệu;
