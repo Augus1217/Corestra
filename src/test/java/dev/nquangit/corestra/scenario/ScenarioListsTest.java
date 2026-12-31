@@ -533,4 +533,19 @@ class ScenarioListsTest {
     @Test void aPrivateUseCharacterOfAValueStays() {
         assertEquals(List.of("a\uE000b", "{{x}}\uE000"), ScenarioPlanner.values("a\uE000b, \\{{x}}\uE000", Map.of()));
     }
+
+    @Test void aRuleForAcceptedCasesLeavesARefusedOneAloneAlsoAfterACallThatPreparedForIt() {
+        shop(); function("create_order", "POST", List.of(), "id"); Scenario.Fn create = new Scenario.Fn("create_order", List.of(), List.of("id"), "");
+        Scenario scenario = scenario(List.of(create, PAY, BALANCE), List.of(each("code", "SALE, A, FREE, B, THIEF", Scenario.Block.call("create_order", null, Map.of()), pay("{{code}}"))),
+                Scenario.Rule.change("balance", "money", Scenario.Compare.NOT, "0", Scenario.When.ACCEPTED)); int[] money = {100};
+        run(scenario, setup(scenario), (name, who, values) -> switch (name) {
+            case "balance" -> { values.put("money", "" + money[0]); yield 200; }
+            case "pay" -> { String code = values.get("id"); if (code.equals("SALE")) money[0] -= 10; yield code.length() == 1 || code.equals("THIEF") ? 422 : 200; }
+            default -> 201;
+        });
+        is(OK, "code = SALE", ""); is(PROVEN, "code = FREE", "did not change"); is(OK, "code = A", "It was not accepted"); is(OK, "code = B", "It was not accepted");
+        Scenario least = scenario(List.of(create, PAY, BALANCE), List.of(each("code", "SALE, THIEF", Scenario.Block.call("create_order", null, Map.of()), pay("{{code}}"))), Scenario.Rule.change("balance", "money", Scenario.Compare.AT_LEAST, "0", Scenario.When.ACCEPTED));
+        run(least, setup(least), (name, who, values) -> { if (name.equals("balance")) values.put("money", "" + money[0]); if (name.equals("pay")) money[0] -= 10; return name.equals("pay") && values.get("id").equals("THIEF") ? 422 : 200; });
+        assertFalse(row("code = THIEF").verdict() == OK, "the money is gone although the last call was refused");
+    }
 }

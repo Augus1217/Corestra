@@ -242,7 +242,7 @@ public final class ManyValuesDialog {
             flowId = source == null ? many.main().flowId() : source.flow().id();
             wait.setRepeats(false);
             ScenarioForms.Form form = new ScenarioForms.Form();
-            String path = source == null ? many.main().name() : source.pair().request().method() + " " + ChooserPopup.clip(source.pair().request().path(), 90);
+            String path = source == null ? flows.resolve(many.main().flowId()).map(FlowDefinition::name).orElse(many.main().name()) : source.pair().request().method() + " " + ChooserPopup.clip(source.pair().request().path(), 90);
             form.add("Request", new WrappedText(path, 480));
             people.get().forEach(me::addItem);
             me.insertItemAt(new ScenariosPanel.Person("", "As captured"), 0);
@@ -290,6 +290,7 @@ public final class ManyValuesDialog {
             givenRow.add(goes);
             given.getAccessibleContext().setAccessibleName("What a call before gives");
             goes.getAccessibleContext().setAccessibleName("Place in the request");
+            givenRow.setVisible(false);
             form.add("", givenRow);
             form.add("After each", steps(after));
             must.addSegment(Must.OBSERVE, "Only observe", "No rule: every case shows what happened, and none reads OK or Rule broken");
@@ -297,7 +298,8 @@ public final class ManyValuesDialog {
             must.addSegment(Must.VALUE, "A value must hold", "A value that a function reads is compared with what it was before the case");
             form.add("Check", must);
             JPanel rule = line();
-            project.functions().forEach(function -> function.returns().keySet().forEach(result -> read.addItem(function.name() + "." + result)));
+            java.util.stream.Stream.of(false, true).flatMap(changing -> project.functions().stream().filter(function -> changing == flows.resolve(function.flowId()).stream().flatMap(flow -> function.of(flow).steps().stream()).anyMatch(step -> step.enabled() && ScenarioPlanner.changesState(step)))) // a value is looked at often: first what only reads
+                    .forEach(function -> function.returns().keySet().forEach(result -> read.addItem(function.name() + "." + result)));
             rule.add(read);
             rule.add(new JLabel("changes by"));
             rule.add(compare);
@@ -317,7 +319,10 @@ public final class ManyValuesDialog {
             }
             rule.setVisible(must.getSelected() == Must.VALUE);
             must.addChangeListener(next -> { rule.setVisible(next == Must.VALUE); changed(); revalidate(); });
-            add(form.panel, BorderLayout.CENTER);
+            JPanel top = new JPanel(new BorderLayout()); // a taller window keeps the rows together
+            top.setOpaque(false);
+            top.add(form.panel, BorderLayout.NORTH);
+            add(top, BorderLayout.CENTER);
             JPanel foot = new JPanel(new BorderLayout(0, 4));
             foot.setOpaque(false);
             List<String> remarks = new ArrayList<>(source == null ? List.of() : source.remarks());
@@ -379,6 +384,7 @@ public final class ManyValuesDialog {
             if (offering) return;
             offerGiven();
             readAs = ScenarioSetup.empty().withPeople(chosen(me), chosen(other));
+            if (counting != null) counting.cancel(true); // it would say “Run 1 case” about the list before
             problem = "Still counting the cases";
             FormDialogs.blockOk(this, problem);
             wait.restart();

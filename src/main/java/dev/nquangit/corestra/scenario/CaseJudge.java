@@ -254,6 +254,7 @@ final class CaseJudge {
      */
     private boolean notMovedBecause(Scenario.Rule rule, String finding) {
         if (moved(rule) || rule.when() == Scenario.When.REFUSED || !rule.changes() && !java.util.Set.of(Scenario.Compare.IS, Scenario.Compare.AT_LEAST, Scenario.Compare.EXACTLY).contains(rule.must())) return false;
+        if (rule.when() == Scenario.When.ACCEPTED && !state.cut && lastRefused()) { held.add("It was not accepted; " + finding + " (only checked when accepted)"); return true; } // only a call that prepared for it was
         List<Call> changing = state.calls.stream().filter(CaseJudge::changes).toList();
         Call failed = changing.stream().filter(call -> !call.decision().is(ACCEPTED) && !byDesign(call)).findFirst()
                 .orElse(changing.stream().noneMatch(call -> call.decision().is(ACCEPTED)) ? changing.stream().findFirst().orElse(null) : null);

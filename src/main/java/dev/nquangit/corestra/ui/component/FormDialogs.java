@@ -130,7 +130,7 @@ public final class FormDialogs {
             dialog.setLocationRelativeTo(parent);
         }
         Fit fit = autoFit(dialog, sizeKey);
-        java.beans.PropertyChangeListener refit = event -> SwingUtilities.invokeLater(() -> { if (dialog.isShowing()) { dialog.validate(); fitToContent(dialog, fit); } });
+        java.beans.PropertyChangeListener refit = event -> SwingUtilities.invokeLater(() -> fitToContent(dialog, fit));
         content.addPropertyChangeListener(REFIT, refit);
         dialog.setVisible(true);
         dialog.dispose();
@@ -354,6 +354,8 @@ public final class FormDialogs {
 
     static void fitToContent(Window window, Fit fit) {
         if (!window.isShowing()) return;
+        window.invalidate(); // revalidate() stops at the root pane: without this the window answers with its old preferred size
+        window.validate();
         boolean user = userResized(window.getSize(), fit.lastAuto);
         Rectangle bounds = fittedBounds(window.getBounds(), user ? null : fit.lastAuto, window.getPreferredSize(),
                 usableScreen(window));

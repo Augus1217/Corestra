@@ -1264,7 +1264,7 @@ public final class ScenarioPlanner {
     }
 
     /** By its method, except for what surely only reads although it is a POST: a GraphQL query. */
-    static boolean changesState(FlowStep step) {
+    public static boolean changesState(FlowStep step) {
         var request = step.requestTemplate();
         if (Set.of("GET", "HEAD", "OPTIONS").contains(request.method().toUpperCase(java.util.Locale.ROOT))) return false;
         if (!request.method().equalsIgnoreCase("POST")) return true; // GraphQL reads with POST
