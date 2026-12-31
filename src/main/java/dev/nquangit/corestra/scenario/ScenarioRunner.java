@@ -408,6 +408,11 @@ public final class ScenarioRunner {
             used.put(list.text(), values);
         }
         if (problem == null) {
+            Map<String, String> inputs = ScenarioPlanner.inputValues(run.scenario, run.setup);
+            for (Scenario.Block block : ScenarioPlanner.flatten(run.scenario.run())) if (block.vary() != null) for (LiveList list : ScenarioPlanner.lists(block, inputs)) if (list.as() != Scenario.Who.ME) {
+                var source = planner.source(list, run.scenario, run.setup); String captured = planner.asCaptured(source.function(), source.passed(), List.of());
+                if (!captured.isEmpty()) run.unsure.add(new Unsure(block.oneCase() ? "" : block.vary(), Set.copyOf(used.get(list.text())), "This is for you to judge: the list " + list.shown() + " was read" + list.as().as() + ", but with " + captured + ", so its values may not be theirs"));
+            }
             var filled = ScenarioPlanner.filled(run.scenario, run.setup, used); run.scenario = filled.scenario(); run.setup = filled.setup(); run.listNote = String.join("; ", notes);
             var now = planner.estimate(run.scenario, run.setup); List<String> problems = now.problems(); if (!run.chosen) run.planned = now.cases(); // the values may be too many, or not what a calculation needs
             if (problems.isEmpty()) { run.current = null; return null; }
@@ -678,8 +683,8 @@ public final class ScenarioRunner {
         run.count(state);
         // A 500 to a value is a finding, but while nothing of the server has worked in this run it may as well be broken.
         boolean blind = !state.through() && !state.endedByRule && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && before.values.isEmpty() && (observed || judged.verdict() == ScenarioResult.Verdict.CHECK));
-        var sent = run.keep(state, !fine);
-        ScenarioResult result = new ScenarioResult(run.cases + 1, label, variant.cell, judged.verdict(), withReads(state, judged.reasons()), judged.values(), sent, Math.max(0, state.focus), judged.findings(), judged.open(), run.tried(state));
+        var sent = run.keep(state, !fine); List<String> reasons = withReads(state, judged.reasons()); if (judged.verdict() != ScenarioResult.Verdict.OK) reasons.addAll(run.asCaptured(state));
+        ScenarioResult result = new ScenarioResult(run.cases + 1, label, variant.cell, run.unsure(state, judged.verdict(), reasons), reasons, judged.values(), sent, Math.max(0, state.focus), judged.findings(), judged.open(), run.tried(state));
         if (!normal && fine) run.rests(state, result, judged.context());
         if (run.quiet.containsKey(label) && result.verdict() != ScenarioResult.Verdict.NO_ANSWER) run.quietRows.computeIfAbsent(label, any -> new ArrayList<>()).add(result);
         return new CaseOutcome(result,
@@ -1411,6 +1416,8 @@ public final class ScenarioRunner {
     private CallResult callFunction(CaseState state, Scenario.Fn fn, ProjectFunction project, ScenarioSetup.Passed passed, Map<String, String> args,
                                     Scenario.Who who, Mutation mutation, boolean blocks) {
         FlowDefinition source = planner.flow(project).orElseThrow();
+        String left = FunctionSlots.sentAsCaptured(source, project, fn.params().stream().filter(param -> args.get(param) != null).map(passed::name).collect(java.util.stream.Collectors.toSet()));
+        if (!left.isEmpty()) (blocks ? state.asCaptured : state.run.readAsCaptured).add(ScenarioPlanner.sentAs(fn.name(), who, left));
         Prepared prepared = prepare(source, fn, project, passed, args); String problem = "", ended = ""; Map<String, String> finalVariables;
         if (mutation != null && mutation.change == Scenario.Change.OTHER_PERSON) {
             int target = index(prepared.flow, mutation.stepId); Map<String, String> variables = prepared.variables; finalVariables = variables;
@@ -2020,6 +2027,8 @@ public final class ScenarioRunner {
             gone.forEach(key -> { context.remove(key); context.remove(Calculation.DOTS + key); });
             dropped.addAll(gone);
         }
+        /** What its calls sent as captured because nobody gave it a value. */
+        final Set<String> asCaptured = new LinkedHashSet<>();
         /** What was calculated in this case and how: "amount = 101, calculated as …". */
         final Set<String> how = new LinkedHashSet<>();
         /** Notes how {@code text} became a number, when Corestra calculated it or an input in it. */
@@ -2276,6 +2285,16 @@ public final class ScenarioRunner {
         /** How many cases there are and were begun, without those that are run once more. */
         long planned; int done; boolean chosen; /** Broken cases that were run once more. */ int again;
         String notTried() { long left = planned - done; return left <= 0 ? "" : ". " + left + (left == 1 ? " case was" : " cases were") + " not tried"; }
+        /** What reading the values of the rules sends that nobody gave it. */
+        final Set<String> readAsCaptured = new LinkedHashSet<>();
+        List<String> asCaptured(CaseState state) { return java.util.stream.Stream.concat(state.asCaptured.stream(), readAsCaptured.stream()).distinct().toList(); }
+        final List<Unsure> unsure = new ArrayList<>();
+        /** A broken rule is only a Check when the case uses a value of a list that may belong to somebody else; {@code reasons} then says so. */
+        ScenarioResult.Verdict unsure(CaseState state, ScenarioResult.Verdict verdict, List<String> reasons) {
+            Unsure why = verdict != ScenarioResult.Verdict.PROVEN ? null : unsure.stream().filter(list -> list.name.isEmpty() || list.values.contains(state.context.get(list.name))).findFirst().orElse(null);
+            if (why != null) reasons.add(1, why.why);
+            return why == null ? verdict : ScenarioResult.Verdict.CHECK;
+        }
         private List<String> triedNames;
         /** What the lists that make the cases gave to this one. */
         Map<String, String> tried(CaseState state) {
@@ -2301,9 +2320,9 @@ public final class ScenarioRunner {
         void emitUnfinished(String why) {
             CaseState state = current; if (state == null) return;
             String proof = CaseJudge.alreadyProved(state); boolean said = proof != null && control(state.label) && first != null && first.reasons().stream().anyMatch(line -> line.startsWith(proof));
-            String proved = said ? null : proof;
-            emit(new ScenarioResult(cases + 1, state.label, state.mutation == null ? "" : state.mutation.cell, proved == null ? ScenarioResult.Verdict.NO_ANSWER : ScenarioResult.Verdict.PROVEN,
-                    proved != null ? List.of(proved, why) : said ? List.of(why, SAID + "“" + first.label() + "”") : List.of(why), List.of(), keep(state, true), Math.max(0, state.focus)).withTried(tried(state)));
+            String proved = said ? null : proof; List<String> reasons = new ArrayList<>(proved != null ? List.of(proved, why) : said ? List.of(why, SAID + "“" + first.label() + "”") : List.of(why)); reasons.addAll(asCaptured(state));
+            emit(new ScenarioResult(cases + 1, state.label, state.mutation == null ? "" : state.mutation.cell, unsure(state, proved == null ? ScenarioResult.Verdict.NO_ANSWER : ScenarioResult.Verdict.PROVEN, reasons),
+                    reasons, List.of(), keep(state, true), Math.max(0, state.focus)).withTried(tried(state)));
         }
         /** Only when the case had begun to act: reading values alone changes nothing. */
         void emitPartial(String why) {
@@ -2319,6 +2338,8 @@ public final class ScenarioRunner {
             return new Summary(end, cases, requests, note.isBlank() || listNote.isBlank() ? note + listNote : note + ". " + listNote, warnings);
         }
     }
+    /** A list that was read as somebody, but with a captured value nobody gave. @param name what its values are called, blank = every case has all of them */
+    private record Unsure(String name, Set<String> values, String why) { }
     private static final class Memory {
         /** Characters of the deciding request and of its answer that a finding keeps when the budget is used up. */
         private static final int SHORT = 1_000;

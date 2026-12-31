@@ -335,6 +335,7 @@ public final class ScenarioPlanner {
             if (!source.problem().isEmpty()) { out.add(source.problem()); continue; }
             List<FlowStep> read = flow(source.function()).map(flow -> FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of()); FlowStep changes = decider(read);
             requests += read.size(); notes.add(list.shown() + " is read when the test runs, so it counts as one value here");
+            String captured = asCaptured(source.function(), source.passed(), List.of()); if (!captured.isEmpty()) notes.add(list.shown() + " is read" + list.as().as() + " with " + captured + (list.as() == Scenario.Who.ME ? "" : ". Its values may not be theirs, so what breaks a rule with them is only a Check"));
             if (changes != null) { deciding.merge(changes.name(), 1L, Long::sum); notes.add("Reading " + list.shown() + " sends " + changes.name() + ", which changes something. Read the list with a function that only reads"); }
         }
         for (Scenario.Fn fn : scenario.functions()) {
@@ -363,6 +364,7 @@ public final class ScenarioPlanner {
             for (String param : fn.params()) { String gone = placeProblem(source, param, project.params().get(passed.name(param))); if (!gone.isEmpty()) out.add(fn.name() + ": " + gone); }
             fn.returns().forEach(result -> slotProblem(fn, result, project.returns().get(passed.name(result)), on, out));
         }
+        asCaptured(scenario, setup, notes);
         calculations(scenario, inputs, out);
         numbers(scenario, inputs, out);
         for (Scenario.Block block : flatten(scenario.run())) if (block.mustAccept()) for (String text : block.with().values()) // else every case ends without a verdict, after everything was sent
@@ -410,13 +412,27 @@ public final class ScenarioPlanner {
 
     /** The lists a run has to read first: those of every For each value, written there or in an input it takes its values from. */
     static List<LiveList> lists(Scenario scenario, Map<String, String> inputs) {
-        LinkedHashSet<LiveList> found = new LinkedHashSet<>();
-        for (Scenario.Block block : flatten(scenario.run())) if (block.vary() != null) {
-            found.addAll(LiveList.all(block.values()));
-            if (hasTemplate(block.values())) for (String name : names(unquoted(block.values()))) found.addAll(LiveList.all(inputs.get(name)));
-        }
-        return List.copyOf(found);
+        return flatten(scenario.run()).stream().filter(block -> block.vary() != null).flatMap(block -> lists(block, inputs).stream()).distinct().toList();
     }
+    static List<LiveList> lists(Scenario.Block block, Map<String, String> inputs) {
+        List<LiveList> found = new ArrayList<>(LiveList.all(block.values()));
+        if (hasTemplate(block.values())) for (String name : names(unquoted(block.values()))) found.addAll(LiveList.all(inputs.get(name)));
+        return found;
+    }
+
+    /** What a call sends as captured because nobody gives it a value ({@code given} = the names the scenario gives): "user as captured, alice"; blank = nothing. */
+    String asCaptured(ProjectFunction project, ScenarioSetup.Passed passed, java.util.Collection<String> given) {
+        return project == null ? "" : flow(project).map(flow -> FunctionSlots.sentAsCaptured(flow, project, given.stream().map(passed::name).collect(java.util.stream.Collectors.toSet()))).orElse("");
+    }
+    /** Every function of the scenario that sends something nobody gives it, once per person and wording. */
+    private void asCaptured(Scenario scenario, ScenarioSetup setup, List<String> notes) {
+        java.util.function.BiFunction<String, java.util.Collection<String>, String> sends = (name, given) -> { ScenarioSetup.Passed passed = setup.functions().get(name); return passed == null || passed.functionId() == null ? "" : asCaptured(functions.apply(passed.functionId()).orElse(null), passed, given); };
+        LinkedHashSet<String> found = new LinkedHashSet<>();
+        for (Scenario.Block block : flatten(scenario.run())) if (block.function() != null) { String what = sends.apply(block.function(), block.with().keySet()); if (!what.isEmpty()) found.add(sentAs(block.function(), block.as() == null ? Scenario.Who.ME : block.as(), what)); }
+        for (Scenario.Rule rule : scenario.rules()) if (rule.refuse() == null) for (Scenario.Term term : rule.value()) { String what = sends.apply(term.call(), rule.with().keySet()); if (!what.isEmpty()) found.add(sentAs(term.call(), rule.person(term), what)); }
+        notes.addAll(found);
+    }
+    static String sentAs(String function, Scenario.Who who, String what) { return function + who.as() + " is sent with " + what + ", because the scenario gives no value for it"; }
     /** What is wrong with where such lists stand and how they are written. */
     private static void lists(Scenario scenario, Map<String, String> inputs, List<String> out) {
         Set<String> live = new LinkedHashSet<>(); List<String> texts = new ArrayList<>();

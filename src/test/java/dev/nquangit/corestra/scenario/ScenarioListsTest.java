@@ -251,6 +251,36 @@ class ScenarioListsTest {
         lists.clear(); read(scenario, setup(scenario), orders("[" + "1,".repeat(3) + String.join(",", java.util.stream.IntStream.range(0, 10_001).mapToObj(String::valueOf).toList()) + "]")); is(NO_ANSWER, ScenarioRunner.NOTHING, "gave 10001 values");
     }
 
+    // --- what nobody gives a value
+
+    /** The function also takes these fields of its form, which the scenario does not know. */
+    private void captured(String name, String method, String body, String... fields) {
+        ProjectFunction known = functions.get(name); Map<String, ProjectFunction.Slot> in = new LinkedHashMap<>(known.params());
+        for (String field : fields) in.put(field, new ProjectFunction.Slot(name, "REQUEST_FORM_FIELD", field));
+        functions.put(name, new ProjectFunction(name, name, name, in, known.returns()));
+        flows.computeIfPresent(name, (id, flow) -> new FlowDefinition(id, id, "", true, List.of(flow.steps().getFirst().withRequestTemplate(new StoredRequestTemplate(method, "https", "shop.test", 443, "/" + name, List.of("Content-Type: application/x-www-form-urlencoded"), body))), null, null, null));
+    }
+
+    @Test void aListReadAsSomebodyElseWithACapturedNameProvesNothing() {
+        Scenario scenario = everyOrder("each(list_orders.ids as other), 9").withRules(List.of(REFUSED)); captured("list_orders", "POST", "user=alice&page=1", "user"); fine(scenario);
+        assertTrue(planner().estimate(scenario, setup(scenario)).notes().stream().anyMatch(line -> line.startsWith("list_orders.ids is read as other with user as captured, alice")), planner().estimate(scenario, setup(scenario)).notes().toString());
+        for (int again = 0; again < 2; again++) { // the second time with the list it had
+            read(scenario, setup(scenario).withRecheck(true), orders("[1, 2]"));
+            is(CHECK, "id = 1", "the list list_orders.ids was read as other, but with user as captured, alice"); assertTrue(row("id = 1").reasons().getFirst().contains("I was not refused"), row("id = 1").reasons().toString()); is(PROVEN, "id = 9", "I was not refused");
+        }
+        Scenario mine = everyOrder("each(list_orders.ids)").withRules(List.of(REFUSED)); captured("list_orders", "POST", "user=alice&page=1", "user", "page"); lists.clear();
+        read(mine, setup(mine), orders("[1]")); is(PROVEN, "id = 1", "I was not refused"); assertTrue(planner().estimate(mine, setup(mine)).notes().toString().contains("user as captured, alice and page as captured, 1"));
+    }
+
+    @Test void aParameterTheScenarioDoesNotKnowIsNamed() {
+        shop(); captured("pay", "POST", "otp=123456&note=x", "otp"); String said = "pay as other is sent with otp as captured, 123456, because the scenario gives no value for it";
+        Scenario scenario = scenario(List.of(PAY), List.of(each("id", "1, 2", Scenario.Block.call("pay", Scenario.Who.OTHER, Map.of("id", "{{id}}")))), Scenario.Rule.refused(Scenario.Who.OTHER)); fine(scenario);
+        assertTrue(planner().estimate(scenario, setup(scenario)).notes().contains(said), planner().estimate(scenario, setup(scenario)).notes().toString());
+        run(scenario, setup(scenario), (name, who, values) -> values.get("id").equals("1") ? 200 : 403);
+        is(CHECK, "id = 1", said); assertEquals(OK, row("id = 2").verdict(), row("id = 2").toString()); assertFalse(row("id = 2").reasons().contains(said));
+        captured("pay", "POST", "note=x", "otp"); assertFalse(planner().estimate(scenario, setup(scenario)).notes().toString().contains("otp")); // the request has no such field
+    }
+
     // --- long lists: the control on the way, broken once more, what is kept
 
     private Scenario orders(int from, int to, Scenario.Rule... rules) { shop(); return scenario(List.of(PAY), List.of(each("id", from + ".." + to, pay("{{id}}"))), rules); }

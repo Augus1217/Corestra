@@ -245,6 +245,14 @@ public final class FunctionSlots {
         return places.entrySet().stream().filter(each -> !given.contains(each.getKey())).map(each -> each.getKey() + ": " + each.getValue().says()).collect(java.util.stream.Collectors.joining(between));
     }
 
+    /** "user as captured, alice and page as captured, 1": what a call sends that nobody gave it, or blank. Left out is what a rule of the flow writes and what no step sends. */
+    static String sentAsCaptured(FlowDefinition source, ProjectFunction function, Set<String> given) {
+        if (given.containsAll(function.params().keySet())) return "";
+        return notGiven(source, function).entrySet().stream().filter(each -> !given.contains(each.getKey()) && each.getValue().value() != null)
+                .filter(each -> { ProjectFunction.Slot slot = function.params().get(each.getKey()); return slot.isVariable() || source.steps().stream().anyMatch(step -> step.enabled() && step.id().equals(slot.stepId())); })
+                .map(each -> { String says = each.getValue().says(); return each.getKey() + " " + (says.length() <= 80 ? says : says.substring(0, 80) + "…"); }).collect(java.util.stream.Collectors.joining(" and "));
+    }
+
     /** The value a place holds in the captured request, or null when it has no such place. */
     static String value(FlowStep step, ProjectFunction.Slot slot) {
         var request = step.requestTemplate(); String path = request.pathAndQuery(), name = slot.selector();
