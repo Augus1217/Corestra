@@ -222,6 +222,10 @@ Mọi ô danh sách dùng chung một khung, có hai nguồn: **Typed or a file*
 
 **Tất cả trong một case.** Bật **All of them in one case** khi các giá trị phải đi lần lượt trong cùng một case, ví dụ ba mã giảm giá trên một đơn. Bình thường mỗi giá trị là một case riêng.
 
+Muốn gửi đúng chữ `{{name}}` thì viết `\{{name}}` trong danh sách. Giá trị đọc từ function luôn được gửi y như server trả về, kể cả khi có `{{…}}`.
+
+**Tham số không được đưa giá trị** được gửi như lúc bắt request. Dòng ước lượng và lý do của case nói rõ điều đó, ví dụ "pay as other is sent with otp as captured, 123456". Nếu danh sách được đọc bằng tài khoản người khác mà function còn mang giá trị lúc bắt của bạn, các giá trị đó có thể không phải của họ: rule bị phá chỉ là **Check**.
+
 Tối đa 10.000 giá trị cho một danh sách và 10.000 case cho một lần chạy.
 
 Server trả `500` cho một giá trị đang thử thì case là **Check** (server không xử lý được giá trị đó), không phải **No verdict**. `502`, `503`, `504` vẫn là không rõ.
@@ -252,8 +256,8 @@ Dòng cuối nói sẽ có bao nhiêu case, khoảng bao nhiêu request và bao 
 
 ### Trong một lần chạy dài
 
-- **Gọi đối chứng.** Danh sách từ hơn 50 case: cứ 50 case, nếu có lần bị từ chối, Corestra chạy lại một case đã được nhận trước đó, hiện ở dòng **After 50 cases: …**. Nếu lần này cũng bị từ chối, session, tài khoản hoặc dữ liệu đã hỏng ở đâu đó giữa hai lần đối chứng: các lần từ chối trong đoạn đó không còn là bằng chứng.
-- **Chạy lại giá trị bị báo lỗi.** Bật **Run a broken rule once more** ở **More** (tự bật khi danh sách tạo hơn 50 case). Giá trị vi phạm được chạy thêm một lần riêng. Vẫn sai thì **Rule broken**, ghi "Broken again when run once more". Lần sau lại đúng thì là **Check**, vì một trong hai lần do chuyện khác gây ra. Chỉ 50 vi phạm đầu tiên được chạy lại; các vi phạm sau ghi rõ là chưa được chạy lại.
+- **Gọi đối chứng.** Danh sách từ hơn 50 case: cứ 50 case, nếu có lần bị từ chối, Corestra chạy lại một case đã được nhận trước đó, hiện ở dòng **After 50 cases: …**. Nếu lần này cũng bị từ chối, session, tài khoản hoặc dữ liệu đã hỏng ở đâu đó giữa hai lần đối chứng: các lần từ chối trong đoạn đó không còn là bằng chứng, và lần chạy dừng lại ở đó.
+- **Chạy lại giá trị bị báo lỗi.** Bật **Run a broken rule once more** ở **More** (tự bật khi danh sách tạo hơn 50 case). Giá trị vi phạm được chạy thêm một lần riêng. Vẫn sai thì **Rule broken**, ghi "Broken again when run once more". Lần sau lại đúng thì là **Check**, vì một trong hai lần do chuyện khác gây ra. Lần sau không có câu trả lời rõ ràng thì kết quả đầu được giữ, kèm lý do vì sao chưa kiểm tra lại được. Chỉ 50 vi phạm đầu tiên được chạy lại; các vi phạm sau ghi rõ là chưa được chạy lại.
 - **Stop after** cho tối đa 50.000 request. Request throttle của project vẫn áp dụng.
 - Trong lúc chạy vẫn xem, lọc và sắp xếp được các dòng đã có.
 
