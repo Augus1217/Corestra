@@ -59,7 +59,7 @@ Danh sách bài test xếp theo flow. Dòng thứ hai nói bài test còn thiế
 - *Path · part 3* là một phần của đường dẫn, ví dụ `88214` trong `/api/orders/88214/pay`. Giá trị được ghi vào ở dạng percent-encoding. Nếu đường dẫn trong flow đổi khác, function báo chỗ đó không còn.
 - *every id in orders* đọc mọi `id` của một danh sách và trả về một mảng JSON như `[88214,88213]`. Danh sách rỗng thì được báo là không đọc được.
 - Tham số mà lời gọi không ghi ra thì được gửi như lúc capture.
-- **Try once** ở cuối hộp thoại (khi mở từ view **Functions**) chạy function chưa lưu với các giá trị đó, dưới tên người bạn chọn, và hiện kết quả cùng từng câu trả lời. Nó gửi request thật.
+- **Try once** ở cuối hộp thoại chạy function chưa lưu với các giá trị đó, dưới tên người bạn chọn, và hiện kết quả cùng từng câu trả lời. Nó gửi request thật.
 
 **Function chỉ là một phần của flow.** Trong hộp thoại function, **Steps from … to …** chọn bước đầu và bước cuối; mặc định là cả flow. Nhờ vậy có thể áp mã giảm giá ba lần, hoặc nhảy thẳng tới bước cuối, mà không phải chép flow. Chỉ các bước đó được gửi, được thay đổi và được tính vào số request; số thứ tự của bước vẫn là số trong flow. Quy tắc và giá trị mặc định ở Flow settings vẫn áp dụng.
 

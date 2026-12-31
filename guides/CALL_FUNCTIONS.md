@@ -99,7 +99,7 @@ Mọi lời gọi được kiểm tra **trước khi gửi bất cứ thứ gì*
 | Request bị Corestra chặn (session chưa sẵn sàng…) | Lời gọi After không chạy |
 | Không có response (mất kết nối, bấm Cancel) | Lời gọi After không chạy. Sau 150 giây Log có cảnh báo kèm tên các lời gọi đó, để bạn tự dọn dẹp |
 | Header của project khác | 503. Mở lại lời gọi bằng menu và ghi lại |
-| Gửi từ Intruder, Proxy, Scanner… | 503: chỉ Repeater gọi được hàm. Header mang khoá của project khác thì chỉ bị gỡ bỏ, kèm cảnh báo trong Log |
+| Gửi từ Intruder, Proxy, Scanner… | 503: chỉ Repeater gọi được hàm. Muốn thử nhiều giá trị: **Run with many values…** ([Scenarios](SCENARIOS.md), mục 6) lấy theo cả các lời gọi này. Header mang khoá của project khác thì chỉ bị gỡ bỏ, kèm cảnh báo trong Log |
 
 Các header này không bao giờ tới target. Mỗi lời gọi có một dòng trong view **Log** (khu vực Functions): ai, tham số, tham số không ghi ra (*Not given*: `amount: as captured, 5`), kết quả, các request đã gửi.
 
