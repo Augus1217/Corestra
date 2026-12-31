@@ -252,8 +252,8 @@ Dòng cuối nói sẽ có bao nhiêu case, khoảng bao nhiêu request và bao 
 
 ### Trong một lần chạy dài
 
-- **Gọi đối chứng.** Danh sách từ hơn 50 case: sau mỗi 100 case, Corestra gửi lại flow nguyên bản, hoặc một case đã được nhận trước đó. Nếu lần này cũng bị từ chối, session, tài khoản hoặc dữ liệu đã hỏng ở đâu đó giữa hai lần đối chứng: các lần từ chối trong đoạn đó không còn là bằng chứng.
-- **Chạy lại giá trị bị báo lỗi.** Bật **Run a broken rule once more** ở **More** (tự bật khi danh sách tạo hơn 50 case). Giá trị vi phạm được chạy thêm một lần riêng. Vẫn sai thì **Rule broken**, ghi "Broken again when run once more". Lần sau lại đúng thì là **Check**, vì một trong hai lần do chuyện khác gây ra.
+- **Gọi đối chứng.** Danh sách từ hơn 50 case: cứ 50 case, nếu có lần bị từ chối, Corestra chạy lại một case đã được nhận trước đó, hiện ở dòng **After 50 cases: …**. Nếu lần này cũng bị từ chối, session, tài khoản hoặc dữ liệu đã hỏng ở đâu đó giữa hai lần đối chứng: các lần từ chối trong đoạn đó không còn là bằng chứng.
+- **Chạy lại giá trị bị báo lỗi.** Bật **Run a broken rule once more** ở **More** (tự bật khi danh sách tạo hơn 50 case). Giá trị vi phạm được chạy thêm một lần riêng. Vẫn sai thì **Rule broken**, ghi "Broken again when run once more". Lần sau lại đúng thì là **Check**, vì một trong hai lần do chuyện khác gây ra. Chỉ 50 vi phạm đầu tiên được chạy lại; các vi phạm sau ghi rõ là chưa được chạy lại.
 - **Stop after** cho tối đa 50.000 request. Request throttle của project vẫn áp dụng.
 - Trong lúc chạy vẫn xem, lọc và sắp xếp được các dòng đã có.
 
