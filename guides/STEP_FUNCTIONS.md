@@ -49,13 +49,20 @@ Câu trả lời của một lời gọi được tính là câu trả lời c�
 
 Lời gọi bị từ chối thì function dừng. Nếu việc bị từ chối là bình thường, bật **Go on when it is refused** trên thẻ đó.
 
+Các lời gọi còn lại vẫn được tính khi chấm. Một lời gọi trước đó bị từ chối có thể mới là lý do bước quyết định bị từ chối; một lời gọi khác được chấp nhận có thể đã làm số tiền thay đổi. Khi đó case là **Check** và nêu tên lời gọi ấy. Nếu lời gọi bị từ chối không quan trọng, đặt **Only if** để chỉ gọi khi cần.
+
 Khi bước quyết định bị bỏ qua, case là **No verdict**, không bao giờ là OK; kết quả nêu giá trị nào đã khiến nó bị bỏ qua. Cuối lần chạy có dòng nhắc số case như vậy.
 
 ## Dọn dẹp
 
 **Always at the end** chạy cả khi một bước phía trên bị từ chối hoặc lỗi. Một lời gọi dọn dẹp cần giá trị mà function chưa kịp tạo (chưa có đơn nào để huỷ) thì được ghi là *was not needed*.
 
-Sau khi bạn bấm **Stop**, Corestra **không** tự gửi gì thêm. Phần dọn dẹp còn lại hiện thành một dòng trong bài test và trong **Try once**, kèm nút **▶ Run clean-up now**; nó chạy với đúng giá trị và đúng người của lần đó.
+- **Trong bài test**, phần dọn dẹp chạy sau khi đã đọc các giá trị của case, nên số tiền trước và sau cho thấy đúng việc case đã làm. Chỉ phần dọn dẹp của function mà bài test gọi trực tiếp mới chờ được như vậy; function nằm bên trong dọn ngay khi nó xong, và kết quả sẽ nhắc nếu việc đó ảnh hưởng tới giá trị.
+- **Trong vòng lặp**, mỗi vật được tạo ra được dọn riêng, vật tạo sau dọn trước.
+- Số request dọn dẹp nằm trong **Limits** và được để dành từ đầu. Nếu không đủ chỗ, Corestra nói trước khi chạy.
+- **Gives back** được tính trước khi dọn, nên không dùng được kết quả của bước dọn dẹp.
+
+Sau khi bạn bấm **Stop**, Corestra **không** tự gửi gì thêm. Phần dọn dẹp còn lại, hoặc đã chạy mà không được, hiện thành một dòng trong bài test và trong **Try once** (kể cả ở view **Functions** sau khi đóng cửa sổ sửa), kèm nút **▶ Run clean-up now**. Nó chạy đúng các bước, giá trị và người của lần đó, kể cả khi function đã được sửa.
 
 ## Đọc kết quả
 

@@ -71,6 +71,7 @@ public final class FunctionsView extends JPanel {
         source = new TryOnce.Source(() -> this.runner, people, busy, flows::notGiven, api);
         once = new TryOnce(source, this::selected, () -> selected() == null ? "" : selected().id(), () -> selected() == null ? "function" : selected().name());
         sent = once.sent;
+        source.left().listen(() -> once.result.setVisible(shown != null || once.unclean()));
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setRowHeight(table.getFontMetrics(table.getFont()).getHeight() + 8);
         table.getSelectionModel().addListSelectionListener(event -> { if (!event.getValueIsAdjusting() && !filling) showSelected(); });
@@ -132,7 +133,7 @@ public final class FunctionsView extends JPanel {
     }
 
     /** For Try once in the dialog, which must not run beside the one here. */
-    TryOnce.Source trial() { return new TryOnce.Source(source.runner(), source.people(), () -> source.busy().getAsBoolean() || trying(), source.notGiven(), source.api()); }
+    TryOnce.Source trial() { return new TryOnce.Source(source.runner(), source.people(), () -> source.busy().getAsBoolean() || trying(), source.notGiven(), source.api(), source.left()); }
 
     private void create() { FunctionDialog.show(this, null, null, flows, project.functions(), "", null, "", trial()).ifPresent(this::save); }
 
@@ -220,7 +221,7 @@ public final class FunctionsView extends JPanel {
         shownLeft = left;
         if (!same) once.clear(function); // only the flow was edited
         once.arguments.setVisible(function != null);
-        once.result.setVisible(function != null);
+        once.result.setVisible(function != null || once.unclean());
         Map<String, ArgumentField> fields = new LinkedHashMap<>();
         if (function != null) {
             Map<String, String> last = lastArguments.getOrDefault(function.id(), Map.of());
@@ -237,7 +238,7 @@ public final class FunctionsView extends JPanel {
 
     boolean trying() { return once.trying(); }
 
-    void close() { once.stop(); }
+    void close() { once.close(); }
 
     private final class Model extends AbstractTableModel {
         private List<ProjectFunction> rows = List.of();

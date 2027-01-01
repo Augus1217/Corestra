@@ -328,6 +328,8 @@ final class StepsRun {
 
     /** The step of the clean-up that runs, and what is left of it when Stop comes in its loop. */
     private FunctionSteps.Step doing, rest;
+    /** They are stored with the run. */
+    private static final int MOST_LEFT = 200;
     private void cleanUp(List<Job> jobs) {
         release(); cleaning = true; ScenarioRunner.RequestLimit over = null; Map<String, String> now = values; Map<Round, Map<String, String>> own = new java.util.IdentityHashMap<>(); List<Job> open = new ArrayList<>();
         List<String> shared = jobs.stream().filter(Job::shared).flatMap(job -> StepsPlan.calls(job.step).stream()).toList();
@@ -371,7 +373,9 @@ final class StepsRun {
             steps.add(job.step);
             if (i + 1 == jobs.size() || jobs.get(i + 1).own != job.own || jobs.get(i + 1).shared != job.shared) { parts.add(new ScenarioRunner.CleanUp.Part(steps, known, job.shared)); steps = new ArrayList<>(); }
         }
-        if (!missing.isEmpty()) state.run.cleanUpLeft.add(new ScenarioRunner.CleanUp(function.id(), function.name(), parts, state.run.setup.person(caller), String.join(", ", missing)));
+        if (missing.isEmpty()) return;
+        if (state.run.cleanUpLeft.size() >= MOST_LEFT) { state.cleanUp("Only the first " + MOST_LEFT + " clean-ups that are left can be made later. Not kept: " + function.name() + ", " + String.join(", ", missing)); return; }
+        state.run.cleanUpLeft.add(new ScenarioRunner.CleanUp(function.id(), function.name(), parts, state.run.setup.person(caller), String.join(", ", missing)));
     }
     /** Says that nobody knows whether there is something to clean up, because the call that would have made it got no answer. */
     private void unanswered(Job job, IllegalArgumentException missing, Map<String, String> known) {

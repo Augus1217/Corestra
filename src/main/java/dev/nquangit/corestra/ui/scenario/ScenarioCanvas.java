@@ -524,13 +524,14 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
         @Override protected void paintComponent(Graphics graphics) {
             Graphics2D g = (Graphics2D) graphics.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            boolean on = selection.equals(selected) || isFocusOwner();
+            boolean on = selection.equals(selected);
             g.setColor(UiPalette.surface());
             g.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
             g.setColor(selection.rule() ? UiPalette.Tone.OK.foreground() : accent ? UiPalette.accent() : UiPalette.Tone.INFO.foreground());
             g.fillRoundRect(0, 0, 4, getHeight(), 4, 4);
             g.setColor(on ? UiPalette.selectionBar() : UiPalette.line());
             g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
+            if (isFocusOwner()) dev.nquangit.corestra.ui.component.FocusRing.paint(g, 0, 0, getWidth(), getHeight(), 8);
             g.dispose();
             super.paintComponent(graphics);
         }

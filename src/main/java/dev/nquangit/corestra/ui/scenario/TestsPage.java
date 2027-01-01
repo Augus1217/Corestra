@@ -1711,6 +1711,7 @@ final class TestsPage extends JPanel {
         boolean ready = estimate.problems().isEmpty();
         ScenarioRun lastRun = test == null ? null : kept.get(test.id()); List<ScenarioRunner.CleanUp> left = lastRun == null ? List.of() : lastRun.summary().cleanUp();
         cleanUpLeft.setMessage(cleaning != null ? "Cleaning up…" : "Not cleaned up: " + ChooserPopup.clip(left.stream().map(ScenarioRunner.CleanUp::shown).distinct().collect(Collectors.joining("; ")), 300));
+        cleanUpLeft.setAction(cleaning != null ? "■ Stop" : "▶ Run clean-up now");
         cleanUpLeft.setVisible(!running && !left.isEmpty());
         remarks.setMessage(String.join("\n", estimate.notes()));
         remarks.setVisible(!running && ready && test != null && !estimate.notes().isEmpty() && (view.getSelected() != View.RESULTS || results.rows().isEmpty())); // about a run to come, not the one on screen
@@ -1729,16 +1730,17 @@ final class TestsPage extends JPanel {
                 + (estimate.again().isEmpty() ? "" : "\n“Or more”: an If/Then rule can send it again, or an answer says how often to repeat")));
     }
 
-    /** Makes the clean-up that Stop left out in the last run of this test. What cannot be made is said and not offered again. */
+    /** Makes the clean-up that is left from the last run of this test; what does not work stays there. While it runs: stops it. */
     private void cleanUp() {
-        String id = test.id(), why = busy(); ScenarioRun run = kept.get(id);
+        if (cleaning != null) { cleaning.interrupt(); return; }
+        String id = test.id(), named = title.getText(), why = busy(); ScenarioRun run = kept.get(id);
         if (running || run == null || !why.isEmpty()) { if (!why.isEmpty()) Toast.warn(this, why); return; }
         cleaning = new Thread(() -> {
             ScenarioRunner.Tried done = TryOnce.cleanUp(runner, run.summary().cleanUp());
             SwingUtilities.invokeLater(() -> {
                 cleaning = null;
                 if (closed) return;
-                CorestraLog.info(CorestraLog.Area.SCENARIOS, title.getText(), done.problem().isBlank() ? "Cleaned up" : "Clean-up: " + done.problem(), TryOnce.way(done.path()));
+                CorestraLog.info(CorestraLog.Area.SCENARIOS, named, done.problem().isBlank() ? "Cleaned up" : "Clean-up: " + done.problem(), TryOnce.way(done.path()));
                 if (done.problem().isBlank()) Toast.info(this, "Cleaned up with " + count(done.sent().size())); else Toast.warn(this, "Clean-up: " + done.problem());
                 ScenarioRun now = kept.get(id);
                 if (now != null) { now = new ScenarioRun(now.at(), now.summary().withCleanUp(done.cleanUp()), now.rows(), now.before(), now.used(), now.lists(), now.listsBefore()); keep(id, now); storeRun(id, now); }

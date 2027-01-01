@@ -709,7 +709,7 @@ final class FunctionDialog {
         /** The dialog was closed. */
         void close() {
             cancel();
-            if (once != null) once.stop();
+            if (once != null) once.close();
         }
 
         private JPanel header(String title, String addLabel, Runnable add) {

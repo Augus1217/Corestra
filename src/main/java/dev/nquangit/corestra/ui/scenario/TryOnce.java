@@ -1,6 +1,7 @@
 package dev.nquangit.corestra.ui.scenario;
 
 import burp.api.montoya.MontoyaApi;
+import dev.nquangit.corestra.diagnostics.CorestraLog;
 import dev.nquangit.corestra.scenario.FunctionSlots;
 import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.ScenarioResult;
@@ -16,6 +17,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import java.awt.FlowLayout;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,15 +33,25 @@ final class TryOnce {
      *
      * @param busy     something else is running, whose values this would change
      * @param notGiven what goes out for a parameter without a value ({@link FunctionSlots#notGiven})
+     * @param left     the clean-up that is left, the same wherever a function is tried: it outlives the dialog and the next try
      */
-    record Source(Supplier<ScenarioRunner> runner, Supplier<List<ScenariosPanel.Person>> people, BooleanSupplier busy, Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven, MontoyaApi api) { }
+    record Source(Supplier<ScenarioRunner> runner, Supplier<List<ScenariosPanel.Person>> people, BooleanSupplier busy, Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven, MontoyaApi api, Left left) {
+        Source(Supplier<ScenarioRunner> runner, Supplier<List<ScenariosPanel.Person>> people, BooleanSupplier busy, Function<ProjectFunction, Map<String, FunctionSlots.NotGiven>> notGiven, MontoyaApi api) { this(runner, people, busy, notGiven, api, new Left()); }
+    }
+    /** Clean-up nobody made yet. On the event thread only. */
+    static final class Left {
+        private final List<ScenarioRunner.CleanUp> all = new ArrayList<>(); private final List<Runnable> listeners = new ArrayList<>();
+        void listen(Runnable changed) { listeners.add(changed); }
+        private void change(List<ScenarioRunner.CleanUp> made, List<ScenarioRunner.CleanUp> more) { if (made.isEmpty() && more.isEmpty()) return; made.forEach(all::remove); all.addAll(more); List.copyOf(listeners).forEach(Runnable::run); }
+        private String text() { return all.stream().map(each -> each.function() + ": " + each.shown()).distinct().collect(Collectors.joining("; ")); }
+    }
 
     final JPanel arguments = new JPanel(new WrapLayout(FlowLayout.LEFT, 6, 3));
     final JComboBox<ScenariosPanel.Person> as = new JComboBox<>();
     final StyledButton button = StyledButton.neutral("▶ Try once");
     final WrappedText outcome = new WrappedText("", 320);
     /** The way a function made of steps took, and what its clean-up could not do. */
-    private final WrappedText way = new WrappedText("", 320), notes = new WrappedText("", 320);
+    private final WrappedText way = new WrappedText("", 320), notes = new WrappedText("", 320), open = new WrappedText("", 320);
     private final StyledButton clean = StyledButton.neutral("▶ Run clean-up now");
     /** What came back: the values, the way, and the clean-up that is left. */
     final JPanel result = new JPanel();
@@ -51,7 +63,7 @@ final class TryOnce {
     private final Supplier<ProjectFunction> function;
     private final Supplier<String> shown;
     private Thread trying;
-    private List<ScenarioRunner.CleanUp> left = List.of();
+    private final Runnable leftChanged = this::showLeft;
     private boolean tried;
 
     /**
@@ -68,10 +80,11 @@ final class TryOnce {
         if (outcome.getCaret() instanceof javax.swing.text.DefaultCaret caret) caret.setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE); // a new text would scroll the form to it
         button.addActionListener(event -> { if (trying == null) start(); else stop(); });
         result.setLayout(new javax.swing.BoxLayout(result, javax.swing.BoxLayout.Y_AXIS));
-        way.setForeground(UiPalette.muted()); notes.setForeground(UiPalette.Tone.WARN.foreground());
-        for (javax.swing.JComponent each : List.of(outcome, notes, clean, way)) { each.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT); result.add(each); }
+        way.setForeground(UiPalette.muted()); notes.setForeground(UiPalette.Tone.WARN.foreground()); open.setForeground(UiPalette.Tone.WARN.foreground());
+        for (javax.swing.JComponent each : List.of(outcome, notes, open, clean, way)) { each.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT); result.add(each); }
         clean.addActionListener(event -> cleanUp());
-        more(List.of(), List.of(), List.of());
+        source.left.listen(leftChanged); showLeft();
+        more(List.of(), List.of());
         fillPeople();
     }
 
@@ -109,34 +122,40 @@ final class TryOnce {
             dev.nquangit.corestra.scenario.StepsPlan made = source.runner.get().made(); long most = made.sends(next, step -> true), waits = made.waits(next);
             outcome.setText(most == 0 ? "Sends its requests to the target once and shows the way it took and what comes back." : "Sends at most " + most + (most == 1 ? " request" : " requests") + " to the target" + (waits == 0 ? "" : ", waits up to " + waits + " s") + ", and shows the way it took and what comes back.");
         }
-        more(List.of(), List.of(), List.of());
+        more(List.of(), List.of());
         sent.show(List.of(), 0);
     }
     /** Whether an answer is on screen. */
     boolean tried() { return tried; }
 
-    private void more(List<ScenarioResult.Turn> path, List<String> wrong, List<ScenarioRunner.CleanUp> open) {
-        left = List.copyOf(open);
+    private void more(List<ScenarioResult.Turn> path, List<String> wrong) {
         way.setText(way(path)); way.setVisible(!path.isEmpty());
-        notes.setText((wrong.isEmpty() ? "" : String.join("\n", wrong)) + (open.isEmpty() ? "" : (wrong.isEmpty() ? "" : "\n") + "Not cleaned up: " + open.stream().map(ScenarioRunner.CleanUp::shown).collect(Collectors.joining("; "))));
-        notes.setVisible(!notes.getText().isEmpty()); clean.setVisible(!open.isEmpty());
+        notes.setText(String.join("\n", wrong)); notes.setVisible(!wrong.isEmpty());
         result.revalidate();
     }
+    private void showLeft() {
+        open.setText("Not cleaned up: " + dev.nquangit.corestra.ui.component.ChooserPopup.clip(source.left.text(), 300)); open.setVisible(unclean()); clean.setVisible(unclean());
+        result.revalidate();
+    }
+    /** Whether some clean-up is left, of this function or another one. */
+    boolean unclean() { return !source.left.all.isEmpty(); }
     /** One line per turn, with a dot before it. */
     static String way(List<ScenarioResult.Turn> path) { return path.stream().map(turn -> "› " + turn.text()).collect(Collectors.joining("\n")); }
 
     private void cleanUp() {
         if (trying != null || source.busy.getAsBoolean()) { Toast.warn(clean, "Wait for what is running, or stop it first"); return; }
-        List<ScenarioRunner.CleanUp> todo = left; ScenarioRunner runner = source.runner.get(); String id = shown.get();
+        List<ScenarioRunner.CleanUp> todo = List.copyOf(source.left.all); ScenarioRunner runner = source.runner.get(); String id = shown.get();
         button.setText("■ Stop"); clean.setEnabled(false);
         run(() -> {
             ScenarioRunner.Tried done = cleanUp(runner, todo);
             SwingUtilities.invokeLater(() -> {
                 trying = null; button.setText("▶ Try once"); clean.setEnabled(true);
-                if (!id.equals(shown.get())) { Toast.info(arguments, done.problem().isBlank() ? "Cleaned up" : done.problem()); return; }
+                source.left.change(todo, done.cleanUp());
+                CorestraLog.info(CorestraLog.Area.FUNCTIONS, "Clean-up", done.problem().isBlank() ? "Cleaned up" : done.problem(), way(done.path()));
+                if (!id.equals(shown.get())) { if (done.problem().isBlank()) Toast.info(arguments, "Cleaned up"); else Toast.warn(arguments, done.problem()); return; }
                 outcome.setForeground(done.problem().isBlank() ? UiPalette.Tone.OK.foreground() : UiPalette.Tone.BAD.foreground());
                 outcome.setText(done.problem().isBlank() ? "Cleaned up." : done.problem());
-                more(done.path(), List.of(), done.cleanUp()); sent.show(done.sent(), Math.max(0, done.sent().size() - 1)); finished.run();
+                more(done.path(), List.of()); sent.show(done.sent(), Math.max(0, done.sent().size() - 1)); finished.run();
             });
         });
     }
@@ -165,7 +184,7 @@ final class TryOnce {
         button.setText("■ Stop");
         outcome.setForeground(UiPalette.muted());
         outcome.setText("Running…");
-        more(List.of(), List.of(), List.of());
+        more(List.of(), List.of());
         run(() -> {
             ScenarioRunner.Tried tried = runner.tryFunction(run, values, person == null ? "" : person.id());
             SwingUtilities.invokeLater(() -> done(run, tried, left));
@@ -174,12 +193,18 @@ final class TryOnce {
 
     boolean trying() { return trying != null; }
     void stop() { if (trying != null) trying.interrupt(); }
+    private boolean closed;
+    /** Its screen is gone. What is left to clean up is still offered where functions are tried. */
+    void close() { closed = true; stop(); source.left.listeners.remove(leftChanged); }
 
     private void done(ProjectFunction run, ScenarioRunner.Tried tried, String left) {
         trying = null;
         button.setText("▶ Try once");
+        source.left.change(List.of(), tried.cleanUp());
+        String open = tried.cleanUp().isEmpty() ? "" : "Not cleaned up: " + tried.cleanUp().stream().map(ScenarioRunner.CleanUp::shown).collect(Collectors.joining("; "));
+        if (closed) { if (!open.isEmpty()) CorestraLog.warn(CorestraLog.Area.FUNCTIONS, run.name(), open + ". “Run clean-up now” is in the Functions view", ""); return; }
         if (!run.id().equals(shown.get())) { // another function is on screen now
-            Toast.info(arguments, run.name() + " was tried: " + (tried.problem().isBlank() ? "it answered" : tried.problem()) + (tried.cleanUp().isEmpty() ? "" : ". Not cleaned up: " + tried.cleanUp().stream().map(ScenarioRunner.CleanUp::shown).collect(Collectors.joining("; "))));
+            Toast.info(arguments, run.name() + " was tried: " + (tried.problem().isBlank() ? "it answered" : tried.problem()) + (open.isEmpty() ? "" : ". " + open));
             return;
         }
         this.tried = true;
@@ -188,7 +213,7 @@ final class TryOnce {
         boolean worked = problem.isBlank();
         outcome.setForeground(worked ? UiPalette.Tone.OK.foreground() : UiPalette.Tone.BAD.foreground());
         outcome.setText((worked ? values.isEmpty() ? "Worked. This function returns nothing." : values : problem + (values.isEmpty() ? "" : "\n" + values)) + (left.isEmpty() ? "" : "\nNot given: " + left.replace("\n", "; ")));
-        more(tried.path(), tried.notes(), tried.cleanUp());
+        more(tried.path(), tried.notes());
         sent.show(tried.sent(), Math.max(0, tried.sent().size() - 1));
         finished.run();
     }

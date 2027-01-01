@@ -195,6 +195,72 @@ public class StepsEditorTest {
         assertEquals(3, onEdt(() -> editor.once.sent.list.getModel().getSize()));
     }
 
+    private static JTextField field(StepsEditor editor, StepsEditor.Node node, String text) throws Exception { return onEdt(() -> all(editor.shown.get(node)).filter(JTextField.class::isInstance).map(JTextField.class::cast).filter(each -> each.getText().equals(text)).findFirst().orElseThrow()); }
+
+    @Test void aCopyOfALoopReadsWhatItMadeItself() throws Exception {
+        ProjectFunction loop = new ProjectFunction("l", "l", List.of(), Map.of(), new FunctionSteps(List.of(Step.each("1, 2", "amount", 5, List.of(create(), approve()))), List.of()));
+        StepsEditor editor = open(loop); click(editor, editor.run.getFirst(), "Duplicate");
+        Step copy = onEdt(editor::value).steps().run().getLast(); String order = copy.steps().getFirst().name();
+        assertNotEquals("order", order); assertNotEquals("amount", copy.item());
+        assertEquals("{{" + copy.item() + "}}", copy.steps().getFirst().with().get("amount"));
+        assertEquals("{{" + order + ".id}}", copy.steps().getLast().with().get("order")); assertEquals("{{" + order + ".status}}", copy.steps().getLast().onlyIf().getFirst().value());
+        assertEquals(List.of(), trial().runner().get().made().problems(onEdt(editor::value)));
+    }
+
+    @Test void aNameBeingTypedOutlivesEveryButton() throws Exception {
+        StepsEditor editor = open(fresh()); StepsEditor.Node node = editor.run.getFirst();
+        onEdt(() -> { editor.open(node); return null; });
+        for (String button : List.of("Only if", "Duplicate", "Call it for each")) {
+            String before = node.step.name(), next = before + "x";
+            if (editor.open != node) onEdt(() -> { editor.open(node); return null; });
+            JTextField name = field(editor, node, before); onEdt(() -> { name.setText(next); return null; });
+            click(editor, node, button); assertEquals(next, onEdt(() -> node.step.name()), button);
+        }
+    }
+
+    @Test void whatCannotBeTakenOverStaysOnScreenAndIsNotStored() throws Exception {
+        StepsEditor editor = open(new ProjectFunction("l", "l", List.of("amount"), Map.of(), new FunctionSteps(List.of(create(), Step.each("1, 2", "n", 10, List.of(approve()))), List.of())));
+        StepsEditor.Node loop = editor.run.getLast(), first = editor.run.getFirst();
+        onEdt(() -> { editor.open(loop); return null; });
+        JTextField rounds = field(editor, loop, "10"); onEdt(() -> { rounds.setText("500"); return null; });
+        onEdt(() -> { editor.open(first); return null; });
+        JTextField name = field(editor, first, "order"); onEdt(() -> { name.setText("ok"); return null; });
+        onEdt(() -> { editor.open(loop); return null; });
+        assertFalse(ready(editor)); says(editor, "“ok” is used twice"); says(editor, "\"500\" is not a number");
+        assertSame(first, editor.open, "the step to correct is shown"); JTextField again = field(editor, first, "ok");
+        onEdt(() -> { again.setText("made"); return null; });
+        assertFalse(ready(editor)); assertSame(loop, editor.open); JTextField wrong = field(editor, loop, "500");
+        onEdt(() -> { wrong.setText("50"); return null; });
+        assertTrue(ready(editor)); assertEquals(50, onEdt(editor::value).steps().run().getLast().atMost());
+    }
+
+    @Test void whatComesBackFitsWhatChangedSince() throws Exception {
+        StepsEditor editor = open(fresh()); StepsEditor.Node order = editor.run.getFirst(), ok = editor.run.getLast();
+        click(editor, ok, "Remove"); onEdt(() -> { editor.open(order); return null; });
+        JTextField name = field(editor, order, "order"); onEdt(() -> { name.setText("made"); name.postActionEvent(); return null; });
+        onEdt(() -> { editor.panel.getActionMap().get("steps.undo").actionPerformed(null); return null; });
+        assertEquals("{{made.id}}", onEdt(editor::value).steps().run().getLast().with().get("order"));
+        click(editor, ok, "Repeat it until"); StepsEditor.Node loop = editor.run.getLast(); onEdt(() -> { editor.add(loop.inside, new StepsEditor.Node(Step.wait("1"))); return null; });
+        click(editor, ok, "Remove"); click(editor, loop, "Remove the loop");
+        onEdt(() -> { editor.panel.getActionMap().get("steps.undo").actionPerformed(null); return null; });
+        assertTrue(editor.run.contains(ok));
+    }
+
+    private static String shown(TryOnce once) throws Exception { return onEdt(() -> all(once.result).filter(dev.nquangit.corestra.ui.component.WrappedText.class::isInstance).filter(Component::isVisible).map(each -> ((dev.nquangit.corestra.ui.component.WrappedText) each).getText()).reduce("", (a, b) -> a + "\n" + b)); }
+    private static void wait(TryOnce once) throws Exception { for (long until = System.nanoTime() + 20_000_000_000L; onEdt(once::trying); Thread.sleep(10)) assertTrue(System.nanoTime() < until); }
+
+    @Test void whatIsLeftToCleanUpOutlivesTheEditorAndTheNextTry() throws Exception {
+        TryOnce.Source trial = trial(); cancelSays = 500;
+        StepsEditor editor = onEdt(() -> new StepsEditor(fresh(), functions, trial));
+        onEdt(() -> { editor.once.fields.get("amount").setText("5"); editor.once.button.doClick(); return null; }); wait(editor.once);
+        assertTrue(shown(editor.once).contains("Not cleaned up: fresh_order: undo (order = 101)"), shown(editor.once));
+        onEdt(() -> { editor.once.fields.get("amount").setText(""); editor.once.clear(null); editor.close(); return null; });
+        TryOnce other = onEdt(() -> new TryOnce(trial, () -> null, () -> "", () -> "")); assertTrue(shown(other).contains("undo (order = 101)"));
+        cancelSays = 200; sent.clear();
+        onEdt(() -> { all(other.result).filter(javax.swing.AbstractButton.class::isInstance).map(javax.swing.AbstractButton.class::cast).findFirst().orElseThrow().doClick(); return null; }); wait(other);
+        assertEquals(1, sent.size()); assertFalse(onEdt(other::unclean)); assertTrue(shown(other).contains("Cleaned up."));
+    }
+
     // --- in the Scenarios tab -----------------------------------------------------------------------------------------
 
     /** A test that makes an order with the function of steps and cancels it twice. */
@@ -227,11 +293,15 @@ public class StepsEditorTest {
         panel.close();
     }
 
+    private static void clean(ScenariosPanel panel) throws Exception { onEdt(() -> { all(panel.testsPage).filter(javax.swing.AbstractButton.class::isInstance).map(javax.swing.AbstractButton.class::cast).filter(each -> "▶ Run clean-up now".equals(each.getText()) && each.getParent().isVisible()).findFirst().orElseThrow().doClick(); return null; }); }
+
     @Test void cleanUpThatStopLeftOutIsOfferedUntilItIsMade(@org.junit.jupiter.api.io.TempDir java.nio.file.Path folder) throws Exception {
         ScenariosPanelTest.MemoryProject project = new ScenariosPanelTest.MemoryProject();
         project.runs.put("t", new ScenarioRun(1, new ScenarioRunner.Summary(ScenarioRunner.End.STOPPED, 1, 2, "", List.of(), List.of(new ScenarioRunner.CleanUp("fresh", "fresh_order", List.of(new ScenarioRunner.CleanUp.Part(List.of(Step.call("cancel", "undo", Map.of("order", "{{order.id}}"))), Map.of("order.id", "101"), true)), "alice", "undo (order = 101)"))), List.of(), Map.of()));
         ScenariosPanel panel = panel(project, folder);
         await(() -> texts(panel.testsPage).contains("Not cleaned up: undo (order = 101)") ? true : null);
+        cancelSays = 500; clean(panel); await(() -> sent.size() == 1 ? true : null); await(() -> texts(panel.testsPage).contains("Not cleaned up: undo (order = 101)") ? true : null);
+        assertEquals(1, project.runs.get("t").summary().cleanUp().size()); cancelSays = 200; sent.clear();
         onEdt(() -> { all(panel.testsPage).filter(javax.swing.AbstractButton.class::isInstance).map(javax.swing.AbstractButton.class::cast).filter(each -> "▶ Run clean-up now".equals(each.getText()) && each.getParent().isVisible()).findFirst().orElseThrow().doClick(); return null; });
         await(() -> project.runs.get("t").summary().cleanUp().isEmpty() ? true : null);
         assertEquals(List.of("cancel/alice"), sent);

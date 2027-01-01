@@ -245,5 +245,6 @@ public final class StepsPlan {
     private boolean calls(ProjectFunction function, String id, Set<String> seen) {
         return function.ofSteps() && seen.add(function.id()) && function.steps().all().stream().anyMatch(step -> step.kind() == Kind.CALL && (step.call().equals(id) || planner.projectFunction(step.call()).map(called -> calls(called, id, seen)).orElse(false)));
     }
-    static String name(Step step) { return switch (step.kind()) { case CALL -> step.name().isEmpty() ? "a call" : step.name(); case EACH -> "“For each " + step.item() + "”"; case REPEAT -> "“Repeat until”"; case WAIT -> "“Wait”"; }; }
+    /** What a step is called in a message. */
+    public static String name(Step step) { return switch (step.kind()) { case CALL -> step.name().isEmpty() ? "a call" : step.name(); case EACH -> "“For each " + step.item() + "”"; case REPEAT -> "“Repeat until”"; case WAIT -> "“Wait”"; }; }
 }

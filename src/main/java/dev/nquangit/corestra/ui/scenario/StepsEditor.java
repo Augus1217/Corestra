@@ -98,6 +98,8 @@ final class StepsEditor {
     /** One step, with the steps inside it; {@code step} itself holds none. */
     static final class Node {
         Step step; final List<Node> inside = new ArrayList<>();
+        /** A name, and a number of rounds, that were typed but cannot be taken over, and why; null = none. They stay on screen until they are right. */
+        String typedName, badName, typedRounds, badRounds;
         Node(Step step) { this.step = step.steps(List.of()); step.steps().forEach(each -> inside.add(new Node(each))); }
     }
     private static final class Result { String name, text; Result(String name, String text) { this.name = name; this.text = text; } }
@@ -126,10 +128,10 @@ final class StepsEditor {
     Node open;
     /** A name typed and not taken over yet: every text that reads the call follows it, which half a name must not do. */
     private Runnable typing = () -> { };
-    /** Why the name typed last was not taken over, or blank. */
-    private String badName = "";
-    /** A number of rounds typed in the open card that is none. */
-    private JSpinner badRounds;
+    private JTextField typingIn;
+    /** What was removed last and can come back: a new name of a call has to reach it too. */
+    private Node removed; private Result removedResult;
+    private final JPanel results = column();
     /** Save or Try once said what is missing; from then on it is kept up to date. */
     private boolean told;
 
@@ -179,11 +181,13 @@ final class StepsEditor {
         problem.setForeground(UiPalette.Tone.BAD.foreground());
         panel.add(problem, BorderLayout.SOUTH);
         FormDialogs.startAt(panel, name);
+        panel.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_Z, InputEvent.CTRL_DOWN_MASK), "steps.undo");
+        panel.getActionMap().put("steps.undo", new javax.swing.AbstractAction() { @Override public void actionPerformed(ActionEvent event) { if (undo.available()) undo.run(); } });
         rebuild();
         refresh(true);
     }
 
-    void close() { once.stop(); undo.clear(); }
+    void close() { once.close(); undo.clear(); }
 
     // --- what is edited -----------------------------------------------------------------------------------------------
 
@@ -202,7 +206,16 @@ final class StepsEditor {
         List<String> wrong = problems(value());
         told = true;
         fail(wrong);
+        if (!wrong.isEmpty()) showWrong(wrong.getFirst());
         return wrong.isEmpty();
+    }
+    /** Opens the step the first problem is about. */
+    private void showWrong(String first) {
+        Node at = order.stream().filter(node -> first.equals(node.badName) || first.equals(node.badRounds)).findFirst().orElseGet(() -> order.stream().filter(node -> {
+            String name = StepsPlan.name(node.step); return first.startsWith(name + ":") || first.startsWith(name + ",") || first.startsWith(name + " ") || first.contains(" " + name + " ") || first.endsWith(" " + name) || first.startsWith("“" + node.step.name() + "” is used twice");
+        }).findFirst().orElse(null));
+        if (at == null || at == open) return;
+        open = at; FormDialogs.keepUnchanged(panel, this::rebuild); focusCard(at);
     }
 
     private List<String> problems(ProjectFunction now) {
@@ -212,8 +225,8 @@ final class StepsEditor {
         else if ((stored == null || !typed.equals(stored.name())) && known.stream().anyMatch(each -> each.name().equals(typed) && !each.id().equals(id)))
             wrong.add("Another function is named “" + typed + "”. Requests in Repeater or Intruder call a function by its name, so each needs its own");
         if (!takes.input().getText().isBlank()) wrong.add("Press Enter to add “" + takes.input().getText().strip() + "” to what it takes");
-        if (!badName.isEmpty()) wrong.add(badName);
-        if (badRounds != null) wrong.add(NumberField.problem(badRounds, "At most"));
+        name.putClientProperty("JComponent.outline", told && !wrong.isEmpty() ? "error" : null);
+        for (Node node : order) { if (node.badName != null) wrong.add(node.badName); if (node.badRounds != null) wrong.add(node.badRounds); }
         for (JSpinner each : List.of(requests, seconds)) if (number(each, -1) < 0) wrong.add(NumberField.problem(each, each == requests ? "Requests" : "Seconds"));
         Set<String> names = new java.util.HashSet<>();
         for (Result result : gives) if (!names.add(result.name)) wrong.add("Two results are named “" + result.name + "”");
@@ -282,47 +295,67 @@ final class StepsEditor {
     /** Gives a call or the value of a loop another name, in every text that reads it. */
     private void rename(Node node, String to) {
         String from = node.step.kind() == Kind.CALL ? node.step.name() : node.step.item();
-        badName = "";
-        if (to.equals(from)) return;
-        if (!NAME.matcher(to).matches()) badName = to.isEmpty() ? "Give the step a name" : "“" + to + "” cannot be a name: use letters, digits, _ and -";
-        else if (taken(to, node)) badName = "“" + to + "” is used twice. Give one of them another name";
-        if (!badName.isEmpty()) { edited(false); return; }
+        node.badName = to.equals(from) ? null : to.isEmpty() ? "Give the step a name" : !NAME.matcher(to).matches() ? "“" + to + "” cannot be a name: use letters, digits, _ and -" : taken(to, node) ? "“" + to + "” is used twice. Give one of them another name" : null;
+        node.typedName = node.badName == null ? null : to;
+        if (typingIn != null) typingIn.putClientProperty("JComponent.outline", node.badName == null ? null : "error");
+        if (to.equals(from) || node.badName != null) { edited(false); return; }
+        boolean call = node.step.kind() == Kind.CALL;
         node.step = node.step.kind() == Kind.CALL ? node.step.named(to) : node.step.each(node.step.each(), to);
         if (!from.isEmpty()) {
-            Pattern reads = Pattern.compile("(\\{\\{\\s*)" + Pattern.quote(from) + (node.step.kind() == Kind.CALL ? "(\\.)" : "(\\s*[|}])"));
-            UnaryOperator<String> follow = text -> reads.matcher(text).replaceAll("$1" + Matcher.quoteReplacement(to) + "$2");
-            UnaryOperator<List<FunctionSteps.Test>> tests = list -> list.stream().map(test -> new FunctionSteps.Test(follow.apply(test.value()), test.is(), follow.apply(test.than()))).toList();
-            for (Node each : order) {
-                Step step = each.step; Map<String, String> with = new LinkedHashMap<>(); step.with().forEach((param, text) -> with.put(param, follow.apply(text)));
-                each.step = step.with(with).each(follow.apply(step.each()), step.item()).waiting(follow.apply(step.seconds())).onlyIf(tests.apply(step.onlyIf()), step.any(), step.stop()).until(tests.apply(step.until()), step.untilAny());
-            }
-            gives.forEach(result -> result.text = follow.apply(result.text));
+            UnaryOperator<String> follow = follow(call, from, to);
+            order.forEach(each -> each.step = texts(each.step, follow)); if (removed != null) all(removed).forEach(each -> each.step = texts(each.step, follow));
+            gives.forEach(result -> result.text = follow.apply(result.text)); if (removedResult != null) removedResult.text = follow.apply(removedResult.text);
         }
-        rebuild();
+        if (call || node.step.until().isEmpty()) results(); else rebuild(); // the form stays as it is: a click into its next field must arrive there
         edited(false);
     }
+    private static UnaryOperator<String> follow(boolean call, String from, String to) {
+        Pattern reads = Pattern.compile("(\\{\\{\\s*)" + Pattern.quote(from) + (call ? "(\\.)" : "(\\s*[|}])"));
+        return text -> reads.matcher(text).replaceAll("$1" + Matcher.quoteReplacement(to) + "$2");
+    }
+    private static Step texts(Step step, UnaryOperator<String> follow) {
+        UnaryOperator<List<FunctionSteps.Test>> tests = list -> list.stream().map(test -> new FunctionSteps.Test(follow.apply(test.value()), test.is(), follow.apply(test.than()))).toList();
+        Map<String, String> with = new LinkedHashMap<>(); step.with().forEach((param, text) -> with.put(param, follow.apply(text)));
+        return step.with(with).each(follow.apply(step.each()), step.item()).waiting(follow.apply(step.seconds())).onlyIf(tests.apply(step.onlyIf()), step.any(), step.stop()).until(tests.apply(step.until()), step.untilAny());
+    }
+    private static java.util.stream.Stream<Node> all(Node node) { return java.util.stream.Stream.concat(java.util.stream.Stream.of(node), node.inside.stream().flatMap(StepsEditor::all)); }
 
     // --- on screen ----------------------------------------------------------------------------------------------------
 
     /** Builds the cards and the results again; the field or the card that had the focus gets it back. */
     private void rebuild() {
-        Component focus = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-        String field = null;
-        if (focus != null && SwingUtilities.isDescendingFrom(focus, cards)) for (Component at = focus; at != cards; at = at.getParent()) if (at.getName() != null && at.getName().startsWith("field:")) { field = at.getName(); break; }
-        cards.removeAll(); shown.clear(); order.clear(); typing = () -> { }; badRounds = null;
+        typing.run(); // no button may drop a name that is still being typed
+        String field = focused(cards);
+        cards.removeAll(); shown.clear(); order.clear(); typing = () -> { }; typingIn = null;
         cards.add(section("Steps", "From top to bottom. A call that is not accepted ends the function"));
         list(run, cards, "", run);
         cards.add(section("Always at the end", "Clean-up: also after a step above was refused. After Stop it is offered"));
         list(always, cards, "", always);
         cards.add(section("Gives back", ""));
-        gives.forEach(result -> cards.add(row(result)));
-        StyledButton more = StyledButton.neutral("+ Result");
-        more.setName("field:result"); more.addActionListener(event -> addResult(more));
-        cards.add(flow(more));
+        cards.add(results); results();
         cards.revalidate(); cards.repaint();
-        Component again = field == null ? null : named(cards, field);
-        if (again != null) SwingUtilities.invokeLater(again::requestFocusInWindow);
+        focus(cards, field);
         refreshCards();
+    }
+    private void results() {
+        String field = focused(results);
+        results.removeAll();
+        gives.forEach(result -> results.add(row(result)));
+        StyledButton more = StyledButton.neutral("+ Result");
+        more.setName("field:result"); more.addActionListener(event -> { typing.run(); addResult(named(results, "field:result")); });
+        results.add(flow(more));
+        results.revalidate(); results.repaint();
+        focus(results, field);
+    }
+    /** The name of the field in this part that has the focus, or null; {@link #focus} gives it back to the new one. */
+    private static String focused(JComponent part) {
+        Component focus = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        if (focus != null && SwingUtilities.isDescendingFrom(focus, part)) for (Component at = focus; at != part; at = at.getParent()) if (at.getName() != null && at.getName().startsWith("field:")) return at.getName();
+        return null;
+    }
+    private static void focus(JComponent part, String field) {
+        Component again = field == null ? null : named(part, field); if (again == null) return;
+        SwingUtilities.invokeLater(() -> (again instanceof JSpinner spinner && spinner.getEditor() instanceof JSpinner.DefaultEditor editor ? editor.getTextField() : again).requestFocusInWindow());
     }
     private void refreshCards() { ProjectFunction now = value(); Step deciding = plan.deciding(now); shown.forEach((node, card) -> card.say(built.get(node) == deciding)); }
 
@@ -440,18 +473,18 @@ final class StepsEditor {
         }
         JPopupMenu menu() {
             List<MenuGroup.Entry> items = new ArrayList<>(); Step step = node.step; int index = list.indexOf(node);
-            if (step.onlyIf().isEmpty()) entry(items, MenuGroup.CREATE, "Only if…", () -> { set(node, step.onlyIf(List.of(new FunctionSteps.Test("", StepConditionOperator.EQUALS, "")), false, false)); open = node; rebuild(); focusCard(node); });
+            if (step.onlyIf().isEmpty()) entry(items, MenuGroup.CREATE, "Only if…", () -> { set(node, node.step.onlyIf(List.of(new FunctionSteps.Test("", StepConditionOperator.EQUALS, "")), false, false)); open = node; rebuild(); focusCard(node); });
             if (step.kind() == Kind.CALL) {
-                mark(items, "Go on when it is refused", step.goOn(), () -> set(node, step.goOn(!step.goOn())));
+                mark(items, "Go on when it is refused", step.goOn(), () -> set(node, node.step.goOn(!step.goOn())));
                 if (!cleaning(node)) mark(items, "Its answer decides", step.decides(), () -> { boolean on = !node.step.decides(); order.forEach(each -> each.step = each.step.decides(false)); set(node, node.step.decides(on)); });
             }
-            entry(items, MenuGroup.CREATE, "Duplicate", () -> { Node copy = copy(node); list.add(index + 1, copy); open = copy; rebuild(); edited(false); focusCard(copy); });
+            entry(items, MenuGroup.CREATE, "Duplicate", () -> { typing.run(); Node copy = copy(node); list.add(index + 1, copy); open = copy; rebuild(); edited(false); focusCard(copy); });
             if (index > 0) entry(items, MenuGroup.EDIT, "Move up (Alt+Up)", () -> moveStep(node, list, -1));
             if (index < list.size() - 1) entry(items, MenuGroup.EDIT, "Move down (Alt+Down)", () -> moveStep(node, list, 1));
             if (step.kind() == Kind.CALL) {
                 entry(items, MenuGroup.SUGGEST, "Repeat it until…", () -> around(node, list, Step.repeat(List.of(), FunctionSteps.ROUNDS, "2", List.of())));
                 entry(items, MenuGroup.SUGGEST, "Call it for each…", () -> around(node, list, Step.each("", free("item"), FunctionSteps.ROUNDS, List.of())));
-            } else if (!node.inside.isEmpty()) entry(items, MenuGroup.SUGGEST, "Remove the loop, keep its steps", () -> { list.remove(node); list.addAll(index, node.inside); open = null; rebuild(); edited(false); });
+            } else if (!node.inside.isEmpty()) entry(items, MenuGroup.SUGGEST, "Remove the loop, keep its steps", () -> { typing.run(); list.remove(node); list.addAll(index, node.inside); open = null; rebuild(); edited(false); });
             if (undo.available()) entry(items, MenuGroup.EDIT, undo.label(), undo::run);
             entry(items, MenuGroup.DELETE, "Remove", () -> removeStep(node, list));
             return MenuGroup.popup(items);
@@ -462,16 +495,25 @@ final class StepsEditor {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setColor(UiPalette.surface()); g.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
             g.setColor(UiPalette.Tone.INFO.foreground()); g.fillRoundRect(0, 0, 4, getHeight(), 4, 4);
-            g.setColor(node == open || isFocusOwner() ? UiPalette.selectionBar() : UiPalette.line()); g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
+            g.setColor(node == open ? UiPalette.selectionBar() : UiPalette.line()); g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
+            if (isFocusOwner()) dev.nquangit.corestra.ui.component.FocusRing.paint(g, 0, 0, getWidth(), getHeight(), 8);
             g.dispose();
             super.paintComponent(graphics);
         }
     }
     private boolean cleaning(Node node) { return holds(always, node); }
     private static boolean holds(List<Node> nodes, Node node) { return nodes.stream().anyMatch(each -> each == node || holds(each.inside, node)); }
+    /** A copy with names of its own; what it reads of a step that was copied with it, it reads of that copy. */
     private Node copy(Node node) {
-        Step step = node.step.decides(false); Node copy = new Node(step.kind() == Kind.CALL ? step.named(free(step.name())) : step.kind() == Kind.EACH ? step.each(step.each(), free(step.item())) : step);
-        for (Node each : node.inside) copy.inside.add(copy(each));
+        List<UnaryOperator<String>> follow = new ArrayList<>(); Node copy = copy(node, follow);
+        all(copy).forEach(each -> { for (UnaryOperator<String> one : follow) each.step = texts(each.step, one); });
+        return copy;
+    }
+    private Node copy(Node node, List<UnaryOperator<String>> follow) {
+        Step step = node.step.decides(false); boolean call = step.kind() == Kind.CALL; String from = call ? step.name() : step.kind() == Kind.EACH ? step.item() : "", to = from.isEmpty() ? "" : free(from);
+        if (!from.isEmpty()) follow.add(follow(call, from, to));
+        Node copy = new Node(from.isEmpty() ? step : call ? step.named(to) : step.each(step.each(), to));
+        for (Node each : node.inside) copy.inside.add(copy(each, follow));
         return copy;
     }
     private void around(Node node, List<Node> list, Step loop) { Node outer = new Node(loop); list.set(list.indexOf(node), outer); outer.inside.add(node); open = outer; rebuild(); edited(false); focusCard(outer); }
@@ -483,10 +525,16 @@ final class StepsEditor {
     private void removeStep(Node node, List<Node> list) {
         typing.run();
         int at = list.indexOf(node); if (at < 0) return;
-        String title = shown.get(node).title.getText();
+        String title = shown.get(node).title.getText(); boolean cleaning = cleaning(node); int place = order.indexOf(node);
         list.remove(node); if (open == node || holds(node.inside, open)) open = null;
-        badName = ""; rebuild(); edited(false);
-        undo.offer(panel, "Removed " + ChooserPopup.clip(title, 60), () -> { list.add(Math.min(at, list.size()), node); rebuild(); edited(false); focusCard(node); });
+        rebuild(); edited(false);
+        undo.offer(panel, "Removed " + ChooserPopup.clip(title, 60), () -> {
+            typing.run(); removed = null;
+            List<Node> home = list == run || list == always || order.stream().anyMatch(each -> each.inside == list) ? list : cleaning ? always : run; // the loop it was in may be gone
+            home.add(Math.min(at, home.size()), node); rebuild(); edited(false); focusCard(node);
+        });
+        removed = node; removedResult = null;
+        if (!order.isEmpty()) focusCard(order.get(Math.min(place, order.size() - 1))); else { Component add = named(cards, "field:add "); if (add != null) SwingUtilities.invokeLater(add::requestFocusInWindow); }
     }
     private void set(Node node, Step step) { node.step = step; edited(false); }
 
@@ -515,15 +563,15 @@ final class StepsEditor {
             case EACH -> {
                 name(form, "Name of the value", "Read as {{name}} by the steps inside", node, step.item());
                 form.add("Values", text(step.each(), names(node), "1, 2, 3 or a result that is a list", value -> set(node, node.step.each(value, node.step.item()))));
-                form.add("At most", counted(step.atMost(), "values; more than that ends the function", value -> set(node, node.step.atMost(value)), null));
+                form.add("At most", counted(step.atMost(), "values; more than that ends the function", value -> set(node, node.step.atMost(value)), null, node));
             }
             case REPEAT -> {
                 form.add("Until", tests(node, false));
                 form.add("At most", counted(step.atMost(), "times,", value -> set(node, node.step.atMost(value)), row -> {
                     JComboBox<String> wait = text(step.seconds(), names(node), "0", value -> set(node, node.step.waiting(value))); wait.setPreferredSize(new Dimension(wait.getFontMetrics(wait.getFont()).charWidth('n') * 14, wait.getPreferredSize().height));
                     wait.getAccessibleContext().setAccessibleName("Seconds between two rounds");
-                    row.add(wait); row.add(new JLabel("s between"));
-                }));
+                    wait.setName("field:between"); row.add(wait); row.add(new JLabel("s between"));
+                }, node));
             }
             case WAIT -> form.add("Seconds", text(step.seconds(), names(node), "0 to " + FunctionSteps.MOST_SECONDS, value -> set(node, node.step.waiting(value))));
         }
@@ -546,12 +594,13 @@ final class StepsEditor {
     private static Step to(Step step, ProjectFunction next) { return new Step(step.kind(), next.id(), step.name(), step.with(), step.as(), step.decides(), step.goOn(), step.onlyIf(), step.any(), step.stop(), step.each(), step.item(), step.atMost(), step.until(), step.untilAny(), step.seconds(), step.steps()); }
 
     private void name(ScenarioForms.Form form, String label, String hint, Node node, String value) {
-        JTextField field = new JTextField(value);
+        JTextField field = new JTextField(node.typedName != null ? node.typedName : value); typingIn = field;
+        if (node.badName != null) field.putClientProperty("JComponent.outline", "error");
         field.setToolTipText(Tooltips.text(hint));
         typing = () -> { typing = () -> { }; rename(node, field.getText().strip()); };
         Runnable commit = typing;
         field.addActionListener(event -> commit.run());
-        field.addFocusListener(new FocusAdapter() { @Override public void focusLost(FocusEvent event) { if (!event.isTemporary() && field.isShowing() && !field.getText().strip().equals(node.step.kind() == Kind.CALL ? node.step.name() : node.step.item())) commit.run(); } });
+        field.addFocusListener(new FocusAdapter() { @Override public void focusLost(FocusEvent event) { if (!event.isTemporary() && field.isShowing() && typingIn == field && !field.getText().strip().equals(node.typedName != null ? node.typedName : node.step.kind() == Kind.CALL ? node.step.name() : node.step.item())) commit.run(); } });
         listen(field, () -> { typing = commit; FormDialogs.markChanged(panel); });
         form.add(label, field);
     }
@@ -584,6 +633,7 @@ final class StepsEditor {
             JComboBox<String> than = text(test.than(), names, test.is() == StepConditionOperator.IN ? "PAID, SENT" : test.is().isNumeric() ? "100" : "PENDING", typed -> change.accept(old -> new FunctionSteps.Test(old.value(), old.is(), typed)));
             than.getAccessibleContext().setAccessibleName("Compared with"); than.setVisible(test.is().needsValue());
             is.addActionListener(event -> { change.accept(old -> new FunctionSteps.Test(old.value(), (StepConditionOperator) is.getSelectedItem(), old.than())); than.setVisible(((StepConditionOperator) is.getSelectedItem()).needsValue()); row.revalidate(); });
+            value.setName("field:value " + onlyIf + at); is.setName("field:is " + onlyIf + at); than.setName("field:than " + onlyIf + at);
             for (JComboBox<String> each : List.of(value, than)) { each.setPrototypeDisplayValue("{{order.status}}"); each.setMinimumSize(new Dimension(60, each.getPreferredSize().height)); }
             row.add(value, new GridBagConstraints(0, 0, 1, 1, 1, 0, GridBagConstraints.WEST, GridBagConstraints.HORIZONTAL, new Insets(0, 0, 3, 5), 0, 0));
             row.add(is, new GridBagConstraints(1, 0, 1, 1, 0, 0, GridBagConstraints.WEST, GridBagConstraints.NONE, new Insets(0, 0, 3, 5), 0, 0));
@@ -608,9 +658,13 @@ final class StepsEditor {
         return all;
     }
 
-    private JComponent counted(int value, String after, Consumer<Integer> save, Consumer<JPanel> more) {
-        JSpinner spinner = spinner(value, FunctionSteps.MOST_ROUNDS);
-        onTyped(spinner, () -> { int now = number(spinner, -1); badRounds = now < 0 ? spinner : null; if (now > 0) save.accept(now); else edited(false); });
+    private JComponent counted(int value, String after, Consumer<Integer> save, Consumer<JPanel> more, Node node) {
+        JSpinner spinner = spinner(value, FunctionSteps.MOST_ROUNDS); spinner.setName("field:rounds"); JTextField typed = ((JSpinner.DefaultEditor) spinner.getEditor()).getTextField();
+        if (node.typedRounds != null) { typed.setText(node.typedRounds); spinner.putClientProperty("JComponent.outline", "error"); }
+        onTyped(spinner, () -> {
+            int now = number(spinner, -1); node.badRounds = now < 0 ? NumberField.problem(spinner, "At most") : null; node.typedRounds = now < 0 ? typed.getText() : null; spinner.putClientProperty("JComponent.outline", now < 0 ? "error" : null);
+            if (now > 0) save.accept(now); else edited(false);
+        });
         JPanel row = flow(spinner, new JLabel(after)); if (more != null) more.accept(row);
         return row;
     }
@@ -646,10 +700,10 @@ final class StepsEditor {
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
         JTextField name = new JTextField(result.name, 14); name.setName("field:gives " + gives.indexOf(result)); name.getAccessibleContext().setAccessibleName("Name of the result");
         listen(name, () -> { result.name = name.getText().strip(); edited(false); });
-        JComboBox<String> text = text(result.text, names(null), "{{order.id}}", value -> { result.text = value; edited(false); });
+        JComboBox<String> text = text(result.text, names(null), "{{order.id}}", value -> { result.text = value; edited(false); }); text.setName("field:what " + gives.indexOf(result));
         text.getAccessibleContext().setAccessibleName("Value of " + result.name);
         StyledButton remove = StyledButton.ghost("×"); remove.setToolTipText("Remove this result");
-        remove.addActionListener(event -> { int at = gives.indexOf(result); gives.remove(result); rebuild(); edited(false); undo.offer(panel, "Removed the result " + result.name, () -> { gives.add(Math.min(at, gives.size()), result); rebuild(); edited(false); }); });
+        remove.addActionListener(event -> { int at = gives.indexOf(result); gives.remove(result); rebuild(); edited(false); undo.offer(panel, "Removed the result " + result.name, () -> { removedResult = null; gives.add(Math.min(at, gives.size()), result); rebuild(); edited(false); }); removed = null; removedResult = result; });
         row.add(name, new GridBagConstraints(0, 0, 1, 1, 0, 0, GridBagConstraints.WEST, GridBagConstraints.NONE, new Insets(2, 0, 2, 6), 0, 0));
         row.add(new JLabel("="), new GridBagConstraints(1, 0, 1, 1, 0, 0, GridBagConstraints.WEST, GridBagConstraints.NONE, new Insets(2, 0, 2, 6), 0, 0));
         row.add(text, new GridBagConstraints(2, 0, 1, 1, 1, 0, GridBagConstraints.WEST, GridBagConstraints.HORIZONTAL, new Insets(2, 0, 2, 4), 0, 0));
