@@ -744,7 +744,8 @@ final class CaseJudge {
         if (!moved) accepted.stream().filter(call -> call.mutation() != null && !call.decides().chosen() && call.steps().stream().filter(ScenarioPlanner::changesState).count() > 1).findFirst()
                 .ifPresent(call -> state.notes.add(call.label() + " was taken as the step that decides, because it is the last one that changes something. If another step is, choose it in the function"));
         if (moved && !run.quiet.isEmpty()) {
-            checks.add(finding + ". An earlier case, " + run.quiet() + ", was accepted without moving a value. If this server sometimes works with a delay, its change may show here: run this case again on its own");
+            checks.add(finding + ". " + (run.quietCases().isEmpty() ? "An earlier clean-up moved no value back, although others did. If" : "An earlier case, " + run.quiet() + ", was accepted without moving a value. If")
+                    + " this server sometimes works with a delay, its change may show here: run this case again on its own");
             run.doubtQuiet();
             return;
         }

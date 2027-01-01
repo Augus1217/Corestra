@@ -539,6 +539,29 @@ class StepFunctionTest {
         assertEquals(java.util.Collections.nCopies(4, ScenarioResult.Verdict.OK), verdicts(), rows.toString()); assertEquals(List.of(), summary.warnings());
     }
 
+    private ScenarioRunner.Summary refunds(String amounts, int late, java.util.function.IntUnaryOperator given) {
+        money = 100; int[] paid = {0}; before = this::arrive; var runner = runner(); runner.lateMillis = 600;
+        instead = (step, values) -> switch (step) { case "pay" -> { paid[0] = Integer.parseInt(values.get("amount")); money -= paid[0]; if (late > 0 && paid[0] == 5) later(late, -50); yield 200; } case "cancel" -> { money += given.applyAsInt(paid[0]); yield 200; } default -> null; };
+        made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, pay), List.of(cancel)));
+        rows.clear(); return runner.run(vary(money("-{{a}}", Scenario.When.ACCEPTED), amounts), moneySetup("order"), rows::add, ignored -> { });
+    }
+
+    @Test void aCleanUpThatKeepsAFeeTakesNoOkBack() {
+        summary = refunds("1, 0, 0, 5", 0, paid -> Math.max(0, paid - 1));
+        assertEquals(java.util.Collections.nCopies(4, ScenarioResult.Verdict.OK), verdicts(), rows.toString()); assertEquals(List.of(), summary.warnings());
+    }
+
+    @Test void casesThatMoveNothingAreNotWatchedForAnOrdinaryCleanUp() {
+        long start = System.nanoTime(); refunds("5, 0, 0, 0, 0, 0, 0, 0", 0, paid -> paid);
+        assertEquals(java.util.Collections.nCopies(8, ScenarioResult.Verdict.OK), verdicts(), rows.toString());
+        assertTrue(sent.stream().filter("money"::equals).count() <= 2 * 8 + 10, sent.toString()); assertTrue(System.nanoTime() - start < 6_000_000_000L);
+    }
+
+    @Test void theRestOfACaseThatArrivesDuringItsOwnCleanUpIsNoOk() {
+        refunds("5", 400, paid -> paid);
+        assertEquals(ScenarioResult.Verdict.NO_ANSWER, rows.getFirst().verdict(), rows.toString()); has(rows.getFirst().reasons().toString(), "did not put back");
+    }
+
     @Test void aValueThatCannotBeReadAfterTheCleanUpIsSaid() {
         money = 100; var runner = runner(); runner.lateMillis = 600; boolean[] gone = {false};
         instead = (step, values) -> switch (step) { case "pay" -> { if (values.get("amount").equals("1")) money--; yield 200; } case "cancel" -> { gone[0] = values.get("id").equals("3"); yield 200; } case "money" -> gone[0] ? 404 : null; default -> null; };
@@ -555,6 +578,8 @@ class StepFunctionTest {
         shown(all.withRun(List.of(Scenario.Block.repeat("4", List.of(Scenario.Block.call("topup", Scenario.Who.ME, Map.of()).withAllow("0"))))), setup, "topup", 200);
         instead = (step, values) -> null;
         shown(all.withRun(List.of(Scenario.Block.call("create", Scenario.Who.ME, Map.of()), Scenario.Block.call("cancel", Scenario.Who.OTHER, Map.of("id", "{{create.id}}")), Scenario.Block.call("status", Scenario.Who.ME, Map.of("id", "{{create.id}}")))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.OTHER))), setup, "cancel", 200);
+        says.put("status", 403);
+        shown(all.withRun(List.of(Scenario.Block.call("create", Scenario.Who.ME, Map.of()), Scenario.Block.call("cancel", Scenario.Who.OTHER, Map.of("id", "{{create.id}}")).withAllow("0"), Scenario.Block.call("status", Scenario.Who.OTHER, Map.of("id", "{{create.id}}")).withAllow("0"))), setup, "cancel", 200);
         says.put("approve", 403); made("order", List.of("amount"), Map.of(), create, approve, pay);
         shown(REFUSES, setup("order"), "approve", 403);
     }
@@ -570,6 +595,15 @@ class StepFunctionTest {
         var tried = runner().tryFunction(order, Map.of(), "alice"); assertTrue(Thread.interrupted()); before = () -> { };
         assertEquals(List.of("u (id = 1)"), left(tried.cleanUp()));
         runner().cleanUp(tried.cleanUp().getFirst()); assertEquals(List.of("create", "cancel 1", "topup"), sent);
+    }
+
+    @Test void aCleanUpInALoopThatSentNothingYetIsOfferedOnce() {
+        made("undoAll", List.of("id"), Map.of(), new FunctionSteps(List.of(Step.wait("2"), Step.call("cancel", "c", Map.of("id", "{{id}}"))), List.of(Step.call("topup", "n", Map.of()))));
+        ProjectFunction order = made("order", List.of(), Map.of(), new FunctionSteps(List.of(create), List.of(Step.each("1, 2", "one", 5, List.of(Step.call("undoAll", "u", Map.of("id", "{{one}}")), Step.call("job", "j", Map.of()))))));
+        Thread me = Thread.currentThread(); before = () -> { if (sent.isEmpty()) Thread.ofVirtual().start(() -> { try { Thread.sleep(300); } catch (InterruptedException never) { } me.interrupt(); }); };
+        var tried = runner().tryFunction(order, Map.of(), "alice"); assertTrue(Thread.interrupted()); before = () -> { };
+        assertEquals(1, tried.cleanUp().stream().flatMap(each -> each.parts().stream()).count(), left(tried.cleanUp()).toString());
+        runner().cleanUp(tried.cleanUp().getFirst()); assertEquals(List.of("create", "cancel 1", "topup", "job", "cancel 2", "topup", "job"), sent);
     }
 
     @Test void aParameterBehindAnExistsIsNotUsed() {
