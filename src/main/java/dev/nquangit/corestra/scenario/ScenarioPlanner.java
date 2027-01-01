@@ -733,7 +733,7 @@ public final class ScenarioPlanner {
 
     /** A whole number text with inputs filled in; -1 when it is not one (yet). */
     private static int number(String text, Map<String, String> inputs) {
-        try { return new BigDecimal(render(text, inputs).strip()).intValueExact(); }
+        try { String said = render(text, inputs).strip(); return said.length() > 200 ? -1 : new BigDecimal(said).intValueExact(); } // thousands of digits take seconds to read
         catch (IllegalArgumentException | ArithmeticException unknown) { return -1; }
     }
 
@@ -1414,7 +1414,7 @@ public final class ScenarioPlanner {
     }
     private static final Pattern OF_ANSWER = Pattern.compile("\\{\\{\\s*[^{}.]+\\.[^{}]+}}");
     /** A whole number from 0 on, or -1. */
-    static int whole(String text) { try { return Math.max(-1, new BigDecimal(text.strip()).intValueExact()); } catch (ArithmeticException | NumberFormatException other) { return -1; } }
+    static int whole(String text) { try { return text.length() > 200 ? -1 : Math.max(-1, new BigDecimal(text.strip()).intValueExact()); } catch (ArithmeticException | NumberFormatException other) { return -1; } }
 
     static boolean hasTemplate(String text) { return text != null && TEMPLATE.matcher(text).find(); }
     private static BigDecimal decimal(String text) { return text == null ? null : ScenarioRunner.decimal(text); }

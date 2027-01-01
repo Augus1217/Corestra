@@ -637,6 +637,11 @@ class StepFunctionTest {
         runner().cleanUp(tried.cleanUp().getFirst()); assertEquals(List.of("create", "cancel 1", "topup", "job", "cancel 2", "topup", "job"), sent);
     }
 
+    @Test void aNumberOfThousandsOfDigitsIsLookedAtAtOnce() {
+        Scenario huge = REFUSES.withRun(List.of(Scenario.Block.repeat("9".repeat(1_000_000), REFUSES.run())));
+        assertFalse(org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(3), () -> planner().estimate(huge, setup("order"))).problems().isEmpty());
+    }
+
     @Test void aParameterBehindAnExistsIsNotUsed() {
         has(planner().made().problems(made("order", List.of("amount"), Map.of(), create, Step.call("topup", "t", Map.of()).onlyIf(when("{{order.id}}", StepConditionOperator.EXISTS, "{{amount}}"), false, false))).toString(), "No step uses {{amount}}");
     }
