@@ -626,6 +626,9 @@ final class ResultsView extends JPanel {
         evidencePage.setBorder(BorderFactory.createEmptyBorder(5, 7, 5, 7));
         evidence.add(section("What happened"));
         evidence.add(reasons);
+        wayText.setForeground(UiPalette.muted());
+        evidence.add(wayTitle);
+        evidence.add(wayText);
         evidence.add(triedTitle);
         evidence.add(triedText);
         evidence.add(section("Values"));
@@ -760,6 +763,8 @@ final class ResultsView extends JPanel {
     private ScenarioResult detail;
 
     private static final String NOTHING = "Nothing broke a check.";
+    private final JLabel wayTitle = section("The way it took");
+    private final WrappedText wayText = new WrappedText("", 380);
     private final JLabel triedTitle = section("Values tried");
     private final WrappedText triedText = new WrappedText("", 380);
     /** Characters of one value the detail shows; “Copy values” takes all of it. */
@@ -782,6 +787,8 @@ final class ResultsView extends JPanel {
         detailPill.setTone(row == null ? UiPalette.Tone.MUTED : tone(row.verdict()));
         reasons.setText(row == null ? "" : (was == null ? "" : "Before this run: " + verdict(was) + "\n") + (row.reasons().isEmpty() ? NOTHING : String.join("\n", row.reasons())));
         String values = row == null ? "" : longValues(row);
+        List<ScenarioResult.Turn> way = row == null ? List.of() : row.path();
+        wayText.setText(TryOnce.way(way)); wayTitle.setVisible(!way.isEmpty()); wayText.setVisible(!way.isEmpty());
         triedText.setText(values);
         triedTitle.setVisible(!values.isEmpty()); triedText.setVisible(!values.isEmpty());
         reasons.setCaretPosition(0);

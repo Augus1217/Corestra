@@ -88,6 +88,8 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
     private Point lastPointer;
     private boolean editing = true;
     private boolean focusSelected;
+    /** What a call does inside, one line per step; only for reading. */
+    java.util.function.Function<Scenario.Block, List<String>> inside = block -> List.of();
 
     /** @param actions null = read-only */
     ScenarioCanvas(Supplier<Scenario> scenario, java.util.function.Consumer<Selection> select, Actions actions) {
@@ -205,18 +207,29 @@ final class ScenarioCanvas extends JLayeredPane implements AutoCloseable {
             List<Integer> path = append(parent, i);
             addGap(into, path, false);
             addCard(into, new Selection(false, path));
+            List<String> steps = blocks.get(i).container() ? List.of() : inside.apply(blocks.get(i));
+            if (!steps.isEmpty()) {
+                JPanel lines = indented();
+                for (String step : steps) { JLabel line = muted(step); line.setToolTipText(Tooltips.text(step.strip())); line.setBorder(BorderFactory.createEmptyBorder(2, 0, 0, 0)); lines.add(line); }
+                into.add(lines);
+            }
             if (blocks.get(i).container()) {
-                JPanel children = new JPanel();
-                children.setOpaque(false);
-                children.setLayout(new BoxLayout(children, BoxLayout.Y_AXIS));
-                children.setAlignmentX(Component.LEFT_ALIGNMENT);
-                children.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createEmptyBorder(0, 14, 0, 0),
-                        BorderFactory.createCompoundBorder(new ThemeBorder(0, 2, 0, 0, UiPalette::line), BorderFactory.createEmptyBorder(0, 12, 0, 0))));
+                JPanel children = indented();
                 addBlocks(blocks.get(i).blocks(), path, children);
                 into.add(children);
             }
         }
         addEnd(into, append(parent, blocks.size()), false, blocks.isEmpty());
+    }
+
+    private static JPanel indented() {
+        JPanel children = new JPanel();
+        children.setOpaque(false);
+        children.setLayout(new BoxLayout(children, BoxLayout.Y_AXIS));
+        children.setAlignmentX(Component.LEFT_ALIGNMENT);
+        children.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createEmptyBorder(0, 14, 0, 0),
+                BorderFactory.createCompoundBorder(new ThemeBorder(0, 2, 0, 0, UiPalette::line), BorderFactory.createEmptyBorder(0, 12, 0, 0))));
+        return children;
     }
 
     private void addCard(JPanel into, Selection at) {

@@ -120,11 +120,11 @@ public final class FlowFit {
     }
     private static Fit no(Scenario scenario, String why) { return new Fit(scenario, Kind.NO, why, null, List.of()); }
 
-    /** Id of the flow a test is about; blank while none is chosen. */
+    /** Id of the flow a test is about, or of its function when that is made of steps; blank while none is chosen. */
     public String flowOf(ScenarioTest test) { return test.scenario() == null ? "" : flowOf(test.scenario(), test.setup(), known); }
     public static String flowOf(Scenario scenario, ScenarioSetup setup, List<ProjectFunction> known) {
         ScenarioSetup.Passed passed = setup.functions().get(subject(scenario));
-        return passed == null ? "" : known.stream().filter(function -> function.id().equals(passed.functionId())).map(ProjectFunction::flowId).findFirst().orElse("");
+        return passed == null ? "" : known.stream().filter(function -> function.id().equals(passed.functionId())).map(function -> function.ofSteps() ? function.id() : function.flowId()).findFirst().orElse("");
     }
 
     /**

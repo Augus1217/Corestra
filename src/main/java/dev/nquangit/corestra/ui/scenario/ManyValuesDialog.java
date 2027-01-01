@@ -298,7 +298,8 @@ public final class ManyValuesDialog {
             must.addSegment(Must.VALUE, "A value must hold", "A value that a function reads is compared with what it was before the case");
             form.add("Check", must);
             JPanel rule = line();
-            java.util.stream.Stream.of(false, true).flatMap(changing -> project.functions().stream().filter(function -> changing == flows.resolve(function.flowId()).stream().flatMap(flow -> function.of(flow).steps().stream()).anyMatch(step -> step.enabled() && ScenarioPlanner.changesState(step)))) // a value is looked at often: first what only reads
+            dev.nquangit.corestra.scenario.StepsPlan made = new ScenarioPlanner(project::function, flows::resolve).made();
+            java.util.stream.Stream.of(false, true).flatMap(changing -> project.functions().stream().filter(function -> changing == made.changes(function))) // a value is looked at often: first what only reads
                     .forEach(function -> function.returns().keySet().forEach(result -> read.addItem(function.name() + "." + result)));
             rule.add(read);
             rule.add(new JLabel("changes by"));

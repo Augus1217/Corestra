@@ -98,7 +98,7 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
     public ScenarioRun doubted(String why) {
         if (summary.warnings().contains(why)) return this;
         List<String> warnings = new ArrayList<>(summary.warnings()); warnings.add(why);
-        return new ScenarioRun(at, new ScenarioRunner.Summary(summary.end(), summary.cases(), summary.requests(), summary.note(), warnings), rows, before, "", lists, listsBefore);
+        return new ScenarioRun(at, summary.withWarnings(warnings), rows, before, "", lists, listsBefore);
     }
 
     /** Whether the row comes from a run before the last one. */

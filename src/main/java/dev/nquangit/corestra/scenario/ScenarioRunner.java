@@ -34,6 +34,8 @@ public final class ScenarioRunner {
     private static final long TEXT_BUDGET = 32L * 1024 * 1024;
     private static final ObjectMapper JSON = new ObjectMapper();
     final ScenarioPlanner planner;
+    /** What is known about functions made of steps without sending anything. */
+    public StepsPlan made() { return planner.made(); }
     private final FlowCaller caller;
     private final Answers answers;
     /** This many cases in a row that went nowhere and gave no verdict: nothing can be concluded, so nothing more is sent. */
@@ -69,6 +71,8 @@ public final class ScenarioRunner {
     public record Summary(End end, int cases, int requests, String note, List<String> warnings, @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY) List<CleanUp> cleanUp) {
         public Summary { warnings = List.copyOf(warnings); cleanUp = cleanUp == null ? List.of() : List.copyOf(cleanUp); }
         public Summary(End end, int cases, int requests, String note, List<String> warnings) { this(end, cases, requests, note, warnings, List.of()); }
+        public Summary withWarnings(List<String> warnings) { return new Summary(end, cases, requests, note, warnings, cleanUp); }
+        public Summary withCleanUp(List<CleanUp> cleanUp) { return new Summary(end, cases, requests, note, warnings, cleanUp); }
         /** Whether rules were left out because nothing was chosen for what they read. */
         public boolean partly() { return warnings.stream().anyMatch(line -> line.startsWith(NOT_CHECKED)); }
         /** Whether anything else makes the results doubtful. */
@@ -1013,7 +1017,10 @@ public final class ScenarioRunner {
         if (over != null) throw over;
         boolean refused = steps.byDecider && made.stream().anyMatch(call -> call.decided() && call.decision.is(Answer.Meaning.REFUSED));
         if (!called.problem.isBlank() && !refused) { state.problem(called.problem); state.stop = true; }
-        else if (called.problem.isBlank() && made.isEmpty()) state.problem(project.name() + " did not make the call that decides: " + steps.skipped() + ". So nothing shows what the server would have said to it");
+        else if (called.problem.isBlank() && made.isEmpty()) {
+            FunctionSteps.Step decides = planner.made().deciding(project); state.run.leftOut.merge(project.name() + (decides == null ? "" : "." + decides.name()), 1, Integer::sum);
+            state.problem(project.name() + " did not make the call that decides: " + steps.skipped() + ". So nothing shows what the server would have said to it");
+        }
         if (called.problem.isBlank()) for (String result : fn.returns()) if (!outputs.containsKey(result)) state.notes.add(block.result() + "." + result + " has no value: " + steps.unread(passed.name(result)));
         outputs.forEach((result, value) -> state.gave(block, args, who, result, value));
     }
@@ -2190,6 +2197,8 @@ public final class ScenarioRunner {
         /** Requests kept for clean-up that still has to be made. */
         int reserved;
         final List<CleanUp> cleanUpLeft = new ArrayList<>();
+        /** How often the call that decides was left out, by function and call. */
+        final Map<String, Integer> leftOut = new LinkedHashMap<>();
         /** Who a step of a function is always sent as: somebody of the test with this very session, whose sign-in it then shares, else a person of its own. */
         Scenario.Who fixed(String profile) {
             for (Scenario.Who who : java.util.stream.Stream.concat(java.util.stream.Stream.of(Scenario.Who.ME, Scenario.Who.OTHER), setup.people().keySet().stream().map(Scenario.Who::of)).toList()) if (setup.person(who).equals(profile)) return who;
@@ -2497,6 +2506,7 @@ public final class ScenarioRunner {
             if (accepted == 0 && !refusals.isEmpty() && block == null) warnings.addFirst("Every call was refused (" + refusals.entrySet().stream().map(e -> e.getKey() + (e.getValue() > 1 ? " × " + e.getValue() : "")).collect(java.util.stream.Collectors.joining(", "))
                     + "). If a normal call is refused too, nothing was really tested: try the function once under Functions, and check who it runs as.");
             if (otherAsked && !otherAccepted) warnings.add("Nothing was ever accepted from the other person. If their session does not work at all, “refused” proves nothing: try a function once as them under Functions.");
+            leftOut.forEach((call, times) -> warnings.add(call + " decides, and it was not called in " + times + " of " + cases + (cases == 1 ? " case" : " cases") + ". A case without it has no verdict; its way says why"));
             return new Summary(end, cases, requests, note.isBlank() || listNote.isBlank() ? note + listNote : note + ". " + listNote, warnings, cleanUpLeft);
         }
     }

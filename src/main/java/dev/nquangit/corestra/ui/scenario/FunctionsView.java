@@ -74,12 +74,12 @@ public final class FunctionsView extends JPanel {
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setRowHeight(table.getFontMetrics(table.getFont()).getHeight() + 8);
         table.getSelectionModel().addListSelectionListener(event -> { if (!event.getValueIsAdjusting() && !filling) showSelected(); });
-        RowActions actions = RowActions.on(table).add("New function from a flow…", this::create).edit("Edit…", this::edit)
+        RowActions actions = RowActions.on(table).add("New function from a flow…", this::create).add("New function made of steps…", this::createSteps).edit("Edit…", this::edit)
                 .remove("Delete…", this::delete).install();
         JPanel top = new JPanel(new BorderLayout());
         top.add(actions.headerBar("Functions of this project"), BorderLayout.NORTH);
-        top.add(EmptyHint.wrap(table, "A function is one of your flows with a name, such as transfer(amount) or checkBalance(). Scenario tests and requests in Repeater or Intruder call it.",
-                EmptyHint.action("+ New function", this::create)), BorderLayout.CENTER);
+        top.add(EmptyHint.wrap(table, "A function is one of your flows with a name, such as transfer(amount) or checkBalance(), or several of those one after another. Scenario tests and requests in Repeater or Intruder call it.",
+                EmptyHint.action("+ New function", this::create), EmptyHint.action("+ Made of steps", this::createSteps)), BorderLayout.CENTER);
         WrappedText callers = new WrappedText("Requests in Repeater or Intruder call a function by its name. They are not listed here.", 320);
         callers.setForeground(UiPalette.muted());
         callers.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
@@ -88,7 +88,7 @@ public final class FunctionsView extends JPanel {
         JPanel form = new JPanel(new BorderLayout(0, 4));
         form.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
         form.add(once.arguments, BorderLayout.NORTH);
-        form.add(once.outcome, BorderLayout.CENTER);
+        form.add(once.result, BorderLayout.CENTER);
         JScrollPane requests = new JScrollPane(sent.list);
         requests.setPreferredSize(new Dimension(200, 90));
         JSplitPane evidence = new JSplitPane(JSplitPane.VERTICAL_SPLIT, requests, sent.messages);
@@ -135,6 +135,12 @@ public final class FunctionsView extends JPanel {
     TryOnce.Source trial() { return new TryOnce.Source(source.runner(), source.people(), () -> source.busy().getAsBoolean() || trying(), source.notGiven(), source.api()); }
 
     private void create() { FunctionDialog.show(this, null, null, flows, project.functions(), "", null, "", trial()).ifPresent(this::save); }
+
+    /** A function made of calls of the ones that are there. */
+    private void createSteps() {
+        if (project.functions().isEmpty()) { Toast.info(this, "Its steps call functions, and there is none yet. Make one from a flow first"); return; }
+        StepsEditor.show(this, null, project.functions(), "", "", trial()).ifPresent(this::save);
+    }
 
     /** Asks for the function a flow becomes; {@code shown} runs before it is stored. Sends nothing. */
     void create(java.awt.Component anchor, String flowId, Runnable shown) {
@@ -189,14 +195,19 @@ public final class FunctionsView extends JPanel {
     private void delete() {
         ProjectFunction function = selected();
         if (function == null) return;
-        List<String> users = usedBy.apply(function.id());
-        String consequence = users.isEmpty() ? "No scenario test uses it." : "Used by " + String.join(", ", users) + ". They cannot run until you choose something else there.";
-        if (!MessageDialogs.confirm(this, "Delete “" + function.name() + "”? " + consequence + "\n\n" + FunctionDialog.callsWithout(function, project.functions(), "are stopped from then on") + " Corestra cannot list them.\n\nIts flow is kept.",
+        List<String> users = new java.util.ArrayList<>(usedBy.apply(function.id())); users.addAll(calledBy(function.id(), project.functions()));
+        String consequence = users.isEmpty() ? "No scenario test and no other function uses it." : "Used by " + String.join(", ", users) + ". These cannot run until you choose something else there.";
+        if (!MessageDialogs.confirm(this, "Delete “" + function.name() + "”? " + consequence + "\n\n" + FunctionDialog.callsWithout(function, project.functions(), "are stopped from then on") + " Corestra cannot list them.\n\n" + (function.ofSteps() ? "The functions it calls are kept." : "Its flow is kept."),
                 "Delete function", "Delete function", "Keep")) return;
         change.accept(() -> project.deleteFunction(function.id()), failure -> {
             if (failure != null) failed("Could not delete the function “" + function.name() + "”", failure);
             refresh();
         });
+    }
+
+    /** The functions made of steps in which one is called. */
+    private static List<String> calledBy(String id, List<ProjectFunction> functions) {
+        return functions.stream().filter(each -> each.ofSteps() && each.steps().calls().contains(id)).map(each -> "function " + each.name()).toList();
     }
 
     private void showSelected() {
@@ -207,9 +218,9 @@ public final class FunctionsView extends JPanel {
         keepArguments();
         shown = function;
         shownLeft = left;
-        if (!same) once.clear(); // only the flow was edited
+        if (!same) once.clear(function); // only the flow was edited
         once.arguments.setVisible(function != null);
-        once.outcome.setVisible(function != null);
+        once.result.setVisible(function != null);
         Map<String, ArgumentField> fields = new LinkedHashMap<>();
         if (function != null) {
             Map<String, String> last = lastArguments.getOrDefault(function.id(), Map.of());
@@ -245,17 +256,18 @@ public final class FunctionsView extends JPanel {
         private List<List<String>> about(List<ProjectFunction> functions) {
             Map<String, FlowDefinition> byId = new HashMap<>();
             for (FlowDefinition flow : flows.all()) byId.putIfAbsent(flow.id(), flow);
+            Map<String, String> names = new HashMap<>(); functions.forEach(function -> names.put(function.id(), function.name()));
             return functions.stream().map(function -> {
                 FlowDefinition flow = byId.get(function.flowId());
-                List<String> tests = usedBy.apply(function.id());
-                return List.of(flow == null ? "(flow missing)" : flows.label(flow) + function.part(flow), tests.isEmpty() ? "No test" : String.join(", ", tests));
+                List<String> tests = new java.util.ArrayList<>(usedBy.apply(function.id())); tests.addAll(calledBy(function.id(), functions));
+                return List.of(function.ofSteps() ? "Steps: " + String.join(", ", function.steps().calls().stream().map(called -> names.getOrDefault(called, "(deleted)")).toList()) : flow == null ? "(flow missing)" : flows.label(flow) + function.part(flow), tests.isEmpty() ? "No test" : String.join(", ", tests));
             }).toList();
         }
         private boolean twice(ProjectFunction function) { return rows.stream().filter(each -> each.name().equals(function.name())).count() > 1; }
 
         @Override public int getRowCount() { return rows.size(); }
         @Override public int getColumnCount() { return 3; }
-        @Override public String getColumnName(int column) { return new String[]{"Function", "Flow", "Used by"}[column]; }
+        @Override public String getColumnName(int column) { return new String[]{"Function", "Made of", "Used by"}[column]; }
         @Override public Object getValueAt(int row, int column) {
             ProjectFunction function = rows.get(row);
             return switch (column) {

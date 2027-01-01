@@ -392,7 +392,7 @@ public final class ScenarioPlanner {
         ProjectFunction whole = functions.apply(setup.functions().get(function).functionId()).orElseThrow(), project = made.decidingFlow(whole);
         if (whole.ofSteps()) {
             List<String> calls = FunctionSteps.flatten(whole.steps().run()).stream().filter(step -> step.kind() == FunctionSteps.Kind.CALL && functions.apply(step.call()).map(made::changes).orElse(false)).map(FunctionSteps.Step::name).toList();
-            if (calls.size() > 1 && !made.deciding(whole).decides()) return function + ": " + String.join(", ", calls) + " change something, and nobody said which one counts. Corestra goes by the answer of the last one, " + calls.getLast() + ". If another one counts, turn on “Decides” at it in the function";
+            if (calls.size() > 1 && !made.deciding(whole).decides()) return function + ": " + String.join(", ", calls) + " change something, and nobody said which one counts. Corestra goes by the answer of the last one, " + calls.getLast() + ". If another one counts, choose “Its answer decides” on it in the function";
         }
         return changing < 2 || project.decides().equals(decider.id()) ? "" : function + ": " + changing + " steps change something, and nobody said which one counts. Corestra goes by the answer of the last one, "
                 + label(flow(project).orElseThrow(), decider) + ". If another one counts, choose it as “Step that decides” in the function";

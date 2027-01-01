@@ -203,5 +203,12 @@ public final class StepsPlan {
     private static void unknown(String text, String where, Set<String> known, Set<String> out) {
         for (String name : ScenarioPlanner.names(text)) if (!known.contains(name) && !ScenarioPlanner.noName(name)) out.add(where + ": nothing before it gives {{" + name + "}}");
     }
+    /** A condition in words: "order.status = PAID". */
+    public static String says(Test test) { return StepsRun.says(test, null); }
+    /** Whether a function calls the one with this id, be it inside functions it calls. */
+    public boolean calls(ProjectFunction function, String id) { return calls(function, id, new HashSet<>()); }
+    private boolean calls(ProjectFunction function, String id, Set<String> seen) {
+        return function.ofSteps() && seen.add(function.id()) && function.steps().all().stream().anyMatch(step -> step.kind() == Kind.CALL && (step.call().equals(id) || planner.projectFunction(step.call()).map(called -> calls(called, id, seen)).orElse(false)));
+    }
     static String name(Step step) { return switch (step.kind()) { case CALL -> step.name().isEmpty() ? "a call" : step.name(); case EACH -> "“For each " + step.item() + "”"; case REPEAT -> "“Repeat until”"; case WAIT -> "“Wait”"; }; }
 }

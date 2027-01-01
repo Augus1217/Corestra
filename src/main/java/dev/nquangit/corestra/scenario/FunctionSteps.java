@@ -33,8 +33,10 @@ public record FunctionSteps(List<Step> run, List<Step> always, @JsonProperty("ma
     public FunctionSteps withRun(List<Step> value) { return new FunctionSteps(value, always, maxRequests, maxSeconds); }
     public FunctionSteps withAlways(List<Step> value) { return new FunctionSteps(run, value, maxRequests, maxSeconds); }
 
+    /** The functions it calls, by id, in their order. */
+    public List<String> calls() { return all().stream().filter(step -> step.kind() == Kind.CALL).map(Step::call).distinct().toList(); }
     /** Every step, the ones inside others right after them; those of the clean-up last. */
-    List<Step> all() { List<Step> all = new ArrayList<>(flatten(run)); all.addAll(flatten(always)); return all; }
+    public List<Step> all() { List<Step> all = new ArrayList<>(flatten(run)); all.addAll(flatten(always)); return all; }
     static List<Step> flatten(List<Step> steps) {
         List<Step> all = new ArrayList<>();
         for (Step step : steps) { all.add(step); all.addAll(flatten(step.steps())); }
