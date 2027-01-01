@@ -256,7 +256,7 @@ Request có ghi tên người: `Authorization` và cookie session viết sẵn t
 
 Nếu request khớp điều kiện project **Send with session…**, popup hiện ra, header chọn session được loại theo setting và session chọn được được giữ cho phần còn lại của runtime. Không hỏi lại ở từng bước. Huỷ popup hoặc không có session hợp lệ thì dừng.
 
-Nếu không có popup, scope được xét độc lập từng request. Header `X-User` chỉ có ở request 1 không tự được sao chép sang request 2. Muốn **chắc chắn toàn flow dùng X**, chọn `Use: X` hoặc Ask once.
+Nếu không có popup, scope được xét độc lập từng request. Header `X-User` chỉ có ở request 1 không tự được sao chép sang request 2. Muốn từng bước đi bằng một người, chuột phải bước → **Send as**: nó ghi header `X-Corestra-User` vào request đó, và dòng của bước hiện `as Alice`. Muốn **chắc chắn toàn flow dùng X**, chọn `Use: X` hoặc Ask once.
 
 ### Use: tên Session Profile
 

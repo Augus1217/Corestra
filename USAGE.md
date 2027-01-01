@@ -444,7 +444,11 @@ A refusal without a session cookie, or with a CSRF token this person never recei
 
 **Files and sharing.** Scenarios are `.yaml` files in `Corestra/scenarios` in your home folder; a sub-folder is a group. **Scenario folder…** picks another folder, such as a shared Git repository; **Export file…** and **Import file…** move one scenario. Tests, functions and answer rules belong to the Burp project and travel with project export. The last run of each test is stored in the project, with request text only for cases that are not OK, and is not exported.
 
-Limits: 5,000 cases, 30 calls at the same time, 256 KB per file. A burst is sent as close together as Burp can: it holds back the end of every request and releases them together, usually about a millisecond apart. No tool can promise the very same moment. OK means that the cases that ran showed no problem, not that there is none. See [Scenarios](guides/SCENARIOS.md).
+Limits: 10,000 cases, 30 calls at the same time, 256 KB per file. A burst is sent as close together as Burp can: it holds back the end of every request and releases them together, usually about a millisecond apart. No tool can promise the very same moment. OK means that the cases that ran showed no problem, not that there is none. See [Scenarios](guides/SCENARIOS.md).
+
+**Functions made of steps.** **Functions → + → New function made of steps…** puts functions together into one: call, *Only if*, *For each*, *Repeat until*, *Wait*, a person per step, and clean-up that **always** runs at the end. It works wherever a function does: tests, **Reset**, Try once, Repeater and Intruder headers. A condition is yes, no or *unknown*; a missing value stops the function and says so. A skipped step that decides is **No verdict**, never OK. After **Stop** nothing more is sent: the clean-up that is left is listed with **▶ Run clean-up now**. See [Functions made of steps](guides/STEP_FUNCTIONS.md).
+
+**Send as.** Right-click a step in Flowise or Manual Testing → **Send as** → a person. It writes the header `X-Corestra-User` into that request (it never reaches the target) and the row shows `as Alice`.
 
 ### Ignored in every comparison
 
