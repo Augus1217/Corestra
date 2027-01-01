@@ -11,7 +11,7 @@ View **Functions** trên thanh icon bên phải → nút **+** → **Made of ste
 
 | Phần | Ý nghĩa |
 | --- | --- |
-| **Name**, **Takes** | Tên function và các giá trị nó nhận. Gõ tên rồi Enter; trong các bước viết `{{amount}}` |
+| **Name**, **Takes** | Tên function và các giá trị nó nhận. Gõ tên rồi Enter; trong các bước viết `{{amount}}`. Giá trị mà không bước nào dùng sẽ bị báo và function không chạy, vì thử nhiều giá trị cho nó thì chẳng kiểm tra được gì |
 | **Steps** | Chạy từ trên xuống. Bấm một thẻ để mở và sửa ngay tại chỗ |
 | **Always at the end** | Phần dọn dẹp, ví dụ huỷ đơn vừa tạo |
 | **Gives back** | Các kết quả trả về, ví dụ `id = {{order.id}}` |

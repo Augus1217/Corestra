@@ -254,6 +254,12 @@ class StepFunctionTest {
     }
     private ProjectFunction create() { return functions.get("create"); }
 
+    @Test void aParameterThatNoStepUsesIsSaid() { // trying a hundred values for it would read OK, and had tested nothing
+        has(planner().made().problems(made("a", List.of("v"), Map.of(), create)).toString(), "No step uses {{v}}, so trying values for it would test nothing");
+        assertEquals(List.of(), planner().made().problems(made("a", List.of("v"), Map.of(), create.onlyIf(when("{{v}}", IS, "1"), false, false))));
+        assertEquals(List.of(), planner().made().problems(made("a", List.of("v"), Map.of("gives", "{{v}}"), create)));
+    }
+
     @Test void theMostItSendsIsCountedThroughLoops() {
         made("inner", List.of(), Map.of(), new FunctionSteps(List.of(create, Step.each("1, 2, 3", "one", 10, List.of(Step.call("cancel", "gone", Map.of("id", "{{one}}")))), Step.repeat(when("{{now.state}}", IS, "done"), 5, "2", List.of(Step.call("job", "now", Map.of())))), List.of(Step.call("balance", "b", Map.of())), 100, 60));
         var plan = planner().made();
@@ -459,7 +465,7 @@ class StepFunctionTest {
     }
 
     @Test void openInManualTestingStopsWhereTheCaseStopped() {
-        made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(Step.call("list", "mine", Map.of()), Step.each("{{mine.ids}}", "one", 2, List.of(Step.call("status", "st", Map.of("id", "{{one}}")).goOn(true))), Step.call("topup", "paid", Map.of()).decides(true)), List.of(Step.call("cancel", "undo", Map.of("id", "9")))));
+        made("order", List.of("amount"), Map.of("sum", "{{amount}}"), new FunctionSteps(List.of(Step.call("list", "mine", Map.of()), Step.each("{{mine.ids}}", "one", 2, List.of(Step.call("status", "st", Map.of("id", "{{one}}")).goOn(true))), Step.call("topup", "paid", Map.of()).decides(true)), List.of(Step.call("cancel", "undo", Map.of("id", "9")))));
         var row = run(REFUSES, setup("order"));
         assertEquals(List.of("list", "status", "status", "cancel"), names(row));
         says.put("create", 201);
@@ -486,7 +492,7 @@ class StepFunctionTest {
     @Test void aLateChangeIsSeenAlsoBehindTheCleanUp() {
         before = this::arrive; var runner = runner(); runner.lateMillis = 600;
         instead = (step, values) -> { if (!step.equals("topup")) return null; if (money == 100) money--; else if (sent.stream().filter("topup"::equals).count() == 3) later(250, -50); return 200; };
-        made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(Step.call("topup", "n", Map.of())), List.of(Step.call("job", "j", Map.of()))));
+        made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(Step.call("topup", "n", Map.of()).onlyIf(when("{{amount}}", StepConditionOperator.EXISTS, ""), false, false)), List.of(Step.call("job", "j", Map.of()))));
         Scenario atMost5 = vary(money("0", Scenario.When.ACCEPTED), "1, 2, 3"); atMost5 = atMost5.withRules(List.of(Scenario.Rule.change("have", "value", Scenario.Compare.AT_LEAST, "-5", Scenario.When.ACCEPTED)));
         rows.clear(); summary = runner.run(atMost5, moneySetup("order"), rows::add, ignored -> { });
         assertEquals(ScenarioResult.Verdict.NO_ANSWER, rows.getLast().verdict(), rows.toString()); has(rows.getLast().reasons().toString(), "moved after this case had been judged"); has(summary.warnings().toString(), "99 → 49");
@@ -517,12 +523,12 @@ class StepFunctionTest {
 
     @Test void theLimitInAFunctionInsideKeepsWhatItHadGiven() {
         made("inner", List.of(), Map.of("id", "{{order.id}}"), create, Step.call("topup", "a", Map.of()), Step.call("topup", "b", Map.of()));
-        made("outer", List.of("amount"), Map.of(), new FunctionSteps(List.of(Step.call("inner", "r", Map.of())), List.of(Step.call("cancel", "undo", Map.of("id", "{{r.id}}")))));
+        made("outer", List.of("amount"), Map.of(), new FunctionSteps(List.of(Step.call("inner", "r", Map.of()).onlyIf(when("{{amount}}", StepConditionOperator.EXISTS, ""), false, false)), List.of(Step.call("cancel", "undo", Map.of("id", "{{r.id}}")))));
         rows.clear(); summary = runner().run(REFUSES, setup("outer").withLimits(3, 0), rows::add, ignored -> { });
         assertEquals(List.of("create", "topup", "cancel 1"), sent); assertEquals(List.of(), summary.cleanUp());
         // and what was proved before it
-        made("inner", List.of("amount"), Map.of(), Step.call("topup", "a", Map.of()).decides(true), Step.call("job", "j", Map.of()), Step.call("job", "k", Map.of()));
-        made("outer", List.of("amount"), Map.of(), Step.call("inner", "r", Map.of("amount", "1")));
+        made("inner", List.of("amount"), Map.of(), Step.call("topup", "a", Map.of()).decides(true).onlyIf(when("{{amount}}", StepConditionOperator.EXISTS, ""), false, false), Step.call("job", "j", Map.of()), Step.call("job", "k", Map.of()));
+        made("outer", List.of("amount"), Map.of(), Step.call("inner", "r", Map.of("amount", "{{amount}}")));
         rows.clear(); runner().run(REFUSES.withRules(List.of()).withRun(List.of(REFUSES.run().getFirst().withAllow("0"))), setup("outer").withLimits(2, 0), rows::add, ignored -> { });
         assertEquals(ScenarioResult.Verdict.PROVEN, rows.getLast().verdict(), rows.toString());
     }
@@ -556,14 +562,14 @@ class StepFunctionTest {
         List<FunctionSteps> all = List.of(
                 new FunctionSteps(List.of(create, Step.each("1, 2, 3", "one", 2, List.of(Step.call("status", "st", Map.of("id", "{{one}}"))))), List.of(cancel, Step.call("balance", "b", Map.of()))), // ends after its loop
                 new FunctionSteps(List.of(Step.repeat(when("{{order.id}}", IS, "x"), 3, "", List.of(create))), List.of(cancel, Step.call("balance", "b", Map.of()))), // nobody knows the id
-                new FunctionSteps(List.of(create, pay), List.of(cancel)), // refused, as the case wants it: a second function follows
+                new FunctionSteps(List.of(create, pay.with(Map.of("id", "{{order.id}}", "amount", "5"))), List.of(cancel)), // refused, as the case wants it: a second function follows
                 new FunctionSteps(List.of(create, Step.call("ready", "r", Map.of("id", "{{order.id}}")), Step.call("topup", "t", Map.of())), List.of(Step.call("balance", "b", Map.of()))));
         made("ready", List.of("id"), Map.of(), approve.with(Map.of("id", "{{id}}")).goOn(true)); made("second", List.of(), Map.of(), create, Step.call("topup", "t", Map.of()));
         Scenario two = REFUSES.withFunctions(List.of(REFUSES.functions().getFirst(), new Scenario.Fn("two", List.of(), List.of(), ""))).withRun(List.of(REFUSES.run().getFirst(), Scenario.Block.call("two", Scenario.Who.ME, Map.of())));
         ScenarioSetup setup = setup("order").withFunctions(Map.of("pay", new ScenarioSetup.Passed("order", Map.of()), "two", new ScenarioSetup.Passed("second", Map.of())));
         for (FunctionSteps steps : all) {
             if (steps.run().getFirst().kind() == FunctionSteps.Kind.REPEAT) says.put("create", 201); else says.clear();
-            made("order", List.of("amount"), Map.of(), steps); sent.clear(); rows.clear(); runner().run(two, setup, rows::add, ignored -> { });
+            made("order", List.of("amount"), Map.of("sum", "{{amount}}"), steps); sent.clear(); rows.clear(); runner().run(two, setup, rows::add, ignored -> { });
             assertEquals(sent.stream().map(each -> each.split("[ /]")[0]).toList(), names(two, setup, rows.getLast()), rows.getLast().path().toString());
         }
     }

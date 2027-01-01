@@ -156,6 +156,8 @@ public final class StepsPlan {
             else if (name.equals(FunctionSteps.ANSWER) || name.equals(FunctionSteps.STATUS)) out.add("A result cannot be called “" + name + "”: every call has one of that name");
             if (slot.selector().isBlank()) out.add("Say what " + name + " is, e.g. {{order.id}}"); else text(slot.selector(), name, known, out);
         });
+        Set<String> used = java.util.stream.Stream.concat(steps.all().stream().flatMap(step -> texts(step).stream()), function.returns().values().stream().map(slot -> slot.selector())).flatMap(text -> ScenarioPlanner.names(text).stream()).collect(java.util.stream.Collectors.toSet());
+        for (String param : function.params().keySet()) if (!used.contains(param)) out.add("No step uses {{" + param + "}}, so trying values for it would test nothing. Give it to a call, or remove it from “Takes”"); // a run over its values would read OK
         return out;
     }
 
