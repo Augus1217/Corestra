@@ -24,6 +24,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Logic of the shared UI kit: segment stepping and selection, toast stacking, empty-state actions, table header bar. */
 class UiKitTest {
     @Test
+    void aToastStaysAboveTheButtonsOfADialog() {
+        javax.swing.JRootPane pane = new javax.swing.JRootPane(); pane.setSize(400, 300); pane.getContentPane().setLayout(null);
+        assertEquals(0, Toast.buttonsHeight(pane));
+        javax.swing.JButton save = new javax.swing.JButton("Save"); pane.getContentPane().add(save); pane.doLayout(); save.setBounds(300, 260, 80, 26); pane.setDefaultButton(save);
+        assertEquals(300 - javax.swing.SwingUtilities.convertPoint(save, 0, 0, pane).y, Toast.buttonsHeight(pane));
+        assertTrue(Toast.buttonsHeight(pane) >= 40);
+    }
+
+    @Test
     void segmentStepSkipsDisabledSegmentsAndDoesNotWrap() {
         boolean[] enabled = {true, false, true, true};
         assertEquals(2, SegmentedControl.step(enabled, 0, 1));

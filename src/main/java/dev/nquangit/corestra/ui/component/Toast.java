@@ -180,10 +180,17 @@ public final class Toast {
     private static Rectangle bounds(Component host) {
         if (host != null && host.isShowing()) {
             int footer = host instanceof CorestraRootPanel root && root.drawerAnchor() instanceof OverlayHost overlay
-                    ? overlay.footerHeight() : 0;
+                    ? overlay.footerHeight() : host instanceof javax.swing.JDialog dialog ? buttonsHeight(dialog.getRootPane()) : 0;
             return new Rectangle(host.getLocationOnScreen(), new Dimension(host.getWidth(), host.getHeight() - footer));
         }
         return GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+    }
+
+    /** Room the buttons take at the bottom of a dialog, from its default button down. */
+    static int buttonsHeight(javax.swing.JRootPane pane) {
+        javax.swing.JButton button = pane.getDefaultButton();
+        return button == null || !SwingUtilities.isDescendingFrom(button, pane) ? 0
+                : Math.max(0, pane.getHeight() - SwingUtilities.convertPoint(button, 0, 0, pane).y);
     }
 
     private static boolean translucencySupported(Window window) {

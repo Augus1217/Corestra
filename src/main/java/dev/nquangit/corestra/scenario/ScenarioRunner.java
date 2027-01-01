@@ -2535,11 +2535,20 @@ public final class ScenarioRunner {
             Map<String, String> values = new LinkedHashMap<>(); for (String name : triedNames()) if (state.context.get(name) instanceof String value) values.put(name, value);
             return values;
         }
-        /** What a case is about is the request that decides the first call which gets a value of a list, not one that only prepares for it. Not for a changed flow: there it is the change. */
+        /**
+         * What a case is about is a request that decides, not one that only prepares for it: of the first call which gets a value of a list, else of the last call that
+         * says what it allows, else of the last one that need not be accepted. Not for a changed flow: there it is the change.
+         */
         private void lookAtTried(CaseState state) {
-            if (state.mutation != null || triedNames().isEmpty()) return;
-            Call tried = state.calls.stream().filter(call -> call.at != null && call.block.with().values().stream().anyMatch(text -> ScenarioPlanner.namesIn(text).stream().anyMatch(triedNames()::contains))).findFirst().orElse(null);
-            for (int i = 0; tried != null && i < state.answered.size(); i++) if (state.answered.get(i) == tried.at) state.focus = i;
+            if (state.mutation != null) return;
+            List<Call> calls = state.calls.stream().filter(call -> call.at != null).toList();
+            Call about = triedNames().isEmpty() ? null : calls.stream().filter(call -> call.block.with().values().stream().anyMatch(text -> ScenarioPlanner.namesIn(text).stream().anyMatch(triedNames()::contains))).findFirst().orElse(null);
+            for (java.util.function.Predicate<Scenario.Block> counts : List.<java.util.function.Predicate<Scenario.Block>>of(block -> block.allow() != null && !block.allow().isBlank(), block -> !block.mustAccept(), block -> true)) {
+                if (about != null || calls.isEmpty()) break;
+                Scenario.Block last = calls.stream().map(call -> call.block).filter(counts).reduce((one, next) -> next).orElse(null);
+                about = calls.stream().filter(call -> call.block == last).findFirst().orElse(null); // of calls made again, the first
+            }
+            for (int i = 0; about != null && i < state.answered.size(); i++) if (state.answered.get(i) == about.at) state.focus = i;
         }
         List<ScenarioResult.Sent> keep(CaseState state, boolean hit) { lookAtTried(state); return memory.keep(state.sent, hit, Math.max(0, state.focus), planned <= ScenarioPlanner.LONG_LIST ? 1 : Math.min(1, done / (double) planned)); }
         void emit(ScenarioResult result) { current = null; results.accept(result); cases++; }

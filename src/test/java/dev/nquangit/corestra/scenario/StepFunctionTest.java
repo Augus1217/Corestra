@@ -285,7 +285,7 @@ class StepFunctionTest {
         made("order", List.of("amount"), Map.of(), create, pay);
         var row = run(REFUSES, setup("order"));
         assertEquals(List.of("create", "pay 1"), sent);
-        has(row.reasons().toString(), "409");
+        has(row.reasons().toString(), "409"); assertEquals(409, row.sent().get(row.focus()).status());
         assertTrue(row.verdict() == ScenarioResult.Verdict.OK || row.verdict() == ScenarioResult.Verdict.CHECK, row.toString());
         made("order", List.of("amount"), Map.of(), create, approve.as("admin"), pay);
         row = run(REFUSES, setup("order"));

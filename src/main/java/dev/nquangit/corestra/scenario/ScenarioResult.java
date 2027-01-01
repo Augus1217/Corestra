@@ -11,7 +11,7 @@ import java.util.List;
  * @param label   what was changed, e.g. "Repeat 2 Apply coupon"; "Normal run" for the unchanged run
  * @param cell    {@code CHANGE:stepId} of a mutation, else blank
  * @param reasons one plain sentence per broken rule, or why there is no answer
- * @param focus   index in {@code sent} of the request to read first: the changed step, else the first one that is not a value read
+ * @param focus   index in {@code sent} of the request to read first: the changed step, else one that decides (older runs: the first one that is not a value read)
  * @param values  values read, e.g. "balance.balance of me: 100 → 90"
  * @param findings what was found, in words that stay the same from run to run ({@link Allowed}); empty = nothing, or not known (cut short, or an older run)
  * @param tried  name → value of the lists this case took its values from ({@link Scenario.Block#varied()}), as they were filled in
