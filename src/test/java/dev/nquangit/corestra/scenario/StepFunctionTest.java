@@ -506,6 +506,76 @@ class StepFunctionTest {
         assertEquals(List.of(ScenarioResult.Verdict.OK, ScenarioResult.Verdict.OK, ScenarioResult.Verdict.OK), verdicts(), rows.toString());
     }
 
+    @Test void howLongTheCleanUpTakesIsLearnedFromTheFirstOne() {
+        for (int tooMuch : new int[] {0, 5}) {
+            money = 100; before = () -> { try { Thread.sleep(40); } catch (InterruptedException stop) { Thread.currentThread().interrupt(); } arrive(); }; var runner = runner(); runner.lateMillis = 600;
+            instead = (step, values) -> switch (step) { case "pay" -> { int a = Integer.parseInt(values.get("amount")); money -= a == 6 ? a + tooMuch : a; yield 200; } case "cancel" -> { later(130, 5); yield 200; } default -> null; };
+            made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, pay), List.of(cancel)));
+            rows.clear(); runner.run(vary(money("-{{a}}", Scenario.When.ACCEPTED), "5, 6, 7"), moneySetup("order"), rows::add, ignored -> { });
+            assertEquals(List.of(ScenarioResult.Verdict.OK, tooMuch == 0 ? ScenarioResult.Verdict.OK : ScenarioResult.Verdict.PROVEN, ScenarioResult.Verdict.OK), verdicts(), rows.toString());
+        }
+    }
+
+    @Test void aLateChangeDuringTheCleanUpOfAnotherCaseTakesTheOkBack() {
+        for (int own : new int[] {0, 1}) {
+            money = 100; int[] due = {0}; var runner = runner(); runner.lateMillis = 600;
+            instead = (step, values) -> {
+                if (step.equals("job") && due[0] == 2) { money -= 50; due[0] = 0; }
+                if (!step.equals("pay")) return null;
+                switch (values.get("amount")) { case "1" -> money--; case "3" -> due[0] = 1; case "4" -> { money -= own; due[0] = 2; } default -> { } } return 200; };
+            made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(Step.call("create", "order", Map.of()), pay), List.of(Step.call("job", "j", Map.of()))));
+            Scenario atMost5 = vary(money("0", Scenario.When.ACCEPTED), "1, 2, 3, 4").withRules(List.of(Scenario.Rule.change("have", "value", Scenario.Compare.AT_LEAST, "-5", Scenario.When.ACCEPTED)));
+            rows.clear(); summary = runner.run(atMost5, moneySetup("order"), rows::add, ignored -> { });
+            assertTrue(rows.stream().anyMatch(row -> row.label().contains("3") && row.verdict() == ScenarioResult.Verdict.NO_ANSWER), rows.toString()); has(summary.warnings().toString(), "had been judged");
+        }
+    }
+
+    @Test void whatTheCleanUpMovesItselfTakesNoOkBack() {
+        money = 100; var runner = runner(); runner.lateMillis = 600;
+        instead = (step, values) -> switch (step) { case "pay" -> { if (values.get("amount").equals("1")) money--; yield 200; } case "cancel" -> { money++; yield 200; } default -> null; };
+        made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, pay), List.of(cancel)));
+        Scenario none = vary(money("0", Scenario.When.ACCEPTED), "1, 2, 3, 4").withRules(List.of(Scenario.Rule.change("have", "value", Scenario.Compare.AT_MOST, "0", Scenario.When.ACCEPTED)));
+        rows.clear(); summary = runner.run(none, moneySetup("order"), rows::add, ignored -> { });
+        assertEquals(java.util.Collections.nCopies(4, ScenarioResult.Verdict.OK), verdicts(), rows.toString()); assertEquals(List.of(), summary.warnings());
+    }
+
+    @Test void aValueThatCannotBeReadAfterTheCleanUpIsSaid() {
+        money = 100; var runner = runner(); runner.lateMillis = 600; boolean[] gone = {false};
+        instead = (step, values) -> switch (step) { case "pay" -> { if (values.get("amount").equals("1")) money--; yield 200; } case "cancel" -> { gone[0] = values.get("id").equals("3"); yield 200; } case "money" -> gone[0] ? 404 : null; default -> null; };
+        made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, pay), List.of(cancel)));
+        rows.clear(); summary = runner.run(vary(money("0", Scenario.When.ACCEPTED), "1, 2, 3").withRules(List.of(Scenario.Rule.change("have", "value", Scenario.Compare.AT_LEAST, "-5", Scenario.When.ACCEPTED))), moneySetup("order"), rows::add, ignored -> { });
+        has(summary.warnings().toString(), "could not be read after the clean-up");
+    }
+
+    @Test void theRequestShownIsTheOneTheVerdictIsAbout() {
+        int[] tries = {0}; instead = (step, values) -> step.equals("topup") ? (Integer) (++tries[0] == 3 ? 200 : 403) : null;
+        Map<String, ScenarioSetup.Passed> own = new LinkedHashMap<>(); for (String name : List.of("topup", "create", "cancel", "status")) own.put(name, new ScenarioSetup.Passed(name, Map.of()));
+        ScenarioSetup setup = ScenarioSetup.empty().withPeople("alice", "bob").withFunctions(own);
+        Scenario all = Scenario.create("s", "S").withFunctions(List.of(new Scenario.Fn("topup", List.of(), List.of(), ""), new Scenario.Fn("create", List.of(), List.of("id"), ""), new Scenario.Fn("cancel", List.of("id"), List.of(), ""), new Scenario.Fn("status", List.of("id"), List.of("status"), "")));
+        shown(all.withRun(List.of(Scenario.Block.repeat("4", List.of(Scenario.Block.call("topup", Scenario.Who.ME, Map.of()).withAllow("0"))))), setup, "topup", 200);
+        instead = (step, values) -> null;
+        shown(all.withRun(List.of(Scenario.Block.call("create", Scenario.Who.ME, Map.of()), Scenario.Block.call("cancel", Scenario.Who.OTHER, Map.of("id", "{{create.id}}")), Scenario.Block.call("status", Scenario.Who.ME, Map.of("id", "{{create.id}}")))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.OTHER))), setup, "cancel", 200);
+        says.put("approve", 403); made("order", List.of("amount"), Map.of(), create, approve, pay);
+        shown(REFUSES, setup("order"), "approve", 403);
+    }
+    private void shown(Scenario scenario, ScenarioSetup setup, String step, int status) {
+        rows.clear(); runner().run(scenario, setup, rows::add, ignored -> { }); ScenarioResult row = rows.getFirst(); var focus = row.sent().get(row.focus());
+        has(focus.step(), step); assertEquals(status, focus.status(), row.toString());
+    }
+
+    @Test void aCleanUpThatSentNothingYetIsOfferedOnce() {
+        made("undoAll", List.of("id"), Map.of(), new FunctionSteps(List.of(Step.wait("2"), Step.call("cancel", "c", Map.of("id", "{{id}}"))), List.of(Step.call("topup", "n", Map.of()))));
+        ProjectFunction order = made("order", List.of(), Map.of(), new FunctionSteps(List.of(create), List.of(Step.call("undoAll", "u", Map.of("id", "{{order.id}}")))));
+        Thread me = Thread.currentThread(); before = () -> { if (sent.isEmpty()) Thread.ofVirtual().start(() -> { try { Thread.sleep(300); } catch (InterruptedException never) { } me.interrupt(); }); };
+        var tried = runner().tryFunction(order, Map.of(), "alice"); assertTrue(Thread.interrupted()); before = () -> { };
+        assertEquals(List.of("u (id = 1)"), left(tried.cleanUp()));
+        runner().cleanUp(tried.cleanUp().getFirst()); assertEquals(List.of("create", "cancel 1", "topup"), sent);
+    }
+
+    @Test void aParameterBehindAnExistsIsNotUsed() {
+        has(planner().made().problems(made("order", List.of("amount"), Map.of(), create, Step.call("topup", "t", Map.of()).onlyIf(when("{{order.id}}", StepConditionOperator.EXISTS, "{{amount}}"), false, false))).toString(), "No step uses {{amount}}");
+    }
+
     @Test void anUnclearAnswerBeforeARefusalMayBeTheReasonToo() {
         says.put("approve", 500);
         made("order", List.of("amount"), Map.of(), create, approve.as("admin").goOn(true), pay);

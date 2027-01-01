@@ -83,6 +83,7 @@ final class StepsRun {
         catch (ScenarioRunner.Halt halt) {
             given = outputs(); boolean limit = halt instanceof ScenarioRunner.RequestLimit;
             ended(false, limit ? "Stopped: " + halt.getMessage() : "Stopped", limit ? LIMIT : HALTED);
+            boolean untouched = keepsRest && state.answered.size() == sent; // the clean-up that calls it is offered as a whole
             boolean own = keepsRest && at < steps.run().size() && state.answered.size() > sent; List<Job> left = new ArrayList<>();
             if (own) {
                 undone(left, new Job(steps.run().get(at), null, "", true), halt);
@@ -90,9 +91,9 @@ final class StepsRun {
                 for (FunctionSteps.Step step : steps.run().subList(at + 1, steps.run().size())) left.add(new Job(step, null, "", true));
             }
             doing = null;
-            if (!limit) { release(); cleaning = true; left.addAll(jobs()); }
+            if (!limit || untouched) { release(); cleaning = true; if (!untouched) left.addAll(jobs()); }
             leave(left, new java.util.IdentityHashMap<>(), false);
-            if (limit) try { end(); } catch (ScenarioRunner.RequestLimit again) { /* told, and kept for the user */ }
+            if (limit && !untouched) try { end(); } catch (ScenarioRunner.RequestLimit again) { /* told, and kept for the user */ }
             halt.complete = own;
             throw halt;
         }

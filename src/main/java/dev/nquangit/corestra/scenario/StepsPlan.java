@@ -90,7 +90,7 @@ public final class StepsPlan {
     static List<String> calls(Step step) { return FunctionSteps.flatten(List.of(step)).stream().filter(each -> each.kind() == Kind.CALL).map(Step::name).toList(); }
     private static List<String> texts(Step step) {
         List<String> all = new ArrayList<>(step.with().values()); all.add(step.each()); all.add(step.seconds());
-        for (Test test : java.util.stream.Stream.concat(step.onlyIf().stream(), step.until().stream()).toList()) { all.add(test.value()); all.add(test.than()); }
+        for (Test test : java.util.stream.Stream.concat(step.onlyIf().stream(), step.until().stream()).toList()) { all.add(test.value()); if (test.is().needsValue()) all.add(test.than()); }
         return all;
     }
     /** How often each call inside a loop may be made, by its name. */
