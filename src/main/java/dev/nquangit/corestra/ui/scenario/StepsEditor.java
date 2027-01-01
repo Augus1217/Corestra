@@ -562,7 +562,7 @@ final class StepsEditor {
             }
             case EACH -> {
                 name(form, "Name of the value", "Read as {{name}} by the steps inside", node, step.item());
-                form.add("Values", text(step.each(), names(node), "1, 2, 3 or a result that is a list", value -> set(node, node.step.each(value, node.step.item()))));
+                form.add("Values", text(step.each(), names(node), "e.g. 1, 2, 3 or a result that is a list", value -> set(node, node.step.each(value, node.step.item()))));
                 form.add("At most", counted(step.atMost(), "values; more than that ends the function", value -> set(node, node.step.atMost(value)), null, node));
             }
             case REPEAT -> {
@@ -587,7 +587,7 @@ final class StepsEditor {
         else if (step.kind() == Kind.EACH) {
             StyledButton early = StyledButton.ghost("+ Stop early when…");
             early.addActionListener(event -> { set(node, node.step.until(List.of(new FunctionSteps.Test("", StepConditionOperator.EQUALS, "")), false)); rebuild(); });
-            form.add("", early);
+            form.add("", flow(early));
         }
         return form.panel;
     }
@@ -627,10 +627,10 @@ final class StepsEditor {
             Consumer<UnaryOperator<FunctionSteps.Test>> change = with -> { List<FunctionSteps.Test> tests = new ArrayList<>(read.get()); tests.set(at, with.apply(tests.get(at))); write.accept(tests); };
             JPanel row = new JPanel(new ShrinkingGridBagLayout()) { @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); } };
             row.setOpaque(false); row.setAlignmentX(Component.LEFT_ALIGNMENT);
-            JComboBox<String> value = text(test.value(), names, "{{order.status}}", typed -> change.accept(old -> new FunctionSteps.Test(typed, old.is(), old.than())));
+            JComboBox<String> value = text(test.value(), names, "e.g. {{order.status}}", typed -> change.accept(old -> new FunctionSteps.Test(typed, old.is(), old.than())));
             value.getAccessibleContext().setAccessibleName("Value to look at");
             JComboBox<StepConditionOperator> is = EnumLabels.combo(StepConditionOperator.values()); is.setSelectedItem(test.is()); is.getAccessibleContext().setAccessibleName("Comparison");
-            JComboBox<String> than = text(test.than(), names, test.is() == StepConditionOperator.IN ? "PAID, SENT" : test.is().isNumeric() ? "100" : "PENDING", typed -> change.accept(old -> new FunctionSteps.Test(old.value(), old.is(), typed)));
+            JComboBox<String> than = text(test.than(), names, test.is() == StepConditionOperator.IN ? "e.g. PAID, SENT" : test.is().isNumeric() ? "e.g. 100" : "e.g. PENDING", typed -> change.accept(old -> new FunctionSteps.Test(old.value(), old.is(), typed)));
             than.getAccessibleContext().setAccessibleName("Compared with"); than.setVisible(test.is().needsValue());
             is.addActionListener(event -> { change.accept(old -> new FunctionSteps.Test(old.value(), (StepConditionOperator) is.getSelectedItem(), old.than())); than.setVisible(((StepConditionOperator) is.getSelectedItem()).needsValue()); row.revalidate(); });
             value.setName("field:value " + onlyIf + at); is.setName("field:is " + onlyIf + at); than.setName("field:than " + onlyIf + at);
@@ -700,7 +700,7 @@ final class StepsEditor {
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
         JTextField name = new JTextField(result.name, 14); name.setName("field:gives " + gives.indexOf(result)); name.getAccessibleContext().setAccessibleName("Name of the result");
         listen(name, () -> { result.name = name.getText().strip(); edited(false); });
-        JComboBox<String> text = text(result.text, names(null), "{{order.id}}", value -> { result.text = value; edited(false); }); text.setName("field:what " + gives.indexOf(result));
+        JComboBox<String> text = text(result.text, names(null), "e.g. {{order.id}}", value -> { result.text = value; edited(false); }); text.setName("field:what " + gives.indexOf(result));
         text.getAccessibleContext().setAccessibleName("Value of " + result.name);
         StyledButton remove = StyledButton.ghost("×"); remove.setToolTipText("Remove this result");
         remove.addActionListener(event -> { int at = gives.indexOf(result); gives.remove(result); rebuild(); edited(false); undo.offer(panel, "Removed the result " + result.name, () -> { removedResult = null; gives.add(Math.min(at, gives.size()), result); rebuild(); edited(false); }); removed = null; removedResult = result; });
