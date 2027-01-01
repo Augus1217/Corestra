@@ -57,7 +57,7 @@ Khi bước quyết định bị bỏ qua, case là **No verdict**, không bao g
 
 **Always at the end** chạy cả khi một bước phía trên bị từ chối hoặc lỗi. Một lời gọi dọn dẹp cần giá trị mà function chưa kịp tạo (chưa có đơn nào để huỷ) thì được ghi là *was not needed*.
 
-- **Trong bài test**, phần dọn dẹp chạy sau khi đã đọc các giá trị của case, nên số tiền trước và sau cho thấy đúng việc case đã làm. Dọn xong, Corestra chờ thêm bằng thời gian chờ của một case rồi đọc lại giá trị, để việc dọn dẹp không bị tính cho case sau. Chỉ phần dọn dẹp của function mà bài test gọi trực tiếp mới chờ được như vậy; function nằm bên trong dọn ngay khi nó xong, và kết quả sẽ nhắc nếu việc đó ảnh hưởng tới giá trị.
+- **Trong bài test**, phần dọn dẹp chạy sau khi đã đọc các giá trị của case, nên số tiền trước và sau cho thấy đúng việc case đã làm. Dọn xong, Corestra chờ thêm bằng thời gian chờ của một case rồi đọc lại giá trị, để việc dọn dẹp không bị tính cho case sau. Case đầu tiên được chấp nhận và có dọn dẹp được theo dõi tới 8 giây, để biết phần dọn dẹp tự làm đổi những gì. Nếu sau đó một giá trị đổi khác đi trong lúc dọn, case đó là **No verdict**: chạy lại riêng case đó để biết chắc. Chỉ phần dọn dẹp của function mà bài test gọi trực tiếp mới chờ được như vậy; function nằm bên trong dọn ngay khi nó xong, và kết quả sẽ nhắc nếu việc đó ảnh hưởng tới giá trị.
 - **Trong vòng lặp**, mỗi vật được tạo ra được dọn riêng, vật tạo sau dọn trước. Với vòng lặp lồng nhau, thứ tự các bước dọn quyết định vật con hay vật cha đi trước.
 - Số request dọn dẹp nằm trong **Limits** và được để dành từ đầu. Nếu không đủ chỗ, Corestra nói trước khi chạy.
 - **Gives back** được tính trước khi dọn, nên không dùng được kết quả của bước dọn dẹp.

@@ -720,7 +720,7 @@ public final class ScenarioRunner {
         run.regrouped = false;
         int problems = state.problems.size(), notes = state.notes.size();
         CaseJudge.Judged judged = CaseJudge.judge(state, before, after, normal);
-        boolean look = judged.verdict() == ScenarioResult.Verdict.PROVEN && state.standing || (run.mayBeLate || run.cleanUpAlone && !state.later.isEmpty()) && !differ(run, before, after) || state.still && !run.stillWatched; run.stillWatched |= state.still; // once in a run: the end of it waits for what comes later than that
+        boolean look = judged.verdict() == ScenarioResult.Verdict.PROVEN && state.standing || (run.mayBeLate || run.cleanUpAlone && state.later.stream().anyMatch(StepsRun::cleansUp)) && !differ(run, before, after) || state.still && !run.stillWatched; run.stillWatched |= state.still; // once in a run: the end of it waits for what comes later than that
         if (look && lateMillis > 0 && !state.watched && state.through() && before.success && after.success) { // "did not change" is no proof after one look
             state.problems.subList(problems, state.problems.size()).clear(); state.notes.subList(notes, state.notes.size()).clear();
             run.after = after = watch(state, before, after, Math.max(run.setup.waitMillis(), run.lateBy)); notes = state.notes.size(); problems = state.problems.size();
@@ -745,15 +745,16 @@ public final class ScenarioRunner {
         // A 500 to a value is a finding, but while nothing of the server has worked in this run it may as well be broken.
         boolean blind = !state.through() && !state.endedByRule && (judged.verdict() == ScenarioResult.Verdict.NO_ANSWER || !run.answered && before.values.isEmpty() && (observed || judged.verdict() == ScenarioResult.Verdict.CHECK));
         String firstRefused = state.blockSent.stream().filter(each -> each.answer.is(Answer.Meaning.REFUSED)).findFirst().map(each -> each.answer.shown() + " on " + each.label).orElse(null);
-        int told = state.cleanUps.size(), requests = run.requests; cleanUpAfter(state, false);
+        boolean watchedAll = state.watchedAll; int told = state.cleanUps.size(), requests = run.requests; cleanUpAfter(state, false);
         int noted = state.notes.size(); String moved = "";
         if (run.requests > requests && readAfterCleanUp(state, before, after)) {
-            boolean other = differ(run, after, run.after), paid = differ(run, before, after); run.cleanUpMoves |= other; run.cleanUpAlone |= other && !paid;
-            // back towards what it was before the case, or after a case that was watched to the end = the clean-up did that; anything else may as well be the late change of a case
-            boolean known = !other || !paid && state.watched || back(run, before, after, run.after);
-            if (!known) moved = paid ? MOVED_ON : MOVED_BY_CLEAN_UP;
-            if (!known) run.quiet.remove(label);
-            if (!known && !run.quietRows.isEmpty()) run.movedAfterQuiet();
+            boolean other = differ(run, after, run.after), paid = differ(run, before, after); run.cleanUpMoves |= other;
+            // back towards what it was before the case, or the same as behind a case that was watched to the end = the clean-up did that; anything else may as well be the late change of a case
+            if (!cleanUpDid(run, before, after, run.after, watchedAll)) {
+                run.cleanUpAlone |= !paid;
+                if (state.through()) { moved = paid ? MOVED_ON : MOVED_BY_CLEAN_UP; run.quiet.remove(label); }
+                if (!run.quietRows.isEmpty()) run.movedAfterQuiet();
+            }
             if (!other && paid && run.cleanUpMoves && state.cleanUps.size() == told) run.quiet.put(RunState.CLEAN_UP + label, System.nanoTime()); // it moved a value in other cases, so this may still come
         }
         ScenarioResult.Verdict verdict = !moved.isEmpty() && judged.verdict() == ScenarioResult.Verdict.OK ? ScenarioResult.Verdict.NO_ANSWER : judged.verdict(); fine &= verdict == judged.verdict();
@@ -766,17 +767,28 @@ public final class ScenarioRunner {
                 refusal, state.calls.stream().map(Call::key).collect(java.util.stream.Collectors.toSet()), firstRefused);
     }
 
-    private static final String MOVED_BY_CLEAN_UP = "This case moved no value, but a value moved during its clean-up. Nothing tells whether the clean-up did that or the case itself, late. Run this case again on its own";
-    private static final String MOVED_ON = "During the clean-up a value moved that it did not put back to where it was before the case. Nothing tells whether the clean-up did that or the case itself, late. Raise the wait under Limits and test again";
-    /** Whether all that moved since {@code after} went back towards what it was {@code before}; a clean-up may give back only a part. */
-    private static boolean back(RunState run, Readings before, Readings after, Readings now) {
-        return after.values.keySet().stream().filter(key -> other(run, key, after.values.get(key), now.values.get(key))).allMatch(key -> {
-            String was = before.values.get(key), is = now.values.get(key);
-            if (!other(run, key, was, is)) return true;
-            BigDecimal from = run.number(key, was), to = run.number(key, after.values.get(key)), at = run.number(key, is);
-            if (from == null || to == null || at == null) return other(run, key, was, after.values.get(key)); // a text has no “towards”
-            return at.compareTo(from.min(to)) >= 0 && at.compareTo(from.max(to)) <= 0;
-        });
+    private static final String MOVED_BY_CLEAN_UP = "This case moved no value, but a value moved during its clean-up. Nothing tells whether the clean-up did that or the case itself, late. Run this case again on its own: it is watched to the end then";
+    private static final String MOVED_ON = "During the clean-up a value moved that it did not put back to where it was before the case. Nothing tells whether the clean-up did that or the case itself, late. Run this case again on its own: it is watched to the end then";
+    /**
+     * Whether the clean-up moved all that moved since {@code after}: back towards what it was {@code before} (it may give back only a part), or by as much as, or to
+     * where, it was seen to do behind a case that was watched to the end.
+     *
+     * @param learn this case was
+     */
+    private static boolean cleanUpDid(RunState run, Readings before, Readings after, Readings now, boolean learn) {
+        boolean all = true;
+        for (ValueKey key : after.values.keySet()) {
+            String was = before.values.get(key), left = after.values.get(key), is = now.values.get(key);
+            if (!other(run, key, left, is)) continue;
+            BigDecimal from = run.number(key, was), to = run.number(key, left), at = run.number(key, is); String place = key.who + " " + key.function + "." + key.result + " ";
+            List<String> ways = to == null || at == null ? List.of(place + "is " + is) : from == null ? List.of(place + "by " + at.subtract(to).stripTrailingZeros())
+                    : List.of(place + "by " + at.subtract(to).stripTrailingZeros(), place + "from " + at.subtract(from).stripTrailingZeros());
+            if (learn) run.cleanUpWays.addAll(ways);
+            boolean back = !other(run, key, was, is) || (from == null || to == null || at == null ? other(run, key, was, left) // a text has no “towards”
+                    : at.compareTo(from.min(to)) >= 0 && at.compareTo(from.max(to)) <= 0);
+            all &= back || ways.stream().anyMatch(run.cleanUpWays::contains);
+        }
+        return all;
     }
     /** The values once the clean-up has done its work, which takes as long as that of a case: the next case starts from them, and whatever moves after that came late. */
     private boolean readAfterCleanUp(CaseState state, Readings before, Readings after) {
@@ -832,15 +844,17 @@ public final class ScenarioRunner {
         pause(waited);
         Readings now = readValues(state, false);
         boolean quiet = run.settled && run.moved && !run.quietWatched && !differ(run, before, now);
-        if (run.settled && !quiet || lateMillis <= 0 || !now.success || !before.success || !state.through()
+        boolean first = !run.cleanUpLearned && state.later.stream().anyMatch(StepsRun::cleansUp); // what its clean-up moves afterwards is then surely the clean-up's own doing
+        if (run.settled && !quiet && !first || lateMillis <= 0 || !now.success || !before.success || !state.through()
                 || run.scenario.rules().stream().noneMatch(rule -> rule.refuse() == null)) return now;
-        run.settled = true; run.quietWatched |= quiet;
-        return watch(state, before, now, waited);
+        run.settled = true; run.quietWatched |= quiet; run.cleanUpLearned |= first;
+        return watch(state, before, now, waited, first);
     }
 
-    /** Reads the values until they have moved and stay where they are, for up to {@link #lateMillis}. When they cannot be read again, the last ones stay and {@code cutShort} says why. */
-    private Readings watch(CaseState state, Readings before, Readings now, long waited) {
-        RunState run = state.run; state.watched = true; int problems = state.problems.size(), reads = valueReads(run);
+    private Readings watch(CaseState state, Readings before, Readings now, long waited) { return watch(state, before, now, waited, false); }
+    /** Reads the values until they have moved and stay where they are ({@code all} = to the end even then), for up to {@link #lateMillis}. When they cannot be read again, the last ones stay and {@code cutShort} says why. */
+    private Readings watch(CaseState state, Readings before, Readings now, long waited, boolean all) {
+        RunState run = state.run; state.watched = true; boolean stayed = false; int problems = state.problems.size(), reads = valueReads(run);
         boolean moved = arrived(run, before, now); long late = waited;
         for (long next = 250, spent = next; spent <= lateMillis; next *= 2, spent += next) {
             if (run.requests + reads > run.setup.maxRequests()) { state.cutShort = "the request limit left no room for it"; break; }
@@ -854,9 +868,11 @@ public final class ScenarioRunner {
             }
             boolean same = !differ(run, now, again);
             now = again;
-            if (same && moved) break;
+            stayed = same && moved;
+            if (stayed && !all) break;
             if (!same) { moved = arrived(run, before, now); late = waited; }
         }
+        state.watchedAll = (all || !stayed) && state.cutShort == null;
         if (late > Math.max(run.setup.waitMillis(), run.lateBy)) {
             run.lateBy = late;
             state.notes.add("The values moved only " + new BigDecimal(late).movePointLeft(3).setScale(1, java.math.RoundingMode.CEILING) + " s after the answer, so every later case waits that long before they are read");
@@ -2214,7 +2230,7 @@ public final class ScenarioRunner {
      */
     record Inner(Call call, String step, boolean chosen, boolean cleaning) { }
     static final class CaseState {
-        final RunState run; final Map<String, String> context; final Mutation mutation; final List<Integer> order; final String label; final List<String> problems = new ArrayList<>(), notes = new ArrayList<>(); final List<ScenarioResult.Sent> sent = new ArrayList<>(); final List<StepSent> blockSent = new ArrayList<>(); final List<ExpectedStep> blockExpected = new ArrayList<>(); Map<String, String> borrowed; int lastStatus, focus = -1; /** Calls of a stopped burst without an answer. */ int open; boolean stop, focusExact, /** The values were watched for as long as a late change may take. */ watched, /** A rule is broken by a value that did not move. */ standing, /** Something that must be refused was accepted, and no value moved. */ still; /** Why the values were not watched to the end, or null. */ String cutShort; /** A planned call was not made. */ boolean cut;
+        final RunState run; final Map<String, String> context; final Mutation mutation; final List<Integer> order; final String label; final List<String> problems = new ArrayList<>(), notes = new ArrayList<>(); final List<ScenarioResult.Sent> sent = new ArrayList<>(); final List<StepSent> blockSent = new ArrayList<>(); final List<ExpectedStep> blockExpected = new ArrayList<>(); Map<String, String> borrowed; int lastStatus, focus = -1; /** Calls of a stopped burst without an answer. */ int open; boolean stop, focusExact, /** The values were watched for as long as a late change may take. */ watched, /** They were, to the very end, so what moves afterwards is not late. */ watchedAll, /** A rule is broken by a value that did not move. */ standing, /** Something that must be refused was accepted, and no value moved. */ still; /** Why the values were not watched to the end, or null. */ String cutShort; /** A planned call was not made. */ boolean cut;
         final List<Call> calls = new ArrayList<>(); /** Calls made at the same time, burst by burst. */ final List<Burst> bursts = new ArrayList<>(); /** Everything sent, value reads included. */ final List<StepSent> answered = new ArrayList<>(); Answer lastAnswer = Answer.NOT_SENT;
         CaseState(RunState run, Map<String, String> context, Variant variant, String label) { this.run = run; this.context = context; this.mutation = variant.mutation; this.order = variant.order; this.label = label; }
         /** The blocks of this case: of Every order only those in its sequence. */
@@ -2402,6 +2418,8 @@ public final class ScenarioRunner {
         boolean quietWatched, stillWatched;
         /** A value was seen to move during a clean-up; the first clean-up after a case that moved one was watched; a value could not be read after one. */
         boolean cleanUpMoves, cleanUpWatched, cleanUpUnread;
+        /** A case with a clean-up was watched to the end; how the clean-ups behind such cases moved each value. */
+        boolean cleanUpLearned; final Set<String> cleanUpWays = new HashSet<>();
         /** One moved a value after a case that had moved none, so from then on such a case is watched to the end: else nobody can tell which of them did it. */
         boolean cleanUpAlone;
         /** The case runs once more after its values moved: that they do not now is no difference after one look. */
@@ -2582,14 +2600,17 @@ public final class ScenarioRunner {
                 try { int most = ScenarioPlanner.whole(ScenarioPlanner.render(block.allow(), state.context)); if (most >= 0 && most < accepted.size()) found.add(accepted.get(most)); }
                 catch (IllegalArgumentException unclear) { /* the judge says so */ }
             });
-            // in a case that tries values, such a call may only prepare for the one that gets the value
-            if (found.isEmpty() && triedNames().isEmpty()) for (Call call : state.calls) if (call.decision.is(Answer.Meaning.ACCEPTED) && !call.block.mustAccept() && scenario.rules().stream().anyMatch(rule -> rule.refuse() == call.who)) found.add(call);
+            // in a case that tries values, such a call of the same person may only prepare for the one that gets the value
+            Call tried = tries(state);
+            if (found.isEmpty()) for (Call call : state.calls) if ((tried == null || tried.who != call.who) && call.decision.is(Answer.Meaning.ACCEPTED) && !call.block.mustAccept() && scenario.rules().stream().anyMatch(rule -> rule.refuse() == call.who)) found.add(call);
             return found.stream().min(java.util.Comparator.comparingInt(call -> state.answered.indexOf(call.at))).orElse(null);
         }
-        private void lookAtTried(CaseState state) {
+        /** The first call that gets a value of a list, or null. */
+        private Call tries(CaseState state) { return triedNames().isEmpty() ? null : state.calls.stream().filter(call -> call.block.with().values().stream().anyMatch(text -> ScenarioPlanner.namesIn(text).stream().anyMatch(triedNames()::contains))).findFirst().orElse(null); }
+        private void lookAtTried(CaseState state, boolean hit) {
             if (state.mutation != null) return;
             List<Call> calls = state.calls;
-            Call about = tooMany(state); if (about == null && !triedNames().isEmpty()) about = calls.stream().filter(call -> call.block.with().values().stream().anyMatch(text -> ScenarioPlanner.namesIn(text).stream().anyMatch(triedNames()::contains))).findFirst().orElse(null);
+            Call about = hit ? tooMany(state) : null; if (about == null) about = tries(state);
             for (java.util.function.Predicate<Call> counts : List.<java.util.function.Predicate<Call>>of(call -> call.block.allow() != null && !call.block.allow().isBlank(),
                     call -> !call.block.mustAccept() && scenario.rules().stream().anyMatch(rule -> rule.refuse() == call.who), call -> !call.block.mustAccept(), call -> true)) {
                 if (about != null || calls.isEmpty()) break;
@@ -2599,7 +2620,7 @@ public final class ScenarioRunner {
             StepSent at = about != null && about.at != null ? about.at : state.blockSent.isEmpty() ? null : state.blockSent.getLast(); // it ended before the call that decides: what ended it
             for (int i = 0; i < state.answered.size(); i++) if (state.answered.get(i) == at) state.focus = i;
         }
-        List<ScenarioResult.Sent> keep(CaseState state, boolean hit) { lookAtTried(state); return memory.keep(state.sent, hit, Math.max(0, state.focus), planned <= ScenarioPlanner.LONG_LIST ? 1 : Math.min(1, done / (double) planned)); }
+        List<ScenarioResult.Sent> keep(CaseState state, boolean hit) { lookAtTried(state, hit); return memory.keep(state.sent, hit, Math.max(0, state.focus), planned <= ScenarioPlanner.LONG_LIST ? 1 : Math.min(1, done / (double) planned)); }
         void emit(ScenarioResult result) { current = null; results.accept(result); cases++; }
         /** Calls inside functions made of steps whose refusal did not matter: what decides was accepted after them all the same. */
         final Set<String> harmless = new HashSet<>();

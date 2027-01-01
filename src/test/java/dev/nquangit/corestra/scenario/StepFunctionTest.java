@@ -472,6 +472,13 @@ class StepFunctionTest {
         made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, pay), List.of(Step.call("balance", "b", Map.of()))));
         assertEquals(List.of("create", "balance"), names(run(REFUSES, setup("order"))));
     }
+    @Test void openInManualTestingKnowsWhichCleanUpStepEnded() {
+        instead = (step, values) -> step.equals("create") && !sent.isEmpty() && sent.stream().filter("create"::equals).count() == 2 ? (Integer) 201 : null; // the second order has no id
+        made("order", List.of("amount"), Map.of("sum", "{{amount}}"), new FunctionSteps(List.of(create, Step.call("create", "second", Map.of())), List.of(Step.each("1", "k", 2, List.of(Step.call("balance", "b", Map.of()), cancel)), Step.call("cancel", "other", Map.of("id", "{{second.id}}")), Step.call("job", "j", Map.of()))));
+        ScenarioResult row = run(REFUSES, setup("order"));
+        assertEquals(List.of("create", "create", "balance", "cancel", "job"), sent.stream().map(each -> each.split(" ")[0]).toList(), row.path().toString()); assertEquals(List.of("create", "create", "balance", "cancel", "job"), names(row));
+    }
+
     private List<String> names(ScenarioResult row) { return names(REFUSES, setup("order"), row); }
     private List<String> names(Scenario scenario, ScenarioSetup setup, ScenarioResult row) { return runner().caseFlow(scenario, setup, Map.of(), ScenarioRun.label(row), row.path()).flow().steps().stream().map(step -> step.name().replaceFirst("^(\\d+ )?", "").split(" ")[0]).toList(); }
 
@@ -558,8 +565,22 @@ class StepFunctionTest {
     }
 
     @Test void theRestOfACaseThatArrivesDuringItsOwnCleanUpIsNoOk() {
-        refunds("5", 400, paid -> paid);
-        assertEquals(ScenarioResult.Verdict.NO_ANSWER, rows.getFirst().verdict(), rows.toString()); has(rows.getFirst().reasons().toString(), "did not put back");
+        refunds("4, 5", 0, paid -> paid == 5 ? paid - 50 : paid); // 50 more arrive while it runs
+        assertEquals(List.of(ScenarioResult.Verdict.OK, ScenarioResult.Verdict.NO_ANSWER), verdicts(), rows.toString()); has(rows.getLast().reasons().toString(), "did not put back");
+        refunds("5", 150, paid -> paid); // on its own it is watched to the end
+        assertEquals(List.of(ScenarioResult.Verdict.PROVEN), verdicts(), rows.toString()); has(rows.getLast().reasons().toString(), "-55");
+    }
+
+    @Test void whatACleanUpAlwaysDoesIsNotBlamedOnTheCase() {
+        summary = refunds("5, 6, 7", 0, paid -> 10);
+        assertEquals(java.util.Collections.nCopies(3, ScenarioResult.Verdict.OK), verdicts(), rows.toString()); assertEquals(List.of(), summary.warnings());
+        summary = refunds("5, 6, 0, 7", 0, paid -> paid - 2);
+        assertEquals(java.util.Collections.nCopies(4, ScenarioResult.Verdict.OK), verdicts(), rows.toString());
+        // also behind a case that was refused
+        money = 100; var runner = runner(); runner.lateMillis = 600;
+        instead = (step, values) -> switch (step) { case "pay" -> { int a = Integer.parseInt(values.get("amount")); if (a > 50) yield 403; money -= a; yield 200; } case "cancel" -> { money += 10; yield 200; } default -> null; };
+        rows.clear(); runner.run(vary(money("0", Scenario.When.REFUSED), "5, 60, 70"), moneySetup("order"), rows::add, ignored -> { });
+        assertTrue(rows.stream().filter(row -> !row.label().contains("5")).allMatch(row -> row.verdict() == ScenarioResult.Verdict.OK), rows.toString());
     }
 
     @Test void aValueThatCannotBeReadAfterTheCleanUpIsSaid() {
@@ -578,7 +599,9 @@ class StepFunctionTest {
         shown(all.withRun(List.of(Scenario.Block.repeat("4", List.of(Scenario.Block.call("topup", Scenario.Who.ME, Map.of()).withAllow("0"))))), setup, "topup", 200);
         instead = (step, values) -> null;
         shown(all.withRun(List.of(Scenario.Block.call("create", Scenario.Who.ME, Map.of()), Scenario.Block.call("cancel", Scenario.Who.OTHER, Map.of("id", "{{create.id}}")), Scenario.Block.call("status", Scenario.Who.ME, Map.of("id", "{{create.id}}")))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.OTHER))), setup, "cancel", 200);
-        says.put("status", 403);
+        says.put("cancel", 403); // what this person was allowed before it only prepares
+        shown(all.withRun(List.of(Scenario.Block.call("create", Scenario.Who.ME, Map.of()), Scenario.Block.call("cancel", Scenario.Who.ME, Map.of("id", "{{create.id}}")))).withRules(List.of(Scenario.Rule.refused(Scenario.Who.ME))), setup, "cancel", 403);
+        says.clear(); says.put("status", 403);
         shown(all.withRun(List.of(Scenario.Block.call("create", Scenario.Who.ME, Map.of()), Scenario.Block.call("cancel", Scenario.Who.OTHER, Map.of("id", "{{create.id}}")).withAllow("0"), Scenario.Block.call("status", Scenario.Who.OTHER, Map.of("id", "{{create.id}}")).withAllow("0"))), setup, "cancel", 200);
         says.put("approve", 403); made("order", List.of("amount"), Map.of(), create, approve, pay);
         shown(REFUSES, setup("order"), "approve", 403);

@@ -199,7 +199,7 @@ final class StepsRun {
                 all(step.steps());
                 if (!step.until().isEmpty() && holds(step.until(), step.untilAny()).yes) { enough = true; break; }
             }
-            here();
+            if (!cleaning || !next(CLEANING_ENDED) && !next(NOT_NEEDED)) here(); // those are about a clean-up step after this one
         } catch (ScenarioRunner.Halt stopped) {
             // shortcut: a round of several steps starts again from its first one; keep the position inside it when somebody needs that
             if (step == doing && at > 0) rest = step.each(String.join(", ", items.subList(stopped.complete && stopped.problem.isEmpty() && step.steps().size() == 1 && step.steps().getFirst().kind() == FunctionSteps.Kind.CALL ? at : at - 1, items.size()).stream().map(ScenarioPlanner::asReadItem).toList()), step.item());
@@ -327,6 +327,7 @@ final class StepsRun {
         end.told = true; throw end;
     }
     private void notSent(String name) { values.remove(name + "." + FunctionSteps.ANSWER); serial.remove(name); }
+    boolean cleansUp() { return !steps.always().isEmpty(); }
     private boolean inCleanUp() { for (StepsRun each = this; each != null; each = each.outer) if (each.cleaning) return true; return false; }
 
     /** Whether the limits of this function, and of those around it, leave room for so many more requests. */
