@@ -87,6 +87,6 @@ public record ScenarioResult(int number, String label, String cell, Verdict verd
         /** The same request without its texts. */
         Sent bare() { return new Sent(step, who, status, "", "", problem, true, origin, answer, at, millis, person, stepId); }
         /** "me (Alice)": who a reader of the report has to look for. */
-        public String whom() { return person.isBlank() ? who : who + " (" + person + ")"; }
+        public String whom() { return person.isBlank() || person.equals(who) ? who : who + " (" + person + ")"; }
     }
 }

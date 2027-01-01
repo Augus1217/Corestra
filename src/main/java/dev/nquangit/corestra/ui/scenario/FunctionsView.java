@@ -9,13 +9,17 @@ import dev.nquangit.corestra.scenario.ScenarioFlows;
 import dev.nquangit.corestra.scenario.ScenarioProject;
 import dev.nquangit.corestra.scenario.ScenarioRunner;
 import dev.nquangit.corestra.ui.component.EmptyHint;
+import dev.nquangit.corestra.ui.component.MenuGroup;
 import dev.nquangit.corestra.ui.component.MessageDialogs;
 import dev.nquangit.corestra.ui.component.RowActions;
+import dev.nquangit.corestra.ui.component.StyledButton;
+import dev.nquangit.corestra.ui.component.TableHeaderBar;
 import dev.nquangit.corestra.ui.component.Toast;
 import dev.nquangit.corestra.ui.component.UiPalette;
 import dev.nquangit.corestra.ui.component.WrappedText;
 
 import javax.swing.BorderFactory;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
@@ -78,7 +82,10 @@ public final class FunctionsView extends JPanel {
         RowActions actions = RowActions.on(table).add("New function from a flow…", this::create).add("New function made of steps…", this::createSteps).edit("Edit…", this::edit)
                 .remove("Delete…", this::delete).install();
         JPanel top = new JPanel(new BorderLayout());
-        top.add(actions.headerBar("Functions of this project"), BorderLayout.NORTH);
+        StyledButton[] plus = new StyledButton[1];
+        TableHeaderBar bar = new TableHeaderBar("Functions of this project", "New function", () -> MenuGroup.popup(List.of(entry("From a flow…", this::create), entry("Made of steps…", this::createSteps))).show(plus[0], 0, plus[0].getHeight()), actions::menu);
+        plus[0] = bar.addButton();
+        top.add(bar, BorderLayout.NORTH);
         top.add(EmptyHint.wrap(table, "A function is one of your flows with a name, such as transfer(amount) or checkBalance(), or several of those one after another. Scenario tests and requests in Repeater or Intruder call it.",
                 EmptyHint.action("+ New function", this::create), EmptyHint.action("+ Made of steps", this::createSteps)), BorderLayout.CENTER);
         WrappedText callers = new WrappedText("Requests in Repeater or Intruder call a function by its name. They are not listed here.", 320);
@@ -105,6 +112,11 @@ public final class FunctionsView extends JPanel {
         addHierarchyListener(event -> { if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) refresh(); });
         flowsChanged.setRepeats(false);
         refresh();
+    }
+
+    private static MenuGroup.Entry entry(String label, Runnable run) {
+        JMenuItem item = new JMenuItem(label); item.addActionListener(event -> run.run());
+        return new MenuGroup.Entry(MenuGroup.CREATE, item);
     }
 
     private final javax.swing.Timer flowsChanged = new javax.swing.Timer(250, event -> refreshShown());

@@ -77,7 +77,6 @@ final class TryOnce {
         sent = new SentView(source.api, caption);
         as.setToolTipText("Whose session the requests are sent with");
         as.getAccessibleContext().setAccessibleName("Sent as");
-        if (outcome.getCaret() instanceof javax.swing.text.DefaultCaret caret) caret.setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE); // a new text would scroll the form to it
         button.addActionListener(event -> { if (trying == null) start(); else stop(); });
         result.setLayout(new javax.swing.BoxLayout(result, javax.swing.BoxLayout.Y_AXIS));
         way.setForeground(UiPalette.muted()); notes.setForeground(UiPalette.Tone.WARN.foreground()); open.setForeground(UiPalette.Tone.WARN.foreground());

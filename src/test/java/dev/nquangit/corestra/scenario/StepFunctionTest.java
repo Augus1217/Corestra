@@ -37,7 +37,7 @@ class StepFunctionTest {
     private final Map<String, String> orders = new LinkedHashMap<>();
     private final Set<String> roles = new java.util.HashSet<>(Set.of("admin"));
     private String status = "PENDING", list = "[101, 102, 103]"; private int reads, ready, money = 100;
-    private Runnable before = () -> { };
+    private Runnable before = () -> { }; /** What the server does instead of the usual: name and values → status, or null. */ private java.util.function.BiFunction<String, Map<String, String>, Integer> instead = (step, values) -> null;
 
     @BeforeEach void functions() {
         flow("create", Map.of(), "id"); flow("status", Map.of("id", "id"), "status"); flow("approve", Map.of("id", "id"), "x"); flow("pay", Map.of("id", "id", "amount", "amount"), "x");
@@ -60,7 +60,7 @@ class StepFunctionTest {
     private int answer(String step, String who, Map<String, String> values) {
         before.run(); String id = values.get("id");
         sent.add(step + (id == null || step.equals("create") ? "" : " " + id) + (who.equals("alice") ? "" : "/" + who));
-        if (says.containsKey(step)) return says.get(step);
+        Integer said = instead.apply(step, values); if (said != null) return said; if (says.containsKey(step)) return says.get(step);
         switch (step) {
             case "create" -> { id = String.valueOf(1 + orders.size()); orders.put(id, status); values.put("id", id); }
             case "status" -> { if (orders.containsKey(id)) values.put("status", orders.get(id)); }
@@ -466,12 +466,106 @@ class StepFunctionTest {
         made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, pay), List.of(Step.call("balance", "b", Map.of()))));
         assertEquals(List.of("create", "balance"), names(run(REFUSES, setup("order"))));
     }
-    private List<String> names(ScenarioResult row) { return runner().caseFlow(REFUSES, setup("order"), Map.of(), ScenarioRun.label(row), row.path()).flow().steps().stream().map(step -> step.name().replaceFirst("^(\\d+ )?", "").split(" ")[0]).toList(); }
+    private List<String> names(ScenarioResult row) { return names(REFUSES, setup("order"), row); }
+    private List<String> names(Scenario scenario, ScenarioSetup setup, ScenarioResult row) { return runner().caseFlow(scenario, setup, Map.of(), ScenarioRun.label(row), row.path()).flow().steps().stream().map(step -> step.name().replaceFirst("^(\\d+ )?", "").split(" ")[0]).toList(); }
 
     @Test void anErrorOfCorestraStillCleansUp() {
         before = () -> { if (sent.size() == 1) { sent.add("boom"); throw new IllegalStateException("boom"); } };
         var tried = attempt(made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, pay), List.of(cancel))), Map.of("amount", "5"));
         has(tried.problem(), "boom"); assertEquals("cancel 1", sent.getLast());
+    }
+
+    // --- Stop, limits and late values ---------------------------------------------------------------------------------
+
+    /** Money that moves later than the answer. */
+    private final List<long[]> moves = new ArrayList<>();
+    private void later(long millis, int by) { moves.add(new long[] {System.nanoTime() + millis * 1_000_000, by}); }
+    private void arrive() { moves.removeIf(each -> { if (each[0] > System.nanoTime()) return false; money += (int) each[1]; return true; }); }
+    private static List<String> left(List<ScenarioRunner.CleanUp> all) { return all.stream().map(ScenarioRunner.CleanUp::shown).toList(); }
+
+    @Test void aLateChangeIsSeenAlsoBehindTheCleanUp() {
+        before = this::arrive; var runner = runner(); runner.lateMillis = 600;
+        instead = (step, values) -> { if (!step.equals("topup")) return null; if (money == 100) money--; else if (sent.stream().filter("topup"::equals).count() == 3) later(250, -50); return 200; };
+        made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(Step.call("topup", "n", Map.of())), List.of(Step.call("job", "j", Map.of()))));
+        Scenario atMost5 = vary(money("0", Scenario.When.ACCEPTED), "1, 2, 3"); atMost5 = atMost5.withRules(List.of(Scenario.Rule.change("have", "value", Scenario.Compare.AT_LEAST, "-5", Scenario.When.ACCEPTED)));
+        rows.clear(); summary = runner.run(atMost5, moneySetup("order"), rows::add, ignored -> { });
+        assertEquals(ScenarioResult.Verdict.NO_ANSWER, rows.getLast().verdict(), rows.toString()); has(rows.getLast().reasons().toString(), "moved after this case had been judged"); has(summary.warnings().toString(), "99 → 49");
+    }
+
+    @Test void whatTheCleanUpDoesLateIsNotBlamedOnTheNextCase() {
+        before = this::arrive;
+        instead = (step, values) -> switch (step) { case "pay" -> { later(50, -Integer.parseInt(values.get("amount"))); yield 200; } case "cancel" -> { later(50, 5); yield 200; } default -> null; };
+        made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, pay), List.of(cancel)));
+        run(vary(money("-{{a}}", Scenario.When.ACCEPTED), "5, 6, 7"), moneySetup("order").withLimits(500, 150));
+        assertEquals(List.of(ScenarioResult.Verdict.OK, ScenarioResult.Verdict.OK, ScenarioResult.Verdict.OK), verdicts(), rows.toString());
+    }
+
+    @Test void anUnclearAnswerBeforeARefusalMayBeTheReasonToo() {
+        says.put("approve", 500);
+        made("order", List.of("amount"), Map.of(), create, approve.as("admin").goOn(true), pay);
+        var row = run(REFUSES, setup("order"));
+        assertEquals(ScenarioResult.Verdict.CHECK, row.verdict(), row.toString()); has(row.reasons().toString(), "answered 500, so that may be the only reason");
+    }
+
+    @Test void stopInTheCleanUpOfAFunctionInsideKeepsThatOfTheOneAround() {
+        made("inner", List.of(), Map.of("id", "{{order.id}}"), new FunctionSteps(List.of(create), List.of(Step.call("balance", "b", Map.of()), Step.call("list", "l", Map.of()))));
+        ProjectFunction outer = made("outer", List.of(), Map.of(), new FunctionSteps(List.of(Step.call("inner", "r", Map.of()), Step.call("topup", "t", Map.of())), List.of(Step.call("cancel", "undo", Map.of("id", "{{r.id}}")))));
+        before = () -> { if (sent.size() == 1) Thread.currentThread().interrupt(); };
+        var tried = runner().tryFunction(outer, Map.of(), "alice"); assertTrue(Thread.interrupted());
+        assertEquals("Stopped", tried.problem()); assertEquals(List.of("create", "balance"), sent); assertEquals(List.of("l", "undo (id = 1)"), left(tried.cleanUp()));
+    }
+
+    @Test void theLimitInAFunctionInsideKeepsWhatItHadGiven() {
+        made("inner", List.of(), Map.of("id", "{{order.id}}"), create, Step.call("topup", "a", Map.of()), Step.call("topup", "b", Map.of()));
+        made("outer", List.of("amount"), Map.of(), new FunctionSteps(List.of(Step.call("inner", "r", Map.of())), List.of(Step.call("cancel", "undo", Map.of("id", "{{r.id}}")))));
+        rows.clear(); summary = runner().run(REFUSES, setup("outer").withLimits(3, 0), rows::add, ignored -> { });
+        assertEquals(List.of("create", "topup", "cancel 1"), sent); assertEquals(List.of(), summary.cleanUp());
+        // and what was proved before it
+        made("inner", List.of("amount"), Map.of(), Step.call("topup", "a", Map.of()).decides(true), Step.call("job", "j", Map.of()), Step.call("job", "k", Map.of()));
+        made("outer", List.of("amount"), Map.of(), Step.call("inner", "r", Map.of("amount", "1")));
+        rows.clear(); runner().run(REFUSES.withRules(List.of()).withRun(List.of(REFUSES.run().getFirst().withAllow("0"))), setup("outer").withLimits(2, 0), rows::add, ignored -> { });
+        assertEquals(ScenarioResult.Verdict.PROVEN, rows.getLast().verdict(), rows.toString());
+    }
+
+    @Test void whatWasMadeInsideAnotherThingIsCleanedUpBeforeIt() {
+        List<String> gone = new ArrayList<>(); instead = (step, values) -> { if (step.equals("cancel")) gone.add(values.get("id")); return null; };
+        flow("child", Map.of("id", "id"), "kid"); int[] kids = {0}; var usual = instead; instead = (step, values) -> { if (!step.equals("child")) return usual.apply(step, values); values.put("kid", "k" + ++kids[0]); return 200; };
+        Step drop = Step.call("cancel", "drop", Map.of("id", "{{c.kid}}")), child = Step.each("7, 8", "y", 5, List.of(Step.call("child", "c", Map.of("id", "{{order.id}}"))));
+        for (boolean kidsFirst : new boolean[] {true, false}) {
+            attempt(made("tree", List.of(), Map.of(), new FunctionSteps(List.of(Step.each("1, 2", "x", 5, List.of(create, child))), kidsFirst ? List.of(drop, cancel) : List.of(cancel, drop))), Map.of());
+            assertEquals(kidsFirst ? List.of("k4", "k3", "2", "k2", "k1", "1") : List.of("2", "k4", "k3", "1", "k2", "k1"), gone); gone.clear(); kids[0] = 0; orders.clear();
+        }
+    }
+
+    @Test void aCleanUpThatWasRefusedWhileStopCameIsNotDone() {
+        says.put("cancel", 403); before = () -> { if (sent.size() == 1) Thread.currentThread().interrupt(); };
+        var tried = runner().tryFunction(made("order", List.of(), Map.of(), new FunctionSteps(List.of(create), List.of(cancel))), Map.of(), "alice"); assertTrue(Thread.interrupted());
+        has(tried.notes().toString(), "Clean-up of order did not work"); assertEquals(List.of("undo (id = 1)"), left(tried.cleanUp()));
+    }
+
+    @Test void cleanUpCutShortInsideAFunctionGoesOnWhereItWas() {
+        made("undoAll", List.of("id"), Map.of(), Step.call("topup", "t", Map.of()), Step.call("cancel", "c", Map.of("id", "{{id}}")), Step.call("balance", "b", Map.of()));
+        ProjectFunction order = made("order", List.of(), Map.of(), new FunctionSteps(List.of(create), List.of(Step.call("undoAll", "u", Map.of("id", "{{order.id}}")), Step.call("job", "j", Map.of()))));
+        before = () -> { if (sent.size() == 2) Thread.currentThread().interrupt(); };
+        var tried = runner().tryFunction(order, Map.of(), "alice"); assertTrue(Thread.interrupted()); before = () -> { };
+        assertEquals(List.of("create", "topup", "cancel 1"), sent); assertEquals(List.of("b", "j"), left(tried.cleanUp()));
+        tried.cleanUp().forEach(each -> assertEquals("", runner().cleanUp(each).problem())); assertEquals(List.of("balance", "job"), sent.subList(3, sent.size()));
+    }
+
+    @Test void openInManualTestingHoldsWhatTheCaseSentAndNothingElse() {
+        List<FunctionSteps> all = List.of(
+                new FunctionSteps(List.of(create, Step.each("1, 2, 3", "one", 2, List.of(Step.call("status", "st", Map.of("id", "{{one}}"))))), List.of(cancel, Step.call("balance", "b", Map.of()))), // ends after its loop
+                new FunctionSteps(List.of(Step.repeat(when("{{order.id}}", IS, "x"), 3, "", List.of(create))), List.of(cancel, Step.call("balance", "b", Map.of()))), // nobody knows the id
+                new FunctionSteps(List.of(create, pay), List.of(cancel)), // refused, as the case wants it: a second function follows
+                new FunctionSteps(List.of(create, Step.call("ready", "r", Map.of("id", "{{order.id}}")), Step.call("topup", "t", Map.of())), List.of(Step.call("balance", "b", Map.of()))));
+        made("ready", List.of("id"), Map.of(), approve.with(Map.of("id", "{{id}}")).goOn(true)); made("second", List.of(), Map.of(), create, Step.call("topup", "t", Map.of()));
+        Scenario two = REFUSES.withFunctions(List.of(REFUSES.functions().getFirst(), new Scenario.Fn("two", List.of(), List.of(), ""))).withRun(List.of(REFUSES.run().getFirst(), Scenario.Block.call("two", Scenario.Who.ME, Map.of())));
+        ScenarioSetup setup = setup("order").withFunctions(Map.of("pay", new ScenarioSetup.Passed("order", Map.of()), "two", new ScenarioSetup.Passed("second", Map.of())));
+        for (FunctionSteps steps : all) {
+            if (steps.run().getFirst().kind() == FunctionSteps.Kind.REPEAT) says.put("create", 201); else says.clear();
+            made("order", List.of("amount"), Map.of(), steps); sent.clear(); rows.clear(); runner().run(two, setup, rows::add, ignored -> { });
+            assertEquals(sent.stream().map(each -> each.split("[ /]")[0]).toList(), names(two, setup, rows.getLast()), rows.getLast().path().toString());
+        }
     }
 
     // --- stored -------------------------------------------------------------------------------------------------------

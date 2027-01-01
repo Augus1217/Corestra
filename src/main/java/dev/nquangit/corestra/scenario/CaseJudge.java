@@ -237,7 +237,7 @@ final class CaseJudge {
         for (Call each : refused) {
             ScenarioRunner.Inner inside = state.inner.stream().filter(one -> !one.cleaning() && !run.harmless.contains(one.step()) && refusedFor(one, call -> true, each)).findFirst().orElse(null);
             if (inside == null) continue;
-            checks.add(each.label() + each.who().as() + " was refused with " + each.decision().shown() + ", but before it " + inside.call().label() + inside.call().who().as() + " was refused with " + inside.call().decision().shown() + ", so that may be the only reason. If that one does not matter, make it only when it is needed (“Only if”)");
+            checks.add(each.label() + each.who().as() + " was refused with " + each.decision().shown() + ", but before it " + inside.call().label() + inside.call().who().as() + " " + became(inside.call().decision()) + ", so that may be the only reason. If that one does not matter, make it only when it is needed (“Only if”)");
             return;
         }
         Call last = refused.getLast();
@@ -319,16 +319,16 @@ final class CaseJudge {
         StepSent each = call.decides().chosen() ? null : refusedBefore(state, call);
         if (each == null) {
             Call other = state.around.getOrDefault(call.at(), List.of()).stream().filter(one -> !one.chosen() && !one.cleaning() && refusedFor(state, one, CaseJudge::changes, call)).map(ScenarioRunner.Inner::call).findFirst().orElse(null);
-            return other == null ? null : ". But before it, " + other.label() + " was refused with " + other.decision().shown() + ": if that is the request that counts, turn on “Its answer decides” at it in the function; if not, turn it on at the accepted one";
+            return other == null ? null : ". But before it, " + other.label() + " " + became(other.decision()) + ": if that is the request that counts, turn on “Its answer decides” at it in the function; if not, turn it on at the accepted one";
         }
         return each == null ? null : ". But before it, " + each.label() + " was refused with " + effective(state.run, each).shown() + ": if that is the request that counts, choose it as the “Step that decides” of the function";
     }
 
-    /** Whether this call of a function made of steps was refused before {@code later} was answered, and not accepted in between. */
+    /** Whether this call of a function made of steps was refused, or answered something unclear such as a 500, before {@code later} was answered, and not accepted in between. */
     private boolean refusedFor(ScenarioRunner.Inner one, java.util.function.Predicate<Call> which, Call later) { return refusedFor(state, one, which, later); }
     private static boolean refusedFor(CaseState state, ScenarioRunner.Inner one, java.util.function.Predicate<Call> which, Call later) {
         int at = state.position(one.call().at()), end = state.position(later.at());
-        return at >= 0 && at < end && one.call().decision().is(REFUSED) && which.test(one.call())
+        return at >= 0 && at < end && (one.call().decision().is(REFUSED) || one.call().decision().is(UNCLEAR)) && which.test(one.call())
                 && state.inner.stream().noneMatch(other -> other.step().equals(one.step()) && other.call().decision().is(ACCEPTED) && state.position(other.call().at()) > at && state.position(other.call().at()) < end);
     }
 

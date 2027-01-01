@@ -4,6 +4,7 @@ import javax.swing.BorderFactory;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
+import javax.swing.text.DefaultCaret;
 import javax.swing.text.View;
 import java.awt.Dimension;
 import java.awt.Insets;
@@ -48,6 +49,12 @@ public class WrappedText extends JTextArea {
                 });
             }
         });
+    }
+
+    /** A new text must not scroll the form around it: the caret of a text area makes itself visible on every change. */
+    @Override public void updateUI() {
+        super.updateUI();
+        if (getCaret() instanceof DefaultCaret caret) caret.setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
     }
 
     /** Measures wrapped text at its actual layout width, including explicit newlines. */

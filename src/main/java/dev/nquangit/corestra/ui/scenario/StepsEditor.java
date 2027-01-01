@@ -149,7 +149,7 @@ final class StepsEditor {
         JPanel head = new JPanel(new ShrinkingGridBagLayout());
         head(head, 0, "Name", name);
         head(head, 1, "Takes", takes);
-        takes.input().putClientProperty("JTextField.placeholderText", "amount, then Enter");
+        takes.input().putClientProperty("JTextField.placeholderText", "amount, then Enter"); takes.input().setColumns(14);
         callers.setForeground(UiPalette.Tone.WARN.foreground()); callers.setVisible(false);
         head(head, 2, "", callers);
         listen(name, () -> edited(false));
