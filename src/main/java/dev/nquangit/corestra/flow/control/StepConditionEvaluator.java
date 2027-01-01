@@ -86,6 +86,43 @@ public final class StepConditionEvaluator {
     }
 
     /**
+     * Why nobody can tell whether the rule applies, or empty when its conditions settle it: a value it compares could not be read, or is
+     * not what the comparison needs. {@link #matchesRule} takes such a condition for met when it says "is not", else for not met.
+     */
+    public Optional<String> undecided(StepConditionActionRule rule, StepExecutionRecord record, ExecutionContext context) {
+        boolean any = rule.matchPolicy() == ConditionMatchPolicy.ANY;
+        String why = null;
+        for (StepCondition condition : rule.conditions()) {
+            if (!condition.enabled()) {
+                continue;
+            }
+            List<String> warnings = new ArrayList<>();
+            boolean matched = matches(condition, record, context, warnings);
+            if (warnings.isEmpty() && !unread(condition, record, context)) {
+                if (matched == any) {
+                    return Optional.empty(); // one "yes" of Any, or one "no" of All, settles it
+                }
+            } else if (why == null) {
+                why = warnings.isEmpty() ? (condition.source() == StepConditionSource.VARIABLE ? "variable " : "") + condition.selector() + " has no value" : warnings.getFirst();
+            }
+        }
+        return Optional.ofNullable(why);
+    }
+
+    /** A field or variable that is not there. A missing header or error message is an answer by itself, and so is no response at all. */
+    private boolean unread(StepCondition condition, StepExecutionRecord record, ExecutionContext context) {
+        if (!condition.operator().needsValue()) {
+            return false;
+        }
+        boolean response = record.receivedResponse() != null && !record.receivedResponse().isBlank();
+        return switch (condition.source()) {
+            case RESPONSE_JSON_PATH, RESPONSE_FORM_FIELD -> response && resolveActual(condition, record, context, new ArrayList<>()).isEmpty();
+            case REQUEST_JSON_PATH, REQUEST_FORM_FIELD, VARIABLE -> resolveActual(condition, record, context, new ArrayList<>()).isEmpty();
+            default -> false;
+        };
+    }
+
+    /**
      * Evaluates a single condition.
      *
      * @param condition condition to evaluate

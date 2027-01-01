@@ -38,11 +38,19 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
         for (Scenario.Fn fn : scenario.functions()) {
             ScenarioSetup.Passed passed = setup.functions().get(fn.name());
             ProjectFunction function = passed == null ? null : functions.apply(passed.functionId()).orElse(null);
-            parts.add(fn.name() + "=" + (function == null ? "" : function.flowId() + part(function) + (function.decides().isEmpty() ? "" : " decides " + function.decides()) // only its places: a shared function may have more, for other tests
+            parts.add(fn.name() + "=" + (function == null ? "" : flow(function, functions, 0) + (function.decides().isEmpty() ? "" : " decides " + function.decides()) // only its places: a shared function may have more, for other tests
                     + fn.params().stream().map(param -> function.params().get(passed.name(param))).toList() + fn.returns().stream().map(result -> function.returns().get(passed.name(result))).toList()));
         }
-        parts.add(setup.before().isBlank() ? "" : functions.apply(setup.before()).map(function -> function.flowId() + part(function)).orElse(""));
+        parts.add(setup.before().isBlank() ? "" : functions.apply(setup.before()).map(function -> flow(function, functions, 0)).orElse(""));
         return String.join("\n", parts);
+    }
+    /** Which flow it is; of a function made of steps, its steps and what they call. */
+    private static String flow(ProjectFunction function, java.util.function.Function<String, java.util.Optional<ProjectFunction>> functions, int deep) {
+        if (!function.ofSteps()) return function.flowId() + part(function);
+        StringBuilder out = new StringBuilder(function.steps().toString());
+        if (deep <= FunctionSteps.MAX_DEPTH) for (FunctionSteps.Step step : function.steps().all()) if (step.kind() == FunctionSteps.Kind.CALL)
+            functions.apply(step.call()).ifPresent(called -> out.append(' ').append(flow(called, functions, deep + 1)).append(called.params()).append(called.returns()).append(called.decides()));
+        return out.toString();
     }
     private static String part(ProjectFunction function) { return function.whole() ? "" : " steps " + function.from() + "–" + function.to(); }
 
@@ -131,7 +139,7 @@ public record ScenarioRun(long at, ScenarioRunner.Summary summary, List<Scenario
             if (ok && (listed += row.sent().size()) > STORED_OK_REQUESTS) {
                 List<String> reasons = new ArrayList<>(row.reasons());
                 reasons.add("Its requests were not stored with the project, to save space");
-                out[i] = row.judged(verdict, reasons).withSent(List.of());
+                out[i] = row.judged(verdict, reasons).withSent(List.of()).withPath(List.of());
             } else out[i] = row.withSent(row.sent().stream().map(sent -> {
                 long size = sent.request().length() + (long) sent.response().length();
                 if (ok || size > left[0]) return bare(sent);

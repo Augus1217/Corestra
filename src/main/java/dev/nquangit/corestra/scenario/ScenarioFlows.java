@@ -32,6 +32,7 @@ public final class ScenarioFlows {
 
     /** See {@link FunctionSlots#notGiven}; when the flow is gone, that is what stops a call, not a value it does not give. */
     public java.util.Map<String, FunctionSlots.NotGiven> notGiven(ProjectFunction function) {
+        if (function.ofSteps()) return java.util.Map.of();
         return resolve(function.flowId()).map(flow -> FunctionSlots.notGiven(flow, function)).orElseGet(() -> {
             java.util.Map<String, FunctionSlots.NotGiven> all = new java.util.HashMap<>();
             function.params().keySet().forEach(param -> all.put(param, new FunctionSlots.NotGiven(null, "as captured")));

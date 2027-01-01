@@ -20,7 +20,8 @@ public enum ProjectSection {
             dev.nquangit.corestra.http.answer.AnswerRules.STORAGE_KEY,
             dev.nquangit.corestra.http.diff.IgnoredEverywhere.STORAGE_KEY,
             dev.nquangit.corestra.manual.ManualIgnoreRules.STORAGE_KEY,
-            dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY);
+            dev.nquangit.corestra.scenario.StoredScenarioProject.STORAGE_KEY,
+            dev.nquangit.corestra.scenario.StoredScenarioProject.STEPS_KEY);
 
     private final String label;
     private final String field;

@@ -153,7 +153,7 @@ public final class FlowFit {
     }
     private boolean gives(ScenarioSetup.Passed passed, Scenario.Fn fn) {
         ProjectFunction function = known.stream().filter(each -> each.id().equals(passed.functionId())).findFirst().orElse(null);
-        return function != null && planner.flow(function.flowId()).filter(flow -> function.partProblem(flow).isEmpty()).isPresent() && fn.params().stream().allMatch(name -> function.params().containsKey(passed.name(name)))
+        return function != null && (function.ofSteps() ? planner.made().problems(function).isEmpty() : planner.flow(function.flowId()).filter(flow -> function.partProblem(flow).isEmpty()).isPresent()) && fn.params().stream().allMatch(name -> function.params().containsKey(passed.name(name)))
                 && fn.returns().stream().allMatch(name -> function.returns().containsKey(passed.name(name)));
     }
 

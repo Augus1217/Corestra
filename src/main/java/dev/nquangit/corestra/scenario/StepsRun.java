@@ -1,0 +1,375 @@
+package dev.nquangit.corestra.scenario;
+
+import dev.nquangit.corestra.flow.FlowDefinition;
+import dev.nquangit.corestra.flow.FlowStep;
+import dev.nquangit.corestra.flow.FlowStepEffective;
+import dev.nquangit.corestra.flow.control.StepConditionOperator;
+import dev.nquangit.corestra.http.Regexes;
+import dev.nquangit.corestra.http.answer.Answer;
+import dev.nquangit.corestra.scenario.ScenarioRunner.Call;
+import dev.nquangit.corestra.scenario.ScenarioRunner.CallResult;
+import dev.nquangit.corestra.scenario.ScenarioRunner.CaseState;
+import dev.nquangit.corestra.scenario.ScenarioRunner.StepSent;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/**
+ * One call of a function that is made of steps ({@link FunctionSteps}). Every request goes through the runner, so limits, sign-in and
+ * Stop are the same as for a flow. A value that is missing or unclear ends the call with the reason; it never picks a way by itself.
+ */
+final class StepsRun {
+    /** Ends the steps. {@code at} = the answer that did, or null; {@code missing} = the value nothing gave, or blank. */
+    private static final class End extends RuntimeException {
+        final StepSent at; final boolean decides; final String missing;
+        End(String why) { this(why, null, false, ""); }
+        End(String why, StepSent at, boolean decides, String missing) { super(why, null, false, false); this.at = at; this.decides = decides; this.missing = missing; }
+    }
+
+    private final ScenarioRunner runner; private final ScenarioPlanner planner; private final CaseState state; private final StepsRun outer;
+    private final ProjectFunction function; private final FunctionSteps steps; private final FunctionSteps.Step decider;
+    private final Scenario.Who caller; private final boolean blocks, counts, endRefused; private final String path;
+    private final Map<String, String> values = new LinkedHashMap<>();
+    /** Why a result has no value: "order.id" → ": the server answered 200, and this value was not in it". */
+    private final Map<String, String> unread = new HashMap<>();
+    private final long endsAt; private final int from; private int room; private boolean cleaning;
+    private String round = "", skipped = "";
+
+    /** Each time the call that decides was made. */
+    final List<Call> made = new ArrayList<>();
+    /** The refused request that ended the function before the call that decides, or null. */
+    StepSent before;
+    /** Why it ended early, or blank; {@code byDecider} = because of the answer of the call that decides. */
+    String problem = ""; boolean byDecider;
+    private int status; private Answer.Meaning last = Answer.Meaning.ACCEPTED;
+
+    /**
+     * @param counts     whether its answer is the one the scenario asks for
+     * @param endRefused an ended session is the refusal that is looked for
+     * @param outer      the function whose step calls it, or null
+     */
+    StepsRun(ScenarioRunner runner, CaseState state, ProjectFunction function, Scenario.Who caller, boolean blocks, boolean counts, boolean endRefused, StepsRun outer) {
+        this.counts = counts; this.endRefused = endRefused;
+        this.runner = runner; this.planner = runner.planner; this.state = state; this.function = function; this.steps = function.steps(); this.caller = caller; this.blocks = blocks; this.outer = outer;
+        decider = planner.made().deciding(function); path = outer != null ? outer.path + function.name() + " › " : state.named == null || state.named.isBlank() ? "" : state.named + " › "; from = state.run.requests; endsAt = System.nanoTime() + steps.maxSeconds() * 1_000_000_000L;
+    }
+
+    /** @param args what the function takes, by its own names, with the marks of each value */
+    CallResult run(Map<String, String> args) {
+        values.putAll(args);
+        room = (int) Math.min(steps.maxRequests(), planner.made().worst(steps.always(), any -> true)); state.run.reserved += room;
+        try { all(steps.run()); }
+        catch (End end) { problem = end.getMessage(); byDecider = end.decides; if (!end.decides) before = end.at; }
+        catch (ScenarioRunner.RequestLimit limit) {
+            try { cleanUp(0); } catch (ScenarioRunner.RequestLimit again) { state.cleanUp(function.name() + ": its clean-up was not finished, because " + lower(again.getMessage())); }
+            throw limit;
+        } catch (ScenarioRunner.Stopped stopped) { state.run.reserved -= room; left(0); throw stopped; }
+        cleanUp(0);
+        Map<String, String> outputs = new LinkedHashMap<>();
+        function.returns().forEach((name, slot) -> {
+            try { outputs.put(name, ScenarioPlanner.render(slot.selector(), values)); }
+            catch (IllegalArgumentException missing) { if (problem.isBlank()) unread.put(name, missing(missing)); }
+        });
+        return new CallResult(outputs, problem, "");
+    }
+    /** Why a result of the function could not be given, or blank. */
+    String unread(String result) { return unread.getOrDefault(result, ""); }
+    /** Why the call that decides was not made, although nothing went wrong. */
+    String skipped() { return skipped.isEmpty() ? "nothing called it" : skipped; }
+
+    /** Makes the clean-up that Stop left out. */
+    CallResult finish(ScenarioRunner.CleanUp left) {
+        values.putAll(left.values()); cleanUp(Math.clamp(left.from(), 0, steps.always().size()));
+        return new CallResult(Map.of(), state.cleanUps.isEmpty() ? "" : state.cleanUps.getFirst(), "");
+    }
+
+    // --- the steps ----------------------------------------------------------------------------------------------------
+
+    private void all(List<FunctionSteps.Step> list) { for (FunctionSteps.Step step : list) one(step); }
+
+    private void one(FunctionSteps.Step step) {
+        ScenarioRunner.checkStopped();
+        if (!step.onlyIf().isEmpty()) {
+            Held held = holds(step.onlyIf(), step.any());
+            if (!held.yes) {
+                if (holdsDecider(step)) skipped = held.text + " was not true";
+                if (step.stop()) throw new End(name(step) + " needs " + held.text + ", and that was not true, so " + function.name() + " stopped there");
+                return;
+            }
+        }
+        switch (step.kind()) { case CALL -> call(step); case EACH -> each(step); case REPEAT -> repeat(step); case WAIT -> waiting(step.seconds()); }
+    }
+
+    private void each(FunctionSteps.Step step) {
+        List<String> items = new ArrayList<>(); String list = step.each().strip(); int all;
+        ScenarioResult.Turn known = way();
+        if (known != null) { items.addAll(known.took()); all = items.size(); }
+        else {
+            List<String> names = ScenarioPlanner.names(list); String only = names.size() == 1 && list.startsWith("{{") && list.indexOf("}}") == list.length() - 2 ? names.getFirst() : null;
+            if (only != null && !values.containsKey(only)) throw new End("The list of “For each " + step.item() + "” cannot be read: {{" + only + "}} has no value" + why(only), null, false, only);
+            String value = only == null ? null : values.get(only); List<String> json = value == null ? null : ScenarioRunner.listed(value);
+            if (value != null && json == null && value.stripLeading().startsWith("[")) throw new End("The list of “For each " + step.item() + "” cannot be read: " + only + " starts like a JSON list, but is none");
+            List<String> found;
+            try { found = json != null ? json : value != null && only.contains(".") ? List.of(value) : ScenarioPlanner.values(value == null ? list : value, values); }
+            catch (IllegalArgumentException bad) { throw new End("The list of “For each " + step.item() + "” cannot be read: " + bad.getMessage()); }
+            if (json != null || only != null && only.contains(".")) found = found.stream().filter(each -> !each.isBlank()).distinct().toList(); // as a list read for a test
+            all = found.size(); items.addAll(found.subList(0, Math.min(all, step.atMost())));
+        }
+        state.took(blocks, path + "For each " + step.item() + " of " + list + ": " + (all == 0 ? "no value" : String.join(", ", items.stream().limit(10).map(each -> ScenarioRunner.brief(each, 60)).toList()) + (all > 10 ? ", … " + all + " values" : "")), items);
+        if (all == 0 && holdsDecider(step)) skipped = list + " has no value in it";
+        boolean enough = false; int at = 0; String around = round;
+        try {
+            for (String item : items) {
+                ScenarioRunner.put(values, List.of(step.item()), ScenarioPlanner.items(ScenarioPlanner.asReadItem(item), values)); round = around + " #" + ++at;
+                all(step.steps());
+                if (!step.until().isEmpty() && holds(step.until(), step.untilAny()).yes) { enough = true; break; }
+            }
+        } finally { round = around; ScenarioRunner.clear(values, step.item()); }
+        if (!enough && all > items.size()) throw new End((all - items.size()) + " of " + all + " values of " + list + " were not tried: “For each " + step.item() + "” takes at most " + step.atMost());
+    }
+
+    private void repeat(FunctionSteps.Step step) {
+        String around = round; Held held = null;
+        try {
+            for (int i = 1; i <= step.atMost(); i++) {
+                if (i > 1 && !step.seconds().isEmpty()) waiting(step.seconds());
+                round = around + " #" + i; all(step.steps());
+                if ((held = holds(step.until(), step.untilAny())).yes) return;
+            }
+        } finally { round = around; }
+        throw new End("After " + step.atMost() + (step.atMost() == 1 ? " round " : " rounds ") + held.text + " was still not true. Allow more rounds, or a longer wait between them");
+    }
+
+    /** In a case that is only made into a flow: which way it went when it ran. Null = it runs now. */
+    private ScenarioResult.Turn way() {
+        if (state.replay == null) return null;
+        ScenarioResult.Turn turn = state.replay.poll(); if (turn == null) throw new End("the run ended here");
+        return turn;
+    }
+
+    private void waiting(String text) {
+        String read; BigDecimal seconds;
+        try { read = ScenarioPlanner.render(text, values); } catch (IllegalArgumentException missing) { throw missed("How long to wait is not known: ", missing); }
+        if (state.replay != null) return;
+        seconds = ScenarioRunner.decimal(read);
+        if (seconds == null || seconds.signum() < 0 || seconds.compareTo(BigDecimal.valueOf(FunctionSteps.MOST_SECONDS)) > 0) throw new End("“" + ScenarioRunner.brief(read, 60) + "” is no time to wait: write seconds, from 0 to " + FunctionSteps.MOST_SECONDS);
+        long millis = seconds.movePointRight(3).longValue();
+        if (!cleaning) for (StepsRun each = this; each != null; each = each.outer)
+            if (!each.cleaning && System.nanoTime() + millis * 1_000_000 > each.endsAt) throw new End("Waiting " + seconds.toPlainString() + " s more would take longer than the " + each.steps.maxSeconds() + " s " + each.function.name() + " may take");
+        if (millis > 0) state.waiting(seconds.toPlainString());
+        ScenarioRunner.pause(millis);
+    }
+
+    private void call(FunctionSteps.Step step) {
+        ProjectFunction called = planner.projectFunction(step.call()).orElse(null);
+        if (called == null) throw new End(name(step) + " cannot be called: its function was deleted");
+        int depth = 1;
+        for (StepsRun each = this; each != null; each = each.outer, depth++) if (each.function.id().equals(called.id())) throw new End(called.name() + " calls itself, so nothing was sent");
+        if (called.ofSteps() && depth > FunctionSteps.MAX_DEPTH) throw new End("Functions may call each other only " + FunctionSteps.MAX_DEPTH + " deep");
+        forget(step.name());
+        Map<String, String> args = new LinkedHashMap<>();
+        step.with().forEach((name, text) -> {
+            try { ScenarioRunner.argument(args, name, text, values, state); }
+            catch (IllegalArgumentException missing) { throw missed(name(step) + " was not called: ", missing); }
+        });
+        Scenario.Who who = step.as().isBlank() ? caller : state.run.fixed(step.as());
+        int answered = state.answered.size(), expected = state.blockExpected.size(); boolean decides = step == decider && !cleaning;
+        String named = state.named, why; Answer.Meaning meaning; StepSent at; CallResult result; Map<String, String> bad = new HashMap<>(); List<Call> mine = List.of();
+        if (!called.ofSteps()) mayStill(called);
+        boolean counted = decides && counts;
+        state.named = path + (cleaning ? "clean-up › " : "") + step.name() + round;
+        try {
+            if (called.ofSteps()) {
+                StepsRun inside = new StepsRun(runner, state, called, who, blocks, counted, endRefused, this); result = inside.run(args); why = inside.problem;
+                if (decides) mine = inside.made;
+                if (decides && mine.isEmpty() && why.isBlank()) skipped = inside.skipped();
+                Call counts = inside.made.isEmpty() ? null : inside.made.getLast();
+                at = inside.before != null ? inside.before : counts == null ? null : counts.at();
+                meaning = inside.before != null ? inside.before.answer().meaning() : !why.isBlank() && !inside.byDecider ? Answer.Meaning.NOT_SENT : counts == null ? inside.last : counts.decision().meaning();
+                called.returns().keySet().forEach(name -> { if (!inside.unread(name).isEmpty()) bad.put(name, ": " + inside.unread(name)); });
+            } else {
+                state.endRefused = counted && endRefused;
+                result = runner.callFunction(state, new Scenario.Fn(called.name(), List.copyOf(called.params().keySet()), List.copyOf(called.returns().keySet()), ""), called, new ScenarioSetup.Passed(called.id(), Map.of()), args, who, null, blocks);
+                List<StepSent> sent = List.copyOf(state.answered.subList(answered, state.answered.size()));
+                FlowDefinition flow = planner.flow(called).orElseThrow(); List<FlowStep> own = FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList();
+                Call call = ScenarioRunner.decide(state.run, function.name() + " → " + step.name() + step.with().keySet().stream().collect(Collectors.toMap(name -> name, args::get, (a, b) -> a, LinkedHashMap::new)), who, own, ScenarioRunner.target(own, flow, called, planner), null, sent).of(null, args, result.outputs());
+                if (blocks) ScenarioRunner.sentAgain(state, call);
+                why = runner.tryProblem(state, flow, called, result.problem(), sent); if (why.isEmpty() && !result.ended().isEmpty() && !call.decided()) why = result.ended(); at = call.at(); meaning = call.decision().meaning();
+                if (decides) mine = List.of(call);
+                for (String name : called.returns().keySet()) bad.put(name, result.outputs().containsKey(name) ? runner.unread(state, called, new ScenarioSetup.Passed(called.id(), Map.of()), name, sent) : why.isBlank() ? ": the server answered " + state.lastAnswer.shown() + ", and this value was not in it" : ": " + why);
+            }
+        } finally { state.named = named; state.endRefused = false; }
+        status = at == null ? 0 : at.record().responseStatusCode();
+        ScenarioResult.Turn known = state.replay == null ? null : way();
+        if (known != null && known.took().size() == 2) { // what the server had said, not what the stand-in says
+            for (Answer.Meaning each : Answer.Meaning.values()) if (words(each).equals(known.took().getFirst())) meaning = each;
+            status = Integer.parseInt(known.took().getLast()); if (meaning != Answer.Meaning.ACCEPTED && why.isBlank()) why = known.text();
+        }
+        made.addAll(mine); last = meaning;
+        values.put(step.name() + "." + FunctionSteps.ANSWER, words(meaning)); values.put(step.name() + "." + FunctionSteps.STATUS, String.valueOf(status));
+        called.returns().keySet().forEach(name -> {
+            String value = result.outputs().get(name), key = step.name() + "." + name;
+            if (value != null && (state.replay != null || bad.getOrDefault(name, "").isEmpty())) { values.put(key, value); Boolean dots = state.run.dotsOf(new ScenarioRunner.ValueKey(called.name(), Map.copyOf(args), who, name)); if (dots != null) values.put(Calculation.DOTS + key, dots.toString()); }
+            else unread.put(key, bad.getOrDefault(name, ""));
+        });
+        boolean goOn = !why.isBlank() && step.goOn() && (meaning == Answer.Meaning.REFUSED || meaning == Answer.Meaning.UNCLEAR);
+        state.took(blocks, path + (cleaning ? "Clean-up: " : "") + name(step) + round + (who == caller ? "" : " as " + state.run.name(state.run.setup.person(who))) + ": " + words(meaning) + (at == null || status == 0 ? "" : " (" + at.answer().shown() + ")") + (goOn ? ", went on" : ""), List.of(words(meaning), String.valueOf(status)));
+        if (why.isBlank()) return;
+        if (goOn) { while (state.blockExpected.size() > expected) state.blockExpected.removeLast(); return; }
+        throw new End(decides && mine.stream().anyMatch(call -> call.decided()) ? why : function.name() + " stopped at " + name(step) + ": " + why, at != null && meaning == Answer.Meaning.REFUSED ? at : null, decides, "");
+    }
+
+    /** Whether the limits of this function, and of those around it, leave room for one more flow. */
+    private void mayStill(ProjectFunction next) {
+        long requests = planner.made().sends(next, any -> true);
+        for (StepsRun each = this; each != null; each = each.outer) {
+            if (each.cleaning) return;
+            if (state.run.requests - each.from + requests > each.steps.maxRequests() - each.room) throw new End("The most requests " + each.function.name() + " may send, " + each.steps.maxRequests() + (each.room > 0 ? " with its clean-up" : "") + ", was reached");
+            if (state.replay == null && System.nanoTime() > each.endsAt) throw new End(each.function.name() + " took longer than the " + each.steps.maxSeconds() + " s it may take");
+        }
+    }
+
+    // --- clean-up -----------------------------------------------------------------------------------------------------
+
+    /** Every step is tried, whatever becomes of the one before it. What goes wrong is told, and changes nothing about the answer of the function. */
+    private void cleanUp(int first) {
+        state.run.reserved -= room; room = 0; cleaning = true; ScenarioRunner.RequestLimit over = null;
+        for (int i = first; i < steps.always().size(); i++) {
+            FunctionSteps.Step step = steps.always().get(i);
+            if (state.replay != null && state.replay.peek() != null && state.replay.peek().took().equals(NOT_NEEDED)) { state.replay.poll(); continue; }
+            try { one(step); }
+            catch (End end) {
+                if (notNeeded(end)) state.took(blocks, path + "Clean-up: " + name(step) + " was not needed, because {{" + end.missing + "}} has no value", NOT_NEEDED);
+                else state.cleanUp("Clean-up of " + function.name() + " did not work: " + end.getMessage());
+            } catch (ScenarioRunner.RequestLimit limit) { over = limit; state.cleanUp("Clean-up of " + function.name() + ": " + name(step) + " was not sent, because " + lower(limit.getMessage())); }
+            catch (ScenarioRunner.Stopped stopped) { left(i); throw stopped; }
+        }
+        if (over != null) throw over;
+    }
+
+    /** The call that would have given the value was never accepted, so there is nothing to put back. */
+    private boolean notNeeded(End end) {
+        int dot = end.missing.lastIndexOf('.');
+        return dot > 0 && !words(Answer.Meaning.ACCEPTED).equals(values.get(end.missing.substring(0, dot) + "." + FunctionSteps.ANSWER));
+    }
+
+    private void left(int first) {
+        List<String> missing = new ArrayList<>();
+        for (FunctionSteps.Step step : steps.always().subList(first, steps.always().size())) {
+            Map<String, String> args = new LinkedHashMap<>();
+            try { for (var each : step.with().entrySet()) args.put(each.getKey(), ScenarioPlanner.render(each.getValue(), values)); } catch (IllegalArgumentException nothing) { continue; }
+            if (step.kind() != FunctionSteps.Kind.WAIT) missing.add(name(step) + given(args));
+        }
+        if (!missing.isEmpty()) state.run.cleanUpLeft.add(new ScenarioRunner.CleanUp(function.id(), first, values, state.run.setup.person(caller), String.join(", ", missing)));
+    }
+    /** " (id = 5, amount = 10)", or blank. */
+    static String given(Map<String, String> args) {
+        String all = args.entrySet().stream().filter(each -> !each.getKey().startsWith(ScenarioRunner.QUOTED)).map(each -> each.getKey() + " = " + ScenarioRunner.brief(each.getValue(), 60)).collect(Collectors.joining(", "));
+        return all.isEmpty() ? "" : " (" + all + ")";
+    }
+
+    // --- conditions ---------------------------------------------------------------------------------------------------
+
+    private record Held(boolean yes, String text) { }
+
+    /** Whether the conditions hold. Ends the function when that hangs on a value nobody knows: no way would be right then. */
+    private Held holds(List<FunctionSteps.Test> tests, boolean any) {
+        ScenarioResult.Turn known = way();
+        if (known != null) return new Held(known.took().equals(YES), known.text());
+        List<String> texts = new ArrayList<>(); End unknown = null; Boolean all = !any;
+        for (FunctionSteps.Test test : tests) {
+            String[] text = {""}; Boolean yes;
+            try { yes = holds(test, text); } catch (End cannot) { yes = null; unknown = unknown == null ? cannot : unknown; }
+            texts.add(text[0]);
+            if (yes != null && yes == any) { all = any; unknown = null; texts = new ArrayList<>(List.of(text[0])); break; } // one yes, or one no, settles it
+        }
+        if (unknown != null) throw unknown;
+        String said = String.join(any ? " or " : " and ", texts);
+        state.took(blocks, path + "If " + said + round + (all ? ": yes" : ": no"), all ? YES : NO);
+        return new Held(all, said);
+    }
+    private static final List<String> YES = List.of("yes"), NO = List.of("no"), NOT_NEEDED = List.of("not needed");
+
+    /** @param text gets the condition with the value that was compared: "order.status (PENDING) = PAID" */
+    private Boolean holds(FunctionSteps.Test test, String[] text) {
+        String value = null, than = test.than();
+        IllegalArgumentException missing = null;
+        try { value = ScenarioPlanner.render(test.value(), values); } catch (IllegalArgumentException none) { missing = none; }
+        text[0] = says(test, value);
+        if (test.is() == StepConditionOperator.EXISTS) return value != null;
+        if (test.is() == StepConditionOperator.NOT_EXISTS) return value == null;
+        String cannot = "Nobody can tell whether " + says(test, null) + ": ";
+        if (value == null) throw missed(cannot, missing);
+        try { if (test.is() != StepConditionOperator.IN) than = ScenarioPlanner.render(than, values); } catch (IllegalArgumentException none) { throw missed(cannot, none); }
+        String mine = value.strip(), other = than.strip();
+        return switch (test.is()) {
+            case EQUALS -> same(mine, other);
+            case NOT_EQUALS -> !same(mine, other);
+            case CONTAINS -> mine.toLowerCase(java.util.Locale.ROOT).contains(other.toLowerCase(java.util.Locale.ROOT));
+            case NOT_CONTAINS -> !mine.toLowerCase(java.util.Locale.ROOT).contains(other.toLowerCase(java.util.Locale.ROOT));
+            case MATCHES_REGEX -> {
+                try { yield Regexes.compile(other, 0).matcher(Regexes.bounded(value)).find(); }
+                catch (java.util.regex.PatternSyntaxException | Regexes.Timeout bad) { throw new End(cannot + "the pattern “" + other + "” cannot be used: " + bad.getMessage()); }
+            }
+            case IN -> {
+                List<String> list;
+                try { list = ScenarioPlanner.values(than, values); } catch (IllegalArgumentException none) { throw missed(cannot, none); }
+                yield list.stream().anyMatch(each -> same(mine, each.strip()));
+            }
+            case NUMERIC_GT, NUMERIC_GTE, NUMERIC_LT, NUMERIC_LTE -> {
+                int order = number(test.value(), mine, cannot).compareTo(number(test.than(), other, cannot));
+                yield switch (test.is()) { case NUMERIC_GT -> order > 0; case NUMERIC_GTE -> order >= 0; case NUMERIC_LT -> order < 0; default -> order <= 0; };
+            }
+            case EXISTS, NOT_EXISTS -> throw new IllegalStateException();
+        };
+    }
+    /** As a rule of a scenario compares: 1.0 is 1, and Paid is PAID. */
+    private static boolean same(String a, String b) {
+        if (a.equalsIgnoreCase(b)) return true;
+        return a.matches(PLAIN) && b.matches(PLAIN) && new BigDecimal(a).compareTo(new BigDecimal(b)) == 0;
+    }
+    private static final String PLAIN = "-?(?:0|[1-9]\\d{0,29})(\\.\\d{1,30})?";
+    private BigDecimal number(String text, String value, String cannot) {
+        List<String> names = ScenarioPlanner.names(text); String dots = names.size() == 1 ? values.get(Calculation.DOTS + names.getFirst()) : Calculation.is(text) || names.isEmpty() ? "false" : null;
+        BigDecimal number = ScenarioRunner.number(value, dots == null ? null : Boolean.valueOf(dots));
+        if (number == null) throw new End(cannot + "“" + ScenarioRunner.brief(value, 60) + "” is not clearly one number");
+        return number;
+    }
+
+    private static final Map<StepConditionOperator, String> SIGNS = Map.of(StepConditionOperator.EQUALS, "=", StepConditionOperator.NOT_EQUALS, "≠", StepConditionOperator.CONTAINS, "contains", StepConditionOperator.NOT_CONTAINS, "does not contain",
+            StepConditionOperator.IN, "is one of", StepConditionOperator.NUMERIC_GT, ">", StepConditionOperator.NUMERIC_GTE, "≥", StepConditionOperator.NUMERIC_LT, "<", StepConditionOperator.NUMERIC_LTE, "≤", StepConditionOperator.MATCHES_REGEX, "matches");
+    /** A condition in words: "order.status = PAID"; with the value it was compared with behind its name. */
+    static String says(FunctionSteps.Test test, String value) {
+        String what = test.value().strip().replaceAll("\\{\\{\\s*([^{}]+?)\\s*}}", "$1"), than = test.than().strip().replaceAll("\\{\\{\\s*([^{}]+?)\\s*}}", "$1");
+        String shown = (what.isEmpty() ? "…" : what) + (value == null || value.equals(what) || !test.is().needsValue() ? "" : " (" + (value.isEmpty() ? "empty" : ScenarioRunner.brief(value, 60)) + ")");
+        return test.is() == StepConditionOperator.EXISTS ? shown + " has a value" : test.is() == StepConditionOperator.NOT_EXISTS ? shown + " has no value" : shown + " " + SIGNS.get(test.is()) + " " + (than.isEmpty() ? "“”" : than);
+    }
+
+    // --- small things -------------------------------------------------------------------------------------------------
+
+    private boolean holdsDecider(FunctionSteps.Step step) { return !cleaning && FunctionSteps.flatten(List.of(step)).stream().anyMatch(each -> each == decider); }
+    private static String name(FunctionSteps.Step step) { return StepsPlan.name(step); }
+    /** Without a result of its own, what comes after a call must not work on the one of the round before. */
+    private void forget(String name) {
+        values.keySet().removeIf(key -> key.startsWith(name + ".") || key.startsWith(Calculation.DOTS + name + ".")); unread.keySet().removeIf(key -> key.startsWith(name + "."));
+    }
+    private End missed(String what, IllegalArgumentException missing) {
+        String name = ScenarioPlanner.names(missing.getMessage()).stream().findFirst().orElse("");
+        return new End(what + missing(missing), null, false, missing instanceof Calculation.Bad ? "" : name);
+    }
+    private String missing(IllegalArgumentException missing) {
+        String name = ScenarioPlanner.names(missing.getMessage()).stream().findFirst().orElse("");
+        return missing.getMessage() + (missing instanceof Calculation.Bad || name.isEmpty() ? "" : why(name));
+    }
+    private String why(String key) {
+        String why = unread.get(key); int dot = key.lastIndexOf('.');
+        return why != null ? why : dot > 0 && !values.containsKey(key.substring(0, dot) + "." + FunctionSteps.ANSWER) ? ": " + key.substring(0, dot) + " was not called" : "";
+    }
+    static String words(Answer.Meaning meaning) { return switch (meaning) { case ACCEPTED -> "accepted"; case REFUSED -> "refused"; case UNCLEAR -> "unclear"; case SESSION_LOST -> "session lost"; case NO_ANSWER -> "no answer"; case NOT_SENT -> "not sent"; }; }
+    private static String lower(String text) { return text.isEmpty() ? text : Character.toLowerCase(text.charAt(0)) + text.substring(1); }
+}

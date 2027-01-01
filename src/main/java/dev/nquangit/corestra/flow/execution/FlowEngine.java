@@ -430,8 +430,17 @@ public final class FlowEngine {
             if (!rule.enabled()) {
                 continue;
             }
-            List<String> warnings = new ArrayList<>();
-            if (!conditionEvaluator.matchesRule(rule, record, workingContext, warnings)) {
+            boolean applies = conditionEvaluator.matchesRule(rule, record, workingContext, new ArrayList<>());
+            String unknown = conditionEvaluator.undecided(rule, record, workingContext).orElse("");
+            if (!unknown.isEmpty()) {
+                String told = "Nobody can tell whether If/Then rule '" + rule.name() + "' of step '" + flow.stepLabel(step) + "' applies: " + unknown;
+                if (controlState.watch != null) { // what a test or function comes to must not hang on a guess
+                    return new ActionOutcome(ActionControl.FAIL_FLOW, workingContext, List.copyOf(records), told + ". If it may be missing, add a condition that it exists to the rule");
+                }
+                String did = told + ". The rule was " + (applies ? "applied" : "not applied");
+                if (applies) CorestraLog.warn(logArea, flow.name(), did, null); else CorestraLog.debug(logArea, flow.name(), did, null);
+            }
+            if (!applies) {
                 continue;
             }
 
