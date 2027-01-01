@@ -62,9 +62,42 @@ public final class StepsPlan {
     public long sends(ProjectFunction function, Predicate<FlowStep> counts) { return sends(function, counts, 0); }
     private long sends(ProjectFunction function, Predicate<FlowStep> counts, int deep) {
         if (!function.ofSteps()) return enabled(function).stream().filter(counts).count();
-        return deep > FunctionSteps.MAX_DEPTH ? 0 : Math.min(function.steps().maxRequests(), worst(function.steps().run(), counts, deep) + worst(function.steps().always(), counts, deep));
+        return deep > FunctionSteps.MAX_DEPTH ? 0 : Math.min(function.steps().maxRequests(), worst(function.steps().run(), counts, deep) + cleanUp(function.steps(), counts, deep));
     }
-    long worst(List<Step> steps, Predicate<FlowStep> counts) { return worst(steps, counts, 0); }
+    /** The most requests its clean-up sends: once for every object a loop may have made. */
+    long cleanUp(FunctionSteps steps) { return cleanUp(steps, any -> true, 0); }
+    private long cleanUp(FunctionSteps steps, Predicate<FlowStep> counts, int deep) {
+        if (steps.always().isEmpty()) return 0;
+        Map<String, Long> loops = loops(steps); long all = 0;
+        for (CleanUp each : cleanUps(steps)) all += Math.max(1, each.of().stream().mapToLong(loops::get).sum()) * worst(List.of(each.step()), counts, deep);
+        return Math.min(all, Integer.MAX_VALUE);
+    }
+    /** @param of the calls inside loops whose results this step of the clean-up uses, also through a clean-up call before it; empty = it is made once */
+    record CleanUp(Step step, Set<String> of) { }
+    List<CleanUp> cleanUps(FunctionSteps steps) {
+        Set<String> loops = loops(steps).keySet(); Map<String, Set<String>> behind = new java.util.HashMap<>(); List<CleanUp> all = new ArrayList<>();
+        for (Step step : steps.always()) {
+            Set<String> of = new LinkedHashSet<>();
+            for (Step each : FunctionSteps.flatten(List.of(step))) for (String text : texts(each)) for (String name : ScenarioPlanner.names(text)) {
+                int dot = name.lastIndexOf('.'); if (dot <= 0) continue;
+                String call = name.substring(0, dot); if (loops.contains(call)) of.add(call); else of.addAll(behind.getOrDefault(call, Set.of()));
+            }
+            calls(step).forEach(name -> behind.put(name, of)); all.add(new CleanUp(step, of));
+        }
+        return all;
+    }
+    /** The names of the calls in a step. */
+    static List<String> calls(Step step) { return FunctionSteps.flatten(List.of(step)).stream().filter(each -> each.kind() == Kind.CALL).map(Step::name).toList(); }
+    private static List<String> texts(Step step) {
+        List<String> all = new ArrayList<>(step.with().values()); all.add(step.each()); all.add(step.seconds());
+        for (Test test : java.util.stream.Stream.concat(step.onlyIf().stream(), step.until().stream()).toList()) { all.add(test.value()); all.add(test.than()); }
+        return all;
+    }
+    /** How often each call inside a loop may be made, by its name. */
+    private static Map<String, Long> loops(FunctionSteps steps) { Map<String, Long> found = new LinkedHashMap<>(); loops(steps.run(), 1, false, found); return found; }
+    private static void loops(List<Step> steps, long times, boolean inside, Map<String, Long> found) {
+        for (Step step : steps) if (step.kind() == Kind.CALL) { if (inside) found.put(step.name(), times); } else if (!step.steps().isEmpty()) loops(step.steps(), Math.min(Integer.MAX_VALUE, times * rounds(step)), true, found);
+    }
     private long worst(List<Step> steps, Predicate<FlowStep> counts, int deep) {
         long all = 0;
         for (Step step : steps) all += switch (step.kind()) {
@@ -115,7 +148,9 @@ public final class StepsPlan {
         if (steps.all().stream().filter(Step::decides).count() > 1) out.add("Only one call can decide");
         if (FunctionSteps.flatten(steps.always()).stream().anyMatch(Step::decides)) out.add("A clean-up call cannot decide, because it always runs");
         Set<String> known = new LinkedHashSet<>(function.params().keySet());
-        list(steps.run(), known, path, 1, out); list(steps.always(), known, path, 1, out);
+        list(steps.run(), known, path, 1, out); Set<String> given = new LinkedHashSet<>(known); list(steps.always(), known, path, 1, out); known.retainAll(given); // what it gives back is settled before the clean-up
+        long clean = cleanUp(steps);
+        if (clean >= steps.maxRequests()) out.add("Its clean-up alone may send " + clean + (clean == 1 ? " request" : " requests") + ", but " + function.name() + " may send at most " + steps.maxRequests() + " in all. Raise that under Limits, or lower “At most” of its loops");
         function.returns().forEach((name, slot) -> {
             if (!NAME.matcher(name).matches()) out.add("“" + name + "” cannot be a name: use letters, digits, _ and -");
             else if (name.equals(FunctionSteps.ANSWER) || name.equals(FunctionSteps.STATUS)) out.add("A result cannot be called “" + name + "”: every call has one of that name");
@@ -182,7 +217,7 @@ public final class StepsPlan {
         for (Test test : tests) {
             if (test.value().isBlank()) { out.add(where + ": a condition does not say which value it looks at"); continue; }
             boolean exists = !test.is().needsValue();
-            if (exists && !ScenarioPlanner.hasTemplate(test.value())) out.add(where + ": “" + StepsRun.says(test, null) + "” needs a value in {{ }}");
+            if (!ScenarioPlanner.hasTemplate(test.value())) out.add(where + ": “" + StepsRun.says(test, null) + "” needs a value in {{ }}");
             text(test.value(), where, known, out);
             if (exists) continue;
             if (test.than().isBlank() && (test.is().isNumeric() || test.is() == dev.nquangit.corestra.flow.control.StepConditionOperator.IN || test.is() == dev.nquangit.corestra.flow.control.StepConditionOperator.MATCHES_REGEX)) out.add(where + ": “" + StepsRun.says(test, null) + "” needs something to compare with");

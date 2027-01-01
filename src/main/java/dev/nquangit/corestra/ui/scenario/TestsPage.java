@@ -1710,7 +1710,7 @@ final class TestsPage extends JPanel {
         notSaved.setVisible(!setupProblem.isBlank());
         boolean ready = estimate.problems().isEmpty();
         ScenarioRun lastRun = test == null ? null : kept.get(test.id()); List<ScenarioRunner.CleanUp> left = lastRun == null ? List.of() : lastRun.summary().cleanUp();
-        cleanUpLeft.setMessage(cleaning != null ? "Cleaning up…" : "Not cleaned up after Stop: " + ChooserPopup.clip(left.stream().map(ScenarioRunner.CleanUp::shown).distinct().collect(Collectors.joining("; ")), 300));
+        cleanUpLeft.setMessage(cleaning != null ? "Cleaning up…" : "Not cleaned up: " + ChooserPopup.clip(left.stream().map(ScenarioRunner.CleanUp::shown).distinct().collect(Collectors.joining("; ")), 300));
         cleanUpLeft.setVisible(!running && !left.isEmpty());
         remarks.setMessage(String.join("\n", estimate.notes()));
         remarks.setVisible(!running && ready && test != null && !estimate.notes().isEmpty() && (view.getSelected() != View.RESULTS || results.rows().isEmpty())); // about a run to come, not the one on screen

@@ -229,9 +229,9 @@ public class StepsEditorTest {
 
     @Test void cleanUpThatStopLeftOutIsOfferedUntilItIsMade(@org.junit.jupiter.api.io.TempDir java.nio.file.Path folder) throws Exception {
         ScenariosPanelTest.MemoryProject project = new ScenariosPanelTest.MemoryProject();
-        project.runs.put("t", new ScenarioRun(1, new ScenarioRunner.Summary(ScenarioRunner.End.STOPPED, 1, 2, "", List.of(), List.of(new ScenarioRunner.CleanUp("fresh", 0, Map.of("order.id", "101"), "alice", "undo (order = 101)"))), List.of(), Map.of()));
+        project.runs.put("t", new ScenarioRun(1, new ScenarioRunner.Summary(ScenarioRunner.End.STOPPED, 1, 2, "", List.of(), List.of(new ScenarioRunner.CleanUp("fresh", "fresh_order", List.of(new ScenarioRunner.CleanUp.Part(List.of(Step.call("cancel", "undo", Map.of("order", "{{order.id}}"))), Map.of("order.id", "101"), true)), "alice", "undo (order = 101)"))), List.of(), Map.of()));
         ScenariosPanel panel = panel(project, folder);
-        await(() -> texts(panel.testsPage).contains("Not cleaned up after Stop: undo (order = 101)") ? true : null);
+        await(() -> texts(panel.testsPage).contains("Not cleaned up: undo (order = 101)") ? true : null);
         onEdt(() -> { all(panel.testsPage).filter(javax.swing.AbstractButton.class::isInstance).map(javax.swing.AbstractButton.class::cast).filter(each -> "▶ Run clean-up now".equals(each.getText()) && each.getParent().isVisible()).findFirst().orElseThrow().doClick(); return null; });
         await(() -> project.runs.get("t").summary().cleanUp().isEmpty() ? true : null);
         assertEquals(List.of("cancel/alice"), sent);

@@ -36,17 +36,18 @@ class StepFunctionTest {
     private final Map<String, Integer> says = new HashMap<>();
     private final Map<String, String> orders = new LinkedHashMap<>();
     private final Set<String> roles = new java.util.HashSet<>(Set.of("admin"));
-    private String status = "PENDING", list = "[101, 102, 103]"; private int reads, ready;
+    private String status = "PENDING", list = "[101, 102, 103]"; private int reads, ready, money = 100;
     private Runnable before = () -> { };
 
     @BeforeEach void functions() {
         flow("create", Map.of(), "id"); flow("status", Map.of("id", "id"), "status"); flow("approve", Map.of("id", "id"), "x"); flow("pay", Map.of("id", "id", "amount", "amount"), "x");
-        flow("cancel", Map.of("id", "id"), "x"); flow("list", Map.of(), "ids"); flow("job", Map.of(), "state"); flow("balance", Map.of(), "value");
+        flow("cancel", Map.of("id", "id"), "x"); flow("list", Map.of(), "ids"); flow("job", Map.of(), "state"); flow("balance", Map.of(), "value"); flow("money", Map.of(), "value"); flow("topup", Map.of(), "x");
+        functions.computeIfPresent("topup", (id, made) -> new ProjectFunction(id, id, id, made.params(), Map.of()));
         functions.computeIfPresent("approve", (id, made) -> new ProjectFunction(id, id, id, made.params(), Map.of()));
         for (String none : List.of("pay", "cancel")) functions.computeIfPresent(none, (id, made) -> new ProjectFunction(id, id, id, made.params(), Map.of()));
     }
     private void flow(String name, Map<String, String> params, String gives) {
-        boolean read = Set.of("status", "list", "job", "balance").contains(name);
+        boolean read = Set.of("status", "list", "job", "balance", "money").contains(name);
         flows.put(name, new FlowDefinition(name, name, "", true, List.of(new FlowStep(name, name, true, "", new StoredRequestTemplate(read ? "GET" : "POST", "https", "shop.test", 443, "/" + name, List.of(), ""), gives.equals("x") ? List.of() : List.of(new ExtractRule("e", gives, true, ExtractRule.SourceSide.RESPONSE, ExtractRule.ExtractorType.JSON_PATH, gives, gives, List.of())), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW)), null, null, null));
         Map<String, ProjectFunction.Slot> slots = new LinkedHashMap<>(); params.forEach((param, variable) -> slots.put(param, ProjectFunction.Slot.variable(variable)));
         functions.put(name, new ProjectFunction(name, name, name, slots, Map.of(gives, ProjectFunction.Slot.variable(gives))));
@@ -64,8 +65,10 @@ class StepFunctionTest {
             case "create" -> { id = String.valueOf(1 + orders.size()); orders.put(id, status); values.put("id", id); }
             case "status" -> { if (orders.containsKey(id)) values.put("status", orders.get(id)); }
             case "approve" -> { if (!roles.contains(who)) return 403; orders.put(id, "APPROVED"); }
-            case "pay" -> { if (!"APPROVED".equals(orders.get(id))) return 409; orders.put(id, "PAID"); }
-            case "cancel" -> orders.put(id, "CANCELLED");
+            case "pay" -> { if (!"APPROVED".equals(orders.get(id))) return 409; orders.put(id, "PAID"); money -= Integer.parseInt(values.getOrDefault("amount", "0")); }
+            case "cancel" -> { if ("PAID".equals(orders.put(id, "CANCELLED"))) money += 5; }
+            case "topup" -> money += 10;
+            case "money" -> values.put("value", String.valueOf(money));
             case "list" -> values.put("ids", list);
             case "job" -> values.put("state", ++reads >= ready ? "done" : "pending");
             case "balance" -> values.put("value", String.valueOf(orders.size()));
@@ -330,6 +333,145 @@ class StepFunctionTest {
         assertEquals(3, sent.size());
         status = "PENDING"; row = run(REFUSES, setup("order"));
         assertEquals(4, runner().caseFlow(REFUSES, setup("order"), Map.of(), ScenarioRun.label(row), row.path()).flow().steps().size());
+    }
+
+    // --- what the clean-up must not hide ------------------------------------------------------------------------------
+
+    private final Step cancel = Step.call("cancel", "undo", Map.of("id", "{{order.id}}"));
+    private static Scenario vary(Scenario scenario, String values) { var call = scenario.run().getFirst(); return scenario.withRun(List.of(Scenario.Block.vary("a", values, List.of(Scenario.Block.call("pay", call.as(), Map.of("amount", "{{a}}")))))); }
+    private static Scenario money(String than, Scenario.When when) {
+        return Scenario.create("s", "Order").withFunctions(List.of(new Scenario.Fn("pay", List.of("amount"), List.of(), ""), new Scenario.Fn("have", List.of(), List.of("value"), "")))
+                .withRun(List.of(Scenario.Block.call("pay", Scenario.Who.ME, Map.of("amount", "5")))).withRules(List.of(Scenario.Rule.change("have", "value", Scenario.Compare.EXACTLY, than, when)));
+    }
+    private static ScenarioSetup moneySetup(String function) { return ScenarioSetup.empty().withPeople("alice", "").withFunctions(Map.of("pay", new ScenarioSetup.Passed(function, Map.of()), "have", new ScenarioSetup.Passed("money", Map.of()))); }
+    private List<ScenarioResult.Verdict> verdicts() { return rows.stream().filter(row -> !ScenarioRunner.control(row.label())).map(ScenarioResult::verdict).toList(); }
+
+    @Test void valuesAreReadBeforeTheCleanUp() {
+        made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, approve.as("admin"), pay), List.of(cancel)));
+        run(vary(money("-{{a}}", Scenario.When.ACCEPTED), "9, 5"), moneySetup("order"));
+        assertEquals(List.of(ScenarioResult.Verdict.OK, ScenarioResult.Verdict.OK), verdicts(), rows.toString());
+        has(sent.toString(), "pay 1, money, cancel 1, money, create"); assertEquals("Clean-up: undo: accepted (200)", rows.getFirst().path().getLast().text());
+        run(vary(money("0", Scenario.When.ACCEPTED), "9, 5"), moneySetup("order"));
+        assertEquals(List.of(ScenarioResult.Verdict.PROVEN, ScenarioResult.Verdict.PROVEN), verdicts(), rows.toString());
+    }
+
+    @Test void theCleanUpOfAFunctionInsideIsSaidBecauseItCameFirst() {
+        made("inner", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, approve.as("admin"), pay), List.of(cancel)));
+        made("order", List.of("amount"), Map.of(), Step.call("inner", "all", Map.of("amount", "{{amount}}")));
+        var row = run(money("-5", Scenario.When.ACCEPTED), moneySetup("order"));
+        assertEquals(ScenarioResult.Verdict.CHECK, row.verdict(), row.toString()); has(row.reasons().toString(), "was cleaned up again");
+        row = run(money("0", Scenario.When.ACCEPTED), moneySetup("order"));
+        assertEquals(ScenarioResult.Verdict.NO_ANSWER, row.verdict(), row.toString());
+    }
+
+    @Test void whatTheOtherCallsDidIsPartOfTheVerdict() {
+        says.put("pay", 403);
+        made("order", List.of("amount"), Map.of(), create, Step.call("topup", "top", Map.of()), pay);
+        var row = run(money("0", Scenario.When.REFUSED), moneySetup("order"));
+        assertEquals(ScenarioResult.Verdict.CHECK, row.verdict(), row.toString()); has(row.reasons().toString(), "1 create (order), 1 topup (top) were accepted in this case too");
+    }
+
+    @Test void aRefusalThatWentOnMayBeTheOnlyReason() {
+        before = () -> { if (orders.size() == 2) roles.clear(); else roles.add("admin"); };
+        made("order", List.of("amount"), Map.of(), create, approve.as("admin").goOn(true), pay);
+        run(vary(REFUSES, "5, 6"), setup("order"));
+        assertEquals(List.of(ScenarioResult.Verdict.PROVEN, ScenarioResult.Verdict.CHECK), verdicts(), rows.toString()); has(rows.get(1).reasons().toString(), "was refused with 403, so that may be the only reason");
+        // where the function works all the same, that refusal does not matter: a clean-up of what may not be there
+        orders.clear(); before = () -> { }; roles.add("admin"); says.put("cancel", 404);
+        made("order", List.of("amount"), Map.of(), Step.call("cancel", "old", Map.of("id", "99")).goOn(true), create, approve.as("admin").onlyIf(when("{{amount}}", IS, "5"), false, false), pay.decides(true));
+        run(vary(REFUSES, "5, 6"), setup("order"));
+        assertEquals(List.of(ScenarioResult.Verdict.PROVEN, ScenarioResult.Verdict.OK), verdicts(), rows.toString());
+    }
+
+    @Test void anAcceptedCallAfterARefusedOneIsNoProofUntilSomebodySaysWhichCounts() {
+        made("order", List.of("amount"), Map.of(), create, pay.goOn(true), Step.call("topup", "log", Map.of()));
+        var row = run(REFUSES, setup("order"));
+        assertEquals(ScenarioResult.Verdict.CHECK, row.verdict(), row.toString()); has(row.reasons().toString(), "turn on “Its answer decides”");
+        made("order", List.of("amount"), Map.of(), create, pay.goOn(true), Step.call("topup", "log", Map.of()).decides(true));
+        assertEquals(ScenarioResult.Verdict.PROVEN, run(REFUSES, setup("order")).verdict());
+    }
+
+    @Test void stopKeepsTheAnswerThatHadCome() {
+        ProjectFunction order = made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, approve.as("admin"), pay), List.of(cancel)));
+        before = () -> Thread.currentThread().interrupt(); // while the order is made
+        var tried = runner().tryFunction(order, Map.of("amount", "5"), "alice"); assertTrue(Thread.interrupted());
+        assertEquals(List.of("undo (id = 1)"), tried.cleanUp().stream().map(ScenarioRunner.CleanUp::shown).toList());
+        rows.clear(); summary = runner().run(REFUSES, setup("order"), rows::add, ignored -> { }); assertTrue(Thread.interrupted());
+        assertEquals(List.of("undo (id = 2)"), summary.cleanUp().stream().map(ScenarioRunner.CleanUp::shown).toList());
+        before = () -> { if (!sent.isEmpty() && sent.getLast().startsWith("pay")) Thread.currentThread().interrupt(); }; // while it is cancelled: done is done
+        tried = runner().tryFunction(order, Map.of("amount", "5"), "alice"); assertTrue(Thread.interrupted());
+        assertEquals("cancel 3", sent.getLast()); assertEquals(List.of(), tried.cleanUp());
+    }
+
+    @Test void stopInALoopOfTheCleanUpGoesOnWithTheNextValue() {
+        ProjectFunction clear = made("clear", List.of(), Map.of(), new FunctionSteps(List.of(Step.call("list", "mine", Map.of())), List.of(Step.each("{{mine.ids}}", "one", 10, List.of(Step.call("cancel", "gone", Map.of("id", "{{one}}")))))));
+        before = () -> { if (sent.size() == 2) Thread.currentThread().interrupt(); };
+        var tried = runner().tryFunction(clear, Map.of(), "alice"); assertTrue(Thread.interrupted()); before = () -> { };
+        assertEquals(List.of("list", "cancel 101", "cancel 102"), sent);
+        functions.remove("clear"); // not saved, or changed since: what is left stays what it was
+        assertEquals("", runner().cleanUp(tried.cleanUp().getFirst()).problem()); assertEquals(List.of("list", "cancel 101", "cancel 102", "cancel 103"), sent);
+    }
+
+    @Test void everyObjectOfALoopIsCleanedUp() {
+        before = () -> { if (orders.size() == 2) says.put("create", 403); };
+        ProjectFunction many = made("many", List.of(), Map.of(), new FunctionSteps(List.of(Step.each("1, 2, 3", "n", 5, List.of(create))), List.of(cancel, Step.call("job", "out", Map.of()))));
+        var tried = attempt(many, Map.of());
+        assertEquals(List.of("create", "create", "create", "cancel 2", "cancel 1", "job"), sent, way(tried).toString()); assertEquals(List.of(), tried.notes());
+        assertEquals(3 + 3 + 1, planner().made().sends(many, any -> true));
+        says.clear(); before = () -> { if (sent.size() == 3) Thread.currentThread().interrupt(); }; sent.clear(); orders.clear();
+        tried = runner().tryFunction(many, Map.of(), "alice"); assertTrue(Thread.interrupted()); before = () -> { };
+        assertEquals("undo (id = 2), undo (id = 1), out", tried.cleanUp().getFirst().shown());
+        assertEquals("", runner().cleanUp(tried.cleanUp().getFirst()).problem()); assertEquals(List.of("cancel 2", "cancel 1", "job"), sent.subList(4, sent.size()));
+    }
+
+    @Test void noAnswerIsNotNothingToCleanUp() {
+        says.put("create", 0);
+        var tried = attempt(made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, pay), List.of(cancel))), Map.of("amount", "5"));
+        has(tried.notes().toString(), "Clean-up of order did not work: undo was not called: "); assertEquals(1, tried.notes().size());
+    }
+
+    @Test void aFailedCleanUpCanBeTriedAgain() {
+        says.put("cancel", 500);
+        var tried = attempt(made("order", List.of(), Map.of(), new FunctionSteps(List.of(create), List.of(cancel))), Map.of());
+        assertEquals("undo (id = 1)", tried.cleanUp().getFirst().shown());
+        var again = runner().cleanUp(tried.cleanUp().getFirst());
+        has(again.problem(), "500"); assertEquals("undo (id = 1)", again.cleanUp().getFirst().shown());
+        says.clear(); again = runner().cleanUp(again.cleanUp().getFirst()); assertEquals("", again.problem()); assertEquals(List.of(), again.cleanUp());
+    }
+
+    @Test void theCleanUpKeepsToTheLimitsToo() {
+        String ids = java.util.stream.IntStream.rangeClosed(1, 150).mapToObj(String::valueOf).collect(java.util.stream.Collectors.joining(", "));
+        ProjectFunction clear = made("clear", List.of("ids"), Map.of(), new FunctionSteps(List.of(create), List.of(Step.each("{{ids}}", "one", 200, List.of(Step.call("cancel", "gone", Map.of("id", "{{one}}"))))), 10, 5));
+        has(planner().made().problems(clear).toString(), "Its clean-up alone may send 200 requests, but clear may send at most 10");
+        has(runner().tryFunction(clear, Map.of("ids", ids), "alice").problem(), "clean-up alone"); assertEquals(List.of(), sent);
+        made("inner", List.of(), Map.of(), new FunctionSteps(List.of(create), List.of(cancel, Step.call("balance", "b", Map.of())), 10, 60));
+        var tried = attempt(made("outer", List.of(), Map.of(), new FunctionSteps(List.of(Step.each(ids, "n", 200, List.of(Step.call("inner", "x", Map.of())))), List.of(Step.call("job", "j", Map.of())), 11, 60)), Map.of());
+        has(tried.problem(), "The most requests outer may send, 11 with its clean-up, was reached"); assertEquals(10, sent.size(), sent.toString()); assertEquals("job", sent.getLast());
+    }
+
+    @Test void aStepThatIsLeftOutGivesNothingInThatRound() {
+        var tried = attempt(made("loop", List.of(), Map.of(), Step.each("1, 2", "n", 5, List.of(create.onlyIf(when("{{n}}", IS, "1"), false, false), cancel))), Map.of());
+        assertEquals(List.of("create", "cancel 1"), sent); has(tried.problem(), "{{order.id}} has no value: order was left out, because n (2) = 1 was not true");
+    }
+
+    @Test void aConditionWithoutBracesIsSaid() {
+        has(planner().made().problems(made("a", List.of(), Map.of(), create, approve.onlyIf(when("order.id", IS, "1"), false, false))).toString(), "needs a value in {{ }}");
+    }
+
+    @Test void openInManualTestingStopsWhereTheCaseStopped() {
+        made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(Step.call("list", "mine", Map.of()), Step.each("{{mine.ids}}", "one", 2, List.of(Step.call("status", "st", Map.of("id", "{{one}}")).goOn(true))), Step.call("topup", "paid", Map.of()).decides(true)), List.of(Step.call("cancel", "undo", Map.of("id", "9")))));
+        var row = run(REFUSES, setup("order"));
+        assertEquals(List.of("list", "status", "status", "cancel"), names(row));
+        says.put("create", 201);
+        made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, pay), List.of(Step.call("balance", "b", Map.of()))));
+        assertEquals(List.of("create", "balance"), names(run(REFUSES, setup("order"))));
+    }
+    private List<String> names(ScenarioResult row) { return runner().caseFlow(REFUSES, setup("order"), Map.of(), ScenarioRun.label(row), row.path()).flow().steps().stream().map(step -> step.name().replaceFirst("^(\\d+ )?", "").split(" ")[0]).toList(); }
+
+    @Test void anErrorOfCorestraStillCleansUp() {
+        before = () -> { if (sent.size() == 1) { sent.add("boom"); throw new IllegalStateException("boom"); } };
+        var tried = attempt(made("order", List.of("amount"), Map.of(), new FunctionSteps(List.of(create, pay), List.of(cancel))), Map.of("amount", "5"));
+        has(tried.problem(), "boom"); assertEquals("cancel 1", sent.getLast());
     }
 
     // --- stored -------------------------------------------------------------------------------------------------------
