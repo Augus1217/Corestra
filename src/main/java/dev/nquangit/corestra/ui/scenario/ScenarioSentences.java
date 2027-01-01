@@ -1,9 +1,13 @@
 package dev.nquangit.corestra.ui.scenario;
 
+import dev.nquangit.corestra.scenario.FunctionSteps;
+import dev.nquangit.corestra.scenario.ProjectFunction;
 import dev.nquangit.corestra.scenario.Scenario;
+import dev.nquangit.corestra.scenario.StepsPlan;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.List;
 import java.util.stream.Collectors;
 
 /** Plain-English labels shared by the canvas, palette and results. */
@@ -21,6 +25,30 @@ final class ScenarioSentences {
             case MUTATE -> new Text("Change the flow of " + call(block.function(), block.with()) + ": " + block.changes().stream()
                     .map(ScenarioSentences::change).collect(Collectors.joining(", ")), person(block.as()) + ", one case per change of a step");
         };
+    }
+
+    /** One step of a function that is made of steps. @param function name of what it calls */
+    static String step(FunctionSteps.Step step, String function) {
+        return switch (step.kind()) {
+            case CALL -> (step.name().isBlank() ? "" : step.name() + " = ") + call(function, step.with());
+            case EACH -> "For each " + step.item() + " of " + (step.each().isBlank() ? "…" : list(step.each())) + ", at most " + step.atMost();
+            case REPEAT -> "Repeat until " + (step.until().isEmpty() ? "…" : step.until().stream().map(StepsPlan::says).collect(Collectors.joining(step.untilAny() ? " or " : " and "))) + ", at most " + step.atMost() + " times" + (step.seconds().isBlank() ? "" : ", " + step.seconds() + " s between");
+            case WAIT -> "Wait " + (step.seconds().isBlank() ? "…" : step.seconds()) + " s";
+        };
+    }
+
+    /** What else there is to say about a step, or blank: who makes the call, when it is left out, what it gives. @param called null = deleted, or no call */
+    static String about(FunctionSteps.Step step, String person, ProjectFunction called, boolean decides) {
+        List<String> says = new java.util.ArrayList<>();
+        boolean call = step.kind() == FunctionSteps.Kind.CALL;
+        if (call && !person.isBlank()) says.add("as " + person);
+        if (!step.onlyIf().isEmpty()) says.add("only if " + step.onlyIf().stream().map(StepsPlan::says).collect(Collectors.joining(step.any() ? " or " : " and ")) + (step.stop() ? ", else stop" : ""));
+        if (step.kind() == FunctionSteps.Kind.EACH && !step.until().isEmpty()) says.add("stops when " + step.until().stream().map(StepsPlan::says).collect(Collectors.joining(step.untilAny() ? " or " : " and ")));
+        if (call && called != null && !called.returns().isEmpty()) says.add("gives " + String.join(", ", called.returns().keySet()));
+        if (step.goOn()) says.add("goes on when refused");
+        if (decides) says.add("its answer decides");
+        String line = String.join(" · ", says);
+        return line.isEmpty() ? "" : Character.toUpperCase(line.charAt(0)) + line.substring(1);
     }
 
     static String rule(Scenario.Rule rule) {

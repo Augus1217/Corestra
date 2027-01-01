@@ -1066,6 +1066,15 @@ public final class ManualTestingPanel extends JPanel implements AutoCloseable {
         var s = new FlowStep(UUID.randomUUID().toString(), "Request " + (f.steps().size() + 1), true, "", t, List.of(), List.of(), List.of(), FlowStep.StepErrorStrategy.FAIL_FLOW);
         List<FlowStep> list = new ArrayList<>(f.steps()); list.add(s); updateSteps(f, list); controller.setSelectedStep(s);
     }
+    /** The people a request can be sent as ("Send as" in the step menu); what is typed is saved first, and v1 kept, as for an edit by hand. */
+    public void setPeople(java.util.function.Supplier<java.util.List<dev.nquangit.corestra.session.SessionHeaderChoice>> people) {
+        steps.setPeople(people, step -> {
+            if (running || closed || !commitDisplayed(true)) return false;
+            controller.flows().stream().filter(flow -> flow.steps().stream().anyMatch(each -> each.id().equals(step.id()))).findFirst().ifPresent(flow -> versionStore.keepFirst(flow, step.id()));
+            return true;
+        });
+    }
+
     private void updateSteps(FlowDefinition f, List<FlowStep> list) {
         controller.updateFlow(new FlowDefinition(f.id(), f.name(), f.description(), f.enabled(), list, f.rules(), f.aggregation(), f.triggerConfig()));
     }

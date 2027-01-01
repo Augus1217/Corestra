@@ -55,7 +55,7 @@ public record CallPlan(List<Step> before, List<Step> after) {
             if (!call.args().keySet().containsAll(function.params().keySet())) {
                 Map<String, FunctionSlots.NotGiven> captured = notGiven.apply(function);
                 for (String param : function.params().keySet()) if (!call.args().containsKey(param) && !captured.containsKey(param))
-                    problems.add(call.shown() + ": the function needs a value for “" + param + "”, which is a variable of its flow without a default. Write \"\" for an empty one");
+                    problems.add(call.shown() + ": the function needs a value for “" + param + "”, " + (function.ofSteps() ? "because it is made of steps" : "which is a variable of its flow without a default") + ". Write \"\" for an empty one");
             }
             return function;
         }

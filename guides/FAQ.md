@@ -156,8 +156,8 @@ hoặc session chưa sẵn sàng thì flow **dừng** chứ không gửi: xoá h
 
 ### Mỗi bước của flow do một người khác nhau gửi thì làm sao?
 
-Thêm header `X-Corestra-User: <tên Auth Profile>` vào từng bước: một inject rule **Request header** trong Flowise, hoặc
-viết thẳng vào request trong Manual Testing (actor để **Session Handler scope / selection**). Mỗi bước đi bằng session của
+Chuột phải bước → **Send as** → chọn người (Flowise và Manual Testing). Menu này ghi header `X-Corestra-User: <tên>` vào
+request của bước; viết tay header đó cũng được. Trong Manual Testing, actor để **Session Handler scope / selection**. Mỗi bước đi bằng session của
 đúng người đó.
 
 - `Authorization: Basic` ghi lại lúc capture được giữ vì đó thường là lớp mật khẩu của site thử nghiệm; bước có dòng nhắc.

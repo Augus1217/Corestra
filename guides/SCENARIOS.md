@@ -69,6 +69,8 @@ Danh sách bài test xếp theo flow. Dòng thứ hai nói bài test còn thiế
 - Nếu bước đầu hoặc bước cuối bị xoá khỏi flow, hay bị kéo sang sai thứ tự, function dừng và nói cần chọn lại; Corestra không tự chạy cả flow thay vào đó.
 - **Retry flow from start** quay về bước đầu của phần đã chọn. **Run flow** vẫn chạy trọn flow kia.
 
+**Function gồm nhiều bước.** Khi chuẩn bị cho một case cần vài flow, một điều kiện, hoặc nhiều người, ghép các function thành một function mới trong view **Functions**: xem [Function gồm nhiều bước](STEP_FUNCTIONS.md).
+
 ## 3. Mẫu có sẵn trong Library
 
 Mẫu không sửa được: dùng luôn, hoặc bấm **Duplicate to edit**. **+ New scenario** tạo kịch bản trống.
@@ -97,7 +99,7 @@ Bốn mẫu **Approve your own request**, **One account with both roles**, **Ski
 - Mỗi mẫu làm cách bình thường trước, trên một yêu cầu riêng, để chứng tỏ việc duyệt chạy được. Sau đó mới thử điều bị cấm trên một yêu cầu mới.
 - Tài khoản tạo mà không có quyền duyệt thì server từ chối vì thiếu quyền; điều đó chưa nói gì về việc tự duyệt. Muốn thử đúng chỗ đó, dùng **One account with both roles** với một tài khoản có cả hai quyền.
 
-**Xem nhanh trước khi viết bài test:** thêm header `X-Corestra-User: <tên Auth Profile>` vào request của từng bước trong Manual Testing, hoặc bằng một inject rule trong Flowise: mỗi bước gửi dưới tên một người, ví dụ tạo bằng `maker01` rồi duyệt bằng `checker01`. Session profile của người đó phải đang bật. Header này không tới server. Cách này chỉ cho bạn xem câu trả lời, không có kết luận nào.
+**Xem nhanh trước khi viết bài test:** chuột phải một bước trong Manual Testing hoặc Flowise → **Send as** → chọn người: mỗi bước gửi dưới tên một người, ví dụ tạo bằng `maker01` rồi duyệt bằng `checker01`. Session profile của người đó phải đang bật. Menu này ghi header `X-Corestra-User` vào request của bước; header không tới server. Cách này chỉ cho bạn xem câu trả lời, không có kết luận nào.
 
 ## 4. Chạy
 
@@ -391,5 +393,5 @@ Nếu request có thứ giống chữ ký, Corestra cảnh báo: đổi id có t
 - **Change the flow** chỉ dùng một lần trong một scenario, không cùng lúc với **At the same time** hay **Every order**.
 - Corestra không tự đoán nghiệp vụ: bạn phải nói điều gì luôn đúng. OK chỉ có nghĩa là các case đã chạy không cho thấy vi phạm.
 - Khi server trả lời người kia, lý do của case so câu trả lời đó với câu của bạn trong lần chạy bình thường. Field trong **Project > Ignored fields** không tính khi so, và lý do ghi rõ, ví dụ `2 fields ignored (1 everywhere): serverTime, node`. Danh sách này không bao giờ đổi kết luận của case.
-- Corestra không dọn dữ liệu sau khi chạy. Dùng **Reset** nếu case trước làm ảnh hưởng case sau.
+- Corestra không tự dọn dữ liệu sau khi chạy. Dùng **Reset** nếu case trước làm ảnh hưởng case sau, hoặc một [function gồm nhiều bước](STEP_FUNCTIONS.md) có phần **Always at the end**.
 - Người khác dùng chung tài khoản có thể làm giá trị thay đổi. Chạy lại case trước khi báo cáo.

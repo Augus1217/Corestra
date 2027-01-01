@@ -62,6 +62,11 @@ public final class InlineMessage extends JPanel {
         if (!text.equals(body.getText())) body.setText(text);
     }
 
+    /** Text of its first button. */
+    public void setAction(String label) {
+        buttons[0].setText(label);
+    }
+
     public String message() {
         return body.getText();
     }

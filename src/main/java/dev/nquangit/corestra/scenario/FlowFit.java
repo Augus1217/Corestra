@@ -120,11 +120,11 @@ public final class FlowFit {
     }
     private static Fit no(Scenario scenario, String why) { return new Fit(scenario, Kind.NO, why, null, List.of()); }
 
-    /** Id of the flow a test is about; blank while none is chosen. */
+    /** Id of the flow a test is about, or of its function when that is made of steps; blank while none is chosen. */
     public String flowOf(ScenarioTest test) { return test.scenario() == null ? "" : flowOf(test.scenario(), test.setup(), known); }
     public static String flowOf(Scenario scenario, ScenarioSetup setup, List<ProjectFunction> known) {
         ScenarioSetup.Passed passed = setup.functions().get(subject(scenario));
-        return passed == null ? "" : known.stream().filter(function -> function.id().equals(passed.functionId())).map(ProjectFunction::flowId).findFirst().orElse("");
+        return passed == null ? "" : known.stream().filter(function -> function.id().equals(passed.functionId())).map(function -> function.ofSteps() ? function.id() : function.flowId()).findFirst().orElse("");
     }
 
     /**
@@ -153,7 +153,7 @@ public final class FlowFit {
     }
     private boolean gives(ScenarioSetup.Passed passed, Scenario.Fn fn) {
         ProjectFunction function = known.stream().filter(each -> each.id().equals(passed.functionId())).findFirst().orElse(null);
-        return function != null && planner.flow(function.flowId()).filter(flow -> function.partProblem(flow).isEmpty()).isPresent() && fn.params().stream().allMatch(name -> function.params().containsKey(passed.name(name)))
+        return function != null && (function.ofSteps() ? planner.made().problems(function).isEmpty() : planner.flow(function.flowId()).filter(flow -> function.partProblem(flow).isEmpty()).isPresent()) && fn.params().stream().allMatch(name -> function.params().containsKey(passed.name(name)))
                 && fn.returns().stream().allMatch(name -> function.returns().containsKey(passed.name(name)));
     }
 

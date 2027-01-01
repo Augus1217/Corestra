@@ -70,6 +70,7 @@ final class FunctionDialog {
      */
     static Optional<ProjectFunction> show(Component parent, ProjectFunction current, Scenario.Fn required,
                                           ScenarioFlows source, List<ProjectFunction> known, String failed, String flowId, String note, TryOnce.Source trial) {
+        if (current != null && current.ofSteps() && trial != null) return StepsEditor.show(parent, current, known, failed, note, trial);
         List<FlowDefinition> flows = source.all();
         if (flows.isEmpty()) {
             MessageDialogs.showMessageDialog(parent, "Create a flow in Flowise or Manual Testing first.", "Function", javax.swing.JOptionPane.INFORMATION_MESSAGE);
@@ -109,6 +110,16 @@ final class FunctionDialog {
         long same = known.stream().filter(each -> !each.id().equals(function.id()) && each.name().equals(function.name())).count();
         String calls = "Requests in Repeater or Intruder that call “" + function.name() + "” ";
         return same == 0 ? calls + stopped + "." : stopped.isEmpty() ? "" : same == 1 ? calls + "run the other function of that name from then on." : calls + "stay stopped: other functions still share that name.";
+    }
+
+    /** What an edit does to requests that name a function, its parameters and its results; they cannot be listed. @param needed parameters they now have to give */
+    static String callers(ProjectFunction stored, ProjectFunction now, List<String> needed, List<ProjectFunction> known) {
+        List<String> removed = stored.params().keySet().stream().filter(param -> !now.params().containsKey(param)).toList(), lost = stored.returns().keySet().stream().filter(result -> !now.returns().containsKey(result)).toList();
+        return !now.name().equals(stored.name()) ? callsWithout(stored, known, "are stopped until they use the new name")
+                : callsWithout(stored, known, "").isEmpty() ? "" // its name is used twice: they are stopped already
+                : !lost.isEmpty() ? "Requests in Repeater or Intruder that use the result " + String.join(", ", lost) + " of “" + stored.name() + "” are stopped."
+                : !removed.isEmpty() ? "Requests in Repeater or Intruder that give " + String.join(", ", removed) + " to “" + stored.name() + "” are stopped."
+                : !needed.isEmpty() ? "Requests in Repeater or Intruder that call “" + stored.name() + "” are stopped until they give " + String.join(", ", needed) + " a value." : "";
     }
 
     static final class Editor {
@@ -226,7 +237,7 @@ final class FunctionDialog {
                 once.sent.messages.setPreferredSize(new Dimension(200, text.getHeight() * 14));
                 answer.add(requests, BorderLayout.NORTH);
                 answer.add(once.sent.messages, BorderLayout.CENTER);
-                once.finished = () -> { showAnswer(); javax.swing.SwingUtilities.invokeLater(() -> once.outcome.scrollRectToVisible(new java.awt.Rectangle(0, 0, 1, once.outcome.getHeight() + text.getHeight() * 12))); };
+                once.finished = () -> { showAnswer(); javax.swing.SwingUtilities.invokeLater(() -> once.result.scrollRectToVisible(new java.awt.Rectangle(0, 0, 1, once.result.getHeight() + text.getHeight() * 12))); };
             }
             panel.add(scroll, BorderLayout.CENTER);
             problem.setForeground(UiPalette.Tone.BAD.foreground());
@@ -595,12 +606,12 @@ final class FunctionDialog {
         private void showTry() {
             slots.add(header("Try once", null, null));
             fillTry();
-            if (!once.trying()) once.clear();
+            if (!once.trying()) once.clear(null);
             JPanel body = new JPanel(new BorderLayout(0, 4));
             body.setBorder(BorderFactory.createEmptyBorder(0, 7, 8, 7));
             body.setAlignmentX(Component.LEFT_ALIGNMENT);
             body.add(once.arguments, BorderLayout.NORTH);
-            body.add(once.outcome, BorderLayout.CENTER);
+            body.add(once.result, BorderLayout.CENTER);
             body.add(answer, BorderLayout.SOUTH);
             showAnswer();
             slots.add(FormDialogs.pickOnly(body)); // values to try are no edit of the function
@@ -633,20 +644,15 @@ final class FunctionDialog {
         /** A request in Repeater names the function, the parameters it gives and the results it uses: what it can no longer name stops it, and so does a value it now has to give. */
         void showCallers() {
             if (stored == null) return;
-            java.util.Set<String> now = params.stream().map(row -> row.name).collect(java.util.stream.Collectors.toSet());
-            List<String> removed = stored.params().keySet().stream().filter(param -> !now.contains(param)).toList();
             List<String> needed = params.stream().filter(row -> row.slot() != null && row.slot().isVariable() && !left.containsKey(row.name) && !row.slot().equals(stored.params().get(row.name))).map(row -> row.name).toList();
-            List<String> lost = stored.returns().keySet().stream().filter(result -> returns.stream().noneMatch(row -> row.name.equals(result))).toList();
-            String text = !name.getText().strip().equals(stored.name()) ? callsWithout(stored, known, "are stopped until they use the new name")
-                    : callsWithout(stored, known, "").isEmpty() ? "" // its name is used twice: they are stopped already
-                    : !lost.isEmpty() ? "Requests in Repeater or Intruder that use the result " + String.join(", ", lost) + " of “" + stored.name() + "” are stopped."
-                    : !removed.isEmpty() ? "Requests in Repeater or Intruder that give " + String.join(", ", removed) + " to “" + stored.name() + "” are stopped."
-                    : !needed.isEmpty() ? "Requests in Repeater or Intruder that call “" + stored.name() + "” are stopped until they give " + String.join(", ", needed) + " a value." : "";
+            String text = callers(stored, new ProjectFunction(id, name.getText().strip(), "", slots(params), slots(returns)), needed, known);
             if (text.equals(callers.getText())) return;
             callers.setText(text);
             callers.setVisible(!text.isEmpty());
             panel.revalidate();
         }
+
+        private static Map<String, ProjectFunction.Slot> slots(List<Row> rows) { Map<String, ProjectFunction.Slot> slots = new LinkedHashMap<>(); rows.forEach(row -> slots.put(row.name, ProjectFunction.Slot.variable(row.name))); return slots; }
 
         /** Names the variables nothing fills in: the flow could not be sent, and it is better known now than at the first run. */
         void showNeeds() {
@@ -703,7 +709,7 @@ final class FunctionDialog {
         /** The dialog was closed. */
         void close() {
             cancel();
-            if (once != null) once.stop();
+            if (once != null) once.close();
         }
 
         private JPanel header(String title, String addLabel, Runnable add) {

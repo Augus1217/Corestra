@@ -129,6 +129,30 @@ class StepConditionEvaluatorTest {
         assertTrue(warnings.isEmpty(), warnings.toString());
     }
 
+    /** A value nobody could read settles nothing, unless another condition does. */
+    @Test
+    void aRuleAboutAValueThatIsNotThereIsUndecided() {
+        StepExecutionRecord record = record("GET / HTTP/1.1\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n{\"state\":\"PAID\"}", 200);
+        ExecutionContext context = context(Map.of("amount", "5"));
+        StepCondition there = condition(StepConditionSource.RESPONSE_JSON_PATH, "state", StepConditionOperator.EQUALS, ConditionValueSource.STATIC, "PAID"),
+                other = condition(StepConditionSource.RESPONSE_JSON_PATH, "state", StepConditionOperator.EQUALS, ConditionValueSource.STATIC, "NEW"),
+                missing = condition(StepConditionSource.RESPONSE_JSON_PATH, "gone", StepConditionOperator.NOT_EQUALS, ConditionValueSource.STATIC, "PAID"),
+                variable = condition(StepConditionSource.VARIABLE, "token", StepConditionOperator.EQUALS, ConditionValueSource.STATIC, "x"),
+                noNumber = condition(StepConditionSource.RESPONSE_JSON_PATH, "state", StepConditionOperator.NUMERIC_GT, ConditionValueSource.STATIC, "3"),
+                exists = condition(StepConditionSource.RESPONSE_JSON_PATH, "gone", StepConditionOperator.EXISTS, ConditionValueSource.STATIC, "");
+        assertTrue(evaluator.undecided(rule(ConditionMatchPolicy.ALL, there), record, context).isEmpty());
+        assertTrue(evaluator.undecided(rule(ConditionMatchPolicy.ALL, exists), record, context).isEmpty(), "whether it is there is an answer");
+        assertTrue(evaluator.undecided(rule(ConditionMatchPolicy.ALL, there, missing), record, context).orElse("").contains("gone has no value"));
+        assertTrue(evaluator.undecided(rule(ConditionMatchPolicy.ALL, other, missing), record, context).isEmpty(), "one no settles All");
+        assertTrue(evaluator.undecided(rule(ConditionMatchPolicy.ANY, there, missing), record, context).isEmpty(), "one yes settles Any");
+        assertTrue(evaluator.undecided(rule(ConditionMatchPolicy.ANY, other, variable), record, context).orElse("").contains("variable token has no value"));
+        assertTrue(evaluator.undecided(rule(ConditionMatchPolicy.ALL, noNumber), record, context).isPresent());
+    }
+
+    private static StepConditionActionRule rule(ConditionMatchPolicy policy, StepCondition... conditions) {
+        return new StepConditionActionRule("r", "r", true, policy, List.of(conditions), List.of());
+    }
+
     private static StepCondition condition(
             StepConditionSource source,
             String selector,

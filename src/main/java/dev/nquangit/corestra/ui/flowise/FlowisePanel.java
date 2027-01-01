@@ -83,6 +83,9 @@ public final class FlowisePanel extends JPanel {
         flowTabsPanel.setViewRail(rail, this);
     }
 
+    /** The people a step can be sent as ("Send as" in the step menu). */
+    public void setPeople(java.util.function.Supplier<java.util.List<dev.nquangit.corestra.session.SessionHeaderChoice>> people) { flowTabsPanel.setPeople(people); }
+
     /** What the answers of a server mean, for the run status and the question about it. */
     public void setAnswerRules(dev.nquangit.corestra.http.answer.AnswerRules.Store rules) {
         flowTabsPanel.setAnswerRules(rules);

@@ -21,13 +21,15 @@ import java.util.Optional;
 /** Project-scoped JSON store for scenario functions and tests. A change is stored first and only then seen by readers, which never wait for a save. */
 public final class StoredScenarioProject implements ScenarioProject {
     public static final String STORAGE_KEY = "corestra.scenarios";
+    /** The functions made of steps, as a list of their own: an older Corestra, which does not know them, leaves it alone. */
+    public static final String STEPS_KEY = STORAGE_KEY + ".steps";
     private static final String WHAT = "Scenarios";
     private static final ObjectMapper JSON = StoredJson.mapper(WHAT);
     private final PersistedObject data;
 
-    /** What one stored text says; {@code raw} null = nothing stored. Never changed, only replaced. */
-    private record Content(String raw, Map<String, ProjectFunction> functions, Map<String, ScenarioTest> tests) { }
-    private volatile Content content = new Content(null, new LinkedHashMap<>(), new LinkedHashMap<>());
+    /** What the two stored texts say; null = nothing stored. Never changed, only replaced. */
+    private record Content(String raw, String steps, Map<String, ProjectFunction> functions, Map<String, ScenarioTest> tests) { boolean says(String raw, String steps) { return Objects.equals(raw, this.raw) && Objects.equals(steps, this.steps); } }
+    private volatile Content content = new Content(null, null, new LinkedHashMap<>(), new LinkedHashMap<>());
     /** The save under way: its text may be visible in the project before {@link #content} is replaced. */
     private volatile Content storing;
 
@@ -39,17 +41,17 @@ public final class StoredScenarioProject implements ScenarioProject {
     /** A project import or Danger Zone writes the stored text directly: read it again when it is not the one seen last. */
     private Content content() {
         for (int i = 0; i < 2; i++) { // a save may end between the first two reads
-            String raw = data.getString(STORAGE_KEY);
+            String raw = data.getString(STORAGE_KEY), steps = data.getString(STEPS_KEY);
             Content next = storing, now = content;
-            if (next != null && Objects.equals(raw, next.raw())) return next;
-            if (Objects.equals(raw, now.raw())) return now;
+            if (next != null && next.says(raw, steps)) return next;
+            if (now.says(raw, steps)) return now;
         }
         return read();
     }
 
     private synchronized Content read() {
-        String raw = data.getString(STORAGE_KEY);
-        if (Objects.equals(raw, content.raw())) return content;
+        String raw = data.getString(STORAGE_KEY), steps = data.getString(STEPS_KEY);
+        if (content.says(raw, steps)) return content;
         Map<String, ProjectFunction> functions = new LinkedHashMap<>();
         Map<String, ScenarioTest> tests = new LinkedHashMap<>();
         if (raw != null && !raw.isBlank()) try {
@@ -67,7 +69,13 @@ public final class StoredScenarioProject implements ScenarioProject {
             Quarantine.move(data, WHAT, STORAGE_KEY, STORAGE_KEY + ".quarantine", raw, unreadable);
             raw = data.getString(STORAGE_KEY);
         }
-        return content = new Content(raw, functions, tests);
+        if (steps != null && !steps.isBlank()) try {
+            for (ProjectFunction function : JSON.readValue(steps, ProjectFunction[].class)) if (function != null && function.ofSteps() && function.id() != null && !function.id().isBlank()) functions.put(function.id(), function);
+        } catch (Exception unreadable) {
+            Quarantine.move(data, WHAT, STEPS_KEY, STEPS_KEY + ".quarantine", steps, unreadable);
+            steps = data.getString(STEPS_KEY);
+        }
+        return content = new Content(raw, steps, functions, tests);
     }
 
     /** A scenario copy that this version cannot read (a newer Corestra wrote it) costs only that copy, not every test and function; what was stored is set aside first. */
@@ -165,15 +173,19 @@ public final class StoredScenarioProject implements ScenarioProject {
     /** Called with the lock held. */
     private void store(Map<String, ProjectFunction> functions, Map<String, ScenarioTest> tests) {
         try {
-            String text = functions.isEmpty() && tests.isEmpty() ? null : JSON.writeValueAsString(new Document(new ArrayList<>(functions.values()), new ArrayList<>(tests.values()), null));
-            Content next = new Content(text, functions, tests);
+            Map<Boolean, List<ProjectFunction>> kinds = functions.values().stream().collect(java.util.stream.Collectors.partitioningBy(ProjectFunction::ofSteps));
+            String text = kinds.get(false).isEmpty() && tests.isEmpty() ? null : JSON.writeValueAsString(new Document(kinds.get(false), new ArrayList<>(tests.values()), null)), steps = kinds.get(true).isEmpty() ? null : JSON.writeValueAsString(kinds.get(true));
+            Content next = new Content(text, steps, functions, tests), now = content;
             storing = next;
-            if (text == null) data.deleteString(STORAGE_KEY); else data.setString(STORAGE_KEY, text);
+            if (!Objects.equals(steps, now.steps())) put(STEPS_KEY, steps); // first: a test of the other text may use one of them
+            if (!Objects.equals(text, now.raw())) put(STORAGE_KEY, text);
             content = next;
         } catch (Exception failed) {
             throw new IllegalStateException("the project did not store it" + (failed.getMessage() == null || failed.getMessage().isBlank() ? "" : ": " + failed.getMessage()), failed);
         } finally { storing = null; }
     }
+
+    private void put(String key, String text) { if (text == null) data.deleteString(key); else data.setString(key, text); }
 
     /** @param setups only read, see {@link #read()} */
     private record Document(List<ProjectFunction> functions, List<ScenarioTest> tests, @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY) Map<String, ScenarioSetup> setups) {

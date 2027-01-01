@@ -51,6 +51,10 @@ public final class ScenarioPlanner {
     public ScenarioPlanner(Function<String, Optional<ProjectFunction>> functions, Function<String, Optional<FlowDefinition>> flows, java.util.function.Predicate<String> manual, java.util.function.Supplier<List<ProjectFunction>> all) {
         this.functions = functions; this.flows = flows; this.manual = manual; this.all = all;
     }
+    /** What is known about functions made of steps. */
+    private final StepsPlan made = new StepsPlan(this);
+    public StepsPlan made() { return made; }
+    static boolean noName(String name) { return NO_NAME.matcher(name).find(); }
 
     /** The same planner for one run: a function or flow is read once and stays as it was, whatever is edited meanwhile. */
     ScenarioPlanner frozen() {
@@ -287,25 +291,24 @@ public final class ScenarioPlanner {
         List<String> notes = new ArrayList<>();
         if (observes(scenario)) notes.add("No rule: every case is shown as Observed");
         ProjectFunction reset = setup.before().isBlank() ? null : functions.apply(setup.before()).orElse(null);
-        List<FlowStep> resetSteps = reset == null ? List.of() : flow(reset).map(FlowDefinition::steps).orElse(List.of());
         for (String function : flatten(scenario.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull).distinct().toList()) {
             List<FlowStep> own = steps(function, setup); FlowStep decider = decider(function, setup);
             if (decider == null) continue;
             String guessed = guessed(function, setup, own, decider);
             if (!guessed.isEmpty()) notes.add(guessed);
-            long times = overValues(scenario, inputs, combinations, values -> sent(scenario, setup, values, name -> name.equals(function) ? 1 : 0, name -> 0,
+            long times = overValues(scenario, inputs, combinations, values -> sent(scenario, setup, values, name -> name.equals(function) ? often(function, setup, decider) : 0, name -> 0,
                     cell -> function.equals(mutation(scenario).mutate()) ? more(cell, own, decider) : NOTHING_MORE));
-            times += mutationCases > 0 ? overValues(scenario, inputs, combinations, values -> countCalls(scenario.run(), values, name -> name.equals(function) ? 1 : 0, name -> 0)) : confirms * Math.ceilDiv(times, cases);
+            times += mutationCases > 0 ? overValues(scenario, inputs, combinations, values -> countCalls(scenario.run(), values, name -> name.equals(function) ? often(function, setup, decider) : 0, name -> 0)) : confirms * Math.ceilDiv(times, cases);
             if (counted.add(decider.id())) { // the same step also counts where it reads a value or puts things back
-                times += saturatingMultiply(runs + 1, resetSteps.stream().filter(step -> step.enabled() && step.id().equals(decider.id())).count());
-                times += saturatingMultiply(runs, valueReads(scenario, name -> steps(name, setup).stream().filter(step -> step.id().equals(decider.id())).count()));
+                times += saturatingMultiply(runs + 1, reset == null ? 0 : made.sends(reset, step -> step.id().equals(decider.id())));
+                times += saturatingMultiply(runs, valueReads(scenario, name -> often(name, setup, decider)));
             }
             deciding.merge(decider.name(), times, Long::sum);
             if (sendsAgain(own, decider)) again.add(decider.name());
             if (flatten(scenario.run()).stream().anyMatch(block -> block.kind() == Scenario.Block.Kind.REPEAT && fromAnswer(block.repeat(), scenario, inputs))) again.add(decider.name());
         }
         for (String function : java.util.stream.Stream.concat(flatten(scenario.run()).stream().map(Scenario.Block::function).filter(Objects::nonNull), scenario.rules().stream().filter(rule -> rule.refuse() == null).flatMap(rule -> rule.value().stream()).map(Scenario.Term::call)).distinct().toList()) {
-            Map<String, FlowDefinition> inner = new LinkedHashMap<>(); triggered(steps(function, setup), inner); long more = inner.values().stream().flatMap(flow -> flow.steps().stream()).filter(FlowStep::enabled).count();
+            Map<String, FlowDefinition> inner = new LinkedHashMap<>(); ProjectFunction behind = bound(function, setup); if (behind != null) made.flows(behind).forEach(one -> triggered(made.enabled(one), inner)); long more = inner.values().stream().flatMap(flow -> flow.steps().stream()).filter(FlowStep::enabled).count();
             if (more > 0) notes.add(function + " may send more than is counted here: its If/Then rules can run " + String.join(" and ", inner.values().stream().map(FlowDefinition::name).toList()) + ", " + more + " more request" + (more == 1 ? "" : "s") + " each time");
         }
         for (String function : scenario.rules().stream().filter(rule -> rule.refuse() == null).flatMap(rule -> rule.value().stream()).map(Scenario.Term::call).distinct().toList()) {
@@ -322,6 +325,7 @@ public final class ScenarioPlanner {
             String part = flow == null ? "" : partProblem(before, flows.apply(before.flowId()).orElse(flow), List.of());
             if (before == null) out.add("The function to run before each case was deleted; choose another, or Nothing");
             else if (!before.params().isEmpty()) out.add("Before each case: " + before.name() + " has parameters, so it cannot run there");
+            else if (before.ofSteps()) { made.problems(before).forEach(problem -> out.add("Before each case: " + before.name() + ": " + problem)); requests += saturatingMultiply(cases + 1, made.sends(before, any -> true)); }
             else if (flow == null) out.add("Before each case: the flow of " + before.name() + " was deleted; choose another function, or Nothing");
             else if (!part.isEmpty()) out.add("Before each case: " + before.name() + ": " + part);
             else if (!flow.enabled() || flow.steps().stream().noneMatch(FlowStep::enabled)) out.add("Before each case: the flow of " + before.name() + " is off");
@@ -333,8 +337,8 @@ public final class ScenarioPlanner {
         for (LiveList list : lists(scenario, inputs)) {
             ListSource source = source(list, scenario, setup);
             if (!source.problem().isEmpty()) { out.add(source.problem()); continue; }
-            List<FlowStep> read = flow(source.function()).map(flow -> FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of()); FlowStep changes = decider(read);
-            requests += read.size(); notes.add(list.shown() + " is read when the test runs, so it counts as one value here");
+            FlowStep changes = decider(source.function()); if (changes != null && !changesState(changes)) changes = null;
+            requests += made.sends(source.function(), any -> true); notes.add(list.shown() + " is read when the test runs, so it counts as one value here");
             String captured = asCaptured(source.function(), source.passed(), List.of()); if (!captured.isEmpty()) notes.add(list.shown() + " is read" + list.as().as() + " with " + captured + (list.as() == Scenario.Who.ME ? "" : ". Its values may not be theirs, so what breaks a rule with them is only a Check"));
             if (changes != null) { deciding.merge(changes.name(), 1L, Long::sum); notes.add("Reading " + list.shown() + " sends " + changes.name() + ", which changes something. Read the list with a function that only reads"); }
         }
@@ -345,6 +349,7 @@ public final class ScenarioPlanner {
             }
             ProjectFunction project = functions.apply(passed.functionId()).orElse(null);
             if (project == null) { out.add("Choose another flow for " + fn.name() + ": its function was deleted"); continue; }
+            if (project.ofSteps()) { ofSteps(scenario, fn, project, passed, out); continue; }
             FlowDefinition source = flows.apply(project.flowId()).orElse(null);
             if (source == null) { out.add("Choose another flow for " + fn.name() + ": its flow was deleted"); continue; }
             FlowDefinition flow = project.of(source);
@@ -364,7 +369,7 @@ public final class ScenarioPlanner {
             for (String param : fn.params()) { String gone = placeProblem(source, param, project.params().get(passed.name(param))); if (!gone.isEmpty()) out.add(fn.name() + ": " + gone); }
             fn.returns().forEach(result -> slotProblem(fn, result, project.returns().get(passed.name(result)), on, out));
         }
-        asCaptured(scenario, setup, notes);
+        asCaptured(scenario, setup, notes); waits(scenario, setup, inputs, combinations, valueReadsOnly(scenario, setup), cases, notes);
         calculations(scenario, inputs, out);
         numbers(scenario, inputs, out);
         for (Scenario.Block block : flatten(scenario.run())) if (block.mustAccept()) for (String text : block.with().values()) // else every case ends without a verdict, after everything was sent
@@ -384,7 +389,11 @@ public final class ScenarioPlanner {
     /** Which of several changing steps is taken as the one that decides when nobody chose one, or blank. */
     private String guessed(String function, ScenarioSetup setup, List<FlowStep> steps, FlowStep decider) {
         long changing = steps.stream().filter(ScenarioPlanner::changesState).count();
-        ProjectFunction project = functions.apply(setup.functions().get(function).functionId()).orElseThrow();
+        ProjectFunction whole = functions.apply(setup.functions().get(function).functionId()).orElseThrow(), project = made.decidingFlow(whole);
+        if (whole.ofSteps()) {
+            List<String> calls = FunctionSteps.flatten(whole.steps().run()).stream().filter(step -> step.kind() == FunctionSteps.Kind.CALL && functions.apply(step.call()).map(made::changes).orElse(false)).map(FunctionSteps.Step::name).toList();
+            if (calls.size() > 1 && !made.deciding(whole).decides()) return function + ": " + String.join(", ", calls) + " change something, and nobody said which one counts. Corestra goes by the answer of the last one, " + calls.getLast() + ". If another one counts, choose “Its answer decides” on it in the function";
+        }
         return changing < 2 || project.decides().equals(decider.id()) ? "" : function + ": " + changing + " steps change something, and nobody said which one counts. Corestra goes by the answer of the last one, "
                 + label(flow(project).orElseThrow(), decider) + ". If another one counts, choose it as “Step that decides” in the function";
     }
@@ -464,10 +473,15 @@ public final class ScenarioPlanner {
             if (project == null) problem = list.shown() + " cannot be read: " + (same.isEmpty() ? "there is no function " + list.function() : same.size() + " functions are called " + list.function() + ", so give one of them another name"); else passed = new ScenarioSetup.Passed(project.id(), Map.of());
         }
         if (project != null) {
+            if (project.ofSteps()) {
+                List<String> wrong = made.problems(project);
+                problem = !project.returns().containsKey(passed.name(list.result())) ? list.function() + " has no result " + list.result() : !project.params().isEmpty() ? list.function() + " needs " + String.join(", ", project.params().keySet()) + ", and a list gives it nothing" : wrong.isEmpty() ? "" : wrong.getFirst();
+            } else {
             FlowDefinition source = flows.apply(project.flowId()).orElse(null), flow = source == null ? null : project.of(source);
             String part = source == null ? "" : partProblem(project, source, List.of()); List<String> needs = flow == null ? List.of() : unfilled(flow, java.util.stream.Stream.empty());
             problem = !project.returns().containsKey(passed.name(list.result())) ? list.function() + " has no result " + list.result() + ". Choose where it is read, in the function"
                     : flow == null ? "the flow of " + list.function() + " was deleted" : !part.isEmpty() ? part : !flow.enabled() || flow.steps().stream().noneMatch(FlowStep::enabled) ? "the flow of " + list.function() + " is off" : needs.isEmpty() ? "" : unfilled(needs);
+            }
             if (!problem.isEmpty()) problem = list.shown() + " cannot be read: " + problem;
         }
         if (problem.isEmpty() && list.as().named() && scenario.people().stream().noneMatch(person -> person.name().equals(list.as().name()))) problem = "“" + list.as() + "” is used, but the scenario has no such person";
@@ -535,17 +549,48 @@ public final class ScenarioPlanner {
         }
     }
 
-    /** The enabled steps of the flow behind {@code function}, with what they share; empty while it is not bound. */
+    /** What was chosen for a function of the scenario, or null. */
+    private ProjectFunction bound(String function, ScenarioSetup setup) { ScenarioSetup.Passed passed = setup.functions().get(function); return passed == null || passed.functionId() == null ? null : functions.apply(passed.functionId()).orElse(null); }
+
+    /** The enabled steps of the flow behind {@code function}, with what they share; of a function made of steps, those of the call that decides. Empty while it is not bound. */
     List<FlowStep> steps(String function, ScenarioSetup setup) {
-        ScenarioSetup.Passed passed = setup.functions().get(function); ProjectFunction project = passed == null ? null : functions.apply(passed.functionId()).orElse(null);
-        return project == null ? List.of() : flow(project).map(flow -> FlowStepEffective.materialize(flow).steps().stream().filter(FlowStep::enabled).toList()).orElse(List.of());
+        ProjectFunction project = bound(function, setup), deciding = project == null ? null : made.decidingFlow(project);
+        return deciding == null ? List.of() : made.enabled(deciding);
     }
+    /** How often one call of it sends this step at most. */
+    private long often(String function, ScenarioSetup setup, FlowStep step) { ProjectFunction project = bound(function, setup); return project == null ? 0 : made.sends(project, each -> each.id().equals(step.id())); }
+
+    /** What is wrong with the choice of a function made of steps. */
+    private void ofSteps(Scenario scenario, Scenario.Fn fn, ProjectFunction project, ScenarioSetup.Passed passed, List<String> out) {
+        made.problems(project).forEach(problem -> out.add(fn.name() + ": " + problem));
+        for (String param : fn.params()) if (!project.params().containsKey(passed.name(param))) out.add(fn.name() + ": " + project.name() + " does not take " + param + ". Add it to the function, or choose another one");
+        for (String result : fn.returns()) if (!project.returns().containsKey(passed.name(result))) out.add(fn.name() + ": " + project.name() + " does not give " + result + ". Add it to the function, or choose another one");
+        for (String param : project.params().keySet()) if (fn.params().stream().noneMatch(mine -> passed.name(mine).equals(param))) out.add(fn.name() + ": " + project.name() + " needs " + param + ", and the scenario has no such parameter");
+        for (Scenario.Block block : flatten(scenario.run())) {
+            if (!fn.name().equals(block.function())) { if (block.together() && flatten(block.blocks()).stream().anyMatch(each -> fn.name().equals(each.function()))) out.add(project.name() + " is made of steps, so it cannot be called “At the same time”. Call the function that counts there instead"); continue; }
+            if (block.kind() == Scenario.Block.Kind.MUTATE) out.add(project.name() + " is made of steps, and “Change the flow” needs a function made of a flow");
+            for (String param : fn.params()) if (!block.with().containsKey(param)) out.add(block.shown() + " gives " + param + " no value, and " + project.name() + " needs one");
+        }
+        for (Scenario.Rule rule : scenario.rules()) if (rule.refuse() == null && rule.value().stream().anyMatch(term -> term.call().equals(fn.name())))
+            for (String param : fn.params()) if (!rule.with().containsKey(param)) out.add("A rule reads " + fn.name() + " without " + param + ", and " + project.name() + " needs one");
+    }
+
+    /** Says how long the functions of steps wait on purpose. */
+    private void waits(Scenario scenario, ScenarioSetup setup, Map<String, String> inputs, long combinations, long reading, long cases, List<String> notes) {
+        ToLongFunction<String> waits = name -> { ProjectFunction project = bound(name, setup); return project == null ? 0 : made.waits(project); };
+        ProjectFunction before = setup.before().isBlank() ? null : functions.apply(setup.before()).orElse(null);
+        long all = overValues(scenario, inputs, combinations, values -> sent(scenario, setup, values, waits, name -> 0, cell -> NOTHING_MORE)) + saturatingMultiply(cases, reading) + (before == null ? 0 : saturatingMultiply(cases + 1, made.waits(before)));
+        if (all > 0) notes.add("The functions made of steps wait up to " + (all < 120 ? all + " s" : Math.ceilDiv(all, 60) + " min") + " in this run, on top of what the server needs");
+    }
+    private long valueReadsOnly(Scenario scenario, ScenarioSetup setup) { return valueReads(scenario, name -> { ProjectFunction project = bound(name, setup); return project == null ? 0 : made.waits(project); }); }
 
     /** The step whose answer counts: the one chosen for the function, else the last step that changes something; null when all only read. */
     FlowStep decider(String function, ScenarioSetup setup) {
-        List<FlowStep> steps = steps(function, setup); ScenarioSetup.Passed passed = setup.functions().get(function);
-        String chosen = passed == null ? "" : functions.apply(passed.functionId()).map(ProjectFunction::decides).orElse("");
-        return steps.stream().filter(step -> step.id().equals(chosen)).findFirst().orElseGet(() -> decider(steps));
+        ProjectFunction project = bound(function, setup); return project == null ? null : decider(project);
+    }
+    FlowStep decider(ProjectFunction project) {
+        ProjectFunction deciding = made.decidingFlow(project); if (deciding == null) return null;
+        List<FlowStep> steps = made.enabled(deciding); return steps.stream().filter(step -> step.id().equals(deciding.decides())).findFirst().orElseGet(() -> decider(steps));
     }
     public static FlowStep decider(List<FlowStep> steps) { return steps.stream().filter(ScenarioPlanner::changesState).reduce((first, second) -> second).orElse(null); }
 
@@ -638,7 +683,7 @@ public final class ScenarioPlanner {
         ScenarioSetup.Passed passed = setup.functions().get(function);
         if (passed == null) return List.of();
         ProjectFunction project = functions.apply(passed.functionId()).orElse(null);
-        if (project == null) return List.of();
+        if (project == null || project.ofSteps()) return List.of();
         FlowDefinition found = flow(project).orElse(null);
         if (found == null) return List.of();
         FlowDefinition flow = FlowStepEffective.materialize(found);
@@ -667,7 +712,7 @@ public final class ScenarioPlanner {
     Optional<ProjectFunction> projectFunction(String id) { return functions.apply(id); }
     Optional<FlowDefinition> flow(String id) { return flows.apply(id); }
     /** The flow as {@code function} runs it: its other steps are off. */
-    Optional<FlowDefinition> flow(ProjectFunction function) { return flows.apply(function.flowId()).map(function::of); }
+    Optional<FlowDefinition> flow(ProjectFunction function) { return function.ofSteps() ? Optional.empty() : flows.apply(function.flowId()).map(function::of); }
     boolean manual(String flowId) { return manual.test(flowId); }
 
     static Map<String, String> inputValues(Scenario scenario, ScenarioSetup setup) {
@@ -688,7 +733,7 @@ public final class ScenarioPlanner {
 
     /** A whole number text with inputs filled in; -1 when it is not one (yet). */
     private static int number(String text, Map<String, String> inputs) {
-        try { return new BigDecimal(render(text, inputs).strip()).intValueExact(); }
+        try { String said = render(text, inputs).strip(); return said.length() > 200 ? -1 : new BigDecimal(said).intValueExact(); } // thousands of digits take seconds to read
         catch (IllegalArgumentException | ArithmeticException unknown) { return -1; }
     }
 
@@ -1226,9 +1271,7 @@ public final class ScenarioPlanner {
     }
 
     private long enabledSteps(String function, ScenarioSetup setup) {
-        ScenarioSetup.Passed passed = setup.functions().get(function); if (passed == null) return 0;
-        ProjectFunction project = functions.apply(passed.functionId()).orElse(null); if (project == null) return 0;
-        return flow(project).map(flow -> flow.steps().stream().filter(FlowStep::enabled).count()).orElse(0L);
+        ProjectFunction project = bound(function, setup); return project == null ? 0 : made.sends(project, any -> true);
     }
 
     private long mutationMultiplicity(Cell cell, String function, ScenarioSetup setup) {
@@ -1371,9 +1414,9 @@ public final class ScenarioPlanner {
     }
     private static final Pattern OF_ANSWER = Pattern.compile("\\{\\{\\s*[^{}.]+\\.[^{}]+}}");
     /** A whole number from 0 on, or -1. */
-    static int whole(String text) { try { return Math.max(-1, new BigDecimal(text.strip()).intValueExact()); } catch (ArithmeticException | NumberFormatException other) { return -1; } }
+    static int whole(String text) { try { return text.length() > 200 ? -1 : Math.max(-1, new BigDecimal(text.strip()).intValueExact()); } catch (ArithmeticException | NumberFormatException other) { return -1; } }
 
-    private static boolean hasTemplate(String text) { return text != null && TEMPLATE.matcher(text).find(); }
+    static boolean hasTemplate(String text) { return text != null && TEMPLATE.matcher(text).find(); }
     private static BigDecimal decimal(String text) { return text == null ? null : ScenarioRunner.decimal(text); }
     private static String plain(BigDecimal value) { value = value.stripTrailingZeros(); return value.scale() < 0 ? value.setScale(0).toPlainString() : value.toPlainString(); }
     private static long saturatingMultiply(long a, long b) { if (a == 0 || b == 0) return 0; return a > Long.MAX_VALUE / b ? Long.MAX_VALUE : a * b; }

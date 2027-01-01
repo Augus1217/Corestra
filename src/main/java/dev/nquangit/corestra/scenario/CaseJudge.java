@@ -105,7 +105,7 @@ final class CaseJudge {
             if (earlier != null) state.notes.add("Before it, " + earlier.label() + " was refused with " + effective(run, earlier).shown());
             String what = answer.is(ACCEPTED) ? "accepted (" + answer.shown() + ")" : answer.is(REFUSED) ? "refused (" + answer.shown() + ")"
                     : !tried(call).isEmpty() ? "server error 500 " + (state.calls.size() == 1 ? "on this value" : "with " + tried(call)) : (call.at().record().responseStatusCode() == 500 && !answer.ruled() ? "server error " : "answered ") + answer.shown();
-            said.merge((state.calls.size() == 1 ? "" : call.block().shown() + call.who().as() + (call.atOnce() > 1 ? ", at once: " : ": ")) + what + (call.decided() ? "" : " on " + call.label()), 1, Integer::sum);
+            said.merge((state.calls.size() == 1 ? "" : called(call) + (call.atOnce() > 1 ? ", at once: " : ": ")) + what + (call.decided() ? "" : " on " + call.label()), 1, Integer::sum);
             if (call.outputs() != null) call.outputs().forEach((name, value) -> read.merge(new ValueKey(call.block().function(), call.args(), call.who(), name), new ScenarioResult.Value(call.block().function() + "." + name + call.who().as(), "", value == null ? "" : value),
                     (old, now) -> new ScenarioResult.Value(old.label(), old.before().isEmpty() ? old.after() : old.before(), now.after())));
         }
@@ -117,6 +117,11 @@ final class CaseJudge {
         LinkedHashSet<String> reasons = new LinkedHashSet<>(unknown); reasons.addAll(told); reasons.addAll(checks); reasons.addAll(state.notes); reasons.addAll(state.how());
         return new Judged(unknown.isEmpty() ? ScenarioResult.Verdict.OBSERVED : ScenarioResult.Verdict.NO_ANSWER, List.copyOf(reasons),
                 read.values().stream().map(value -> new ScenarioResult.Value(value.label(), few(value.before()), few(value.after()))).toList(), measures, null, List.of(), "", List.of());
+    }
+    /** What the scenario calls, and as whom; who sent the request that decides is told when that is somebody else. */
+    private static String called(Call call) {
+        Scenario.Who by = call.block().as() == null ? Scenario.Who.ME : call.block().as();
+        return call.block().shown() + by.as() + (by == call.who() ? "" : " (" + call.label() + " was sent as " + (call.who() == Scenario.Who.ME ? "me" : call.who().shown()) + ")");
     }
     /** Enough of a value to know it by; the answer that gave it is kept as a whole. */
     private static String few(String value) { return value.length() <= 300 ? value : value.substring(0, 300) + "… (" + value.length() + " characters)"; }
@@ -229,6 +234,12 @@ final class CaseJudge {
     private void refusedBefore() {
         List<Call> refused = state.calls.stream().filter(call -> call.decision().is(REFUSED) && !countsTries(call)).toList();
         if (refused.isEmpty()) return;
+        for (Call each : refused) {
+            ScenarioRunner.Inner inside = state.inner.stream().filter(one -> !one.cleaning() && !run.harmless.contains(one.step()) && refusedFor(one, call -> true, each)).findFirst().orElse(null);
+            if (inside == null) continue;
+            checks.add(each.label() + each.who().as() + " was refused with " + each.decision().shown() + ", but before it " + inside.call().label() + inside.call().who().as() + " " + became(inside.call().decision()) + ", so that may be the only reason. If that one does not matter, make it only when it is needed (“Only if”)");
+            return;
+        }
         Call last = refused.getLast();
         Call before = refused.stream().filter(call -> !call.function().equals(last.function()) && call.mutation() == null && !byDesign(call) && call.block().allow() == null && !sameBurst(call, last) && !inOrders(call.block())).findFirst().orElse(null);
         if (before != null) checks.add(last.label() + last.who().as() + " was refused with " + last.decision().shown() + ", but before it " + before.label() + before.who().as() + " was refused with " + before.decision().shown() + ", so that may be the only reason. Set “Must be accepted” at " + before.block().shown());
@@ -306,7 +317,19 @@ final class CaseJudge {
     private static String doubt(CaseState state, Call call) {
         if (state.afterSignIn.contains(call.at())) return ". But that was after a sign-in in the middle of this case" + SIGNED_IN;
         StepSent each = call.decides().chosen() ? null : refusedBefore(state, call);
+        if (each == null) {
+            Call other = state.around.getOrDefault(call.at(), List.of()).stream().filter(one -> !one.chosen() && !one.cleaning() && refusedFor(state, one, CaseJudge::changes, call)).map(ScenarioRunner.Inner::call).findFirst().orElse(null);
+            return other == null ? null : ". But before it, " + other.label() + " " + became(other.decision()) + ": if that is the request that counts, turn on “Its answer decides” at it in the function; if not, turn it on at the accepted one";
+        }
         return each == null ? null : ". But before it, " + each.label() + " was refused with " + effective(state.run, each).shown() + ": if that is the request that counts, choose it as the “Step that decides” of the function";
+    }
+
+    /** Whether this call of a function made of steps was refused, or answered something unclear such as a 500, before {@code later} was answered, and not accepted in between. */
+    private boolean refusedFor(ScenarioRunner.Inner one, java.util.function.Predicate<Call> which, Call later) { return refusedFor(state, one, which, later); }
+    private static boolean refusedFor(CaseState state, ScenarioRunner.Inner one, java.util.function.Predicate<Call> which, Call later) {
+        int at = state.position(one.call().at()), end = state.position(later.at());
+        return at >= 0 && at < end && (one.call().decision().is(REFUSED) || one.call().decision().is(UNCLEAR)) && which.test(one.call())
+                && state.inner.stream().noneMatch(other -> other.step().equals(one.step()) && other.call().decision().is(ACCEPTED) && state.position(other.call().at()) > at && state.position(other.call().at()) < end);
     }
 
     /** A request of the call that changes something and was refused before the one that decides, or null. */
@@ -404,6 +427,7 @@ final class CaseJudge {
         String moved = label + " ended as “" + ended + "”", finding = moved + " (must " + (rule.must() == Scenario.Compare.IS_NOT ? "not " : "") + "be one of: " + ScenarioPlanner.renderList(rule.than(), state.context) + ")";
         boolean holds = allows(rule, ended);
         if (!applies(rule, through, allRefused)) notApplied(rule, finding, moved, holds, through, unclear);
+        else if (cleanedUp(finding, holds)) return;
         else if (!holds && byRefused(rule, finding)) return;
         else if (!holds && notMovedBecause(rule, finding + (first == null ? "" : "; it was already “" + ended + "” before this case"))) return;
         else if (holds && through && rule.when() != Scenario.When.REFUSED && !run.moved && first != null) unknown.add(moved + " as before, and no value has changed in any accepted case so far: it may be the wrong value, or the server needs more time (raise the wait under Limits)");
@@ -451,8 +475,18 @@ final class CaseJudge {
     /** A value that moved although the last call was refused may have been moved by a call before it that was accepted: for a person to judge. */
     private boolean byRefused(Scenario.Rule rule, String finding) {
         Call before = rule.when() != Scenario.When.REFUSED ? null : state.calls.stream().filter(call -> changes(call) && call.decision().is(ACCEPTED)).findFirst().orElse(null);
-        if (before != null) checks.add(finding + ". But " + before.label() + before.who().as() + " was accepted before the refused call, so it may have done that");
-        return before != null;
+        if (before != null) { checks.add(finding + ". But " + before.label() + before.who().as() + " was accepted before the refused call, so it may have done that"); return true; }
+        List<String> others = rule.when() != Scenario.When.REFUSED ? List.of() : state.inner.stream().map(ScenarioRunner.Inner::call).filter(call -> changes(call) && call.decision().is(ACCEPTED)).map(call -> call.label() + call.who().as()).distinct().toList();
+        if (!others.isEmpty()) checks.add(finding + ". But " + String.join(", ", others.subList(0, Math.min(3, others.size()))) + (others.size() > 3 ? " and " + (others.size() - 3) + " more" : "") + (others.size() == 1 ? " was accepted in this case too, so it may have done that" : " were accepted in this case too, so they may have done that"));
+        return !others.isEmpty();
+    }
+
+    /** Whether a function inside had cleaned up before the values were read: then they do not show what the case did. */
+    private boolean cleanedUp(String finding, boolean holds) {
+        Call undone = state.inner.stream().filter(ScenarioRunner.Inner::cleaning).map(ScenarioRunner.Inner::call).filter(call -> changes(call) && !call.decision().is(REFUSED) && !call.decision().is(NOT_SENT)).findFirst().orElse(null);
+        if (undone == null) return false;
+        (holds ? unknown : checks).add(finding + ". But part of this case was cleaned up again before the value was read (" + undone.label() + "), so it does not show what the case did. Move that clean-up to “Always at the end” of the function this test calls: there it waits until the values were read");
+        return true;
     }
 
     private void notApplied(Scenario.Rule rule, String finding, String moved, boolean holds, boolean through, boolean unclear) {
@@ -480,6 +514,7 @@ final class CaseJudge {
         }
         boolean holds = rule.must().holds(measured, limit);
         String finding = moved + " (" + (rule.againstNormal() ? "normal run: " : "limit: " + rule.must().words + " ") + plain(limit) + times(rule, measured, limit) + ")";
+        if ((rule.againstNormal() || applies(rule, through, allRefused)) && cleanedUp(finding, holds)) return;
         if (rule.againstNormal() && through && !holds && oneSide(rule, finding)) return;
         if (rule.againstNormal()) { againstNormal(rule, finding, moved, measured, limit, holds, through, unclear); return; }
 
@@ -709,7 +744,8 @@ final class CaseJudge {
         if (!moved) accepted.stream().filter(call -> call.mutation() != null && !call.decides().chosen() && call.steps().stream().filter(ScenarioPlanner::changesState).count() > 1).findFirst()
                 .ifPresent(call -> state.notes.add(call.label() + " was taken as the step that decides, because it is the last one that changes something. If another step is, choose it in the function"));
         if (moved && !run.quiet.isEmpty()) {
-            checks.add(finding + ". An earlier case, " + run.quiet() + ", was accepted without moving a value. If this server sometimes works with a delay, its change may show here: run this case again on its own");
+            checks.add(finding + ". " + (run.quietCases().isEmpty() ? "An earlier clean-up moved no value back, although others did. If" : "An earlier case, " + run.quiet() + ", was accepted without moving a value. If")
+                    + " this server sometimes works with a delay, its change may show here: run this case again on its own");
             run.doubtQuiet();
             return;
         }

@@ -87,6 +87,31 @@ class StepListTimelineTest {
         return new dev.nquangit.corestra.flow.execution.StepExecutionRecord(step, request, response, 401, true, "", 1, 1, Map.of());
     }
 
+    @Test void sendAsWritesAndRemovesThePersonOfAStep() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            StepListPanel list = new StepListPanel(controller, null, StepListPanel.Presentation.FLOWISE);
+            java.util.concurrent.atomic.AtomicBoolean saved = new java.util.concurrent.atomic.AtomicBoolean(true);
+            list.setPeople(() -> List.of(new dev.nquangit.corestra.session.SessionHeaderChoice("Alice", "X-Corestra-User", "Alice"), new dev.nquangit.corestra.session.SessionHeaderChoice("Other", "X-Lane", "1")), step -> saved.get());
+            java.util.function.Supplier<FlowStep> first = () -> controller.activeFlow().steps().getFirst();
+            List<String> before = first.get().requestTemplate().headerLines();
+            java.util.function.Consumer<String> pick = name -> sendAs(list, first.get()).stream().filter(each -> each.getText().startsWith(name)).findFirst().orElseThrow().doClick();
+            assertEquals(List.of("Nobody named (session of the run)", "Alice"), sendAs(list, first.get()).stream().map(javax.swing.JMenuItem::getText).toList());
+            saved.set(false); pick.accept("Alice");
+            assertEquals(before, first.get().requestTemplate().headerLines(), "what is typed could not be saved: nothing is written over it");
+            saved.set(true); pick.accept("Alice");
+            assertTrue(first.get().requestTemplate().headerLines().contains("X-Corestra-User: Alice"));
+            assertTrue(all(list, javax.swing.JLabel.class).stream().anyMatch(label -> "as Alice".equals(label.getText())), "the row says who sends it");
+            list.setPeople(List::of, step -> true);
+            assertEquals("Alice (no enabled session has this name)", sendAs(list, first.get()).getLast().getText());
+            pick.accept("Nobody");
+            assertEquals(before, first.get().requestTemplate().headerLines());
+        });
+    }
+    private static List<javax.swing.JMenuItem> sendAs(StepListPanel list, FlowStep step) {
+        javax.swing.JMenu menu = java.util.Arrays.stream(list.rowMenu(step).getComponents()).filter(javax.swing.JMenu.class::isInstance).map(javax.swing.JMenu.class::cast).filter(each -> each.getText().equals("Send as")).findFirst().orElseThrow();
+        return java.util.stream.IntStream.range(0, menu.getItemCount()).mapToObj(menu::getItem).toList();
+    }
+
     @Test void theListFollowsTheRunningStepUntilTheUserScrollsAway() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             StepListPanel list = new StepListPanel(controller);

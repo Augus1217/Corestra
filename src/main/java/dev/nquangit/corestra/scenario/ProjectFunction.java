@@ -9,23 +9,35 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A flow, or some steps of it that follow each other, used like a function: defined once per project, reused by every scenario.
+ * A flow, some steps of it that follow each other, or calls of other functions ({@link FunctionSteps}), used like a function: defined once per project, reused by every scenario.
  *
  * @param params  parameter name → where its value goes in the flow
  * @param returns result name → where it is read
  * @param decides id of the step whose answer says whether a call was accepted; blank = the last step that changes something
+ * @param steps   what it does when it is made of calls of other functions; null = of a flow. Then {@code flowId} is blank, each parameter is a
+ *                variable of the steps, and the selector of a result is the text it gives back, such as {@code {{order.id}}}
  * @param from    id of the first step it runs, and {@code to} of the last one; both blank = the whole flow. Read a flow through {@link #of}
  */
 public record ProjectFunction(String id, String name, String flowId, Map<String, Slot> params, Map<String, Slot> returns,
                               @JsonInclude(JsonInclude.Include.NON_EMPTY) String decides,
-                              @JsonInclude(JsonInclude.Include.NON_EMPTY) String from, @JsonInclude(JsonInclude.Include.NON_EMPTY) String to) {
+                              @JsonInclude(JsonInclude.Include.NON_EMPTY) String from, @JsonInclude(JsonInclude.Include.NON_EMPTY) String to,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) FunctionSteps steps) {
+    public ProjectFunction(String id, String name, String flowId, Map<String, Slot> params, Map<String, Slot> returns, String decides, String from, String to) { this(id, name, flowId, params, returns, decides, from, to, null); }
+    /** A function of steps. */
+    public ProjectFunction(String id, String name, java.util.Collection<String> params, Map<String, String> gives, FunctionSteps steps) {
+        this(id, name, "", slots(params), slots(gives), "", "", "", steps);
+    }
+    private static Map<String, Slot> slots(java.util.Collection<String> names) { Map<String, Slot> all = new LinkedHashMap<>(); names.forEach(name -> all.put(name, Slot.variable(name))); return all; }
+    private static Map<String, Slot> slots(Map<String, String> texts) { Map<String, Slot> all = new LinkedHashMap<>(); texts.forEach((name, text) -> all.put(name, Slot.variable(text))); return all; }
+    /** Whether it is made of steps, so that it has no flow of its own. */
+    public boolean ofSteps() { return steps != null; }
     public ProjectFunction(String id, String name, String flowId, Map<String, Slot> params, Map<String, Slot> returns) { this(id, name, flowId, params, returns, ""); }
     public ProjectFunction(String id, String name, String flowId, Map<String, Slot> params, Map<String, Slot> returns, String decides) { this(id, name, flowId, params, returns, decides, "", ""); }
-    public ProjectFunction withDecides(String stepId) { return new ProjectFunction(id, name, flowId, params, returns, stepId, from, to); }
-    public ProjectFunction withSteps(String first, String last) { return new ProjectFunction(id, name, flowId, params, returns, decides, first, last); }
+    public ProjectFunction withDecides(String stepId) { return new ProjectFunction(id, name, flowId, params, returns, stepId, from, to, steps); }
+    public ProjectFunction withSteps(String first, String last) { return new ProjectFunction(id, name, flowId, params, returns, decides, first, last, steps); }
     public ProjectFunction {
         from = from == null ? "" : from; to = to == null ? "" : to;
-        decides = decides == null ? "" : decides;
+        decides = decides == null ? "" : decides; flowId = steps != null ? "" : flowId;
         params = params == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(params));
         returns = returns == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(returns));
     }
@@ -38,7 +50,7 @@ public record ProjectFunction(String id, String name, String flowId, Map<String,
         return name;
     }
     /** This function as a new one with a name of its own. */
-    public ProjectFunction copy(java.util.Collection<ProjectFunction> known) { return new ProjectFunction(java.util.UUID.randomUUID().toString(), freeName(name, known), flowId, params, returns, decides, from, to); }
+    public ProjectFunction copy(java.util.Collection<ProjectFunction> known) { return new ProjectFunction(java.util.UUID.randomUUID().toString(), freeName(name, known), flowId, params, returns, decides, from, to, steps); }
 
     public boolean whole() { return from.isEmpty() && to.isEmpty(); }
 

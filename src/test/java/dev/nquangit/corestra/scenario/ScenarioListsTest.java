@@ -499,7 +499,7 @@ class ScenarioListsTest {
             assertEquals("pay", FlowFit.subject(scenario));
         }
         Scenario plain = scenario(List.of(create, PAY), List.of(Scenario.Block.call("create_order", null, Map.of()), pay("1"))); assertEquals("create_order", FlowFit.subject(plain));
-        run(plain, setup(plain), (name, who, values) -> 200); assertEquals(0, row("Whole scenario").focus());
+        run(plain, setup(plain), (name, who, values) -> 200); assertEquals(1, row("Whole scenario").focus(), "the call before it only prepares");
     }
 
     @Test void aServerThatOnlyFailsIsAlsoAskedForAnAcceptedCaseAgain() {

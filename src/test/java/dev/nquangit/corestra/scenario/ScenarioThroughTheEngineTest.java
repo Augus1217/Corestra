@@ -381,4 +381,18 @@ class ScenarioThroughTheEngineTest {
         flow("pay", post("submit", on("202", RETRY, Map.of("maxAttempts", "3"))));
         assertEquals("", runner(step -> ++count == 1 ? "202" : "409").tryFunction(functions.get("pay"), Map.of(), "").problem());
     }
+
+    /** "owner is not alice" was true when no owner could be read, so a refund went out on a guess. */
+    @Test void anIfThenRuleAboutAValueThatIsNotThereGivesNoVerdict() {
+        StepConditionActionRule refund = new StepConditionActionRule("r", "foreign order", true, ConditionMatchPolicy.ALL, List.of(new StepCondition("c", "c", true, StepConditionSource.RESPONSE_JSON_PATH, "owner", StepConditionOperator.NOT_EQUALS, ConditionValueSource.STATIC, "alice", false, false)),
+                List.of(new StepAction("a", "a", true, TRIGGER, Map.of("flowId", "refund"))));
+        flow("refund", post("refund")); flow("pay", post("submit", refund));
+        run("  - call: pay\n", GAIN, ScenarioSetup.empty(), step -> "200 {}");
+        has(why(NO_ANSWER), "Nobody can tell whether If/Then rule 'foreign order' of step 'submit' applies: owner has no value");
+        assertFalse(wire.toString().contains("refund"), wire.toString());
+        has(runner(step -> "200 {}").tryFunction(functions.get("pay"), Map.of(), "").problem(), "owner has no value");
+        wire.clear();
+        assertEquals("", runner(step -> step.equals("refund") ? "200" : "200 {\"owner\":\"bob\"}").tryFunction(functions.get("pay"), Map.of(), "").problem());
+        assertEquals(List.of("submit 200", "refund 200"), wire);
+    }
 }

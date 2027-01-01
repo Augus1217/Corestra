@@ -292,7 +292,9 @@ public final class FunctionCallHandlers implements AutoCloseable {
                 + (tried.sent().isEmpty() ? "" : ". Requests of this call: " + String.join(", ", tried.sent().stream().map(FunctionCallHandlers::sent).toList())), details);
         String name = step.call().name();
         values.results(name, tried.outputs());
+        for (String note : tried.notes()) CorestraLog.warn(CorestraLog.Area.FUNCTIONS, step.call().shown(), note, details);
         if (after || tried.outputs().isEmpty()) result.put(name, "done");
+        if (!tried.notes().isEmpty()) result.put(name + " clean-up", shown(tried.notes().getFirst()));
         tried.outputs().forEach((output, value) -> result.put(name + "." + output, shown(value)));
         CorestraLog.info(CorestraLog.Area.FUNCTIONS, step.call().shown(), "Called " + step.function().name() + " " + when + " as " + who.name(), details);
         return null;
@@ -304,6 +306,8 @@ public final class FunctionCallHandlers implements AutoCloseable {
 
     private Tried call(CallPlan.Step step, Map<String, String> args, CorestraSessionHttpHandler.Person who) {
         if (SwingUtilities.isEventDispatchThread()) return failed("a function cannot run on the thread that draws the screen");
+        // A function made of steps ends by itself at its own limit; its last request and its clean-up come on top of that.
+        Duration most = step.function().ofSteps() ? limit.plusSeconds(step.function().steps().maxSeconds()) : limit;
         String trace = LogTrace.current();
         FutureTask<Tried> task = new FutureTask<>(() -> {
             try (LogTrace.Scope ignored = LogTrace.open(trace)) { return caller.call(step.function(), args, who.profileId()); }
@@ -314,11 +318,12 @@ public final class FunctionCallHandlers implements AutoCloseable {
         try {
             if (closed) return failed("Stopped: Corestra is being unloaded");
             thread.start();
-            return task.get(limit.toMillis(), TimeUnit.MILLISECONDS);
+            return task.get(most.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException slow) {
             thread.interrupt();
-            List<ScenarioResult.Sent> sent = whatWasSent(task);
-            return new Tried(Map.of(), sent, "it took longer than " + limit.toSeconds() + " seconds and was stopped. What it had sent may still have been carried out"
+            Tried had = whatWasDone(task); List<ScenarioResult.Sent> sent = had.sent();
+            return new Tried(Map.of(), sent, "it took longer than " + most.toSeconds() + " seconds and was stopped. What it had sent may still have been carried out"
+                    + (had.cleanUp().isEmpty() ? "" : ". Not cleaned up: " + String.join(", ", had.cleanUp().stream().map(dev.nquangit.corestra.scenario.ScenarioRunner.CleanUp::shown).toList()))
                     + (sent.isEmpty() ? ". It is still waiting for an answer, so what it sent is not known here: look at the end of Burp's Logger" : ""));
         } catch (InterruptedException stop) {
             Thread.currentThread().interrupt();
@@ -331,11 +336,11 @@ public final class FunctionCallHandlers implements AutoCloseable {
         }
     }
 
-    /** The requests of a call that was just stopped; it needs a moment to end. */
-    private static List<ScenarioResult.Sent> whatWasSent(FutureTask<Tried> task) {
-        try { return task.get(1, TimeUnit.SECONDS).sent(); }
-        catch (InterruptedException stop) { Thread.currentThread().interrupt(); return List.of(); }
-        catch (ExecutionException | TimeoutException unknown) { return List.of(); }
+    /** What a call that was just stopped had done; it needs a moment to end. */
+    private static Tried whatWasDone(FutureTask<Tried> task) {
+        try { return task.get(1, TimeUnit.SECONDS); }
+        catch (InterruptedException stop) { Thread.currentThread().interrupt(); return failed(""); }
+        catch (ExecutionException | TimeoutException unknown) { return failed(""); }
     }
 
     private static Tried failed(String problem) { return new Tried(Map.of(), List.of(), problem); }
