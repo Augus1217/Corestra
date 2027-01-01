@@ -591,6 +591,7 @@ public final class StepListPanel extends JPanel {
         metadata.add(badge, BorderLayout.WEST);
         List<String> rules = new ArrayList<>();
         if (edited.contains(step.id())) rules.add("edited");
+        if (!StepPerson.of(step).isEmpty()) rules.add("as " + ChooserPopup.clip(StepPerson.of(step), 16));
         if (!step.extractRules().isEmpty()) rules.add("E" + step.extractRules().size());
         if (!step.injectRules().isEmpty()) rules.add("I" + step.injectRules().size());
         if (!step.conditionActionRules().isEmpty()) rules.add("C" + step.conditionActionRules().size());
@@ -723,6 +724,7 @@ public final class StepListPanel extends JPanel {
         JPanel badges = new JPanel();
         badges.setLayout(new BoxLayout(badges, BoxLayout.X_AXIS));
         badges.setOpaque(false);
+        if (!StepPerson.of(step).isEmpty()) addBadge(badges, smallBadge("as " + ChooserPopup.clip(StepPerson.of(step), 16), "Sent as " + StepPerson.of(step), UiPalette.Tone.MUTED, base));
         String tag = renderedTags.get(step.id());
         if (tag != null) { // what this step gives to, or takes from, the selected one says more here than its rule counts
             JLabel value = new JLabel(tag);
@@ -1111,6 +1113,7 @@ public final class StepListPanel extends JPanel {
         if (progress != null && progress.state() != ManualRunProgress.State.NOT_RUN) parts.add(progressTooltip(progress));
         else if (record != null) parts.add("Last run: " + (record.success() ? "OK" : "failed")
                 + (record.responseStatusCode() > 0 ? " · HTTP " + record.responseStatusCode() : "") + " · " + duration(record));
+        if (!StepPerson.of(step).isEmpty()) parts.add("Sent as " + StepPerson.of(step));
         if (step.sendModeOverride() != null) parts.add("Send via " + RequestSendModeControl.label(step.sendModeOverride()));
         String organizer = OrganizerLogControl.marker(active, step);
         if (organizer != null) parts.add(OrganizerLogControl.markerTooltip(active, step));
@@ -1318,6 +1321,20 @@ public final class StepListPanel extends JPanel {
     // Step mutations
     // ─────────────────────────────────────────────────────────────────────────
 
+    /** {@code named} lists the people a step can be sent as; {@code before} saves what is typed for the step, false = leave it alone. */
+    public void setPeople(java.util.function.Supplier<List<dev.nquangit.corestra.session.SessionHeaderChoice>> named, java.util.function.Predicate<FlowStep> before) { people = named; beforePerson = before; }
+    private java.util.function.Supplier<List<dev.nquangit.corestra.session.SessionHeaderChoice>> people;
+    private java.util.function.Predicate<FlowStep> beforePerson = step -> true;
+
+    private void sendAs(FlowStep step, String person) {
+        if (locked || !isEnabled() || !beforePerson.test(step)) return;
+        FlowDefinition active = controller.activeFlow();
+        if (active == null) return;
+        controller.updateFlow(new FlowDefinition(active.id(), active.name(), active.description(), active.enabled(),
+                active.steps().stream().map(each -> each.id().equals(step.id()) ? StepPerson.as(each, person) : each).toList(),
+                active.rules(), active.aggregation(), active.triggerConfig()));
+    }
+
     private void toggleStepEnabled(FlowStep step, boolean enabled) {
         FlowDefinition active = controller.activeFlow();
         if (active == null) return;
@@ -1495,6 +1512,7 @@ public final class StepListPanel extends JPanel {
         entries.add(entry(MenuGroup.EDIT, "Rename…", null, () -> SwingUtilities.invokeLater(() -> renameStep(step))));
         entries.add(entry(MenuGroup.EDIT, step.enabled() ? "Disable" : "Enable", null, () -> toggleStepEnabled(step, !step.enabled())));
         entries.add(new MenuGroup.Entry(MenuGroup.EDIT, RequestSendModeControl.menu(controller, step)));
+        if (people != null) entries.add(new MenuGroup.Entry(MenuGroup.EDIT, StepPerson.menu(latest(step), people.get(), person -> sendAs(step, person))));
         entries.add(new MenuGroup.Entry(MenuGroup.EDIT, OrganizerLogControl.menu(controller, latest(step))));
         entries.addAll(flowSettingsEntries(step));
         if (!Objects.requireNonNullElse(step.notes(), "").isBlank()) {

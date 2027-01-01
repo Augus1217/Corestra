@@ -308,6 +308,7 @@ public final class FlowTabsPanel extends JTabbedPane {
                 workspace = new FlowWorkspacePanel(controller, api, accessController, executionLog);
                 workspace.bindRunKeys(this); // switching flows leaves the focus on the tabs
                 if (rail != null) workspace.setViewRail(rail, railTab);
+                if (people != null) workspace.setPeople(people);
                 if (answerRules != null) workspace.setAnswerRules(answerRules);
             }
             if (rebuild) {
@@ -528,6 +529,9 @@ public final class FlowTabsPanel extends JTabbedPane {
         railTab = tab;
         if (workspace != null) workspace.setViewRail(rail, tab);
     }
+
+    private java.util.function.Supplier<java.util.List<dev.nquangit.corestra.session.SessionHeaderChoice>> people;
+    void setPeople(java.util.function.Supplier<java.util.List<dev.nquangit.corestra.session.SessionHeaderChoice>> people) { this.people = people; if (workspace != null) workspace.setPeople(people); }
 
     /** Installs the copy action in flow tab context menus, without a workspace toolbar. */
     public void setManualTestingAction(java.util.function.Consumer<FlowDefinition> action) {

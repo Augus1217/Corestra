@@ -173,6 +173,8 @@ public final class FlowWorkspacePanel extends JPanel {
         return card;
     }
 
+    void setPeople(java.util.function.Supplier<java.util.List<dev.nquangit.corestra.session.SessionHeaderChoice>> people) { stepList.setPeople(people, step -> true); }
+
     /**
      * Puts Target, If/Then and Trigger of the selected step on the root rail as views of root tab {@code tab}; they float
      * over the request | response area. Count badges follow the selected step.

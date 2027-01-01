@@ -186,6 +186,19 @@ class ManualTestingPanelTest {
     private static boolean any(java.awt.Container root,java.util.function.Predicate<java.awt.Component> test){
         for(var c:root.getComponents())if(test.test(c)||c instanceof java.awt.Container k&&any(k,test))return true;return false;}
 
+    @Test void sendAsSavesWhatIsTypedKeepsV1AndShowsInTheEditor() throws Exception {
+        SwingUtilities.invokeAndWait(()->{copy();edit("typed");
+            panel.setPeople(()->List.of(new dev.nquangit.corestra.session.SessionHeaderChoice("Alice","X-Corestra-User","Alice")));
+            JPopupMenu menu;try{var m=dev.nquangit.corestra.ui.flowise.StepListPanel.class.getDeclaredMethod("rowMenu",FlowStep.class);m.setAccessible(true);menu=(JPopupMenu)m.invoke(field("steps",dev.nquangit.corestra.ui.flowise.StepListPanel.class),step(0));}catch(ReflectiveOperationException e){throw new AssertionError(e);}
+            var send=java.util.Arrays.stream(menu.getComponents()).filter(c->c instanceof JMenu m&&"Send as".equals(m.getText())).map(JMenu.class::cast).findFirst().orElseThrow();
+            send.getItem(1).doClick();
+            assertEquals("typed",step(0).requestTemplate().body());assertTrue(step(0).requestTemplate().headerLines().contains("X-Corestra-User: Alice"));
+            assertTrue(edited.get().contains("X-Corestra-User: Alice")&&edited.get().endsWith("typed"),edited.get());
+            assertTrue(rowSays("as Alice"));assertEquals(0,sends.get());
+            version(1,"Restore this request").doClick();
+            assertEquals("original",step(0).requestTemplate().body());assertFalse(step(0).requestTemplate().headerLines().contains("X-Corestra-User: Alice"));
+        });
+    }
     @Test void theFirstEditKeepsV1AndARestoreCanBeUndone() throws Exception {
         SwingUtilities.invokeAndWait(()->{copy();
             assertFalse(panel.versions.button.isVisible(),"never edited: nothing to say");

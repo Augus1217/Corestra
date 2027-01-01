@@ -736,6 +736,7 @@ public final class CorestraBootstrap {
         java.util.function.Supplier<java.util.List<dev.nquangit.corestra.session.SessionHeaderChoice>> sessionHeaders =
                 () -> dev.nquangit.corestra.session.SessionHeaderChoices.from(
                         settingsRepo.load().sessionSelection(), sessionManager.profilesAnonymousLast());
+        flowisePanel.setPeople(sessionHeaders); manualPanel.setPeople(sessionHeaders);
         var hotkeys = new dev.nquangit.corestra.actions.CorestraHotkeyRegistrar(api.userInterface(), flowSender,
                 sessionHeaders, sessionManager::profilesAnonymousLast, sessionManager::authProfilesInUse,
                 sessionManager::requestTemplateValues, errorLog.sink(CorestraLog.Area.HOTKEYS));
