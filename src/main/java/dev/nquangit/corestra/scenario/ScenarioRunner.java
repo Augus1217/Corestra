@@ -749,10 +749,11 @@ public final class ScenarioRunner {
         int noted = state.notes.size(); String moved = "";
         if (run.requests > requests && readAfterCleanUp(state, before, after)) {
             boolean other = differ(run, after, run.after), paid = differ(run, before, after); run.cleanUpMoves |= other;
+            run.cleanUpLearned |= watchedAll && (other || paid && state.cleanUps.size() == told); // one that was refused, or had nothing to put back, shows nothing
             // back towards what it was before the case, or the same as behind a case that was watched to the end = the clean-up did that; anything else may as well be the late change of a case
             if (!cleanUpDid(run, before, after, run.after, watchedAll)) {
                 run.cleanUpAlone |= !paid;
-                if (state.through()) { moved = paid ? MOVED_ON : MOVED_BY_CLEAN_UP; run.quiet.remove(label); }
+                if (state.through() || run.cleanUpLearned) { moved = paid ? MOVED_ON : MOVED_BY_CLEAN_UP; run.quiet.remove(label); }
                 if (!run.quietRows.isEmpty()) run.movedAfterQuiet();
             }
             if (!other && paid && run.cleanUpMoves && state.cleanUps.size() == told) run.quiet.put(RunState.CLEAN_UP + label, System.nanoTime()); // it moved a value in other cases, so this may still come
@@ -783,10 +784,11 @@ public final class ScenarioRunner {
             BigDecimal from = run.number(key, was), to = run.number(key, left), at = run.number(key, is); String place = key.who + " " + key.function + "." + key.result + " ";
             List<String> ways = to == null || at == null ? List.of(place + "is " + is) : from == null ? List.of(place + "by " + at.subtract(to).stripTrailingZeros())
                     : List.of(place + "by " + at.subtract(to).stripTrailingZeros(), place + "from " + at.subtract(from).stripTrailingZeros());
-            if (learn) run.cleanUpWays.addAll(ways);
             boolean back = !other(run, key, was, is) || (from == null || to == null || at == null ? other(run, key, was, left) // a text has no “towards”
                     : at.compareTo(from.min(to)) >= 0 && at.compareTo(from.max(to)) <= 0);
-            all &= back || ways.stream().anyMatch(run.cleanUpWays::contains);
+            if (back) continue; // nothing to learn: a late change of the same amount must not pass for it
+            if (learn) run.cleanUpWays.addAll(ways);
+            all &= ways.stream().anyMatch(run.cleanUpWays::contains);
         }
         return all;
     }
@@ -844,10 +846,10 @@ public final class ScenarioRunner {
         pause(waited);
         Readings now = readValues(state, false);
         boolean quiet = run.settled && run.moved && !run.quietWatched && !differ(run, before, now);
-        boolean first = !run.cleanUpLearned && state.later.stream().anyMatch(StepsRun::cleansUp); // what its clean-up moves afterwards is then surely the clean-up's own doing
+        boolean first = !run.cleanUpLearned && run.cleanUpTries < 3 && state.later.stream().anyMatch(StepsRun::cleansUp); // what its clean-up moves afterwards is then surely the clean-up's own doing
         if (run.settled && !quiet && !first || lateMillis <= 0 || !now.success || !before.success || !state.through()
                 || run.scenario.rules().stream().noneMatch(rule -> rule.refuse() == null)) return now;
-        run.settled = true; run.quietWatched |= quiet; run.cleanUpLearned |= first;
+        run.settled = true; run.quietWatched |= quiet; if (first) run.cleanUpTries++;
         return watch(state, before, now, waited, first);
     }
 
@@ -2419,7 +2421,7 @@ public final class ScenarioRunner {
         /** A value was seen to move during a clean-up; the first clean-up after a case that moved one was watched; a value could not be read after one. */
         boolean cleanUpMoves, cleanUpWatched, cleanUpUnread;
         /** A case with a clean-up was watched to the end; how the clean-ups behind such cases moved each value. */
-        boolean cleanUpLearned; final Set<String> cleanUpWays = new HashSet<>();
+        boolean cleanUpLearned; int cleanUpTries; final Set<String> cleanUpWays = new HashSet<>();
         /** One moved a value after a case that had moved none, so from then on such a case is watched to the end: else nobody can tell which of them did it. */
         boolean cleanUpAlone;
         /** The case runs once more after its values moved: that they do not now is no difference after one look. */

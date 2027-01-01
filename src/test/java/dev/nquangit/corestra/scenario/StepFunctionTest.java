@@ -567,6 +567,8 @@ class StepFunctionTest {
     @Test void theRestOfACaseThatArrivesDuringItsOwnCleanUpIsNoOk() {
         refunds("4, 5", 0, paid -> paid == 5 ? paid - 50 : paid); // 50 more arrive while it runs
         assertEquals(List.of(ScenarioResult.Verdict.OK, ScenarioResult.Verdict.NO_ANSWER), verdicts(), rows.toString()); has(rows.getLast().reasons().toString(), "did not put back");
+        int[] none = {0}; refunds("5, 0, 0, 0", 0, paid -> paid > 0 ? paid : ++none[0] == 2 ? 5 : 0); // as much as the refund of the first case, but nobody paid it
+        assertTrue(verdicts().contains(ScenarioResult.Verdict.NO_ANSWER), rows.toString());
         refunds("5", 150, paid -> paid); // on its own it is watched to the end
         assertEquals(List.of(ScenarioResult.Verdict.PROVEN), verdicts(), rows.toString()); has(rows.getLast().reasons().toString(), "-55");
     }
@@ -574,6 +576,8 @@ class StepFunctionTest {
     @Test void whatACleanUpAlwaysDoesIsNotBlamedOnTheCase() {
         summary = refunds("5, 6, 7", 0, paid -> 10);
         assertEquals(java.util.Collections.nCopies(3, ScenarioResult.Verdict.OK), verdicts(), rows.toString()); assertEquals(List.of(), summary.warnings());
+        summary = refunds("0, 5, 6, 7", 0, paid -> paid == 0 ? 0 : 10); // the first one shows nothing
+        assertTrue(verdicts().subList(1, 4).stream().allMatch(ScenarioResult.Verdict.OK::equals), rows.toString());
         summary = refunds("5, 6, 0, 7", 0, paid -> paid - 2);
         assertEquals(java.util.Collections.nCopies(4, ScenarioResult.Verdict.OK), verdicts(), rows.toString());
         // also behind a case that was refused
@@ -581,6 +585,10 @@ class StepFunctionTest {
         instead = (step, values) -> switch (step) { case "pay" -> { int a = Integer.parseInt(values.get("amount")); if (a > 50) yield 403; money -= a; yield 200; } case "cancel" -> { money += 10; yield 200; } default -> null; };
         rows.clear(); runner.run(vary(money("0", Scenario.When.REFUSED), "5, 60, 70"), moneySetup("order"), rows::add, ignored -> { });
         assertTrue(rows.stream().filter(row -> !row.label().contains("5")).allMatch(row -> row.verdict() == ScenarioResult.Verdict.OK), rows.toString());
+        var honest = instead; int[] last = {0}; // the same server, but it takes the 60 late although it refused them
+        instead = (step, values) -> { if (step.equals("pay")) last[0] = Integer.parseInt(values.get("amount")); if (step.equals("cancel") && last[0] == 60) money -= 60; return honest.apply(step, values); };
+        rows.clear(); money = 100; runner.run(vary(money("0", Scenario.When.REFUSED), "5, 60"), moneySetup("order"), rows::add, ignored -> { });
+        assertEquals(ScenarioResult.Verdict.NO_ANSWER, rows.stream().filter(row -> row.label().contains("60")).findFirst().orElseThrow().verdict(), rows.toString());
     }
 
     @Test void aValueThatCannotBeReadAfterTheCleanUpIsSaid() {
